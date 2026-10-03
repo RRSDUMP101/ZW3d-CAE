@@ -1,18 +1,24 @@
 "use strict";
+/* RRS CAE — หน้าจอแบบ ZW3D Simulation
+ *
+ * Ribbon (คำสั่ง) → ฟอร์มคำสั่งใน Manager (✓ / ✗) → อัปเดตฐานข้อมูลผ่าน REST API
+ * Study Manager แสดงต้นไม้ Part · วัสดุ · Constraint · Load · Mesh · ผลคาดหมาย
+ * พื้นที่ทำงานมีแท็บ 3D Viewport และแท็บตาราง (ใบเซอร์ วัสดุ กรณีบรรทุก ตารางความหนา Study)
+ */
 
 /* ============================ ตัวช่วย ============================ */
 const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"]/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const f = (x, d = 2) => (x === null || x === undefined || !isFinite(x))
+const f = (x, d = 2) => (x === null || x === undefined || x === "" || !isFinite(x))
   ? "—" : Number(x).toFixed(d);
-const fi = x => (x === null || x === undefined || !isFinite(x))
+const fi = x => (x === null || x === undefined || x === "" || !isFinite(x))
   ? "—" : Math.round(x).toLocaleString();
+const studyName = (t, s) => `Floor_t${+t}_S${+s}`;
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, {
-    headers: { "Content-Type": "application/json" }, ...opts
-  });
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   let j = null;
   try { j = await r.json(); } catch (e) { /* ไม่ใช่ JSON */ }
   if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
@@ -23,31 +29,92 @@ const post = (p, b) => api(p, { method: "POST", body: JSON.stringify(b || {}) })
 const patch = (p, b) => api(p, { method: "PATCH", body: JSON.stringify(b) });
 const del = p => api(p, { method: "DELETE" });
 
+const store = {
+  get(k, d) { try { return localStorage.getItem("rrs." + k) ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("rrs." + k, v); } catch (e) { /* โหมดส่วนตัว */ } },
+};
+
 let toastT = null;
 function toast(msg, ms = 3000) {
+  const el = $("#toast");
   clearTimeout(toastT);
-  let el = $(".toast");
-  if (!el) { el = document.createElement("div"); el.className = "toast"; document.body.appendChild(el); }
-  el.textContent = msg;
-  toastT = setTimeout(() => el.remove(), ms);
+  el.textContent = msg; el.hidden = false;
+  toastT = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+function log(msg, type = "") {
+  const box = $("#log");
+  const t = new Date().toLocaleTimeString("th-TH");
+  const line = document.createElement("div");
+  line.innerHTML = `<span class="t">[${t}]</span> <span class="${type}">${esc(msg)}</span>`;
+  box.appendChild(line);
+  while (box.childElementCount > 300) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+
+function prompt_(msg) { const p = $("#statusbar .prompt"); if (p) p.textContent = msg; }
+
+/* ============================ ไอคอน ============================ */
+const IC = {
+  study: '<path d="M8 3h8v3H8z"/><path d="M6 5H5v16h14V5h-1"/><path d="M8 11h8M8 15h8M8 19h5"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  material: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  cert: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
+  body: '<path d="M2 9h17l-2 8H4z"/><path d="M19 9l3-4"/><circle cx="7" cy="19.5" r="1.5"/><circle cx="15" cy="19.5" r="1.5"/>',
+  shell: '<path d="M3 10l9-4 9 4-9 4z"/><path d="M3 14l9 4 9-4"/>',
+  fixed: '<path d="M4 17h16"/><path d="M6 17l-2 3M10 17l-2 3M14 17l-2 3M18 17l-2 3"/><path d="M8 13l4-8 4 8z"/>',
+  pressure: '<path d="M3 20h18"/><path d="M6 4v12M12 4v12M18 4v12"/><path d="M4 14l2 2 2-2M10 14l2 2 2-2M16 14l2 2 2-2"/>',
+  gravity: '<path d="M12 3v14"/><path d="M7 12l5 5 5-5"/><path d="M5 21h14"/>',
+  mesh: '<path d="M4 4h16v16H4z"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16M4 20L20 4"/>',
+  matrix: '<path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/>',
+  cargo: '<path d="M3 19h18"/><path d="M5 19c1-6 4-10 7-10s6 4 7 10"/><path d="M9 14h.01M13 12h.01M15 15h.01"/>',
+  stress: '<rect x="3" y="4" width="4" height="16" fill="#1f5fff" stroke="none"/><rect x="7" y="4" width="4" height="16" fill="#00d08a" stroke="none"/><rect x="11" y="4" width="4" height="16" fill="#f2e600" stroke="none"/><rect x="15" y="4" width="5" height="16" fill="#ff3b1f" stroke="none"/><path d="M3 4h17v16H3z"/>',
+  disp: '<path d="M3 7h18" stroke-dasharray="2 2"/><path d="M3 7c4 0 5 9 9 9s5-9 9-9"/>',
+  none: '<path d="M3 15l9 4 9-4-9-4z"/><path d="M3 15V9l9-4 9 4v6"/>',
+  sheet: '<path d="M5 3h14v18H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  export: '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>',
+  import: '<path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 17v3h16v-3"/>',
+  add: '<path d="M12 5v14M5 12h14"/>',
+  csv: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 13h6M9 17h6M12 11v8"/>',
+  iso: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  top: '<path d="M5 5h14v14H5z"/><path d="M12 9v6M9 12h6"/>',
+  front: '<path d="M5 7h14v12H5z"/><path d="M5 7l3-3h14v12l-3 3"/>',
+  right: '<path d="M9 5h10v14H9z"/><path d="M9 5L5 8v14l4-3"/>',
+  fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M9 9h6v6H9z"/>',
+  shaded: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="currentColor" fill-opacity=".35"/>',
+  wire: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" stroke-dasharray="2 1.5"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  walls: '<path d="M3 18V8l4 2v10M21 18V8l-4 2v10M7 20h10"/>',
+  panel: '<path d="M3 4h18v16H3z"/><path d="M9 4v16"/>',
+  output: '<path d="M3 4h18v16H3z"/><path d="M3 15h18M6 18h6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  auto: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  save: '<path d="M5 3h12l3 3v15H5z"/><path d="M8 3v5h8V3M8 21v-7h8v7"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  folder: '<path d="M3 6h7l2 2h9v11H3z"/>',
+  heat: '<path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3 0-6 2-9z"/>',
+  result: '<path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+};
+function icon(name, cls = "") {
+  return `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="1.6"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[name] || ""}</svg>`;
 }
 
 /* ============================ สถานะ ============================ */
-const TABS = [
-  { id: "cert", label: "ใบเซอร์" },
-  { id: "import", label: "นำเข้า PDF" },
-  { id: "mat", label: "วัสดุ CAE" },
-  { id: "load", label: "คำนวณโหลด" },
-  { id: "check", label: "ตรวจความหนา" },
-  { id: "study", label: "Study และส่งออก" },
-];
-let tab = "cert";
 let S = null;          // /api/state
 let HEATS = [];
 let MATRIX = null;
 let STUDIES = [];
-let editing = null;    // ฟอร์มใบเซอร์
-let importLog = [];
+let ribbonTab = store.get("ribbon", "sim");
+let mgrTab = "study";
+let cmd = null;        // คำสั่งที่เปิดอยู่ใน Manager
+let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none", fixed: true }];
+let activeDoc = "3d";
+let selNode = null;
+const collapsed = new Set(["studies"]);
 
 async function refresh(what = "all") {
   const jobs = [];
@@ -55,512 +122,1020 @@ async function refresh(what = "all") {
   if (what === "all" || what === "heats") jobs.push(get("/api/heats").then(x => HEATS = x.heats));
   if (what === "all" || what === "studies") jobs.push(get("/api/studies").then(x => STUDIES = x.studies));
   await Promise.all(jobs);
-  if (tab === "check" || what === "all") {
+  if (what === "all" || what === "state")
     MATRIX = await get(`/api/matrix?thk=${S.thk}&span=${S.span}`);
-  }
-  render();
+  renderAll();
 }
 
-/* ============================ หน้าจอ ============================ */
-function render() {
-  const tb = $("#tabs");
-  tb.innerHTML = TABS.map(t =>
-    `<button role="tab" aria-selected="${t.id === tab}" data-tab="${t.id}">${t.label}</button>`).join("");
-  tb.querySelectorAll("button").forEach(b => b.onclick = async () => {
-    tab = b.dataset.tab; editing = null;
-    if (tab === "check" && !MATRIX) MATRIX = await get(`/api/matrix?thk=${S.thk}&span=${S.span}`);
-    render();
+/* ============================ Ribbon ============================ */
+const dl = href => () => { const a = document.createElement("a"); a.href = href; a.download = ""; document.body.appendChild(a); a.click(); a.remove(); };
+const vpOn = (k, v) => () => Viewport.opts[k] === v;
+
+const RIBBON = {
+  sim: {
+    label: "Simulation", groups: [
+      { name: "Study", btns: [
+        { label: "Study ใหม่", icon: "study", ic: "blue", tip: "บันทึกค่าปัจจุบันเป็น Study สำหรับตั้งใน ZW3D", run: () => openCmd("study") },
+        { label: "Study ที่บันทึก", icon: "list", ic: "steel", tip: "ดู Study ทั้งหมดและกรอกผลจาก ZW3D กลับ", run: () => openDoc("studies") }] },
+      { name: "วัสดุ", btns: [
+        { label: "วัสดุ", icon: "material", ic: "steel", tip: "Material Card ที่จะสร้างในไลบรารี ZW3D", run: () => openCmd("material") },
+        { label: "ใบเซอร์", icon: "cert", ic: "amber", tip: "ทะเบียนใบเซอร์ (Mill Certificate) ราย Heat", run: () => openDoc("certs") }] },
+      { name: "รูปทรง", btns: [
+        { label: "ขนาดกระบะ", icon: "body", ic: "steel", tip: "ขนาดพื้น ความสูงผนัง และน้ำหนักบรรทุกพิกัด", run: () => openCmd("body") },
+        { label: "Shell", icon: "shell", ic: "blue", tip: "ความหนาแผ่นพื้น (Shell thickness)", run: () => openCmd("shell") }] },
+      { name: "Constraint", btns: [
+        { label: "Fixed", icon: "fixed", ic: "green", tip: "ยึดแนวเชื่อมกับคานรองพื้น และระยะห่างคาน", run: () => openCmd("constraint") }] },
+      { name: "Load", btns: [
+        { label: "Pressure", icon: "pressure", ic: "red", tip: "แรงดันบนผิวพื้นจากกรณีบรรทุก", run: () => openCmd("pressure") },
+        { label: "Gravity", icon: "gravity", ic: "violet", tip: "แรงโน้มถ่วงทิศ −Z", run: () => openCmd("gravity") }] },
+      { name: "Mesh", btns: [
+        { label: "Mesh", icon: "mesh", ic: "steel", tip: "ขนาด Element ที่แนะนำ", run: () => openCmd("mesh") }] },
+      { name: "ตรวจสอบ", btns: [
+        { label: "ตารางความหนา", icon: "matrix", ic: "blue", tip: "ความหนา × ระยะคาน — กดช่องเพื่อเลือกแบบ", run: () => openDoc("matrix") },
+        { label: "กรณีบรรทุก", icon: "cargo", ic: "amber", tip: "Pressure ของทุกกรณีบรรทุก", run: () => openDoc("loads") }] },
+      { name: "ผลลัพธ์", btns: [
+        { label: "Stress", icon: "stress", tip: "แสดงความเค้นโดยประมาณบน Viewport", run: () => setVp({ result: "stress" }), on: vpOn("result", "stress") },
+        { label: "Displace", icon: "disp", ic: "blue", tip: "แสดงระยะยุบโดยประมาณและรูปร่างเสียรูป", run: () => setVp({ result: "disp" }), on: vpOn("result", "disp") },
+        { label: "รูปทรง", icon: "none", ic: "steel", tip: "แสดงรูปทรงอย่างเดียว", run: () => setVp({ result: "none" }), on: vpOn("result", "none") }] },
+      { name: "ส่งออก", btns: [
+        { label: "ใบตั้งค่า", icon: "sheet", ic: "steel", tip: "ใบตั้งค่า Study สำหรับคีย์ตามใน ZW3D", run: () => openDoc("setup") },
+        { label: "ส่งออกทั้งชุด", icon: "export", ic: "green", tip: "เขียนไฟล์ทั้ง 5 แบบลงโฟลเดอร์ชื่อเดียวกับ Study", run: () => openCmd("export") }] },
+    ]
+  },
+  cert: {
+    label: "ใบเซอร์ / วัสดุ", groups: [
+      { name: "ทะเบียนใบเซอร์", btns: [
+        { label: "ทะเบียน", icon: "cert", ic: "amber", tip: "ตารางใบเซอร์ทั้งหมด", run: () => openDoc("certs") },
+        { label: "เพิ่มด้วยมือ", icon: "add", ic: "green", tip: "คีย์ใบเซอร์ด้วยมือ", run: () => openCmd("cert", {}) },
+        { label: "นำเข้า PDF", icon: "import", ic: "blue", tip: "อ่านใบเซอร์ PDF อัตโนมัติ (G J Steel)", run: () => openCmd("import") }] },
+      { name: "วัสดุ CAE", btns: [
+        { label: "ตารางวัสดุ", icon: "material", ic: "steel", tip: "ค่าที่ต้องคีย์เข้าไลบรารีวัสดุ ZW3D", run: () => openDoc("materials") },
+        { label: "Material Card", icon: "material", ic: "blue", tip: "เลือกวัสดุและ Safety factor", run: () => openCmd("material") }] },
+      { name: "ส่งออก", btns: [
+        { label: "mill_certs.csv", icon: "csv", ic: "green", tip: "สำรองทะเบียนใบเซอร์", run: dl("/api/export/certs") },
+        { label: "material.csv", icon: "csv", ic: "green", tip: "ค่าวัสดุสำหรับไลบรารี ZW3D", run: dl("/api/export/material") }] },
+    ]
+  },
+  out: {
+    label: "ส่งออก", groups: [
+      { name: "ไฟล์ตั้ง Study", btns: [
+        { label: "study_setup.md", icon: "sheet", ic: "steel", tip: "ใบตั้งค่า Study", run: dl("/api/export/setup") },
+        { label: "loadcase.json", icon: "csv", ic: "blue", tip: "ค่าทั้งหมดในรูปแบบที่โปรแกรมอ่านได้", run: dl("/api/export/loadcase") },
+        { label: "material.csv", icon: "csv", ic: "green", tip: "ค่าวัสดุสำหรับไลบรารี ZW3D", run: dl("/api/export/material") }] },
+      { name: "บันทึกคุณภาพ", btns: [
+        { label: "traceability.csv", icon: "csv", ic: "amber", tip: "ผูก Study กับ Heat สำหรับงานตรวจรับรอง", run: dl("/api/export/trace") },
+        { label: "mill_certs.csv", icon: "csv", ic: "amber", tip: "สำรองทะเบียนใบเซอร์", run: dl("/api/export/certs") }] },
+      { name: "ทั้งชุด", btns: [
+        { label: "เขียนลงโฟลเดอร์", icon: "export", ic: "green", tip: "เขียนไฟล์ทั้ง 5 แบบลงโฟลเดอร์", run: () => openCmd("export") }] },
+    ]
+  },
+  view: {
+    label: "มุมมอง", groups: [
+      { name: "ทิศมุมมอง", btns: [
+        { label: "Isometric", icon: "iso", ic: "blue", run: () => view("iso") },
+        { label: "Top", icon: "top", ic: "blue", run: () => view("top") },
+        { label: "Front", icon: "front", ic: "blue", run: () => view("front") },
+        { label: "Right", icon: "right", ic: "blue", run: () => view("right") },
+        { label: "Zoom All", icon: "fit", ic: "steel", run: () => view("fit") }] },
+      { name: "การแสดงผล", btns: [
+        { label: "Shaded", icon: "shaded", ic: "steel", run: () => setVp({ display: "shaded" }), on: vpOn("display", "shaded") },
+        { label: "Mesh", icon: "mesh", ic: "steel", run: () => setVp({ display: "mesh" }), on: vpOn("display", "mesh") },
+        { label: "Wireframe", icon: "wire", ic: "steel", run: () => setVp({ display: "wire" }), on: vpOn("display", "wire") }] },
+      { name: "แสดง/ซ่อน", btns: [
+        { label: "Load", icon: "pressure", ic: "red", run: () => setVp({ loads: !Viewport.opts.loads }), on: () => Viewport.opts.loads },
+        { label: "Constraint", icon: "fixed", ic: "green", run: () => setVp({ cons: !Viewport.opts.cons }), on: () => Viewport.opts.cons },
+        { label: "ผนังกระบะ", icon: "walls", ic: "steel", run: () => setVp({ walls: !Viewport.opts.walls }), on: () => Viewport.opts.walls }] },
+      { name: "หน้าต่าง", btns: [
+        { label: "Manager", icon: "panel", ic: "steel", run: toggleManager, on: () => !$("#main").classList.contains("no-mgr") },
+        { label: "ข้อความ", icon: "output", ic: "steel", run: toggleOutput, on: () => !$("#output").classList.contains("min") }] },
+      { name: "ธีม", btns: [
+        { label: "ตามระบบ", icon: "auto", ic: "steel", run: () => setTheme("auto"), on: () => theme() === "auto" },
+        { label: "สว่าง", icon: "sun", ic: "amber", run: () => setTheme("light"), on: () => theme() === "light" },
+        { label: "มืด", icon: "moon", ic: "violet", run: () => setTheme("dark"), on: () => theme() === "dark" }] },
+    ]
+  },
+};
+
+function renderRibbon() {
+  if (!RIBBON[ribbonTab]) ribbonTab = "sim";
+  $("#ribbonTabs").innerHTML = Object.entries(RIBBON).map(([k, t]) =>
+    `<button role="tab" aria-selected="${k === ribbonTab}" data-rt="${k}">${t.label}</button>`).join("");
+  $$("#ribbonTabs button").forEach(b => b.onclick = () => {
+    ribbonTab = b.dataset.rt; store.set("ribbon", ribbonTab); renderRibbon();
   });
-  gauges();
-  $("#view").innerHTML = ({
-    cert: viewCert, import: viewImport, mat: viewMat,
-    load: viewLoad, check: viewCheck, study: viewStudy
-  })[tab]();
-  wire();
+  const T = RIBBON[ribbonTab];
+  $("#ribbon").innerHTML = T.groups.map((g, gi) => `<div class="rgroup">
+      <div class="rgroup-btns">${g.btns.map((b, bi) =>
+        `<button class="rbtn ${b.on && b.on() ? "on" : ""}" data-b="${gi}.${bi}" title="${esc(b.tip || b.label)}">
+          ${icon(b.icon, b.ic ? "ic-" + b.ic : "")}<span>${esc(b.label)}</span></button>`).join("")}</div>
+      <div class="rgroup-name">${esc(g.name)}</div></div>`).join("");
+  $$("#ribbon .rbtn").forEach(el => {
+    const [gi, bi] = el.dataset.b.split(".").map(Number);
+    const b = T.groups[gi].btns[bi];
+    el.onclick = () => { b.run(); if (b.on) renderRibbon(); };
+    el.onmouseenter = () => prompt_(b.tip || b.label);
+    el.onmouseleave = () => prompt_(cmd ? cmdPrompt() : IDLE_PROMPT);
+  });
 }
 
-function gauges() {
-  if (!S) return;
-  const ev = S.eval, sel = S.load.selected;
-  const cls = { pass: "verdict-pass", marginal: "verdict-warn", fail: "verdict-fail" }[ev.verdict];
-  const short = { pass: "ผ่านเกณฑ์", marginal: "ก้ำกึ่ง", fail: "เกินเกณฑ์" }[ev.verdict];
-  $("#storeState").textContent = `ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat`;
-  $("#gauges").innerHTML = `
-    <div class="gauge"><b>${S.heat_count}</b><small>Heat ในทะเบียน</small></div>
-    <div class="gauge"><b>${S.lowest ? S.lowest.ys : "—"}<span class="u"> MPa</span></b>
-      <small>YS ต่ำสุดในสต็อก${S.lowest ? " · Heat " + S.lowest.heat_no : ""}</small></div>
-    <div class="gauge"><b>${f(sel.p_design, 5)}</b>
-      <small>Pressure ออกแบบ (MPa) · ${esc(sel.name)}</small></div>
-    <div class="gauge"><b>${f(ev.fos_lo, 2)} – ${f(ev.fos_hi, 2)}</b>
-      <small>FoS ที่ ${ev.thk} มม. / คาน ${ev.span} มม.</small></div>
-    <div class="gauge ${cls}"><b>${short}</b>
-      <small>เทียบเกณฑ์ ${fi(ev.allow)} MPa</small></div>`;
+/* ========================= Manager (ต้นไม้) ========================= */
+const IDLE_PROMPT = "เลือกคำสั่งจาก Ribbon หรือคลิกรายการในต้นไม้ Study เพื่อแก้ไข";
+
+function renderManager() {
+  const m = $("#manager");
+  if (cmd) { renderCmd(); return; }
+  m.innerHTML = `<div class="mgr-tabs" role="tablist">
+      <button role="tab" aria-selected="${mgrTab === "study"}" data-mt="study">Study Manager</button>
+      <button role="tab" aria-selected="${mgrTab === "certs"}" data-mt="certs">ใบเซอร์ (${HEATS.length})</button>
+    </div><div class="mgr-body"><ul class="tree">${mgrTab === "study" ? studyTree() : certTree()}</ul></div>`;
+  $$(".mgr-tabs button", m).forEach(b => b.onclick = () => { mgrTab = b.dataset.mt; renderManager(); });
+  $$(".tnode", m).forEach(el => {
+    el.onclick = e => {
+      const id = el.dataset.id;
+      if (e.target.closest(".tw") && el.dataset.kids) {
+        collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+        renderManager(); return;
+      }
+      selNode = id;
+      const act = TREE_ACT[id] || (id.startsWith("heat:") && (() => openCmd("cert", HEATS.find(h => h.id === +id.slice(5)))))
+        || (id.startsWith("mat:") && (() => openCmd("material", { pick: +id.slice(4) })))
+        || (id.startsWith("st:") && (() => openDoc("studies")));
+      if (act) act(); else if (el.dataset.kids) { collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); }
+      closeDrawerOnMobile();
+      renderManager();
+    };
+  });
 }
 
-/* -------------------------- แท็บ 1: ใบเซอร์ -------------------------- */
-function viewCert() {
+function node(id, ic, label, val = "", kids = null, cls = "", icCls = "") {
+  const open = kids !== null && !collapsed.has(id);
+  return `<li><div class="tnode ${selNode === id ? "sel" : ""} ${cls}" data-id="${esc(id)}" ${kids !== null ? 'data-kids="1"' : ""}>
+    <span class="tw">${kids !== null ? (open ? "▾" : "▸") : ""}</span>${icon(ic, icCls)}
+    <span class="tl">${label}</span>${val ? `<span class="tv">${val}</span>` : ""}</div>
+    ${kids !== null && open ? `<ul>${kids}</ul>` : ""}</li>`;
+}
+
+const TREE_ACT = {
+  study: () => openDoc("setup"),
+  part: () => openCmd("body"),
+  shell: () => openCmd("shell"),
+  cons: () => openCmd("constraint"),
+  pressure: () => openCmd("pressure"),
+  gravity: () => openCmd("gravity"),
+  mesh: () => openCmd("mesh"),
+  rstress: () => { setVp({ result: "stress" }); openDoc("3d"); },
+  rdisp: () => { setVp({ result: "disp" }); openDoc("3d"); },
+  rfos: () => openDoc("matrix"),
+  studies: () => openDoc("studies"),
+};
+
+function studyTree() {
+  if (!S) return "";
+  const ev = S.eval, b = S.body, sel = S.load.selected;
+  const nMem = Math.ceil((b.len_mm - 40) / ev.span) + 1;
+  const vtag = { pass: "pass", marginal: "warn", fail: "fail" }[ev.verdict];
+  const mats = S.materials.map(m => node("mat:" + m.id, "material",
+    `${esc(m.name)}${m.src === "STD" ? ' <span class="badge tag pass">ใช้งาน</span>' : ""}`,
+    m.src === "CERT" ? `YS ${fi(m.heat_ys)}` : `YS ${fi(S.grade.ys_min)}`, null, "", "ic-steel")).join("");
+  const saved = STUDIES.map(s => node("st:" + s.id, "study", esc(s.name),
+    s.fos_actual == null ? "รอผล" : `FoS ${f(s.fos_actual, 2)}`, null, "", "ic-blue")).join("");
+  const analysis = ev.large_displacement ? "Static + Large Disp." : "Linear Static";
+  return node("study", "study", `<b>${esc(studyName(ev.thk, ev.span))}</b>`, analysis,
+    node("partg", "folder", "Part", "", node("part", "body", esc(b.name || "พื้นกระบะ"),
+      `${fi(b.len_mm)}×${fi(b.wid_mm)}`, null, "", "ic-steel")
+      + node("shell", "shell", "Shell", `t ${f(ev.thk, 1)} mm`, null, "", "ic-blue"), "", "ic-amber")
+    + node("matg", "folder", "วัสดุ", "", mats, "", "ic-amber")
+    + node("consg", "folder", "Constraints", "", node("cons", "fixed", `Fixed — แนวเชื่อมคาน ${nMem} ตัว`,
+      `@${fi(ev.span)}`, null, "", "ic-green"), "", "ic-amber")
+    + node("loadg", "folder", "Loads", "",
+      node("pressure", "pressure", `Pressure · ${esc(sel.name)}`, `${f(sel.p_design, 5)} MPa`, null, "", "ic-red")
+      + node("gravity", "gravity", "Gravity −Z", "9810 mm/s²", null, "", "ic-violet"), "", "ic-amber")
+    + node("mesh", "mesh", "Mesh", "15–20 / 5 mm", null, "", "ic-steel")
+    + node("resg", "folder", "ผลคาดหมาย (คำนวณมือ)", "",
+      node("rstress", "stress", "Stress", `${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa`)
+      + node("rdisp", "disp", "Displacement", `${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} mm`, null, "", "ic-blue")
+      + node("rfos", "result", `FoS <span class="badge tag ${vtag}">${esc({ pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "เกิน" }[ev.verdict])}</span>`,
+        `${f(ev.fos_lo, 2)}–${f(ev.fos_hi, 2)}`, null, "", "ic-green"), "", "ic-amber"))
+    + node("studies", "list", "Study ที่บันทึก", String(STUDIES.length), saved || "", "", "ic-steel");
+}
+
+function certTree() {
+  const groups = {};
+  HEATS.forEach(h => { (groups[f(h.thk, 1)] ||= []).push(h); });
+  const keys = Object.keys(groups).sort((a, b) => a - b);
+  const add = `<li><div class="row" style="padding:6px 8px">
+      <button class="btn sm" id="tAdd">${icon("add")}เพิ่ม</button>
+      <button class="btn ghost sm" id="tImp">${icon("import")}นำเข้า PDF</button>
+      <button class="btn ghost sm" id="tReg">ตาราง</button></div></li>`;
+  setTimeout(() => {
+    const a = $("#tAdd"), i = $("#tImp"), r = $("#tReg");
+    if (a) a.onclick = e => { e.stopPropagation(); openCmd("cert", {}); };
+    if (i) i.onclick = e => { e.stopPropagation(); openCmd("import"); };
+    if (r) r.onclick = e => { e.stopPropagation(); openDoc("certs"); };
+  });
+  if (!HEATS.length) return add + `<li class="empty">ยังไม่มีใบเซอร์</li>`;
+  return add + keys.map(k => node("thk:" + k, "folder", `หนา ${k} มม.`, String(groups[k].length),
+    groups[k].map(h => {
+      const bad = h.ce_check.ok === false || h.spec_check.ok === false;
+      return node("heat:" + h.id, "heat", `${esc(h.heat_no)} <span class="badge tag ${bad ? "fail" : "pass"}">${bad ? "ตรวจ" : "OK"}</span>`,
+        `YS ${fi(h.ys)}`, null, "", bad ? "ic-red" : "ic-amber");
+    }).join(""), "", "ic-amber")).join("");
+}
+
+/* ======================= ฟอร์มคำสั่ง (✓ / ✗) ======================= */
+function openCmd(id, arg) {
+  cmd = { id, arg, def: CMDS[id] };
+  if ($("#main").classList.contains("no-mgr") && innerWidth > 760) toggleManager();
+  openDrawerOnMobile();
+  renderCmd();
+  prompt_(cmdPrompt());
+}
+function closeCmd() { cmd = null; renderManager(); prompt_(IDLE_PROMPT); }
+function cmdPrompt() { return cmd ? (cmd.def.prompt || `${cmd.def.title}: กรอกค่าแล้วกด ✓ หรือ Enter`) : IDLE_PROMPT; }
+
+const fld = (lab, inner, cls = "") => `<div class="fld ${cls}"><label>${lab}</label>${inner}</div>`;
+const num = (k, v, step = "any", unit = "") =>
+  `<div class="unit"><input type="number" step="${step}" data-k="${k}" value="${v ?? ""}">${unit ? `<span>${unit}</span>` : ""}</div>`;
+const txt = (k, v, ph = "") => `<input type="text" data-k="${k}" value="${esc(v ?? "")}" placeholder="${esc(ph)}">`;
+const ro = v => `<div class="ro">${v}</div>`;
+const sec = (title, body, open = true) =>
+  `<details class="cmd-sec" ${open ? "open" : ""}><summary>${title}</summary><div class="sec-body">${body}</div></details>`;
+function vals(root) {
+  const o = {};
+  $$("[data-k]", root).forEach(el => {
+    o[el.dataset.k] = el.type === "number" ? (el.value === "" ? null : parseFloat(el.value)) : el.value;
+  });
+  return o;
+}
+
+function renderCmd() {
+  const m = $("#manager"), d = cmd.def;
+  const inner = d.html(cmd.arg);   // html() ตั้งชื่อหัวฟอร์มได้ จึงต้องเรียกก่อน
+  m.innerHTML = `<div class="cmd-head">${icon(d.icon, d.ic ? "ic-" + d.ic : "")}<h2>${esc(d.title)}</h2>
+      ${d.readonly ? "" : `<button class="okx ok" id="cmdOk" title="ตกลง (Enter)">✓</button>`}
+      <button class="okx x" id="cmdX" title="${d.readonly ? "ปิด" : "ยกเลิก"} (Esc)">✕</button></div>
+    <div class="mgr-body" id="cmdBody">${inner}</div>`;
+  const body = $("#cmdBody");
+  $("#cmdX").onclick = closeCmd;
+  const ok = $("#cmdOk");
+  if (ok) ok.onclick = async () => {
+    ok.disabled = true;
+    try {
+      const keep = await d.ok(vals(body), body, cmd.arg);
+      if (!keep) closeCmd();
+    } catch (e) { toast(e.message, 5000); log(`${d.title}: ${e.message}`, "e"); }
+    finally { if ($("#cmdOk")) $("#cmdOk").disabled = false; }
+  };
+  body.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT" && ok) { e.preventDefault(); ok.click(); }
+  });
+  if (d.wire) d.wire(body, cmd.arg);
+}
+
+const CMDS = {
+  body: {
+    title: "ขนาดกระบะ", icon: "body", ic: "steel",
+    prompt: "ขนาดกระบะ: แก้ขนาดพื้น ความสูงผนัง หรือน้ำหนักบรรทุก แล้วกด ✓",
+    html() {
+      const b = S.body, g = S.load.geometry;
+      return sec("ที่ต้องกรอก",
+        fld("ชื่อกระบะ", txt("name", b.name))
+        + fld("ความยาวพื้น", num("len_mm", b.len_mm, 10, "mm"))
+        + fld("ความกว้างพื้น", num("wid_mm", b.wid_mm, 10, "mm"))
+        + fld("ความสูงผนัง", num("ht_mm", b.ht_mm, 10, "mm"))
+        + fld("น้ำหนักบรรทุกพิกัด", num("payload_kg", b.payload_kg, 50, "kg")))
+        + sec("ค่าที่คำนวณได้", `<div id="geoPrev">${geoPrev(g)}</div>`)
+        + `<p class="cmd-note" style="padding:0 10px">แก้แล้วค่า Pressure ตารางความหนา และใบตั้งค่า Study อัปเดตตามทั้งหมด</p>`;
+    },
+    wire(body) {
+      body.addEventListener("input", () => {
+        const v = vals(body);
+        const area = v.len_mm * v.wid_mm / 1e6, vol = v.len_mm * v.wid_mm * v.ht_mm / 1e9;
+        $("#geoPrev").innerHTML = geoPrev({ area_m2: area, volume_m3: vol, rho_max: vol ? v.payload_kg / vol : null });
+      });
+    },
+    async ok(v) {
+      for (const k of ["len_mm", "wid_mm", "ht_mm", "payload_kg"])
+        if (!(v[k] > 0)) throw new Error("ค่าขนาดและน้ำหนักต้องมากกว่า 0");
+      await post("/api/body", v);
+      log(`ขนาดกระบะ ${v.len_mm}×${v.wid_mm}×${v.ht_mm} มม. พิกัด ${v.payload_kg} กก.`, "o");
+      await refresh("state");
+    }
+  },
+  shell: {
+    title: "Shell — ความหนาแผ่นพื้น", icon: "shell", ic: "blue",
+    prompt: "Shell: เลือกความหนาแผ่นและระยะคาน ดูผลประเมินทันที แล้วกด ✓",
+    html() {
+      return sec("ที่ต้องกรอก",
+        fld("ความหนา Shell", `<div class="unit"><input type="number" step="0.1" min="0.5" data-k="design_thk" value="${S.thk}" list="thkList"><span>mm</span></div>
+          <datalist id="thkList">${(MATRIX?.thicknesses || []).map(t => `<option value="${t}">`).join("")}</datalist>`)
+        + fld("ระยะห่างคานรองพื้น", `<div class="unit"><input type="number" step="10" min="50" data-k="design_span" value="${S.span}" list="spanList"><span>mm</span></div>
+          <datalist id="spanList">${(MATRIX?.spans || []).map(t => `<option value="${t}">`).join("")}</datalist>`))
+        + sec("ผลประเมินเบื้องต้น", `<div id="evPrev">${evPrev(S.eval)}</div>`)
+        + sec("Settings", fld("ชนิด Element", ro("Shell (Mid-surface จาก Sheet Metal)"))
+          + fld("ประเภทการวิเคราะห์", ro(S.eval.large_displacement ? "Linear Static + Large Displacement" : "Linear Static")), false);
+    },
+    wire(body) {
+      let t = null;
+      body.addEventListener("input", () => {
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          const v = vals(body);
+          if (!(v.design_thk > 0 && v.design_span > 0)) return;
+          try {
+            const m = await get(`/api/matrix?thk=${v.design_thk}&span=${v.design_span}`);
+            const el = $("#evPrev"); if (el) el.innerHTML = evPrev(m.current);
+          } catch (e) { /* ค่าไม่ครบ */ }
+        }, 200);
+      });
+    },
+    async ok(v) {
+      if (!(v.design_thk > 0 && v.design_span > 0)) throw new Error("ความหนาและระยะคานต้องมากกว่า 0");
+      await post("/api/body", v);
+      log(`Shell t ${v.design_thk} มม. · คานทุก ${v.design_span} มม.`, "o");
+      await refresh("state");
+    }
+  },
+  constraint: {
+    title: "Fixed — แนวเชื่อมคานรองพื้น", icon: "fixed", ic: "green",
+    html() {
+      const nMem = Math.ceil((S.body.len_mm - 40) / S.span) + 1;
+      return sec("ที่ต้องกรอก",
+        fld("ชนิด", ro("Fixed (ยึดทุกทิศ)"))
+        + fld("ตำแหน่ง", ro("แนวที่พื้นเชื่อมติดคานรองพื้นทุกตัว"))
+        + fld("ระยะห่างคาน", num("design_span", S.span, 10, "mm"))
+        + fld("จำนวนคาน", ro(`${nMem} ตัว (ยาว ${fi(S.body.len_mm)} มม.)`)))
+        + sec("Optional", fld("Symmetry", ro("ผิวรอยตัดกลางตามแนวยาว ถ้าใช้โมเดลครึ่งเดียว"), "full"), false)
+        + `<p class="cmd-note" style="padding:0 10px">ใน ZW3D ให้เลือก Edge แนวเชื่อมทุกเส้นใน Constraint เดียว
+          ถ้าผลความเค้นสูงกว่าขอบบนที่คำนวณมือ แปลว่าตั้ง Constraint ไม่ครบหรือทิศ Pressure ผิด</p>`;
+    },
+    async ok(v) {
+      if (!(v.design_span > 0)) throw new Error("ระยะคานต้องมากกว่า 0");
+      await post("/api/body", { design_span: v.design_span });
+      log(`Constraint: คานทุก ${v.design_span} มม.`, "o");
+      await refresh("state");
+    }
+  },
+  pressure: {
+    title: "Pressure — แรงดันบนผิวพื้น", icon: "pressure", ic: "red",
+    prompt: "Pressure: เลือกกรณีบรรทุกที่ใช้ออกแบบ แล้วกด ✓",
+    html() {
+      const b = S.body;
+      return sec("กรณีบรรทุก", `<div class="opt-list">${S.load.cases.map(c => `
+          <label class="opt ${c.key === b.cargo_key ? "on" : ""}">
+            <input type="radio" name="cargo" value="${c.key}" ${c.key === b.cargo_key ? "checked" : ""}>
+            <span>${esc(c.name)}<br><small style="color:var(--ink-3)">${c.rho ? fi(c.rho) + " กก./ลบ.ม. · " : ""}${fi(c.mass_kg)} กก.</small></span>
+            <span class="v">${f(c.p_design, 5)}</span></label>`).join("")}</div>
+          <p class="cmd-note">ค่าขวาคือ Pressure ออกแบบ (MPa) = น้ำหนัก × g ÷ พื้นที่พื้น × Dynamic Factor</p>`)
+        + sec("Settings", fld("Dynamic Factor", num("df", b.df, 0.1)) + fld("ผิวที่รับแรง", ro("ผิวบนแผ่นพื้น ทิศ −Z")))
+        + (S.load.overload_warning ? `<div class="warnbar" style="margin:8px 10px">ความจุกระบะรับวัสดุหนักกว่า
+            ${fi(S.load.geometry.rho_max)} กก./ลบ.ม. ไม่ได้โดยไม่เกินพิกัด ควรออกแบบด้วยกรณีทรายหรือกรวด</div>` : "");
+    },
+    wire(body) {
+      $$('input[name="cargo"]', body).forEach(r => r.onchange = () =>
+        $$(".opt", body).forEach(o => o.classList.toggle("on", o.contains(r) && r.checked)));
+    },
+    async ok(v, body) {
+      const key = $('input[name="cargo"]:checked', body)?.value;
+      if (!(v.df > 0)) throw new Error("Dynamic Factor ต้องมากกว่า 0");
+      await post("/api/body", { cargo_key: key, df: v.df });
+      await refresh("state");
+      log(`Pressure ${f(S.load.selected.p_design, 5)} MPa (${S.load.selected.name}) DF ${v.df}`, "o");
+    }
+  },
+  gravity: {
+    title: "Gravity", icon: "gravity", ic: "violet", readonly: true,
+    html: () => sec("ค่าที่ใช้ใน ZW3D",
+      fld("ทิศทาง", ro("−Z"))
+      + fld("ระบบ mm-N-MPa", ro("9810 mm/s²"))
+      + fld("ระบบ SI", ro("9.81 m/s²")))
+      + `<p class="cmd-note" style="padding:0 10px">ใส่ Gravity เพื่อให้น้ำหนักแผ่นพื้นเองถูกนับด้วย
+        ตรวจหน่วย Density ให้ตรงกับระบบหน่วยของ Study (ดูแท็บวัสดุ)</p>`,
+  },
+  mesh: {
+    title: "Mesh", icon: "mesh", ic: "steel", readonly: true,
+    html: () => sec("ขนาด Element ที่แนะนำ",
+      fld("ชนิด", ro("Shell"))
+      + fld("ทั่วไป", ro("15–20 mm"))
+      + fld("แนวเชื่อม / รอยพับ", ro("5 mm")))
+      + sec("ตรวจการลู่เข้า", `<p class="cmd-note">รันซ้ำโดยลดขนาด Element ลงครึ่งหนึ่ง
+        ถ้าความเค้นสูงสุดเปลี่ยนไม่เกิน 5% ถือว่า Mesh ละเอียดพอ</p>`),
+  },
+  material: {
+    title: "วัสดุ — Material Card", icon: "material", ic: "steel",
+    prompt: "วัสดุ: เลือก Material Card เพื่อดูค่า หรือแก้ Safety factor ของวัสดุ แล้วกด ✓",
+    html(arg) {
+      const pick = (arg && arg.pick) || (S.materials.find(m => m.src === "STD") || S.materials[0] || {}).id;
+      const m = S.materials.find(x => x.id === pick) || S.materials[0];
+      if (!m) return `<div class="empty">ยังไม่มี Material Card</div>`;
+      const g = S.grade;
+      const ys = m.src === "CERT" ? m.heat_ys : g.ys_min, ts = m.src === "CERT" ? m.heat_ts : g.ts_min;
+      return sec("Material Card", `<div class="opt-list">${S.materials.map(x => `
+          <label class="opt ${x.id === m.id ? "on" : ""}" data-pick="${x.id}">
+            <input type="radio" name="mat" ${x.id === m.id ? "checked" : ""}>
+            <span>${esc(x.name)}</span><span class="tag ${x.src === "STD" ? "pass" : "warn"}">${x.src}</span></label>`).join("")}</div>`)
+        + sec("คุณสมบัติ (คีย์เข้าไลบรารี ZW3D)",
+          fld("เกรด", ro(`${esc(m.grade_name)} · ${esc(g.standard)}`))
+          + fld("Density", ro(`${fi(g.density)} kg/m³ · ${(g.density / 1e12).toExponential(2)} t/mm³`))
+          + fld("Young's Modulus", ro(`${fi(g.e_mpa)} MPa`))
+          + fld("Poisson's Ratio", ro(f(g.poisson, 2)))
+          + fld("Yield Strength", ro(`${fi(ys)} MPa ${m.src === "CERT" ? "(Heat " + esc(m.heat_no) + ")" : "(ขั้นต่ำมาตรฐาน)"}`))
+          + fld("Tensile Strength", ro(`${fi(ts)} MPa`)))
+        + sec("Settings",
+          fld("Safety factor วัสดุ", num("df_mat", m.df_mat, 0.1))
+          + fld("เกณฑ์ความเค้น", ro(`${fi(ys / (m.df_mat || 1))} MPa`))
+          + `<p class="cmd-note">${esc(m.note || "")}</p>`)
+        + `<p class="cmd-note" style="padding:0 10px">ตรวจหลังสร้างวัสดุใน ZW3D: กล่อง 100×100×100 มม. ต้องหนักประมาณ 7.85 กก.</p>`;
+    },
+    wire(body) {
+      $$("[data-pick]", body).forEach(o => o.onclick = () => { cmd.arg = { pick: +o.dataset.pick }; renderCmd(); });
+    },
+    async ok(v, body, arg) {
+      const pick = (arg && arg.pick) || (S.materials.find(m => m.src === "STD") || S.materials[0]).id;
+      const m = S.materials.find(x => x.id === pick);
+      if (!(v.df_mat > 0)) throw new Error("Safety factor ต้องมากกว่า 0");
+      await post("/api/material", { name: m.name, grade_name: m.grade_name, src: m.src,
+        heat_id: m.heat_id, df_mat: v.df_mat, note: m.note });
+      log(`วัสดุ ${m.name}: Safety factor ${v.df_mat}`, "o");
+      await refresh("state");
+    }
+  },
+  study: {
+    title: "Study ใหม่", icon: "study", ic: "blue",
+    prompt: "Study ใหม่: ตรวจชื่อและข้อมูลงาน แล้วกด ✓ เพื่อบันทึก",
+    html() {
+      const ev = S.eval;
+      return sec("ที่ต้องกรอก",
+        fld("ชื่อ Study", txt("name", studyName(ev.thk, ev.span)))
+        + fld("ชิ้นส่วน", txt("part", "พื้นกระบะ")))
+        + sec("ข้อมูลงาน",
+          fld("SO / Job", txt("so_no", "", "เช่น SO6901-012"))
+          + fld("ลูกค้า", txt("customer", ""))
+          + fld("ไฟล์ .Z3", txt("z3_file", "", "เช่น champ_floor.Z3"))
+          + fld("หมายเหตุ", txt("note", "")))
+        + sec("ค่าที่จะบันทึก",
+          fld("Shell / คาน", ro(`t ${f(ev.thk, 1)} · @${fi(ev.span)} mm`))
+          + fld("Pressure", ro(`${f(S.load.selected.p_design, 5)} MPa`))
+          + fld("เกณฑ์", ro(`${fi(ev.allow)} MPa`))
+          + fld("คาดหมาย", ro(`${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa`)), false);
+    },
+    async ok(v) {
+      const r = await post("/api/study", v);
+      log(`บันทึก Study ${v.name} (id ${r.id})`, "o");
+      toast("บันทึก Study แล้ว");
+      await refresh("studies");
+      openDoc("studies");
+    }
+  },
+  cert: {
+    title: "ใบเซอร์", icon: "cert", ic: "amber",
+    prompt: "ใบเซอร์: กรอกตามที่พิมพ์ในใบเซอร์ ไม่ต้องปัดเศษ แล้วกด ✓",
+    html(h0) {
+      const isEdit = h0 && h0.id;
+      this.title = isEdit ? `แก้ไข Heat ${h0.heat_no}` : "เพิ่มใบเซอร์ด้วยมือ";
+      const h = isEdit ? h0 : {
+        heat_no: "", grade_name: "SS400", cert_no: "", cert_date: "", seller: "",
+        mill: "G J Steel Public Company Limited", form: "แผ่นรีดร้อน",
+        thk: 2, width: 1524, mass_kg: 0, recv_date: "", po_rrs: "",
+        c: 0, si: 0, mn: 0, p: 0, s: 0, cr: 0, mo: 0, ni: 0, cu: 0, v: 0,
+        ce_cert: 0, ys: 0, ts: 0, el: 0, note: ""
+      };
+      const chk = isEdit ? `<div style="padding:8px 10px">
+          <span class="tag ${h.ce_check.ok === false ? "fail" : h.ce_check.ok ? "pass" : "warn"}">CE ${esc(h.ce_check.label)}</span>
+          <span class="tag ${h.spec_check.ok === false ? "fail" : h.spec_check.ok ? "pass" : "warn"}">ตรวจรับ ${esc(h.spec_check.label)}</span>
+          ${h.spec_check.fails.length ? `<div class="failbar">${esc(h.spec_check.fails.join(" · "))}</div>` : ""}</div>` : "";
+      return chk + sec("ที่ต้องกรอก",
+        fld("Heat No.", txt("heat_no", h.heat_no))
+        + fld("เลขที่ใบเซอร์", txt("cert_no", h.cert_no))
+        + fld("เกรด", `<select data-k="grade_name">${(S.grades || []).map(g =>
+          `<option ${g === h.grade_name ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>`))
+        + sec("เอกสารและการรับเข้า",
+          fld("วันที่ใบเซอร์", txt("cert_date", h.cert_date, "YYYY-MM-DD"))
+          + fld("ผู้ขาย", txt("seller", h.seller)) + fld("ผู้ผลิต", txt("mill", h.mill))
+          + fld("วันที่รับเข้า", txt("recv_date", h.recv_date)) + fld("PO ของเรา", txt("po_rrs", h.po_rrs))
+          + fld("ความหนา", num("thk", h.thk, 0.1, "mm")) + fld("ความกว้าง", num("width", h.width, 1, "mm"))
+          + fld("น้ำหนักรวม", num("mass_kg", h.mass_kg, 1, "kg")), !isEdit)
+        + sec("ส่วนผสมทางเคมี (%)",
+          ["c", "si", "mn", "p", "s", "cr", "mo", "ni", "cu", "v"].map(k => fld(k.toUpperCase(), num(k, h[k] ?? 0, 0.001))).join("")
+          + fld("CE IIW ใบเซอร์", num("ce_cert", h.ce_cert ?? 0, 0.01))
+          + `<p class="cmd-note">ธาตุที่ใบเซอร์เขียน &lt;.02 หรือ &lt;.008 ให้กรอก 0 เพื่อให้ CE ตรงกับผู้ผลิต</p>`, !isEdit)
+        + sec("สมบัติเชิงกล (ชิ้นที่ YS ต่ำสุด)",
+          fld("YS", num("ys", h.ys, 1, "MPa")) + fld("TS", num("ts", h.ts, 1, "MPa"))
+          + fld("Elongation", num("el", h.el, 1, "%")) + fld("หมายเหตุ", txt("note", h.note)))
+        + (isEdit ? `<div style="padding:10px"><button class="btn ghost sm" id="delHeat">${icon("trash")}ลบ Heat นี้</button></div>` : "");
+    },
+    wire(body, h) {
+      const d = $("#delHeat", body);
+      if (d) d.onclick = async () => {
+        if (!confirm(`ลบ Heat ${h.heat_no} ออกจากทะเบียน`)) return;
+        await del(`/api/heat?id=${h.id}`);
+        log(`ลบ Heat ${h.heat_no}`, "w"); closeCmd(); await refresh();
+      };
+    },
+    async ok(v, body, h0) {
+      const CERT_K = new Set(["cert_no", "cert_date", "seller", "mill", "thk", "width", "recv_date", "po_rrs", "grade_name"]);
+      const cert = { form: (h0 && h0.form) || "แผ่นรีดร้อน" }, heat = {};
+      // ค่าที่ฟอร์มไม่ได้แสดง (Al, B, Ti, ผลทดสอบทุกชิ้น ฯลฯ) ต้องคงไว้ ไม่งั้นถูกเขียนทับเป็นค่าว่าง
+      if (h0 && h0.id) HEAT_KEEP.forEach(k => { if (h0[k] !== undefined) heat[k] = h0[k]; });
+      Object.entries(v).forEach(([k, x]) => { (CERT_K.has(k) ? cert : heat)[k] = x === null ? 0 : x; });
+      if (!heat.heat_no) throw new Error("ต้องกรอก Heat No.");
+      if (!cert.cert_no) throw new Error("ต้องกรอกเลขที่ใบเซอร์");
+      const r = await post("/api/heat", { cert, heat });
+      log(`${r.created ? "เพิ่ม" : "อัปเดต"} Heat ${heat.heat_no} (ใบเซอร์ ${cert.cert_no})`, "o");
+      await refresh();
+      const h = HEATS.find(x => x.heat_no === heat.heat_no);
+      if (h && h.ce_check.ok === false) log(`Heat ${h.heat_no}: CE คำนวณ ${f(h.ce_calc, 3)} ไม่ตรงใบเซอร์ ${h.ce_cert} — ตรวจการคีย์`, "w");
+      if (h && h.spec_check.ok === false) log(`Heat ${h.heat_no}: ${h.spec_check.fails.join(" / ")} — แจ้งจัดซื้อ`, "w");
+    }
+  },
+  import: {
+    title: "นำเข้าใบเซอร์ PDF", icon: "import", ic: "blue",
+    prompt: "นำเข้า PDF: ลากไฟล์มาวาง หรือวางพาธไฟล์บนเครื่องนี้แล้วกด ✓",
+    html: () => sec("ลากไฟล์มาวาง",
+      `<label class="dropzone" id="drop">${icon("import", "ic-blue")}<br>ลากไฟล์ PDF มาวางที่นี่ หรือคลิกเพื่อเลือก
+        <input type="file" id="pdfFiles" accept="application/pdf,.pdf" multiple hidden></label>`)
+      + sec("หรือระบุพาธบนเครื่องนี้",
+        fld("พาธไฟล์", `<input type="text" data-k="path" class="mono" placeholder="C:\\Users\\RRS\\ใบเซอร์\\hr_3.0.pdf">`, "full"))
+      + `<p class="cmd-note" style="padding:0 10px">อ่านอัตโนมัติเฉพาะใบเซอร์ G J Steel · ระบบเก็บ PDF ต้นฉบับไว้ใน data/certs
+        ผลการอ่านและการตรวจ CE แสดงในหน้าต่างข้อความด้านล่าง</p>`,
+    wire(body) {
+      const dz = $("#drop", body), inp = $("#pdfFiles", body);
+      inp.onchange = () => uploadFiles([...inp.files]);
+      ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
+      ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); }));
+      dz.addEventListener("drop", e => uploadFiles([...e.dataTransfer.files]));
+    },
+    async ok(v) {
+      if (!v.path) throw new Error("ใส่พาธไฟล์ หรือลากไฟล์มาวาง");
+      try { logImport(await post("/api/import-pdf", { path: v.path })); }
+      catch (e) { log(`อ่านไม่ได้ ${v.path} — ${e.message}`, "e"); throw e; }
+      await refresh();
+      return true;   // เปิดฟอร์มค้างไว้ให้นำเข้าไฟล์ถัดไป
+    }
+  },
+  export: {
+    title: "ส่งออกทั้งชุด", icon: "export", ic: "green",
+    prompt: "ส่งออก: ระบุโฟลเดอร์ปลายทาง (เว้นว่าง = data/exports) แล้วกด ✓",
+    html: () => sec("ปลายทาง",
+      fld("โฟลเดอร์", `<input type="text" data-k="dir" class="mono" placeholder="data/exports (ค่าเริ่มต้น)">`, "full")
+      + fld("ชื่อโฟลเดอร์ย่อย", ro(esc(studyName(S.thk, S.span)))))
+      + sec("ไฟล์ที่จะเขียน", `<table><tbody>
+        <tr><td>study_setup_*.md</td><td>ใบตั้งค่า</td></tr>
+        <tr><td>material.csv</td><td>ไลบรารีวัสดุ</td></tr>
+        <tr><td>loadcase_*.json</td><td>ค่าทั้งหมด</td></tr>
+        <tr><td>traceability.csv</td><td>Study ↔ Heat</td></tr>
+        <tr><td>mill_certs.csv</td><td>ทะเบียนใบเซอร์</td></tr></tbody></table>
+        <p class="cmd-note">วางโฟลเดอร์นี้ไว้ข้างไฟล์ .Z3 เพื่อให้รู้ว่าวิเคราะห์ด้วยค่าอะไร</p>`),
+    async ok(v) {
+      const r = await post("/api/export-all", v.dir ? { dir: v.dir } : {});
+      log(`เขียน ${r.files.length} ไฟล์ลง ${r.dir}: ${r.files.join(", ")}`, "o");
+      toast(`เขียน ${r.files.length} ไฟล์แล้ว`);
+    }
+  },
+};
+
+const HEAT_KEEP = ["al", "als", "b", "n", "nb", "ti", "pcm_cert", "sample_no", "specimens", "products"];
+
+function geoPrev(g) {
+  return fld("พื้นที่พื้น", ro(`${f(g.area_m2, 3)} ตร.ม.`))
+    + fld("ความจุกระบะ", ro(`${f(g.volume_m3, 3)} ลบ.ม.`))
+    + fld("ความหนาแน่นสูงสุด", ro(`${fi(g.rho_max)} กก./ลบ.ม.`))
+    + `<p class="cmd-note">ความหนาแน่นสูงสุดที่ตักเต็มขอบแล้วไม่เกินพิกัด</p>`;
+}
+function evPrev(ev) {
+  return fld("ความเค้นคาดหมาย", ro(`${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa`))
+    + fld("ระยะยุบ", ro(`${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} mm`))
+    + fld("เกณฑ์", ro(`${fi(ev.allow)} MPa`))
+    + fld("FoS", ro(`${f(ev.fos_lo, 2)}–${f(ev.fos_hi, 2)}`))
+    + `<div class="vd ${ev.verdict}" style="padding:4px 6px;margin-top:6px;border-radius:2px">${esc(ev.label)}</div>`
+    + (ev.large_displacement ? `<div class="warnbar">ระยะยุบเกินสองเท่าความหนา ควรรัน Large Displacement เทียบ</div>` : "");
+}
+
+async function uploadFiles(files) {
+  const pdfs = files.filter(x => /\.pdf$/i.test(x.name));
+  if (!pdfs.length) { toast("เลือกไฟล์ PDF"); return; }
+  for (const file of pdfs) {
+    log(`กำลังอ่าน ${file.name}…`);
+    try {
+      const r = await fetch(`/api/upload-pdf?name=${encodeURIComponent(file.name)}`,
+        { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      logImport(j);
+    } catch (e) { log(`อ่านไม่ได้ ${file.name} — ${e.message}`, "e"); }
+  }
+  await refresh();
+  if (cmd && cmd.id === "import") renderCmd();
+}
+function logImport(r) {
+  log(`ใบเซอร์ ${r.cert_no}` + (r.added.length ? ` · เพิ่ม ${r.added.join(", ")}` : "")
+    + (r.updated.length ? ` · อัปเดต ${r.updated.join(", ")}` : ""), "o");
+  r.checks.forEach(c => log(`  Heat ${c.heat_no}: CE คำนวณ ${f(c.ce_calc, 3)} ใบเซอร์ ${c.ce_cert ?? "—"} — ${c.label}`,
+    c.ce_ok === false ? "w" : ""));
+  r.warnings.forEach(w => log(`  เตือน: ${w}`, "w"));
+  toast(`นำเข้า ${r.added.length + r.updated.length} Heat`);
+}
+
+/* ========================= เอกสาร (แท็บ) ========================= */
+const DOCS = {
+  certs: { title: "ทะเบียนใบเซอร์", icon: "cert", view: docCerts },
+  materials: { title: "วัสดุ CAE", icon: "material", view: docMaterials },
+  loads: { title: "กรณีบรรทุก", icon: "cargo", view: docLoads },
+  matrix: { title: "ตารางความหนา", icon: "matrix", view: docMatrix },
+  setup: { title: "ใบตั้งค่า Study", icon: "sheet", view: docSetup },
+  studies: { title: "Study ที่บันทึก", icon: "list", view: docStudies },
+};
+function openDoc(id) {
+  if (id !== "3d" && !docs.find(d => d.id === id)) docs.push({ id, ...DOCS[id] });
+  activeDoc = id;
+  renderDocs();
+}
+function closeDoc(id) {
+  docs = docs.filter(d => d.id !== id);
+  if (activeDoc === id) activeDoc = docs[docs.length - 1].id;
+  renderDocs();
+}
+function renderDocs() {
+  $("#docTabs").innerHTML = docs.map(d => `<div class="dtab" role="tab" tabindex="0"
+      aria-selected="${d.id === activeDoc}" data-doc="${d.id}">${icon(d.icon)}<span>${esc(d.title)}</span>
+      ${d.fixed ? "" : `<button class="cl" data-close="${d.id}" title="ปิด">×</button>`}</div>`).join("");
+  $$("#docTabs .dtab").forEach(t => {
+    t.onclick = e => { if (e.target.dataset.close) { closeDoc(e.target.dataset.close); return; } activeDoc = t.dataset.doc; renderDocs(); };
+    t.onkeydown = e => { if (e.key === "Enter") t.click(); };
+  });
+  const pg = $("#docPage");
+  if (activeDoc === "3d") { pg.hidden = true; Viewport.redraw(); }
+  else {
+    const top = pg.dataset.doc === activeDoc ? pg.scrollTop : 0;
+    pg.hidden = false; pg.dataset.doc = activeDoc;
+    pg.innerHTML = DOCS[activeDoc].view();
+    pg.scrollTop = top;
+    wireDoc(pg);
+  }
+}
+
+function docCerts() {
   const rows = HEATS.map(h => {
     const ce = h.ce_check, sp = h.spec_check;
     const ceTag = ce.ok === null ? `<span class="tag warn">ไม่มีค่าเทียบ</span>`
-      : ce.ok ? `<span class="tag pass">ตรงกัน</span>`
-        : `<span class="tag fail">ต่าง ${f(ce.diff, 3)}</span>`;
+      : ce.ok ? `<span class="tag pass">ตรงกัน</span>` : `<span class="tag fail">ต่าง ${f(ce.diff, 3)}</span>`;
     const spTag = sp.ok === null ? `<span class="tag warn">รอผล</span>`
       : sp.ok ? `<span class="tag pass">ผ่าน</span>`
-        : `<span class="tag fail" title="${esc(sp.fails.join(' / '))}">ตรวจซ้ำ</span>`;
-    return `<tr>
-      <td>${esc(h.heat_no)}</td><td>${esc(h.grade_name)}</td>
-      <td class="num">${f(h.thk, 1)}</td><td class="num">${fi(h.width)}</td>
-      <td class="num">${fi(h.mass_kg)}</td>
-      <td class="num">${fi(h.ys)}</td><td class="num">${fi(h.ts)}</td>
-      <td class="num">${fi(h.el)}</td>
+        : `<span class="tag fail" title="${esc(sp.fails.join(" / "))}">ตรวจซ้ำ</span>`;
+    return `<tr data-heat="${h.id}" style="cursor:pointer">
+      <td><b>${esc(h.heat_no)}</b></td><td>${esc(h.grade_name)}</td>
+      <td class="num">${f(h.thk, 1)}</td><td class="num">${fi(h.width)}</td><td class="num">${fi(h.mass_kg)}</td>
+      <td class="num">${fi(h.ys)}</td><td class="num">${fi(h.ts)}</td><td class="num">${fi(h.el)}</td>
       <td class="num">${f(h.ce_calc, 3)}</td><td class="num">${f(h.ce_cert, 2)}</td>
-      <td>${ceTag}</td><td>${spTag}</td>
+      <td>${ceTag}</td><td>${spTag}</td><td>${esc(h.weld.level)}</td>
       <td>${esc(h.cert_no)}</td><td>${esc(h.seller || "")}</td>
-      <td><span class="tag ${h.source === 'pdf' ? 'pass' : 'warn'}">${h.source === 'pdf' ? 'PDF' : 'มือ'}</span></td>
-      <td class="row">
-        <button class="btn ghost sm" data-edit="${h.id}">แก้</button>
-        <button class="btn ghost sm" data-del="${h.id}">ลบ</button></td></tr>`;
+      <td><span class="tag ${h.source === "pdf" ? "info" : "warn"}">${h.source === "pdf" ? "PDF" : "มือ"}</span></td></tr>`;
   }).join("");
-
-  const bad = HEATS.filter(h => h.spec_check.ok === false);
-  const ceBad = HEATS.filter(h => h.ce_check.ok === false);
-
-  return `
-  ${editing !== null ? certForm() : ""}
-  <section class="block">
-    <div class="block-head">
-      <div><h2>ทะเบียนใบเซอร์</h2>
-        <p>หนึ่งแถวคือหนึ่ง Heat No. · ค่า YS/TS/%EL มาจากชิ้นทดสอบที่ YS ต่ำสุด</p></div>
-      <div class="row">
-        <button class="btn" id="addCert">เพิ่มด้วยมือ</button>
-        <a class="btn ghost" href="/api/export/certs" download>ส่งออก .csv</a>
-      </div>
-    </div>
-    ${HEATS.length ? `<div class="scroll"><table>
-      <thead><tr><th>Heat No.</th><th>เกรด</th><th class="num">หนา</th>
-      <th class="num">กว้าง</th><th class="num">น้ำหนัก</th>
-      <th class="num">YS</th><th class="num">TS</th><th class="num">%EL</th>
-      <th class="num">CE คำนวณ</th><th class="num">CE ใบเซอร์</th>
-      <th>ตรวจการคีย์</th><th>ตรวจรับ</th><th>เลขที่ใบเซอร์</th>
-      <th>ผู้ขาย</th><th>ที่มา</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`
-      : `<div class="empty">ยังไม่มีใบเซอร์ · ไปที่แท็บนำเข้า PDF เพื่อเริ่ม</div>`}
-    <div class="block-body" style="padding-top:10px">
-      ${ceBad.length ? `<div class="failbar">มี ${ceBad.length} Heat ที่ค่า CE ไม่ตรงกับใบเซอร์
-        (${ceBad.map(h => esc(h.heat_no)).join(", ")}) แปลว่าตัวเลขส่วนผสมถูกคีย์ผิด ต้องแก้ก่อนใช้</div>` : ""}
-      ${bad.length ? `<div class="failbar">มี ${bad.length} Heat ที่ไม่ผ่านการตรวจรับ
-        (${bad.map(h => esc(h.heat_no)).join(", ")}) ต้องแจ้งจัดซื้อ</div>` : ""}
-      <p class="note">ธาตุที่ใบเซอร์เขียนว่า &lt;.02 หรือ &lt;.008 ให้กรอกเป็น 0
-        เพื่อให้ค่า CE ที่คำนวณตรงกับที่ผู้ผลิตคำนวณ</p>
-    </div>
-  </section>`;
+  const bad = HEATS.filter(h => h.spec_check.ok === false), ceBad = HEATS.filter(h => h.ce_check.ok === false);
+  return `<div class="pg-head"><div><h2>ทะเบียนใบเซอร์</h2>
+      <p>หนึ่งแถวคือหนึ่ง Heat No. · YS/TS/%EL มาจากชิ้นทดสอบที่ YS ต่ำสุด · คลิกแถวเพื่อแก้ไข</p></div>
+      <div class="row"><button class="btn" data-cmd="cert">${icon("add")}เพิ่มด้วยมือ</button>
+      <button class="btn ghost" data-cmd="import">${icon("import")}นำเข้า PDF</button>
+      <a class="btn ghost" href="/api/export/certs" download>${icon("csv")}.csv</a></div></div>
+    ${ceBad.length ? `<div class="failbar">${ceBad.length} Heat ค่า CE ไม่ตรงใบเซอร์ (${ceBad.map(h => esc(h.heat_no)).join(", ")}) — ส่วนผสมถูกคีย์ผิด ต้องแก้ก่อนใช้</div>` : ""}
+    ${bad.length ? `<div class="failbar">${bad.length} Heat ไม่ผ่านการตรวจรับ (${bad.map(h => esc(h.heat_no)).join(", ")}) — แจ้งจัดซื้อ</div>` : ""}
+    ${HEATS.length ? `<div class="scroll" style="margin-top:8px"><table><thead><tr>
+      <th>Heat No.</th><th>เกรด</th><th class="num">หนา</th><th class="num">กว้าง</th><th class="num">น้ำหนัก</th>
+      <th class="num">YS</th><th class="num">TS</th><th class="num">%EL</th><th class="num">CE คำนวณ</th>
+      <th class="num">CE ใบเซอร์</th><th>ตรวจการคีย์</th><th>ตรวจรับ</th><th>การเชื่อม</th>
+      <th>เลขที่ใบเซอร์</th><th>ผู้ขาย</th><th>ที่มา</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<div class="empty">ยังไม่มีใบเซอร์ · กดนำเข้า PDF เพื่อเริ่ม</div>`}`;
 }
 
-function certForm() {
-  const h = editing && editing.id ? editing : {
-    heat_no: "", grade_name: "SS400", cert_no: "", cert_date: "", seller: "",
-    mill: "G J Steel Public Company Limited", form: "แผ่นรีดร้อน",
-    thk: 2, width: 1524, mass_kg: 0, recv_date: "", po_rrs: "",
-    c: 0, si: 0, mn: 0, p: 0, s: 0, cr: 0, mo: 0, ni: 0, cu: 0, v: 0,
-    ce_cert: 0, ys: 0, ts: 0, el: 0, note: ""
-  };
-  const n = (k, lab, step = "0.001") =>
-    `<div><label class="f">${lab}</label><input type="number" step="${step}"
-      data-k="${k}" value="${h[k] ?? 0}"></div>`;
-  const t = (k, lab) =>
-    `<div><label class="f">${lab}</label><input type="text"
-      data-k="${k}" value="${esc(h[k] || "")}"></div>`;
-  return `<section class="block">
-    <div class="block-head">
-      <div><h2>${editing && editing.id ? "แก้ไข Heat " + esc(editing.heat_no) : "เพิ่มใบเซอร์ด้วยมือ"}</h2>
-        <p>กรอกตามที่พิมพ์ในใบเซอร์ ไม่ต้องปัดเศษ · ถ้าไฟล์เป็น PDF ให้ใช้แท็บนำเข้าแทน</p></div>
-      <div class="row"><button class="btn" id="saveCert">บันทึก</button>
-        <button class="btn ghost" id="cancelCert">ยกเลิก</button></div></div>
-    <div class="block-body">
-      <fieldset><legend>เอกสารและการรับเข้า</legend><div class="grid">
-        ${t("heat_no", "Heat No.")}
-        <div><label class="f">เกรด</label><select data-k="grade_name">
-          ${(S.grades || []).map(g => `<option ${g === h.grade_name ? "selected" : ""}>${esc(g)}</option>`).join("")}
-        </select></div>
-        ${t("cert_no", "เลขที่ใบเซอร์")}${t("cert_date", "วันที่ใบเซอร์ (YYYY-MM-DD)")}
-        ${t("seller", "ผู้ขาย")}${t("mill", "ผู้ผลิต")}
-        ${t("recv_date", "วันที่รับเข้า")}${t("po_rrs", "PO ของเรา")}
-        ${n("thk", "ความหนา (มม.)", "0.1")}${n("width", "ความกว้าง (มม.)", "1")}
-        ${n("mass_kg", "น้ำหนักรวม (กก.)", "1")}
-      </div></fieldset>
-      <fieldset><legend>ส่วนผสมทางเคมี (%)</legend><div class="grid">
-        ${["c", "si", "mn", "p", "s", "cr", "mo", "ni", "cu", "v"]
-      .map(k => n(k, k.toUpperCase())).join("")}
-        ${n("ce_cert", "CE IIW จากใบเซอร์", "0.01")}
-      </div></fieldset>
-      <fieldset><legend>สมบัติเชิงกล — ถ้าทดสอบหลายชิ้นให้กรอกค่าจากชิ้นที่ YS ต่ำสุด</legend>
-      <div class="grid">
-        ${n("ys", "YS (MPa)", "1")}${n("ts", "TS (MPa)", "1")}${n("el", "Elongation (%)", "1")}
-        <div style="grid-column:1/-1"><label class="f">หมายเหตุ</label>
-          <input type="text" data-k="note" value="${esc(h.note || "")}"></div>
-      </div></fieldset>
-    </div></section>`;
-}
-
-/* ------------------------ แท็บ 2: นำเข้า PDF ------------------------ */
-function viewImport() {
-  return `<section class="block">
-    <div class="block-head"><div><h2>นำเข้าใบเซอร์จากไฟล์ PDF</h2>
-      <p>อ่านอัตโนมัติแล้วตรวจ CE กับสเปกให้ทันที · ตอนนี้รองรับใบเซอร์ของ G J Steel</p></div></div>
-    <div class="block-body">
-      <div class="grid" style="grid-template-columns:1fr auto;align-items:end">
-        <div><label class="f">พาธไฟล์หรือโฟลเดอร์บนเครื่องนี้</label>
-          <input type="text" id="pdfPath" placeholder="เช่น C:\\Users\\RRS\\Documents\\ใบเซอร์\\hr_3.0.pdf"></div>
-        <button class="btn" id="doImport">นำเข้า</button>
-      </div>
-      <p class="note">คัดลอกพาธจาก File Explorer มาวางได้เลย ระบบจะคัดลอกไฟล์ PDF
-        ไปเก็บไว้คู่กับข้อมูล เพื่อให้ย้อนดูต้นฉบับได้ภายหลัง</p>
-      ${importLog.length ? `<pre class="log">${esc(importLog.join("\n"))}</pre>` : ""}
-      <div class="warnbar">โปรแกรมไม่บันทึกเองโดยที่คนไม่เห็น ทุกครั้งที่นำเข้า
-        ให้ไปตรวจที่แท็บใบเซอร์ว่าค่า CE ขึ้นว่าตรงกัน และสถานะตรวจรับผ่าน</div>
-    </div></section>`;
-}
-
-/* ------------------------- แท็บ 3: วัสดุ CAE ------------------------- */
-function viewMat() {
+function docMaterials() {
   const g = S.grade;
   const rows = S.materials.map(m => {
-    const ys = m.src === "CERT" ? m.heat_ys : g.ys_min;
-    const ts = m.src === "CERT" ? m.heat_ts : g.ts_min;
-    return `<tr>
-      <td><b>${esc(m.name)}</b></td>
-      <td><span class="tag ${m.src === "STD" ? "pass" : "warn"}">${m.src}</span></td>
-      <td>${esc(m.heat_no || "-")}</td>
-      <td class="num">${fi(g.density)}</td>
-      <td class="num">${(g.density / 1e12).toExponential(2)}</td>
-      <td class="num">${fi(g.e_mpa)}</td>
-      <td class="num">${(g.e_mpa * 1e6).toExponential(2)}</td>
-      <td class="num">${f(g.poisson, 2)}</td>
-      <td class="num">${fi(ys)}</td><td class="num">${fi(ts)}</td></tr>
-      <tr><td colspan="10" style="color:var(--ink-2);font-size:12.5px;white-space:normal">
-        ${esc(m.note || "")}</td></tr>`;
+    const ys = m.src === "CERT" ? m.heat_ys : g.ys_min, ts = m.src === "CERT" ? m.heat_ts : g.ts_min;
+    return `<tr data-mat="${m.id}" style="cursor:pointer"><td><b>${esc(m.name)}</b></td>
+      <td><span class="tag ${m.src === "STD" ? "pass" : "warn"}">${m.src}</span></td><td>${esc(m.heat_no || "-")}</td>
+      <td class="num">${fi(g.density)}</td><td class="num">${(g.density / 1e12).toExponential(2)}</td>
+      <td class="num">${fi(g.e_mpa)}</td><td class="num">${(g.e_mpa * 1e6).toExponential(2)}</td>
+      <td class="num">${f(g.poisson, 2)}</td><td class="num">${fi(ys)}</td><td class="num">${fi(ts)}</td>
+      <td class="num">${f(m.df_mat, 2)}</td><td style="white-space:normal;min-width:220px;color:var(--ink-2)">${esc(m.note || "")}</td></tr>`;
   }).join("");
-  return `<section class="block">
-    <div class="block-head">
-      <div><h2>วัสดุสำหรับสร้างในไลบรารี ZW3D</h2>
-        <p>สร้างครั้งเดียวต่อเกรด แล้วใช้ซ้ำทุกงาน · อย่าแก้ไลบรารีมาตรฐานของโปรแกรม</p></div>
-      <a class="btn ghost" href="/api/export/material" download>ส่งออก material.csv</a>
-    </div>
-    <div class="scroll"><table><thead><tr>
-      <th>Material Name</th><th>ที่มา</th><th>Heat</th>
-      <th class="num">Density kg/m³</th><th class="num">Density t/mm³</th>
-      <th class="num">E (MPa)</th><th class="num">E (Pa)</th><th class="num">Poisson</th>
-      <th class="num">Yield MPa</th><th class="num">Tensile MPa</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <div class="block-body">
-      <div class="warnbar">ระบบหน่วย mm-N-MPa ใช้ Density หน่วย t/mm³ และ E เป็น MPa ·
-        ระบบ SI ใช้ kg/m³ และ Pa — หยิบคอลัมน์ให้ตรงกับที่ตั้งไว้ใน Study</div>
-      <p class="note">ตรวจหลังสร้างวัสดุ: วาดกล่อง 100×100×100 มม. ใส่วัสดุนี้
-        มวลต้องได้ประมาณ 7.85 กก. ถ้าผิดไปพันเท่าแปลว่ากรอกหน่วย Density ผิด</p>
-    </div></section>`;
+  return `<div class="pg-head"><div><h2>วัสดุสำหรับไลบรารี ZW3D</h2>
+      <p>สร้างครั้งเดียวต่อเกรดแล้วใช้ซ้ำ · อย่าแก้ไลบรารีมาตรฐานของโปรแกรม · คลิกแถวเพื่อเปิด Material Card</p></div>
+      <a class="btn ghost" href="/api/export/material" download>${icon("csv")}material.csv</a></div>
+    <div class="scroll"><table><thead><tr><th>Material Name</th><th>ที่มา</th><th>Heat</th>
+      <th class="num">Density kg/m³</th><th class="num">Density t/mm³</th><th class="num">E (MPa)</th>
+      <th class="num">E (Pa)</th><th class="num">Poisson</th><th class="num">Yield</th><th class="num">Tensile</th>
+      <th class="num">SF</th><th>หมายเหตุ</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="warnbar">ระบบหน่วย mm-N-MPa ใช้ Density t/mm³ และ E เป็น MPa · ระบบ SI ใช้ kg/m³ และ Pa — เลือกคอลัมน์ให้ตรงกับ Study</div>
+    <p class="note">ตรวจหลังสร้างวัสดุ: วาดกล่อง 100×100×100 มม. ใส่วัสดุนี้ มวลต้องได้ประมาณ 7.85 กก.
+      ถ้าผิดไปพันเท่าแปลว่ากรอกหน่วย Density ผิด</p>`;
 }
 
-/* ------------------------ แท็บ 4: คำนวณโหลด ------------------------ */
-function viewLoad() {
+function docLoads() {
   const b = S.body, L = S.load, geo = L.geometry;
-  const inp = (k, lab, step) =>
-    `<div><label class="f">${lab}</label><input type="number" step="${step}"
-      data-body="${k}" value="${b[k]}"></div>`;
-  return `<section class="block">
-    <div class="block-head"><div><h2>ขนาดกระบะและน้ำหนักบรรทุก</h2>
-      <p>แก้ตัวเลข แล้วค่าทุกหน้าอัปเดตตาม</p></div></div>
-    <div class="block-body"><div class="grid">
-      ${inp("len_mm", "ความยาวพื้น (มม.)", 10)}
-      ${inp("wid_mm", "ความกว้างพื้น (มม.)", 10)}
-      ${inp("ht_mm", "ความสูงผนัง (มม.)", 10)}
-      ${inp("payload_kg", "น้ำหนักบรรทุกพิกัด (กก.)", 50)}
-      ${inp("df", "Dynamic Factor", 0.1)}
-    </div>
-    <div class="gauges" style="margin-top:14px">
-      <div class="gauge"><b>${f(geo.area_m2, 3)}</b><small>พื้นที่พื้น (ตร.ม.)</small></div>
-      <div class="gauge"><b>${f(geo.volume_m3, 3)}</b><small>ความจุกระบะ (ลบ.ม.)</small></div>
-      <div class="gauge"><b>${fi(geo.rho_max)}</b>
-        <small>ความหนาแน่นสูงสุดที่เต็มขอบแล้วไม่เกินพิกัด (กก./ลบ.ม.)</small></div>
-    </div></div></section>
-  <section class="block">
-    <div class="block-head"><div><h2>กรณีบรรทุกและค่า Pressure</h2>
-      <p>เลือกกรณีที่จะใช้ออกแบบ ค่าที่เลือกถูกใช้ทุกหน้า</p></div></div>
-    <div class="scroll"><table><thead><tr>
-      <th>เลือก</th><th>กรณีบรรทุก</th><th class="num">ความหนาแน่น</th>
-      <th class="num">น้ำหนัก (กก.)</th><th class="num">เทียบพิกัด</th>
-      <th class="num">Pressure ดิบ</th><th class="num">Pressure ออกแบบ (MPa)</th>
-      </tr></thead><tbody>
-      ${L.cases.map(c => `<tr>
-        <td><input type="radio" name="cargo" value="${c.key}"
-          ${c.key === b.cargo_key ? "checked" : ""} style="width:auto"></td>
-        <td>${esc(c.name)}</td><td class="num">${c.rho ? fi(c.rho) : "—"}</td>
-        <td class="num">${fi(c.mass_kg)}</td>
-        <td class="num">${f(c.ratio * 100, 0)}%</td>
-        <td class="num">${f(c.p_raw, 5)}</td>
-        <td class="num"><b>${f(c.p_design, 5)}</b></td></tr>`).join("")}
-      </tbody></table></div>
-    <div class="block-body">${L.overload_warning ? `<div class="warnbar">
-      ความจุกระบะรับวัสดุที่หนาแน่นเกิน ${fi(geo.rho_max)} กก./ลบ.ม. ไม่ได้โดยไม่เกินพิกัด
-      คนขับตักเต็มขอบเสมอ จึงควรออกแบบด้วยกรณีทรายหรือกรวด ไม่ใช่พิกัดที่แจ้ง</div>` : ""}
-    </div></section>`;
+  return `<div class="pg-head"><div><h2>กรณีบรรทุกและค่า Pressure</h2>
+      <p>${esc(b.name)} · ${fi(b.len_mm)}×${fi(b.wid_mm)}×${fi(b.ht_mm)} มม. · พิกัด ${fi(b.payload_kg)} กก. · DF ${b.df} · คลิกแถวเพื่อเลือกกรณีออกแบบ</p></div>
+      <div class="row"><button class="btn ghost" data-cmd="body">${icon("body")}ขนาดกระบะ</button>
+      <button class="btn ghost" data-cmd="pressure">${icon("pressure")}Pressure</button></div></div>
+    <div class="stats"><div class="stat"><b>${f(geo.area_m2, 3)}</b><small>พื้นที่พื้น (ตร.ม.)</small></div>
+      <div class="stat"><b>${f(geo.volume_m3, 3)}</b><small>ความจุ (ลบ.ม.)</small></div>
+      <div class="stat"><b>${fi(geo.rho_max)}</b><small>ความหนาแน่นสูงสุดไม่เกินพิกัด (กก./ลบ.ม.)</small></div>
+      <div class="stat"><b>${f(L.selected.p_design, 5)}</b><small>Pressure ที่ใช้ (MPa)</small></div></div>
+    <div class="scroll" style="margin-top:10px"><table><thead><tr><th></th><th>กรณีบรรทุก</th><th class="num">ความหนาแน่น</th>
+      <th class="num">น้ำหนัก (กก.)</th><th class="num">เทียบพิกัด</th><th class="num">Pressure ดิบ</th>
+      <th class="num">Pressure ออกแบบ (MPa)</th><th>หมายเหตุ</th></tr></thead><tbody>
+      ${L.cases.map(c => `<tr data-cargo="${c.key}" class="${c.key === b.cargo_key ? "sel" : ""}" style="cursor:pointer">
+        <td>${c.key === b.cargo_key ? "●" : "○"}</td><td>${esc(c.name)}</td><td class="num">${c.rho ? fi(c.rho) : "—"}</td>
+        <td class="num">${fi(c.mass_kg)}</td><td class="num">${f(c.ratio * 100, 0)}%</td>
+        <td class="num">${f(c.p_raw, 5)}</td><td class="num"><b>${f(c.p_design, 5)}</b></td>
+        <td style="color:var(--ink-2)">${esc(c.note)}</td></tr>`).join("")}</tbody></table></div>
+    ${L.overload_warning ? `<div class="warnbar">ความจุกระบะรับวัสดุหนาแน่นเกิน ${fi(geo.rho_max)} กก./ลบ.ม. ไม่ได้โดยไม่เกินพิกัด
+      คนขับตักเต็มขอบเสมอ จึงควรออกแบบด้วยกรณีทรายหรือกรวด ไม่ใช่พิกัดที่แจ้ง</div>` : ""}`;
 }
 
-/* ----------------------- แท็บ 5: ตรวจความหนา ----------------------- */
-function viewCheck() {
+function docMatrix() {
   if (!MATRIX) return `<div class="empty">กำลังคำนวณ…</div>`;
   const M = MATRIX, cur = M.current;
-  const cell = (S_, t) => {
-    const c = M.cells.find(x => x.span === S_ && x.thk === t);
-    const here = (S_ === cur.span && t === cur.thk) ? " cell-here" : "";
-    return `<td class="cell-${c.verdict}${here}" data-pick="${t}|${S_}"
-      title="${esc(c.label)}">${fi(c.stress_lo)}–${fi(c.stress_hi)}
-      <small>ยุบ ${f(c.defl_hi, 1)} มม.</small></td>`;
+  const cell = (sp, t) => {
+    const c = M.cells.find(x => x.span === sp && x.thk === t);
+    const here = (sp === cur.span && t === cur.thk) ? " cell-here" : "";
+    return `<td class="cell-${c.verdict}${here}" data-pick="${t}|${sp}" title="${esc(c.label)}">
+      ${fi(c.stress_lo)}–${fi(c.stress_hi)}<small>ยุบ ${f(c.defl_hi, 1)} มม.</small></td>`;
   };
-  const sg = M.suggestions.map(s =>
-    `<li>หนา <b>${s.thk}</b> มม. คานทุก <b>${s.span}</b> มม. —
+  const sg = M.suggestions.map(s => `<li>หนา <b>${s.thk}</b> มม. คานทุก <b>${s.span}</b> มม. —
       ${fi(s.stress_hi)} MPa, ยุบ ${f(s.defl_hi, 1)} มม., FoS ${f(s.fos_lo, 1)}</li>`).join("");
-
-  return `<section class="block">
-    <div class="block-head"><div><h2>ความหนาแผ่นพื้น × ระยะห่างคานรองพื้น</h2>
-      <p>ช่วงความเค้น (MPa) ที่ Pressure ${f(M.pressure, 5)} MPa ·
-        เกณฑ์ ${fi(cur.allow)} MPa · กดช่องเพื่อเลือกเป็นแบบที่ใช้</p></div></div>
-    <div class="block-body">
-      <div class="row" style="margin-bottom:12px">
-        <div><label class="f">ความหนาที่เลือก (มม.)</label>
-          <select data-design="thk">${M.thicknesses.map(t =>
-    `<option ${t === cur.thk ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-        <div><label class="f">ระยะห่างคาน (มม.)</label>
-          <select data-design="span">${M.spans.map(s =>
-      `<option ${s === cur.span ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-      </div>
-      <div class="scroll"><table class="matrix"><thead><tr>
-        <th>ระยะคาน \\ ความหนา</th>
-        ${M.thicknesses.map(t => `<th class="num">${f(t, 1)} มม.</th>`).join("")}
-        </tr></thead><tbody>
-        ${M.spans.map(s => `<tr><td class="lab"><b>${s} มม.</b></td>
-          ${M.thicknesses.map(t => cell(s, t)).join("")}</tr>`).join("")}
-        </tbody></table></div>
-      <div class="gauges" style="margin-top:14px">
-        <div class="gauge"><b>${fi(cur.stress_lo)} – ${fi(cur.stress_hi)}</b>
-          <small>ความเค้นคาดหมาย (MPa)</small></div>
-        <div class="gauge"><b>${f(cur.defl_lo, 1)} – ${f(cur.defl_hi, 1)}</b>
-          <small>ระยะยุบคาดหมาย (มม.)</small></div>
-        <div class="gauge"><b>${f(cur.fos_lo, 2)} – ${f(cur.fos_hi, 2)}</b>
-          <small>Factor of Safety</small></div>
-        <div class="gauge verdict-${cur.verdict === 'pass' ? 'pass' : cur.verdict === 'marginal' ? 'warn' : 'fail'}">
-          <b>${esc(cur.label)}</b><small>ต้องพิสูจน์ด้วย FEA อยู่ดี</small></div>
-      </div>
-      ${sg ? `<div class="block-body" style="padding:12px 0 0">
-        <p class="note" style="margin-bottom:4px">ตัวเลือกที่ผ่านทั้งเกณฑ์ความเค้นและระยะยุบ L/150:</p>
-        <ul style="margin:0;padding-left:20px;font-size:13px">${sg}</ul></div>` : ""}
-      ${cur.large_displacement ? `<div class="warnbar">ระยะยุบคาดหมาย
-        ${f(cur.defl_hi, 1)} มม. เกินสองเท่าของความหนา ${cur.thk} มม.
-        แผ่นจะเกิด Membrane Action ทำให้ Linear Static ให้ระยะยุบสูงเกินจริง
-        ควรรัน Large Displacement เทียบด้วย</div>` : ""}
-      <p class="note">ค่าเป็นช่วงเพราะแผ่นที่เชื่อมติดคานต่อเนื่องมีพฤติกรรม
-        อยู่ระหว่างวางอิสระ (ค่าสูง) กับยึดแน่นสองปลาย (ค่าต่ำ)
-        ผล FEA จริงควรอยู่ในช่วงนี้ ถ้าออกมาสูงกว่าขอบบน แปลว่าตั้ง Constraint
-        หรือทิศ Pressure ผิด</p>
-      <p class="note">ตารางนี้คิดเฉพาะน้ำหนักกระจายสม่ำเสมอ ไม่ครอบคลุม
-        แรงกระแทกเฉพาะจุดจากการตักเท ซึ่งมักเป็นตัวตัดสินจริงของแผ่นบาง</p>
-    </div></section>`;
+  return `<div class="pg-head"><div><h2>ความหนาแผ่นพื้น × ระยะห่างคานรองพื้น</h2>
+      <p>ช่วงความเค้น (MPa) ที่ Pressure ${f(M.pressure, 5)} MPa · เกณฑ์ ${fi(cur.allow)} MPa · คลิกช่องเพื่อใช้เป็นแบบ</p></div>
+      <button class="btn ghost" data-cmd="shell">${icon("shell")}Shell</button></div>
+    <div class="scroll"><table class="matrix"><thead><tr><th>ระยะคาน \\ ความหนา</th>
+      ${M.thicknesses.map(t => `<th class="num">${f(t, 1)} มม.</th>`).join("")}</tr></thead><tbody>
+      ${M.spans.map(s => `<tr><td class="lab"><b>${s} มม.</b></td>${M.thicknesses.map(t => cell(s, t)).join("")}</tr>`).join("")}
+      </tbody></table></div>
+    <div class="stats"><div class="stat"><b>${fi(cur.stress_lo)} – ${fi(cur.stress_hi)}</b><small>ความเค้นคาดหมาย (MPa)</small></div>
+      <div class="stat"><b>${f(cur.defl_lo, 1)} – ${f(cur.defl_hi, 1)}</b><small>ระยะยุบคาดหมาย (มม.)</small></div>
+      <div class="stat"><b>${f(cur.fos_lo, 2)} – ${f(cur.fos_hi, 2)}</b><small>Factor of Safety</small></div>
+      <div class="stat ${cur.verdict}"><b style="font-family:var(--sans);font-size:14px">${esc(cur.label)}</b><small>ต้องพิสูจน์ด้วย FEA อยู่ดี</small></div></div>
+    ${sg ? `<div class="pg-sec"><h3>ตัวเลือกที่ผ่านทั้งความเค้นและระยะยุบ L/150</h3><ul style="margin:0;padding-left:20px">${sg}</ul></div>` : ""}
+    ${cur.large_displacement ? `<div class="warnbar">ระยะยุบคาดหมาย ${f(cur.defl_hi, 1)} มม. เกินสองเท่าของความหนา ${cur.thk} มม.
+      แผ่นจะเกิด Membrane Action ทำให้ Linear Static ให้ระยะยุบสูงเกินจริง ควรรัน Large Displacement เทียบด้วย</div>` : ""}
+    <p class="note">ค่าเป็นช่วงเพราะแผ่นที่เชื่อมติดคานต่อเนื่องมีพฤติกรรมระหว่างวางอิสระ (ค่าสูง) กับยึดแน่นสองปลาย (ค่าต่ำ)
+      ผล FEA จริงควรอยู่ในช่วงนี้ ถ้าสูงกว่าขอบบน แปลว่าตั้ง Constraint หรือทิศ Pressure ผิด</p>
+    <p class="note">ตารางนี้คิดเฉพาะน้ำหนักกระจายสม่ำเสมอ ไม่ครอบคลุมแรงกระแทกเฉพาะจุดจากการตักเท ซึ่งมักเป็นตัวตัดสินจริงของแผ่นบาง</p>`;
 }
 
-/* ---------------------- แท็บ 6: Study และส่งออก ---------------------- */
-function viewStudy() {
+function docSetup() {
   const ev = S.eval, sel = S.load.selected, g = S.grade;
   const m0 = S.materials.find(m => m.src === "STD") || S.materials[0] || { name: "—" };
-  const name = `Floor_t${ev.thk}_S${ev.span}`;
-  const rows = STUDIES.map(s => `<tr>
-    <td><b>${esc(s.name)}</b></td><td>${esc(s.part)}</td>
-    <td class="num">${f(s.thk, 1)}</td><td class="num">${fi(s.span)}</td>
-    <td class="num">${f(s.pressure, 5)}</td><td>${esc(s.material_name || "")}</td>
-    <td class="num">${fi(s.exp_lo)}–${fi(s.exp_hi)}</td>
-    <td><input type="number" step="1" data-stress="${s.id}"
-      value="${s.stress_actual ?? ""}" placeholder="—" style="width:84px"></td>
-    <td><input type="number" step="0.01" data-fos="${s.id}"
-      value="${s.fos_actual ?? ""}" placeholder="—" style="width:78px"></td>
-    <td>${s.fos_actual === null || s.fos_actual === undefined
-      ? '<span class="tag warn">รอผล</span>'
-      : (s.fos_actual >= 1.5 ? '<span class="tag pass">ผ่าน</span>'
-        : '<span class="tag fail">ไม่ผ่าน</span>')}</td>
-    <td>${esc((s.created_at || "").slice(0, 10))}</td>
-    <td>${esc((s.heats || []).join(" "))}</td>
-    <td><button class="btn ghost sm" data-delstudy="${s.id}">ลบ</button></td></tr>`).join("");
-
-  return `<section class="block">
-    <div class="block-head"><div><h2>ใบตั้งค่า Study ปัจจุบัน</h2>
-      <p>คัดลอกทีละช่องเข้า ZW3D Simulation</p></div>
-      <button class="btn" id="mkStudy">บันทึกเป็น Study</button></div>
-    <div class="scroll"><table><tbody>
-      <tr><td>ชื่อ Study ที่แนะนำ</td><td><b>${esc(name)}</b></td></tr>
-      <tr><td>ชนิด Element</td><td>Shell (Mid-surface จาก Sheet Metal)</td></tr>
-      <tr><td>ประเภทการวิเคราะห์</td><td>${ev.large_displacement
-      ? "Linear Static + Large Displacement" : "Linear Static"}</td></tr>
-      <tr><td>ความหนา Shell</td><td class="num">${f(ev.thk, 1)} มม.</td></tr>
-      <tr><td>ระยะห่างคานรองพื้น</td><td class="num">${fi(ev.span)} มม.</td></tr>
-      <tr><td>ชื่อวัสดุ</td><td><b>${esc(m0.name)}</b></td></tr>
-      <tr><td>Young's Modulus</td><td class="num">${fi(g.e_mpa)} MPa</td></tr>
-      <tr><td>Poisson's Ratio</td><td class="num">${f(g.poisson, 2)}</td></tr>
-      <tr><td>Density</td><td class="num">${(g.density / 1e12).toExponential(2)} t/mm³
-        · ${fi(g.density)} kg/m³</td></tr>
-      <tr><td>Yield Strength</td><td class="num">${fi(g.ys_min)} MPa</td></tr>
-      <tr><td>Pressure บนผิวพื้น</td>
-        <td class="num"><b>${f(sel.p_design, 5)} MPa</b> · ${esc(sel.name)}</td></tr>
-      <tr><td>Gravity</td><td>−Z, 9810 mm/s² (ระบบ mm) หรือ 9.81 m/s² (ระบบ SI)</td></tr>
-      <tr><td>Constraint</td><td>แนวที่พื้นเชื่อมติดคานรองพื้นทุกตัว</td></tr>
-      <tr><td>Symmetry</td><td>ผิวรอยตัดกลางตามแนวยาว ถ้าใช้โมเดลครึ่งเดียว</td></tr>
-      <tr><td>Mesh</td><td>15–20 มม. ทั่วไป · 5 มม. ที่แนวเชื่อมและรอยพับ</td></tr>
-      <tr><td>เกณฑ์ความเค้น</td><td class="num">${fi(ev.allow)} MPa</td></tr>
-      <tr><td>ค่าคาดหมายจากคำนวณมือ</td>
-        <td class="num">${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa ·
-          ยุบ ${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} มม.</td></tr>
+  const r = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
+  return `<div class="pg-head"><div><h2>ใบตั้งค่า Study — ${esc(studyName(ev.thk, ev.span))}</h2>
+      <p>คัดลอกทีละช่องเข้า ZW3D Simulation · ระบบหน่วย mm-N-MPa</p></div>
+      <div class="row"><button class="btn" data-cmd="study">${icon("study")}บันทึกเป็น Study</button>
+      <button class="btn ghost" data-cmd="export">${icon("export")}ส่งออกทั้งชุด</button></div></div>
+    <div class="scroll" style="border:0"><table class="kv"><tbody>
+      ${r("ชื่อ Study", `<b>${esc(studyName(ev.thk, ev.span))}</b>`)}
+      ${r("ชนิด Element", "Shell (Mid-surface จาก Sheet Metal)")}
+      ${r("ประเภทการวิเคราะห์", ev.large_displacement ? "Linear Static + Large Displacement" : "Linear Static")}
+      ${r("ความหนา Shell", `${f(ev.thk, 1)} มม.`)}
+      ${r("ระยะห่างคานรองพื้น", `${fi(ev.span)} มม.`)}
+      ${r("ชื่อวัสดุ", `<b>${esc(m0.name)}</b>`)}
+      ${r("Young's Modulus", `${fi(g.e_mpa)} MPa`)}
+      ${r("Poisson's Ratio", f(g.poisson, 2))}
+      ${r("Density", `${(g.density / 1e12).toExponential(2)} t/mm³ · ${fi(g.density)} kg/m³`)}
+      ${r("Yield Strength", `${fi(g.ys_min)} MPa`)}
+      ${r("Pressure บนผิวพื้น", `<b>${f(sel.p_design, 5)} MPa</b> · ${esc(sel.name)}`)}
+      ${r("Gravity", "−Z, 9810 mm/s² (ระบบ mm) หรือ 9.81 m/s² (ระบบ SI)")}
+      ${r("Constraint", "แนวที่พื้นเชื่อมติดคานรองพื้นทุกตัว")}
+      ${r("Symmetry", "ผิวรอยตัดกลางตามแนวยาว ถ้าใช้โมเดลครึ่งเดียว")}
+      ${r("Mesh", "15–20 มม. ทั่วไป · 5 มม. ที่แนวเชื่อมและรอยพับ")}
+      ${r("เกณฑ์ความเค้น", `${fi(ev.allow)} MPa (Yield ${fi(g.ys_min)} ÷ ${S.df_mat})`)}
+      ${r("ค่าคาดหมายจากคำนวณมือ", `${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa · ยุบ ${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} มม.`)}
+      ${r("ผลประเมินเบื้องต้น", `<span class="tag ${{ pass: "pass", marginal: "warn", fail: "fail" }[ev.verdict]}">${esc(ev.label)}</span>`)}
     </tbody></table></div>
-    <div class="block-body">
-      <div class="row">
-        <button class="btn" id="exportAll">เขียนไฟล์ทั้งชุดลงโฟลเดอร์</button>
-        <a class="btn ghost" href="/api/export/setup" download>study_setup.md</a>
-        <a class="btn ghost" href="/api/export/loadcase" download>loadcase.json</a>
-        <a class="btn ghost" href="/api/export/material" download>material.csv</a>
-        <a class="btn ghost" href="/api/export/trace" download>traceability.csv</a>
-      </div>
-      <p class="note">ปุ่มแรกเขียนไฟล์ทั้ง 5 แบบลงโฟลเดอร์ชื่อเดียวกับ Study
-        ให้วางโฟลเดอร์นั้นไว้ข้างไฟล์ .Z3 เพื่อให้คนที่เปิดต่อรู้ว่าวิเคราะห์ด้วยค่าอะไร</p>
-    </div></section>
-
-  <section class="block">
-    <div class="block-head"><div><h2>Study ที่บันทึกไว้</h2>
-      <p>กรอกความเค้นและ FoS ที่ได้จริงจาก ZW3D กลับเข้ามา</p></div></div>
-    ${STUDIES.length ? `<div class="scroll"><table><thead><tr>
-      <th>ชื่อ Study</th><th>ชิ้นส่วน</th><th class="num">หนา</th>
-      <th class="num">คาน</th><th class="num">Pressure</th><th>วัสดุ</th>
-      <th class="num">คาดหมาย MPa</th><th>ความเค้นจริง</th><th>FoS จริง</th>
-      <th>ผล</th><th>วันที่</th><th>Heat</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`
-      : `<div class="empty">ยังไม่มี Study · กดบันทึกเป็น Study เมื่อตั้งค่าเสร็จ</div>`}
-  </section>`;
+    <div class="pg-sec"><h3>ดาวน์โหลดทีละไฟล์</h3><div class="row">
+      <a class="btn ghost" href="/api/export/setup" download>study_setup.md</a>
+      <a class="btn ghost" href="/api/export/loadcase" download>loadcase.json</a>
+      <a class="btn ghost" href="/api/export/material" download>material.csv</a>
+      <a class="btn ghost" href="/api/export/trace" download>traceability.csv</a>
+      <a class="btn ghost" href="/api/export/certs" download>mill_certs.csv</a></div>
+      <p class="note">ค่า E, Poisson และ Density ไม่ได้มาจากใบเซอร์ ใบเซอร์ให้เฉพาะ YS, TS, %EL และส่วนผสมทางเคมี</p></div>`;
 }
 
-/* ============================ ผูกอีเวนต์ ============================ */
-function wire() {
-  const v = $("#view");
+function docStudies() {
+  const rows = STUDIES.map(s => `<tr>
+    <td><b>${esc(s.name)}</b></td><td>${esc(s.part)}</td><td>${esc(s.so_no || "")}</td><td>${esc(s.customer || "")}</td>
+    <td class="num">${f(s.thk, 1)}</td><td class="num">${fi(s.span)}</td><td class="num">${f(s.pressure, 5)}</td>
+    <td>${esc(s.material_name || "")}</td><td class="num">${fi(s.exp_lo)}–${fi(s.exp_hi)}</td><td class="num">${fi(s.allow_mpa)}</td>
+    <td><input type="number" step="1" data-stress="${s.id}" value="${s.stress_actual ?? ""}" placeholder="—" style="width:80px"></td>
+    <td><input type="number" step="0.01" data-fos="${s.id}" value="${s.fos_actual ?? ""}" placeholder="—" style="width:72px"></td>
+    <td>${s.fos_actual === null || s.fos_actual === undefined ? '<span class="tag warn">รอผล</span>'
+      : (s.fos_actual >= 1.5 ? '<span class="tag pass">ผ่าน</span>' : '<span class="tag fail">ไม่ผ่าน</span>')}</td>
+    <td>${esc(s.z3_file || "")}</td><td>${esc((s.created_at || "").slice(0, 10))}</td>
+    <td>${esc((s.heats || []).join(" "))}</td>
+    <td><button class="btn ghost sm" data-delstudy="${s.id}" title="ลบ">${icon("trash")}</button></td></tr>`).join("");
+  return `<div class="pg-head"><div><h2>Study ที่บันทึกไว้</h2>
+      <p>หลังรันใน ZW3D ให้กรอกความเค้นสูงสุดและ FoS ที่ได้จริงกลับเข้ามา · ผ่านเมื่อ FoS ≥ 1.5</p></div>
+      <div class="row"><button class="btn" data-cmd="study">${icon("study")}Study ใหม่</button>
+      <a class="btn ghost" href="/api/export/trace" download>${icon("csv")}traceability.csv</a></div></div>
+    ${STUDIES.length ? `<div class="scroll"><table><thead><tr><th>ชื่อ Study</th><th>ชิ้นส่วน</th><th>SO</th><th>ลูกค้า</th>
+      <th class="num">หนา</th><th class="num">คาน</th><th class="num">Pressure</th><th>วัสดุ</th>
+      <th class="num">คาดหมาย MPa</th><th class="num">เกณฑ์</th><th>ความเค้นจริง</th><th>FoS จริง</th>
+      <th>ผล</th><th>ไฟล์ .Z3</th><th>วันที่</th><th>Heat</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<div class="empty">ยังไม่มี Study · กด Study ใหม่ เมื่อตั้งค่าเสร็จ</div>`}`;
+}
 
-  v.querySelectorAll("[data-body]").forEach(el => el.onchange = async e => {
-    const n = parseFloat(e.target.value);
-    if (!isFinite(n)) return;
-    await post("/api/body", { [e.target.dataset.body]: n });
-    MATRIX = null; await refresh("state");
+function wireDoc(pg) {
+  $$("[data-cmd]", pg).forEach(b => b.onclick = () => openCmd(b.dataset.cmd, b.dataset.cmd === "cert" ? {} : undefined));
+  $$("[data-heat]", pg).forEach(tr => tr.onclick = () => openCmd("cert", HEATS.find(h => h.id === +tr.dataset.heat)));
+  $$("[data-mat]", pg).forEach(tr => tr.onclick = () => openCmd("material", { pick: +tr.dataset.mat }));
+  $$("[data-cargo]", pg).forEach(tr => tr.onclick = async () => {
+    await post("/api/body", { cargo_key: tr.dataset.cargo });
+    await refresh("state");
+    log(`เลือกกรณีบรรทุก ${S.load.selected.name} · ${f(S.load.selected.p_design, 5)} MPa`, "o");
   });
-  v.querySelectorAll('input[name="cargo"]').forEach(el => el.onchange = async e => {
-    await post("/api/body", { cargo_key: e.target.value });
-    MATRIX = null; await refresh("state");
-  });
-  v.querySelectorAll("[data-design]").forEach(el => el.onchange = async e => {
-    const n = parseFloat(e.target.value);
-    if (!isFinite(n)) return;
-    await post("/api/body", { ["design_" + e.target.dataset.design]: n });
-    MATRIX = null; await refresh("state");
-  });
-  v.querySelectorAll("[data-pick]").forEach(el => el.onclick = async e => {
-    const [t, s] = e.currentTarget.dataset.pick.split("|").map(Number);
+  $$("[data-pick]", pg).forEach(td => td.onclick = async () => {
+    const [t, s] = td.dataset.pick.split("|").map(Number);
     await post("/api/body", { design_thk: t, design_span: s });
-    MATRIX = null; await refresh("state");
+    await refresh("state");
+    log(`เลือกแบบ t ${t} มม. คานทุก ${s} มม. — ${S.eval.label}`, S.eval.verdict === "pass" ? "o" : "w");
   });
-
-  const add = $("#addCert");
-  if (add) add.onclick = () => { editing = {}; render(); scrollTo(0, 0); };
-  const cancel = $("#cancelCert");
-  if (cancel) cancel.onclick = () => { editing = null; render(); };
-  const save = $("#saveCert");
-  if (save) save.onclick = commitCert;
-
-  v.querySelectorAll("[data-edit]").forEach(el => el.onclick = e => {
-    editing = HEATS.find(h => h.id === +e.target.dataset.edit);
-    render(); scrollTo(0, 0);
+  const patchNum = (attr, key) => $$(`[data-${attr}]`, pg).forEach(el => el.onchange = async () => {
+    const n = parseFloat(el.value);
+    await patch("/api/study", { id: +el.dataset[attr], [key]: isFinite(n) ? n : null });
+    await refresh("studies");
   });
-  v.querySelectorAll("[data-del]").forEach(el => el.onclick = async e => {
-    const h = HEATS.find(x => x.id === +e.target.dataset.del);
-    if (!h || !confirm(`ลบ Heat ${h.heat_no} ออกจากทะเบียน`)) return;
-    await del(`/api/heat?id=${h.id}`);
-    toast("ลบแล้ว"); await refresh();
-  });
-
-  const imp = $("#doImport");
-  if (imp) imp.onclick = async () => {
-    const p = $("#pdfPath").value.trim();
-    if (!p) { toast("ใส่พาธไฟล์ก่อน"); return; }
-    imp.disabled = true; imp.textContent = "กำลังอ่าน…";
-    try {
-      const r = await post("/api/import-pdf", { path: p });
-      importLog.unshift(
-        `[${new Date().toLocaleTimeString("th-TH")}] ใบเซอร์ ${r.cert_no}` +
-        (r.added.length ? `  เพิ่ม ${r.added.join(", ")}` : "") +
-        (r.updated.length ? `  อัปเดต ${r.updated.join(", ")}` : "") +
-        r.checks.map(c => `\n   Heat ${c.heat_no}: CE คำนวณ ${c.ce_calc.toFixed(3)}` +
-          ` ใบเซอร์ ${c.ce_cert} — ${c.label}`).join("") +
-        r.warnings.map(w => `\n   เตือน: ${w}`).join(""));
-      toast(`นำเข้าสำเร็จ ${r.added.length + r.updated.length} Heat`);
-      await refresh();
-    } catch (e) {
-      importLog.unshift(`[${new Date().toLocaleTimeString("th-TH")}] อ่านไม่ได้ — ${e.message}`);
-      toast("อ่านไม่ได้: " + e.message, 5000);
-      render();
-    } finally { imp.disabled = false; imp.textContent = "นำเข้า"; }
-  };
-
-  const mk = $("#mkStudy");
-  if (mk) mk.onclick = async () => {
-    await post("/api/study", {});
-    toast("บันทึก Study แล้ว"); await refresh("studies"); render();
-  };
-  const exAll = $("#exportAll");
-  if (exAll) exAll.onclick = async () => {
-    const r = await post("/api/export-all", {});
-    toast(`เขียน ${r.files.length} ไฟล์ลง ${r.dir}`, 6000);
-  };
-
-  v.querySelectorAll("[data-fos]").forEach(el => el.onchange = async e => {
-    const n = parseFloat(e.target.value);
-    await patch("/api/study", {
-      id: +e.target.dataset.fos, fos_actual: isFinite(n) ? n : null
-    });
-    await refresh("studies"); render();
-  });
-  v.querySelectorAll("[data-stress]").forEach(el => el.onchange = async e => {
-    const n = parseFloat(e.target.value);
-    await patch("/api/study", {
-      id: +e.target.dataset.stress, stress_actual: isFinite(n) ? n : null
-    });
-    await refresh("studies"); render();
-  });
-  v.querySelectorAll("[data-delstudy]").forEach(el => el.onclick = async e => {
-    await del(`/api/study?id=${e.target.dataset.delstudy}`);
-    await refresh("studies"); render();
+  patchNum("fos", "fos_actual");
+  patchNum("stress", "stress_actual");
+  $$("[data-delstudy]", pg).forEach(b => b.onclick = async () => {
+    const s = STUDIES.find(x => x.id === +b.dataset.delstudy);
+    if (!s || !confirm(`ลบ Study ${s.name}`)) return;
+    await del(`/api/study?id=${s.id}`);
+    log(`ลบ Study ${s.name}`, "w");
+    await refresh("studies");
   });
 }
 
-async function commitCert() {
-  const cert = {}, heat = {};
-  const CERT_K = new Set(["cert_no", "cert_date", "seller", "mill", "thk",
-    "width", "form", "recv_date", "po_rrs", "grade_name"]);
-  document.querySelectorAll("[data-k]").forEach(el => {
-    const k = el.dataset.k;
-    const val = el.type === "number" ? (parseFloat(el.value) || 0) : el.value;
-    (CERT_K.has(k) ? cert : heat)[k] = val;
+/* ========================= Viewport / Status ========================= */
+function setVp(o) { Viewport.set(o); store.set("vp", JSON.stringify(Viewport.opts)); renderHud(); renderRibbon(); }
+function view(n) { openDoc("3d"); Viewport.view(n); }
+
+function renderHud() {
+  const o = Viewport.opts;
+  const B = (ic, tip, on, act) => `<button class="${on ? "on" : ""}" title="${tip}" data-hud="${act}">${icon(ic)}</button>`;
+  $("#hud").innerHTML = B("fit", "Zoom All", false, "v:fit") + B("iso", "Isometric", false, "v:iso")
+    + B("top", "Top", false, "v:top") + B("front", "Front", false, "v:front") + B("right", "Right", false, "v:right")
+    + `<span class="sep"></span>`
+    + B("shaded", "Shaded", o.display === "shaded", "d:shaded") + B("mesh", "Mesh", o.display === "mesh", "d:mesh")
+    + B("wire", "Wireframe", o.display === "wire", "d:wire")
+    + `<span class="sep"></span>`
+    + B("stress", "Stress", o.result === "stress", "r:stress") + B("disp", "Displacement", o.result === "disp", "r:disp")
+    + B("none", "รูปทรง", o.result === "none", "r:none")
+    + `<span class="sep"></span>`
+    + B("pressure", "แสดง Load", o.loads, "t:loads") + B("fixed", "แสดง Constraint", o.cons, "t:cons")
+    + B("walls", "แสดงผนังกระบะ", o.walls, "t:walls");
+  $$("#hud button").forEach(b => b.onclick = () => {
+    const [k, v] = b.dataset.hud.split(":");
+    if (k === "v") Viewport.view(v);
+    else if (k === "d") setVp({ display: v });
+    else if (k === "r") setVp({ result: v });
+    else if (k === "t") setVp({ [v]: !Viewport.opts[v] });
   });
-  if (!heat.heat_no) { toast("ต้องกรอก Heat No."); return; }
-  if (!cert.cert_no) { toast("ต้องกรอกเลขที่ใบเซอร์"); return; }
-  try {
-    await post("/api/heat", { cert, heat });
-    editing = null; toast("บันทึกแล้ว"); await refresh();
-  } catch (e) { toast("บันทึกไม่สำเร็จ: " + e.message, 5000); }
+}
+
+function renderViewport() {
+  const ev = S.eval, b = S.body;
+  Viewport.setModel({
+    L: +b.len_mm, W: +b.wid_mm, H: +b.ht_mm, span: +ev.span, thk: +ev.thk,
+    stressHi: ev.stress_hi, stressLo: ev.stress_lo, deflHi: ev.defl_hi, allow: ev.allow,
+  });
+  $("#resultBox").innerHTML = `<h4>${esc(studyName(ev.thk, ev.span))}</h4><dl>
+      <dt>Pressure</dt><dd>${f(S.load.selected.p_design, 5)} MPa</dd>
+      <dt>Stress</dt><dd>${fi(ev.stress_lo)}–${fi(ev.stress_hi)} MPa</dd>
+      <dt>เกณฑ์</dt><dd>${fi(ev.allow)} MPa</dd>
+      <dt>Displacement</dt><dd>${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} mm</dd>
+      <dt>FoS</dt><dd>${f(ev.fos_lo, 2)}–${f(ev.fos_hi, 2)}</dd></dl>
+    <div class="vd ${ev.verdict}">${esc(ev.label)}</div>`;
+  $("#vpNote").textContent = "ภาพประมาณจากคำนวณมือ ไม่ใช่ผล FEA · ลากเพื่อหมุน · คลิกขวา/Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม";
+}
+
+function renderStatus() {
+  const ev = S.eval;
+  const short = { pass: "ผ่านเกณฑ์", marginal: "ก้ำกึ่ง", fail: "เกินเกณฑ์" }[ev.verdict];
+  $("#statusbar").innerHTML = `<span class="prompt">${esc(cmd ? cmdPrompt() : IDLE_PROMPT)}</span>
+    <span class="cell hide-sm">Heat ${S.heat_count}${S.lowest ? ` · YS ต่ำสุด ${S.lowest.ys}` : ""}</span>
+    <span class="cell hide-sm">P ${f(S.load.selected.p_design, 5)} MPa</span>
+    <span class="cell hide-sm">t ${ev.thk} / @${ev.span}</span>
+    <span class="cell ${ev.verdict}">${short}</span>
+    <span class="cell">mm-N-MPa</span>`;
+  $("#docTitle").innerHTML = `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
+  $("#dbState").textContent = `ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
+  document.title = `${studyName(ev.thk, ev.span)} — RRS CAE`;
+}
+
+function renderAll() {
+  if (!S) return;
+  renderRibbon();
+  if (!cmd) renderManager();
+  renderDocs();
+  renderViewport();
+  renderStatus();
+}
+
+/* ========================= หน้าต่าง / ธีม ========================= */
+function theme() { return store.get("theme", "auto"); }
+function setTheme(t) {
+  store.set("theme", t);
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  Viewport.redraw(); renderRibbon();
+}
+function toggleManager() {
+  const m = $("#main");
+  if (innerWidth <= 760) m.classList.toggle("mgr-open");
+  else m.classList.toggle("no-mgr");
+  setTimeout(() => Viewport.redraw(), 50);
+}
+function openDrawerOnMobile() { if (innerWidth <= 760) $("#main").classList.add("mgr-open"); }
+function closeDrawerOnMobile() { if (innerWidth <= 760 && !cmd) $("#main").classList.remove("mgr-open"); }
+function toggleOutput() {
+  const o = $("#output"); o.classList.toggle("min");
+  $("#toggleOut").textContent = o.classList.contains("min") ? "▴" : "▾";
+}
+
+function fileMenu() {
+  const m = $("#fileMenu"), r = $("#fileBtn").getBoundingClientRect();
+  if (!m.hidden) { m.hidden = true; return; }
+  const items = [
+    ["study", "Study ใหม่", () => openCmd("study")],
+    ["import", "นำเข้าใบเซอร์ PDF", () => openCmd("import")],
+    ["add", "เพิ่มใบเซอร์ด้วยมือ", () => openCmd("cert", {})],
+    ["export", "ส่งออกทั้งชุด", () => openCmd("export")],
+    null,
+    ["sheet", "ดาวน์โหลด study_setup.md", dl("/api/export/setup")],
+    ["csv", "ดาวน์โหลด loadcase.json", dl("/api/export/loadcase")],
+    ["csv", "ดาวน์โหลด material.csv", dl("/api/export/material")],
+    ["csv", "ดาวน์โหลด traceability.csv", dl("/api/export/trace")],
+    ["csv", "ดาวน์โหลด mill_certs.csv", dl("/api/export/certs")],
+    null,
+    ["refresh", "โหลดข้อมูลใหม่", () => refresh().then(() => log("โหลดข้อมูลใหม่แล้ว"))],
+    ["help", "เกี่ยวกับโปรแกรม", () => log("RRS CAE — ทะเบียนวัสดุและค่าตั้งต้น CAE สำหรับ ZW3D Simulation · ไม่คำนวณ FEA แทน ZW3D และไม่แก้ไฟล์ .Z3")],
+  ];
+  m.innerHTML = items.map((it, i) => it ? `<button data-i="${i}">${icon(it[0])}${esc(it[1])}</button>` : "<hr>").join("");
+  m.style.left = r.left + "px"; m.style.top = r.bottom + "px"; m.hidden = false;
+  $$("button", m).forEach(b => b.onclick = () => { m.hidden = true; items[+b.dataset.i][2](); });
+}
+
+function bindChrome() {
+  $("#fileBtn").onclick = e => { e.stopPropagation(); fileMenu(); };
+  document.addEventListener("click", e => { if (!e.target.closest("#fileMenu")) $("#fileMenu").hidden = true; });
+  $("#qat").innerHTML = [
+    ["menu", "Manager", toggleManager],
+    ["study", "Study ใหม่", () => openCmd("study")],
+    ["export", "ส่งออกทั้งชุด", () => openCmd("export")],
+    ["refresh", "โหลดข้อมูลใหม่", () => refresh()],
+  ].map(([ic, t], i) => `<button title="${t}" data-q="${i}">${icon(ic)}</button>`).join("");
+  const qa = [toggleManager, () => openCmd("study"), () => openCmd("export"), () => refresh()];
+  $$("#qat button").forEach(b => b.onclick = () => qa[+b.dataset.q]());
+  $(".workspace").addEventListener("pointerdown", () => $("#main").classList.remove("mgr-open"));
+  $("#clearLog").onclick = () => { $("#log").innerHTML = ""; };
+  $("#toggleOut").onclick = toggleOutput;
+
+  // ปรับความกว้าง Manager
+  const sp = $("#splitter");
+  sp.addEventListener("pointerdown", e => {
+    sp.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const w = Math.max(220, Math.min(560, ev.clientX));
+      document.documentElement.style.setProperty("--mgr-w", w + "px");
+    };
+    const up = () => { sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up); Viewport.redraw(); };
+    sp.addEventListener("pointermove", move); sp.addEventListener("pointerup", up);
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      if (!$("#fileMenu").hidden) { $("#fileMenu").hidden = true; return; }
+      if (cmd) closeCmd();
+      else $("#main").classList.remove("mgr-open");
+    }
+    if (e.target.matches("input,select,textarea")) return;
+    if (e.key === "f" || e.key === "F") view("fit");
+  });
 }
 
 /* ============================ เริ่มทำงาน ============================ */
-refresh().catch(e => {
-  document.body.innerHTML =
-    `<div class="wrap"><section class="block"><div class="block-body">
-     <h2>เชื่อมต่อเซิร์ฟเวอร์ไม่ได้</h2>
-     <p class="note">${esc(e.message)} — ตรวจว่ารันโปรแกรมอยู่หรือไม่</p>
-     </div></section></div>`;
-});
+(function start() {
+  const t = theme();
+  if (t !== "auto") document.documentElement.setAttribute("data-theme", t);
+  Viewport.init($("#vpCanvas"), { legend: $("#legend"), probe: $("#probe") });
+  try { const o = JSON.parse(store.get("vp", "null")); if (o) Viewport.set(o); } catch (e) { /* ค่าเสีย */ }
+  bindChrome();
+  renderHud();
+  prompt_(IDLE_PROMPT);
+  refresh().then(() => {
+    log(`เชื่อมต่อฐานข้อมูลแล้ว · ${S.heat_count} Heat · ${STUDIES.length} Study`, "o");
+    const bad = HEATS.filter(h => h.ce_check.ok === false || h.spec_check.ok === false);
+    if (bad.length) log(`มี ${bad.length} Heat ที่ต้องตรวจ: ${bad.map(h => h.heat_no).join(", ")}`, "w");
+  }).catch(e => {
+    log(`เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ${e.message} · ตรวจว่ารันโปรแกรมอยู่หรือไม่`, "e");
+    prompt_("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
+  });
+})();

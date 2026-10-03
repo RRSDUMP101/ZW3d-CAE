@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -136,6 +137,33 @@ try:
     urllib.request.urlopen(urllib.request.Request(
         f"{BASE}/api/study?id={sid}", method="DELETE"), timeout=10).read()
     ok("ลบ Study ได้", len(call("/api/studies")["studies"]) == before)
+
+    print("\n[9] อัปโหลด PDF จากเบราว์เซอร์และหน้าจอแบบ ZW3D")
+
+    def upload(name, data):
+        req = urllib.request.Request(
+            f"{BASE}/api/upload-pdf?name={urllib.parse.quote(name)}",
+            data=data, method="POST",
+            headers={"Content-Type": "application/pdf"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+
+    pdf = ROOT / "rrs_cae" / "data" / "certs" / "hr_2_0.pdf"
+    up = upload("hr_2_0.pdf", pdf.read_bytes())
+    ok("อัปโหลดใบเซอร์เดิมซ้ำแล้วอัปเดต ไม่เพิ่มแถวซ้ำ",
+       up["updated"] and not up["added"], str(up.get("updated")))
+    ok("จำนวน Heat เท่าเดิมหลังอัปโหลดซ้ำ",
+       call("/api/state")["heat_count"] == st["heat_count"])
+    try:
+        upload("not_a_pdf.pdf", b"hello")
+        ok("ไฟล์ที่ไม่ใช่ PDF ต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ไฟล์ที่ไม่ใช่ PDF ต้องขึ้น error", e.code == 400)
+    html = call("/", raw=True).decode("utf-8")
+    ok("หน้าจอหลักมี Ribbon และ Manager", 'id="ribbon"' in html
+       and 'id="manager"' in html and 'id="viewport"' in html)
+    ok("ไฟล์สคริปต์ Viewport โหลดได้",
+       b"Viewport" in call("/viewport.js", raw=True))
 
 finally:
     proc.terminate()

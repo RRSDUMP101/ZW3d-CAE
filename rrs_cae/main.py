@@ -196,6 +196,20 @@ def api_import_pdf(_q, body):
     return service.import_pdf(CON, str(dest), store_as=str(dest))
 
 
+MAX_UPLOAD = 25 * 1024 * 1024
+
+
+def api_upload_pdf(name: str, data: bytes):
+    """รับไฟล์ PDF ที่ลากวางจากเบราว์เซอร์ — เก็บลง data/certs แล้วอ่านเหมือน import-pdf"""
+    if not data.startswith(b"%PDF"):
+        raise ApiError("ไฟล์ที่ส่งมาไม่ใช่ PDF")
+    stem = re.sub(r"[^\w.\-]", "_", Path(name).stem, flags=re.UNICODE) or "upload"
+    repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
+    dest = repo.CERT_DIR / f"{stem}.pdf"
+    dest.write_bytes(data)
+    return service.import_pdf(CON, str(dest), store_as=str(dest))
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/heats"): api_heats,
@@ -276,6 +290,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, data, ctype,
                        {"Content-Disposition":
                         f'attachment; filename="{safe}"'})
+            return
+
+        if self.command == "POST" and u.path == "/api/upload-pdf":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_UPLOAD:
+                raise ApiError("ไฟล์ใหญ่เกิน 25 MB", 413)
+            data = self.rfile.read(n)
+            with LOCK:
+                self._json(api_upload_pdf(q.get("name", ["upload.pdf"])[0], data))
             return
 
         fn = ROUTES.get((self.command, u.path))
