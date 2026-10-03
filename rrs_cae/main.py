@@ -1,0 +1,331 @@
+"""RRS CAE — เซิร์ฟเวอร์และ REST API
+
+ใช้ไลบรารีมาตรฐานของ Python ล้วน ไม่มี dependency ภายนอก
+(ยกเว้น pdfplumber ที่ใช้เฉพาะตอนอ่านใบเซอร์ PDF)
+
+รัน:  python -m rrs_cae.main
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import shutil
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .calc import chemistry
+from .db import repo
+from .export import files as ex
+from . import service
+
+HERE = Path(__file__).resolve().parent
+WEB = HERE / "web"
+HOST, PORT = "127.0.0.1", 8742
+
+CON = None
+LOCK = threading.Lock()
+
+
+class ApiError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.msg, self.code = msg, code
+
+
+# --------------------------------------------------------------- routes
+def api_state(_q, _b):
+    st = service.design_state(CON)
+    hs = service.heats(CON)
+    lo = min((h for h in hs if h.get("ys")), key=lambda h: h["ys"], default=None)
+    return {
+        "body": st["body"], "load": st["load"], "grade": st["grade"],
+        "materials": st["materials"], "df_mat": st["df_mat"],
+        "thk": st["thk"], "span": st["span"], "eval": st["eval"],
+        "heat_count": len(hs),
+        "lowest": {"heat_no": lo["heat_no"], "ys": lo["ys"]} if lo else None,
+        "grades": [g["name"] for g in repo.grades_all(CON)],
+    }
+
+
+def api_heats(_q, _b):
+    return {"heats": service.heats(CON)}
+
+
+def api_heat_save(_q, body):
+    cert_in = body.get("cert") or {}
+    heat_in = body.get("heat") or {}
+    if not heat_in.get("heat_no"):
+        raise ApiError("ต้องระบุ Heat No.")
+    if not cert_in.get("cert_no"):
+        raise ApiError("ต้องระบุเลขที่ใบเซอร์")
+    cert_in.setdefault("source", "manual")
+    cid = repo.cert_upsert(CON, cert_in)
+    hid, created = repo.heat_upsert(CON, cid, heat_in)
+    CON.commit()
+    return {"id": hid, "created": created}
+
+
+def api_heat_delete(q, _b):
+    repo.heat_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def api_body_save(_q, body):
+    b = repo.body_update(CON, body)
+    CON.commit()
+    return {"body": b, "load": service.design_state(CON)["load"]}
+
+
+def api_matrix(q, _b):
+    st = service.design_state(CON)
+    thk = float(q.get("thk", [st["thk"]])[0])
+    span = float(q.get("span", [st["span"]])[0])
+    return service.matrix_for(CON, thk, span)
+
+
+def api_materials(_q, _b):
+    st = service.design_state(CON)
+    gname = st["grade"]["name"]
+    return {"materials": service.ensure_materials(CON, gname, st["df_mat"]),
+            "grades": repo.grades_all(CON)}
+
+
+def api_material_save(_q, body):
+    mid = repo.material_upsert(CON, body)
+    CON.commit()
+    return {"id": mid}
+
+
+def api_material_delete(q, _b):
+    repo.material_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def api_studies(_q, _b):
+    return {"studies": repo.studies_all(CON)}
+
+
+def api_study_create(_q, body):
+    st = service.design_state(CON)
+    ev = st["eval"]
+    sel = st["load"]["selected"]
+    mats = st["materials"]
+    primary = next((m for m in mats if m["src"] == "STD"), None)
+    thk, span = st["thk"], st["span"]
+    heat_ids = [h["id"] for h in repo.heats_all(CON)
+                if h.get("thk") is not None and abs(h["thk"] - thk) < 0.01]
+    sid = repo.study_create(CON, {
+        "name": body.get("name") or ex.study_name(thk, span),
+        "part": body.get("part") or "พื้นกระบะ",
+        "so_no": body.get("so_no"), "customer": body.get("customer"),
+        "material_id": primary["id"] if primary else None,
+        "body_id": st["body"]["id"],
+        "thk": thk, "span": span, "pressure": sel["p_design"],
+        "cargo_name": sel["name"], "allow_mpa": ev["allow"],
+        "exp_lo": ev["stress_lo"], "exp_hi": ev["stress_hi"],
+        "defl_lo": ev["defl_lo"], "defl_hi": ev["defl_hi"],
+        "z3_file": body.get("z3_file"), "note": body.get("note"),
+    }, heat_ids)
+    CON.commit()
+    return {"id": sid}
+
+
+def api_study_patch(_q, body):
+    sid = int(body.pop("id"))
+    repo.study_patch(CON, sid, body)
+    CON.commit()
+    return {"ok": True}
+
+
+def api_study_delete(q, _b):
+    repo.study_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def _export_payload(kind: str):
+    st = service.design_state(CON)
+    gm = service.grade_map(CON)
+    mats = st["materials"]
+    hs = repo.heats_all(CON)
+    if kind == "material":
+        return ex.material_csv(mats, gm)
+    if kind == "certs":
+        return ex.certs_csv(service.heats(CON))
+    if kind == "trace":
+        return ex.traceability_csv(repo.studies_all(CON))
+    if kind == "loadcase":
+        primary = next((m for m in mats if m["src"] == "STD"), mats[0])
+        return ex.loadcase_json(st["body"], st["grade"], primary,
+                                st["thk"], st["span"], st["df_mat"])
+    if kind == "setup":
+        return ex.setup_md(st["body"], st["grade"], mats,
+                           st["thk"], st["span"], st["df_mat"], hs)
+    raise ApiError(f"ไม่รู้จักชนิดไฟล์ {kind}", 404)
+
+
+def api_export_all(_q, body):
+    """เขียนไฟล์ทั้งชุดลงโฟลเดอร์ชื่อเดียวกับ Study"""
+    st = service.design_state(CON)
+    name = ex.study_name(st["thk"], st["span"])
+    target = Path(body.get("dir") or (repo.DATA_DIR / "exports")) / name
+    target.mkdir(parents=True, exist_ok=True)
+    written = []
+    for kind in ("material", "setup", "loadcase", "trace", "certs"):
+        fname, content = _export_payload(kind)
+        (target / fname).write_text(content, encoding="utf-8")
+        written.append(fname)
+    return {"dir": str(target), "files": written}
+
+
+def api_import_pdf(_q, body):
+    src = Path(body.get("path", "")).expanduser()
+    if not src.is_file():
+        raise ApiError(f"ไม่พบไฟล์ {src}", 404)
+    repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
+    dest = repo.CERT_DIR / src.name
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    return service.import_pdf(CON, str(dest), store_as=str(dest))
+
+
+ROUTES = {
+    ("GET", "/api/state"): api_state,
+    ("GET", "/api/heats"): api_heats,
+    ("POST", "/api/heat"): api_heat_save,
+    ("DELETE", "/api/heat"): api_heat_delete,
+    ("POST", "/api/body"): api_body_save,
+    ("GET", "/api/matrix"): api_matrix,
+    ("GET", "/api/materials"): api_materials,
+    ("POST", "/api/material"): api_material_save,
+    ("DELETE", "/api/material"): api_material_delete,
+    ("GET", "/api/studies"): api_studies,
+    ("POST", "/api/study"): api_study_create,
+    ("PATCH", "/api/study"): api_study_patch,
+    ("DELETE", "/api/study"): api_study_delete,
+    ("POST", "/api/export-all"): api_export_all,
+    ("POST", "/api/import-pdf"): api_import_pdf,
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "RRS-CAE"
+
+    def log_message(self, fmt, *args):
+        if "--verbose" in sys.argv:
+            super().log_message(fmt, *args)
+
+    # -------------------------------------------------------- helpers
+    def _send(self, code, body: bytes, ctype: str, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str
+                                    ).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _read_body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        raw = self.rfile.read(n).decode("utf-8")
+        try:
+            return json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            raise ApiError("ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง")
+
+    def _static(self, path: str):
+        rel = (path.lstrip("/") or "index.html")
+        f = (WEB / rel).resolve()
+        if not str(f).startswith(str(WEB.resolve())) or not f.is_file():
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or "javascript" in ctype:
+            ctype += "; charset=utf-8"
+        self._send(200, f.read_bytes(), ctype)
+
+    def _dispatch(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+
+        if u.path.startswith("/api/export/"):
+            kind = u.path.rsplit("/", 1)[-1]
+            with LOCK:
+                fname, content = _export_payload(kind)
+            data = content.encode("utf-8")
+            ctype = ("application/json; charset=utf-8" if fname.endswith("json")
+                     else "text/markdown; charset=utf-8" if fname.endswith("md")
+                     else "text/csv; charset=utf-8")
+            safe = re.sub(r'[^A-Za-z0-9._-]', '_', fname)
+            self._send(200, data, ctype,
+                       {"Content-Disposition":
+                        f'attachment; filename="{safe}"'})
+            return
+
+        fn = ROUTES.get((self.command, u.path))
+        if not fn:
+            if self.command in ("GET", "HEAD"):
+                self._static(u.path)
+            else:
+                self._json({"error": "ไม่พบปลายทางนี้"}, 404)
+            return
+
+        body = self._read_body() if self.command in ("POST", "PATCH") else {}
+        with LOCK:
+            self._json(fn(q, body))
+
+    def _run(self):
+        try:
+            self._dispatch()
+        except ApiError as e:
+            self._json({"error": e.msg}, e.code)
+        except Exception as e:                       # noqa: BLE001
+            import traceback
+            if "--verbose" in sys.argv:
+                traceback.print_exc()
+            self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = _run
+
+
+def build():
+    global CON
+    CON = repo.connect()
+    repo.init(CON)
+    return CON
+
+
+def main():
+    build()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    url = f"http://{HOST}:{PORT}/"
+    print(f"RRS CAE  —  {url}")
+    print("ฐานข้อมูล:", repo.DB_PATH)
+    print("ปิดโปรแกรมด้วย Ctrl+C")
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nปิดเรียบร้อย")
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

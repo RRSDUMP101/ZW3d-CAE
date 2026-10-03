@@ -1,0 +1,150 @@
+"""ทดสอบ API ทั้งเส้นทาง — รัน: python -m rrs_cae.tests.test_api"""
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+BASE = "http://127.0.0.1:8742"
+PASS, FAIL = [], []
+
+
+def ok(name, cond, extra=""):
+    (PASS if cond else FAIL).append(name)
+    print(f"  {'ok  ' if cond else 'FAIL'} {name}{('  ' + extra) if extra else ''}")
+
+
+def call(path, method="GET", body=None, raw=False):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        b = r.read()
+        return b if raw else json.loads(b)
+
+
+proc = subprocess.Popen([sys.executable, "-m", "rrs_cae.main", "--no-browser"],
+                        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+try:
+    for _ in range(60):
+        try:
+            call("/api/state"); break
+        except Exception:
+            time.sleep(0.25)
+    else:
+        print("เซิร์ฟเวอร์ไม่ขึ้น"); sys.exit(1)
+
+    print("\n[1] สถานะและทะเบียน")
+    st = call("/api/state")
+    ok("โหลดสถานะได้", "body" in st and "eval" in st)
+    ok(f"มี {st['heat_count']} Heat ในทะเบียน", st["heat_count"] >= 11)
+    ok("รู้ว่า YS ต่ำสุดคือ Heat 909940",
+       st["lowest"] and st["lowest"]["heat_no"] == "909940",
+       f"ได้ {st['lowest']}")
+    hs = call("/api/heats")["heats"]
+    ok("ทุก Heat ผ่านการตรวจ CE",
+       all(h["ce_check"]["ok"] for h in hs),
+       str([h["heat_no"] for h in hs if not h["ce_check"]["ok"]]))
+    ok("ทุก Heat ผ่านการตรวจรับ",
+       all(h["spec_check"]["ok"] for h in hs))
+
+    print("\n[2] แก้ขนาดกระบะแล้วค่าต้องเปลี่ยนตาม")
+    call("/api/body", "POST", {"payload_kg": 3600})
+    a = call("/api/state")
+    doubled = abs(a["load"]["cases"][0]["mass_kg"] - 3600) < 1
+    ok("น้ำหนักพิกัดอัปเดต", doubled)
+    call("/api/body", "POST", {"payload_kg": 1800})
+    b = call("/api/state")
+    ok("คืนค่าเดิมได้", abs(b["load"]["cases"][0]["mass_kg"] - 1800) < 1)
+    ok("Pressure ทรายเต็มขอบ 0.00662 MPa",
+       abs(b["load"]["selected"]["p_design"] - 0.00662) < 2e-5,
+       f"ได้ {b['load']['selected']['p_design']:.5f}")
+
+    print("\n[3] ตารางความหนา")
+    m = call("/api/matrix?thk=2.0&span=400")
+    ok("ตารางครบ 36 ช่อง", len(m["cells"]) == 36)
+    ok("t2.0/S400 ประเมินเป็นก้ำกึ่ง", m["current"]["verdict"] == "marginal",
+       m["current"]["verdict"])
+    m2 = call("/api/matrix?thk=2.0&span=300")
+    ok("t2.0/S300 ผ่านเกณฑ์", m2["current"]["verdict"] == "pass")
+
+    print("\n[4] วัสดุ")
+    mats = call("/api/materials")["materials"]
+    names = [x["name"] for x in mats]
+    ok("มีวัสดุมาตรฐาน", "SS400_STD_DESIGN" in names)
+    ok("มีวัสดุจากล็อตที่ YS ต่ำสุด", "SS400_CERT_H909940" in names, str(names))
+
+    print("\n[5] Study และการกรอกผลกลับ")
+    before = len(call("/api/studies")["studies"])
+    sid = call("/api/study", "POST", {})["id"]
+    after = call("/api/studies")["studies"]
+    ok("สร้าง Study ได้", len(after) == before + 1)
+    s = next(x for x in after if x["id"] == sid)
+    ok("Study ผูกกับ Heat ที่ความหนาตรงกัน", len(s["heats"]) > 0, str(s["heats"]))
+    ok("ยังไม่มีผล FoS", s["fos_actual"] is None)
+    call("/api/study", "PATCH", {"id": sid, "fos_actual": 1.72,
+                                 "stress_actual": 142})
+    s2 = next(x for x in call("/api/studies")["studies"] if x["id"] == sid)
+    ok("กรอก FoS กลับเข้ามาได้", abs(s2["fos_actual"] - 1.72) < 1e-6)
+
+    print("\n[6] ไฟล์ส่งออก")
+    mcsv = call("/api/export/material", raw=True).decode("utf-8")
+    ok("material.csv มีหัวตารางถูกต้อง",
+       "Young's Modulus (MPa)" in mcsv and "7.850e-09" in mcsv)
+    ok("material.csv มีวัสดุที่สร้างไว้", "SS400_STD_DESIGN" in mcsv)
+    js = json.loads(call("/api/export/loadcase", raw=True).decode("utf-8"))
+    ok("loadcase.json ระบบหน่วยถูกต้อง", js["unitSystem"] == "mm-N-MPa")
+    ok("loadcase.json มีค่า Pressure",
+       abs(js["study"]["pressure_MPa"] - 0.00662) < 2e-5)
+    ok("loadcase.json มี Gravity เป็น mm/s²",
+       js["study"]["gravity"]["value_mm_s2"] == 9810)
+    md = call("/api/export/setup", raw=True).decode("utf-8")
+    ok("study_setup.md มีตารางค่าตั้งค่า", "ค่าที่ต้องกรอกใน ZW3D" in md)
+    ok("study_setup.md เตือน Large Displacement",
+       "Membrane Action" in md)
+    tr = call("/api/export/trace", raw=True).decode("utf-8")
+    ok("traceability.csv มี Study ที่เพิ่งสร้าง", "Floor_t2_S400" in tr)
+    # Study ความหนา 2.0 มม. ต้องผูกกับ Heat ที่หนา 2.0 มม. เท่านั้น
+    ok("traceability.csv มี Heat No. ตรงกับความหนาของ Study",
+       all(h in tr for h in s["heats"]), str(s["heats"]))
+    ok("ไม่เอา Heat ความหนาอื่นมาปน", "909940" not in tr)
+
+    print("\n[7] เขียนไฟล์ทั้งชุด")
+    r = call("/api/export-all", "POST", {})
+    d = Path(r["dir"])
+    ok("สร้างโฟลเดอร์ Study", d.is_dir(), str(d))
+    ok("เขียนครบ 5 ไฟล์", len(list(d.glob("*"))) >= 5,
+       str(sorted(x.name for x in d.glob("*"))))
+
+    print("\n[8] จัดการข้อผิดพลาด")
+    try:
+        call("/api/import-pdf", "POST", {"path": "/ไม่มีไฟล์นี้.pdf"})
+        ok("ไฟล์ไม่มีต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ไฟล์ไม่มีต้องขึ้น error", e.code == 404)
+    try:
+        call("/api/heat", "POST", {"cert": {}, "heat": {}})
+        ok("กรอกไม่ครบต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("กรอกไม่ครบต้องขึ้น error", e.code == 400)
+
+    call("/api/study", "DELETE" if False else "DELETE") if False else None
+    urllib.request.urlopen(urllib.request.Request(
+        f"{BASE}/api/study?id={sid}", method="DELETE"), timeout=10).read()
+    ok("ลบ Study ได้", len(call("/api/studies")["studies"]) == before)
+
+finally:
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+print(f"\n{'=' * 70}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
+for x in FAIL:
+    print("  ไม่ผ่าน:", x)
+sys.exit(1 if FAIL else 0)

@@ -1,0 +1,3 @@
+﻿Material Name,Density (kg/m^3),Density (tonne/mm^3),Young's Modulus (MPa),Young's Modulus (Pa),Poisson's Ratio,Yield Strength (MPa),Tensile Strength (MPa),Thermal Expansion (1/C),Thermal Conductivity (W/m-C),Source
+SS400_STD_DESIGN,7850,7.850e-09,206000,2.060e+11,0.3,245,400,1.2e-05,50,มาตรฐาน JIS G3101:2024
+SS400_CERT_H909940,7850,7.850e-09,206000,2.060e+11,0.3,292,412,1.2e-05,50,ใบเซอร์ Heat 909940

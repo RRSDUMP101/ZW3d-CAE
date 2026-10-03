@@ -1,0 +1,277 @@
+"""ชั้นอ่านเขียนฐานข้อมูล — ไม่มี logic ธุรกิจอยู่ในนี้"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import grades
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+DB_PATH = DATA_DIR / "rrs.db"
+CERT_DIR = DATA_DIR / "certs"
+SCHEMA = Path(__file__).resolve().parent / "schema.sql"
+
+JSON_FIELDS = ("specimens", "products")
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection:
+    p = Path(path) if path else DB_PATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    CERT_DIR.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA journal_mode = WAL")
+    return con
+
+
+def init(con: sqlite3.Connection) -> None:
+    con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    for g in grades.as_dicts():
+        cols = ",".join(g)
+        marks = ",".join("?" * len(g))
+        con.execute(
+            f"INSERT INTO grade ({cols}) VALUES ({marks}) "
+            f"ON CONFLICT(name) DO NOTHING", tuple(g.values()))
+    if not con.execute("SELECT 1 FROM body_spec WHERE is_active=1").fetchone():
+        con.execute(
+            "INSERT INTO body_spec (name,len_mm,wid_mm,ht_mm,payload_kg,df,"
+            "cargo_key,is_active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
+            ("กระบะ champ", 2670, 1960, 300, 1800, 1.5, "sand", now()))
+    con.commit()
+
+
+def row_to_dict(r: sqlite3.Row | None) -> dict | None:
+    if r is None:
+        return None
+    d = dict(r)
+    for f in JSON_FIELDS:
+        if f in d and isinstance(d[f], str) and d[f]:
+            try:
+                d[f] = json.loads(d[f])
+            except json.JSONDecodeError:
+                pass
+    return d
+
+
+def rows(con, sql, args=()) -> list[dict]:
+    return [row_to_dict(r) for r in con.execute(sql, args).fetchall()]
+
+
+def one(con, sql, args=()) -> dict | None:
+    return row_to_dict(con.execute(sql, args).fetchone())
+
+
+# ----------------------------------------------------------------- grade
+def grades_all(con) -> list[dict]:
+    return rows(con, "SELECT * FROM grade ORDER BY name")
+
+
+def grade_get(con, name) -> dict | None:
+    return one(con, "SELECT * FROM grade WHERE name=?", (name,))
+
+
+# -------------------------------------------------------------- supplier
+def supplier_id(con, name: str, role: str = "seller") -> int | None:
+    if not name:
+        return None
+    name = name.strip()
+    r = con.execute("SELECT id FROM supplier WHERE name=?", (name,)).fetchone()
+    if r:
+        return r["id"]
+    cur = con.execute("INSERT INTO supplier (name, role) VALUES (?,?)",
+                      (name, role))
+    return cur.lastrowid
+
+
+# ------------------------------------------------------------------ cert
+CERT_FIELDS = ("cert_no cert_date standard grade_name order_no do_no thk width "
+               "form spec_ys_min spec_ts_min spec_ts_max spec_el_min "
+               "recv_date po_rrs pdf_path source").split()
+
+
+def cert_by_no(con, cert_no) -> dict | None:
+    return one(con, "SELECT * FROM cert WHERE cert_no=?", (cert_no,))
+
+
+def cert_upsert(con, data: dict) -> int:
+    """สร้างใบเซอร์ใหม่ หรืออัปเดตถ้า cert_no มีอยู่แล้ว"""
+    seller = supplier_id(con, data.get("seller", ""), "seller")
+    mill = supplier_id(con, data.get("mill", ""), "mill")
+    vals = {k: data.get(k) for k in CERT_FIELDS}
+    vals["seller_id"], vals["mill_id"] = seller, mill
+    exist = cert_by_no(con, vals["cert_no"])
+    if exist:
+        sets = ",".join(f"{k}=COALESCE(?,{k})" for k in vals)
+        con.execute(f"UPDATE cert SET {sets} WHERE id=?",
+                    (*vals.values(), exist["id"]))
+        return exist["id"]
+    vals["created_at"] = now()
+    cols = ",".join(vals)
+    cur = con.execute(f"INSERT INTO cert ({cols}) VALUES "
+                      f"({','.join('?' * len(vals))})", tuple(vals.values()))
+    return cur.lastrowid
+
+
+# ------------------------------------------------------------------ heat
+HEAT_FIELDS = ("heat_no mass_kg c si mn p s cr mo ni al als b cu n nb ti v "
+               "ce_cert pcm_cert ys ts el sample_no specimens products note"
+               ).split()
+
+
+def heat_by_no(con, heat_no) -> dict | None:
+    return one(con, "SELECT * FROM heat WHERE heat_no=?", (heat_no,))
+
+
+def _heat_vals(data: dict) -> dict:
+    v = {}
+    for k in HEAT_FIELDS:
+        x = data.get(k)
+        v[k] = json.dumps(x, ensure_ascii=False) if k in JSON_FIELDS and x is not None else x
+    return v
+
+
+def heat_upsert(con, cert_id: int, data: dict) -> tuple[int, bool]:
+    """คืน (heat_id, created) — created=False แปลว่าอัปเดตของเดิม"""
+    vals = _heat_vals(data)
+    exist = heat_by_no(con, vals["heat_no"])
+    if exist:
+        sets = ",".join(f"{k}=?" for k in vals)
+        con.execute(f"UPDATE heat SET {sets}, cert_id=? WHERE id=?",
+                    (*vals.values(), cert_id, exist["id"]))
+        return exist["id"], False
+    vals["cert_id"] = cert_id
+    vals["created_at"] = now()
+    cols = ",".join(vals)
+    cur = con.execute(f"INSERT INTO heat ({cols}) VALUES "
+                      f"({','.join('?' * len(vals))})", tuple(vals.values()))
+    return cur.lastrowid, True
+
+
+HEAT_VIEW = """
+SELECT h.*, c.cert_no, c.cert_date, c.standard, c.grade_name, c.thk, c.width,
+       c.form, c.order_no, c.do_no, c.recv_date, c.po_rrs, c.pdf_path,
+       c.source, c.spec_ys_min, c.spec_ts_min, c.spec_ts_max, c.spec_el_min,
+       s.name AS seller, m.name AS mill
+FROM heat h
+JOIN cert c ON c.id = h.cert_id
+LEFT JOIN supplier s ON s.id = c.seller_id
+LEFT JOIN supplier m ON m.id = c.mill_id
+"""
+
+
+def heats_all(con) -> list[dict]:
+    return rows(con, HEAT_VIEW + " ORDER BY c.thk, h.heat_no")
+
+
+def heat_full(con, heat_id) -> dict | None:
+    return one(con, HEAT_VIEW + " WHERE h.id=?", (heat_id,))
+
+
+def heat_delete(con, heat_id) -> None:
+    con.execute("DELETE FROM heat WHERE id=?", (heat_id,))
+
+
+# --------------------------------------------------------- material card
+def materials_all(con) -> list[dict]:
+    return rows(con, """
+        SELECT mc.*, h.heat_no, h.ys AS heat_ys, h.ts AS heat_ts
+        FROM material_card mc LEFT JOIN heat h ON h.id = mc.heat_id
+        ORDER BY mc.src DESC, mc.name""")
+
+
+def material_upsert(con, data: dict) -> int:
+    f = ("name", "grade_name", "src", "heat_id", "df_mat", "note")
+    vals = {k: data.get(k) for k in f}
+    vals.setdefault("df_mat", 1.5)
+    r = con.execute("SELECT id FROM material_card WHERE name=?",
+                    (vals["name"],)).fetchone()
+    if r:
+        sets = ",".join(f"{k}=?" for k in vals)
+        con.execute(f"UPDATE material_card SET {sets} WHERE id=?",
+                    (*vals.values(), r["id"]))
+        return r["id"]
+    vals["created_at"] = now()
+    cols = ",".join(vals)
+    cur = con.execute(f"INSERT INTO material_card ({cols}) VALUES "
+                      f"({','.join('?' * len(vals))})", tuple(vals.values()))
+    return cur.lastrowid
+
+
+def material_delete(con, mid) -> None:
+    con.execute("DELETE FROM material_card WHERE id=?", (mid,))
+
+
+# ------------------------------------------------------------- body spec
+def body_active(con) -> dict | None:
+    return one(con, "SELECT * FROM body_spec WHERE is_active=1 "
+                    "ORDER BY id DESC LIMIT 1")
+
+
+def body_update(con, data: dict) -> dict:
+    cur = body_active(con)
+    f = ("name", "len_mm", "wid_mm", "ht_mm", "payload_kg", "df", "cargo_key",
+         "design_thk", "design_span")
+    vals = {k: data[k] for k in f if k in data}
+    if cur and vals:
+        sets = ",".join(f"{k}=?" for k in vals)
+        con.execute(f"UPDATE body_spec SET {sets} WHERE id=?",
+                    (*vals.values(), cur["id"]))
+    return body_active(con)
+
+
+# ----------------------------------------------------------------- study
+STUDY_FIELDS = ("name part so_no customer material_id body_id thk span "
+                "pressure cargo_name allow_mpa exp_lo exp_hi defl_lo defl_hi "
+                "fos_actual stress_actual z3_file note").split()
+
+
+def studies_all(con) -> list[dict]:
+    out = rows(con, """
+        SELECT s.*, mc.name AS material_name
+        FROM study s LEFT JOIN material_card mc ON mc.id = s.material_id
+        ORDER BY s.id DESC""")
+    for s in out:
+        s["heats"] = [r["heat_no"] for r in con.execute(
+            "SELECT h.heat_no FROM study_heat sh JOIN heat h ON h.id=sh.heat_id"
+            " WHERE sh.study_id=? ORDER BY h.heat_no", (s["id"],))]
+    return out
+
+
+def study_get(con, sid) -> dict | None:
+    for s in studies_all(con):
+        if s["id"] == sid:
+            return s
+    return None
+
+
+def study_create(con, data: dict, heat_ids: list[int]) -> int:
+    vals = {k: data.get(k) for k in STUDY_FIELDS}
+    vals["created_at"] = now()
+    cols = ",".join(vals)
+    cur = con.execute(f"INSERT INTO study ({cols}) VALUES "
+                      f"({','.join('?' * len(vals))})", tuple(vals.values()))
+    sid = cur.lastrowid
+    for hid in heat_ids:
+        con.execute("INSERT OR IGNORE INTO study_heat (study_id, heat_id) "
+                    "VALUES (?,?)", (sid, hid))
+    return sid
+
+
+def study_patch(con, sid: int, data: dict) -> None:
+    vals = {k: v for k, v in data.items() if k in STUDY_FIELDS}
+    if not vals:
+        return
+    sets = ",".join(f"{k}=?" for k in vals)
+    con.execute(f"UPDATE study SET {sets} WHERE id=?", (*vals.values(), sid))
+
+
+def study_delete(con, sid) -> None:
+    con.execute("DELETE FROM study WHERE id=?", (sid,))
