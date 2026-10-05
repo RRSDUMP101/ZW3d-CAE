@@ -2,14 +2,31 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import grades
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+
+
+def _data_dir() -> Path:
+    """โฟลเดอร์ข้อมูล — ตอนรันจาก .exe ต้องอยู่ข้างไฟล์ .exe
+
+    PyInstaller แบบไฟล์เดียวแตกโค้ดไว้ในโฟลเดอร์ชั่วคราวที่ถูกลบทุกครั้งที่ปิดโปรแกรม
+    ถ้าเก็บข้อมูลไว้ข้างโค้ด ใบเซอร์และ Study ที่บันทึกจะหายหมด
+    """
+    if os.environ.get("RRS_CAE_DATA"):
+        return Path(os.environ["RRS_CAE_DATA"]).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "data"
+    return ROOT / "data"
+
+
+DATA_DIR = _data_dir()
 DB_PATH = DATA_DIR / "rrs.db"
 CERT_DIR = DATA_DIR / "certs"
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"

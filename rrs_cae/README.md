@@ -30,6 +30,19 @@ python -m rrs_cae.main
 python -m rrs_cae.seed "C:\path\to\ใบเซอร์"
 ```
 
+### ใช้แบบไฟล์ .exe (ไม่ต้องติดตั้ง Python)
+
+ดาวน์โหลดที่ GitHub › Actions › **Windows .exe** › run ล่าสุดที่ผ่าน › Artifacts › `RRS_CAE-windows`
+แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe`
+
+หรือสร้างเองบนเครื่อง Windows ที่มี Python: ดับเบิลคลิก `build_exe.bat`
+จะได้ `dist\RRS_CAE.exe` กับโฟลเดอร์ `dist\data`
+
+**`RRS_CAE.exe` กับโฟลเดอร์ `data` ต้องอยู่ในโฟลเดอร์เดียวกันเสมอ**
+ฐานข้อมูลและใบเซอร์เก็บใน `data` ข้างไฟล์ .exe ย้ายเครื่องให้คัดลอกไปทั้งคู่
+ถ้าไม่มีโฟลเดอร์ `data` โปรแกรมจะสร้างฐานข้อมูลว่างให้ใหม่
+ระบุตำแหน่งอื่นได้ด้วยตัวแปร `RRS_CAE_DATA`
+
 ---
 
 ## หน้าจอแบบ ZW3D Simulation
@@ -87,7 +100,11 @@ Stress แสดง Envelope ระหว่างกรณีวางอิส
 ```
 python -m rrs_cae.tests.test_calc    # สูตรคำนวณ 29 ข้อ
 python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 37 ข้อ
+python -m rrs_cae.tests.test_persist # ข้อมูลยังอยู่หลังปิดแล้วเปิดใหม่
 ```
+
+ทดสอบไฟล์ .exe ได้ด้วยชุดเดียวกัน โดยตั้ง `RRS_CAE_EXE` เป็นพาธไฟล์ .exe ก่อนรัน
+ทุกครั้งที่ push GitHub Actions จะรันชุดทดสอบบน Windows สร้าง .exe แล้วทดสอบ .exe ซ้ำอีกรอบ
 
 ชุดทดสอบตรึงค่าที่ตรวจสอบแล้วไว้ ถ้าวันหลังแก้สูตรแล้วค่าเพี้ยน จะจับได้ทันที
 

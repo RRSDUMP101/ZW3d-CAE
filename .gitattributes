@@ -1,0 +1,5 @@
+*.bat text eol=crlf
+*.db binary
+*.pdf binary
+*.png binary
+*.zip binary

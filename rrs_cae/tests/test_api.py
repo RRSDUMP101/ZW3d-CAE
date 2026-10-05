@@ -1,5 +1,6 @@
 """ทดสอบ API ทั้งเส้นทาง — รัน: python -m rrs_cae.tests.test_api"""
 import json
+import os
 import subprocess
 import sys
 import time
@@ -28,10 +29,17 @@ def call(path, method="GET", body=None, raw=False):
         return b if raw else json.loads(b)
 
 
-proc = subprocess.Popen([sys.executable, "-m", "rrs_cae.main", "--no-browser"],
-                        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+# RRS_CAE_EXE=พาธไฟล์ .exe เพื่อทดสอบตัวโปรแกรมที่แพ็กแล้วแทนซอร์สโค้ด
+EXE = os.environ.get("RRS_CAE_EXE")
+cmd = ([EXE, "--no-browser"] if EXE
+       else [sys.executable, "-m", "rrs_cae.main", "--no-browser"])
+print("ทดสอบ:", " ".join(cmd))
+proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.STDOUT)
 try:
-    for _ in range(60):
+    for _ in range(240):
+        if proc.poll() is not None:
+            print(f"เซิร์ฟเวอร์ปิดตัวเอง (exit {proc.returncode})"); sys.exit(1)
         try:
             call("/api/state"); break
         except Exception:
@@ -166,9 +174,13 @@ try:
        b"Viewport" in call("/viewport.js", raw=True))
 
 finally:
-    proc.terminate()
+    if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.terminate()
     try:
-        proc.wait(timeout=5)
+        proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         proc.kill()
 

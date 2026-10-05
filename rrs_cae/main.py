@@ -335,6 +335,12 @@ def build():
 
 
 def main():
+    # หน้าต่างคำสั่ง Windows หรือการส่งออกไปไฟล์อาจใช้ cp874/cp1252 ซึ่งพิมพ์ข้อความบางตัวไม่ได้
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except (AttributeError, ValueError):
+            pass
     build()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     url = f"http://{HOST}:{PORT}/"

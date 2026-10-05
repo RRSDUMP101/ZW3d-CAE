@@ -1,0 +1,87 @@
+name: Windows .exe
+
+# ทดสอบบน Windows แล้วสร้าง RRS_CAE.exe ด้วย build_exe.bat
+# ไฟล์ .exe ที่ผ่านการทดสอบดาวน์โหลดได้จากหน้า Actions › run นี้ › Artifacts › RRS_CAE-windows
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["rrs_cae/**", ".github/workflows/windows-exe.yml"]
+  pull_request:
+    paths: ["rrs_cae/**", ".github/workflows/windows-exe.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"          # ให้ชุดทดสอบพิมพ์ภาษาไทยออก log ได้
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: ติดตั้ง pdfplumber
+        run: python -m pip install pdfplumber
+
+      - name: ทดสอบสูตรคำนวณ (ซอร์ส)
+        run: python -m rrs_cae.tests.test_calc
+
+      - name: ทดสอบ API (ซอร์ส)
+        run: python -m rrs_cae.tests.test_api
+
+      - name: ทดสอบข้อมูลคงอยู่หลังเปิดใหม่ (ซอร์ส)
+        run: python -m rrs_cae.tests.test_persist
+
+      - name: คืนข้อมูลตั้งต้นที่ชุดทดสอบแก้ไป
+        run: |
+          git checkout -- rrs_cae/data
+          git clean -fdxq rrs_cae/data
+
+      - name: สร้าง .exe ด้วย build_exe.bat
+        shell: cmd
+        run: rrs_cae\build_exe.bat
+
+      - name: ทดสอบ API กับไฟล์ .exe
+        env:
+          RRS_CAE_EXE: ${{ github.workspace }}\rrs_cae\dist\RRS_CAE.exe
+        run: python -m rrs_cae.tests.test_api
+
+      - name: ทดสอบข้อมูลคงอยู่หลังเปิด .exe ใหม่
+        env:
+          RRS_CAE_EXE: ${{ github.workspace }}\rrs_cae\dist\RRS_CAE.exe
+        run: python -m rrs_cae.tests.test_persist
+
+      - name: ตรวจว่า .exe เก็บข้อมูลไว้ข้างไฟล์ ไม่ใช่โฟลเดอร์ชั่วคราว
+        shell: pwsh
+        run: |
+          $db = "rrs_cae/dist/data/rrs.db"
+          if (!(Test-Path $db)) { throw "ไม่พบ $db" }
+          Get-Item rrs_cae/dist/RRS_CAE.exe, $db | Format-Table Name, Length, LastWriteTime
+
+      - name: แทนข้อมูลที่ทดสอบแก้ไปด้วยข้อมูลตั้งต้น ก่อนแพ็กให้ดาวน์โหลด
+        shell: pwsh
+        run: |
+          Remove-Item rrs_cae/dist/data -Recurse -Force
+          git checkout -- rrs_cae/data
+          git clean -fdxq rrs_cae/data
+          Copy-Item rrs_cae/data rrs_cae/dist/data -Recurse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RRS_CAE-windows
+          path: |
+            rrs_cae/dist/RRS_CAE.exe
+            rrs_cae/dist/data/
+          retention-days: 30
+          if-no-files-found: error
