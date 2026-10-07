@@ -92,6 +92,30 @@ Stress แสดง Envelope ระหว่างกรณีวางอิส
 | `loadcase_*.json` | ค่าทั้งหมดในรูปแบบที่โปรแกรมอ่านได้ เผื่ออนาคตต่อ API |
 | `traceability.csv` | ผูก Study กับ Heat สำหรับงานตรวจรับรอง |
 | `mill_certs.csv` | สำรองทะเบียนใบเซอร์ทั้งหมด |
+| `rrs_zw3d.ini` | แพ็กเกจให้ add-on RRSZW3D ใน ZW3D WuKong 2027 สร้างวัสดุและตรวจโมเดลเอง |
+
+---
+
+## เชื่อมต่อ ZW3D WuKong 2027
+
+ประโยชน์หลักของโปรแกรมคือส่งค่าทั้งหมดที่ ZW3D ใช้ทำ Simulation ออกไปในชุดเดียว
+ผ่าน Ribbon **ZW3D 2027 › ส่งออกไป ZW3D** แล้ววางโฟลเดอร์ไว้ข้างไฟล์ `.Z3`
+
+จากคู่มือ API ของ ZW3D WuKong 2027 ส่วนวัสดุและการตรวจโมเดลทำอัตโนมัติได้
+ส่วนโมดูล Simulation ไม่มีฟังก์ชันใน API จึงยังต้องคีย์ค่าเอง
+
+| ขั้นใน ZW3D | ทำโดย | ค่ามาจาก |
+|---|---|---|
+| สร้างวัสดุ + E, Poisson, Density, Yield, Tensile | add-on `RRSMaterialSync` | `rrs_zw3d.ini` |
+| กำหนดวัสดุให้ชิ้นงาน | add-on | `rrs_zw3d.ini` |
+| ตรวจความหนา Sheet Metal และมวล | add-on | โมเดลใน ZW3D |
+| Study, Shell, Constraint, Pressure, Gravity, Mesh, รัน | คีย์เอง (ปุ่มคัดลอกในหน้า ZW3D 2027 หรือคำสั่ง `RRSShowSetup`) | `study_setup_*.md` · `[simulation]` ใน `rrs_zw3d.ini` |
+| ผลความเค้นและ FoS | กรอกกลับในหน้า Study ที่บันทึก | ZW3D |
+
+add-on เขียน `rrs_zw3d_report.ini` ไว้ข้างแพ็กเกจ นำเข้าที่ **ZW3D 2027 › นำเข้ารายงาน**
+ระบบเทียบค่าที่ ZW3D เก็บจริงกับที่ส่งไป และเทียบความหนาโมเดลกับแบบ
+วิธี build และติดตั้ง add-on อยู่ที่ [zw3d_addon/README.md](zw3d_addon/README.md)
+ดาวน์โหลดซอร์ส add-on ได้จากปุ่ม **ดาวน์โหลด add-on** ในโปรแกรม
 
 ---
 
@@ -99,8 +123,9 @@ Stress แสดง Envelope ระหว่างกรณีวางอิส
 
 ```
 python -m rrs_cae.tests.test_calc    # สูตรคำนวณ 29 ข้อ
-python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 37 ข้อ
+python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 46 ข้อ
 python -m rrs_cae.tests.test_persist # ข้อมูลยังอยู่หลังปิดแล้วเปิดใหม่
+python -m rrs_cae.tests.test_zw3d    # แพ็กเกจและรายงาน ZW3D 2027 (28 ข้อ, 33 ข้อเมื่อตั้ง ZW3D_API_INCLUDE)
 ```
 
 ทดสอบไฟล์ .exe ได้ด้วยชุดเดียวกัน โดยตั้ง `RRS_CAE_EXE` เป็นพาธไฟล์ .exe ก่อนรัน
@@ -165,6 +190,8 @@ rrs_cae/
 │   ├── base.py        โครงกลาง
 │   └── gjsteel.py     ใบเซอร์ G J Steel
 ├── export/files.py    ไฟล์ส่งออก 5 แบบ
+├── export/zw3d.py     แพ็กเกจ rrs_zw3d.ini และตรวจรายงานจาก add-on
+├── zw3d_addon/        add-on C++ สำหรับ ZW3D WuKong 2027 (RRSZW3D)
 ├── web/               หน้าจอแบบ ZW3D (index.html, app.js, viewport.js, app.css)
 └── tests/
 ```

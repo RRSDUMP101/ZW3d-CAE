@@ -43,6 +43,9 @@ jobs:
       - name: ทดสอบข้อมูลคงอยู่หลังเปิดใหม่ (ซอร์ส)
         run: python -m rrs_cae.tests.test_persist
 
+      - name: ทดสอบแพ็กเกจ ZW3D 2027 (ซอร์ส)
+        run: python -m rrs_cae.tests.test_zw3d
+
       - name: คืนข้อมูลตั้งต้นที่ชุดทดสอบแก้ไป
         run: |
           git checkout -- rrs_cae/data
@@ -85,3 +88,32 @@ jobs:
             rrs_cae/dist/data/
           retention-days: 30
           if-no-files-found: error
+
+  zw3d-addon:
+    # คอมไพล์ add-on กับ header จริงของ ZW3D WuKong 2027 (ดึงจาก Reference Manual ของ ZWSOFT)
+    # แล้วรันทุกคำสั่งกับ API จำลอง และตรวจรายงานที่ได้ด้วย RRS CAE
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: ติดตั้ง 7z
+        run: sudo apt-get install -y -q p7zip-full
+
+      - name: ดึง header ZW3D WuKong 2027
+        run: python rrs_cae/zw3d_addon/tools/zw3d_headers.py "$RUNNER_TEMP/zw3d_api"
+
+      - name: คอมไพล์ add-on (g++ และ clang++ ไม่ยอมให้มี warning)
+        run: |
+          cd rrs_cae/zw3d_addon
+          g++ -std=c++17 -fsyntax-only -Wall -Wextra -Wpedantic -Werror -I. -I"$RUNNER_TEMP/zw3d_api" RRSZW3D.cpp
+          clang++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror -I. -I"$RUNNER_TEMP/zw3d_api" RRSZW3D.cpp
+
+      - name: รัน add-on กับ API จำลอง แล้วตรวจรายงาน
+        env:
+          ZW3D_API_INCLUDE: ${{ runner.temp }}/zw3d_api
+        run: python -m rrs_cae.tests.test_zw3d

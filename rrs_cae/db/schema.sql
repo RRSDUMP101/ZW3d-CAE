@@ -137,3 +137,14 @@ CREATE TABLE IF NOT EXISTS study_heat (
 CREATE INDEX IF NOT EXISTS ix_heat_cert   ON heat(cert_id);
 CREATE INDEX IF NOT EXISTS ix_heat_no     ON heat(heat_no);
 CREATE INDEX IF NOT EXISTS ix_study_name  ON study(name);
+
+-- รายงานจาก add-on RRSZW3D ใน ZW3D WuKong 2027 (วัสดุที่สร้าง ความหนา มวล)
+CREATE TABLE IF NOT EXISTS zw3d_report (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    study_name TEXT,
+    zw3d_file  TEXT,
+    ok         INTEGER NOT NULL DEFAULT 0,
+    payload    TEXT NOT NULL,   -- ไฟล์รายงานต้นฉบับ
+    result     TEXT NOT NULL,   -- JSON ผลตรวจเทียบกับแพ็กเกจ
+    created_at TEXT NOT NULL
+);

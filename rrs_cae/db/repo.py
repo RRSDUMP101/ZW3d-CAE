@@ -292,3 +292,27 @@ def study_patch(con, sid: int, data: dict) -> None:
 
 def study_delete(con, sid) -> None:
     con.execute("DELETE FROM study WHERE id=?", (sid,))
+
+
+# ------------------------------------------------------------ zw3d report
+def zw3d_report_add(con, result: dict, payload: str) -> int:
+    cur = con.execute(
+        "INSERT INTO zw3d_report (study_name, zw3d_file, ok, payload, result, created_at)"
+        " VALUES (?,?,?,?,?,?)",
+        (result.get("study"), result.get("zw3d_file"), 1 if result.get("ok") else 0,
+         payload, json.dumps(result, ensure_ascii=False), now()))
+    return cur.lastrowid
+
+
+def zw3d_reports(con, limit: int = 20) -> list[dict]:
+    out = []
+    for r in con.execute("SELECT * FROM zw3d_report ORDER BY id DESC LIMIT ?", (limit,)):
+        d = dict(r)
+        d["result"] = json.loads(d["result"])
+        d.pop("payload", None)
+        out.append(d)
+    return out
+
+
+def zw3d_report_delete(con, rid: int) -> None:
+    con.execute("DELETE FROM zw3d_report WHERE id=?", (rid,))

@@ -96,6 +96,9 @@ const IC = {
   heat: '<path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3 0-6 2-9z"/>',
   result: '<path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  plug: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+  report: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 14l2 2 4-4"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
 };
 function icon(name, cls = "") {
@@ -108,6 +111,8 @@ let S = null;          // /api/state
 let HEATS = [];
 let MATRIX = null;
 let STUDIES = [];
+let ZW = null;         // /api/zw3d/package
+let ZWREPORTS = [];    // /api/zw3d/reports
 let ribbonTab = store.get("ribbon", "sim");
 let mgrTab = "study";
 let cmd = null;        // คำสั่งที่เปิดอยู่ใน Manager
@@ -124,6 +129,7 @@ async function refresh(what = "all") {
   await Promise.all(jobs);
   if (what === "all" || what === "state")
     MATRIX = await get(`/api/matrix?thk=${S.thk}&span=${S.span}`);
+  if ((what === "all" || what === "state") && docs.find(d => d.id === "zw3d")) await loadZw3d();
   renderAll();
 }
 
@@ -159,7 +165,21 @@ const RIBBON = {
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "แสดงรูปทรงอย่างเดียว", run: () => setVp({ result: "none" }), on: vpOn("result", "none") }] },
       { name: "ส่งออก", btns: [
         { label: "ใบตั้งค่า", icon: "sheet", ic: "steel", tip: "ใบตั้งค่า Study สำหรับคีย์ตามใน ZW3D", run: () => openDoc("setup") },
-        { label: "ส่งออกทั้งชุด", icon: "export", ic: "green", tip: "เขียนไฟล์ทั้ง 5 แบบลงโฟลเดอร์ชื่อเดียวกับ Study", run: () => openCmd("export") }] },
+        { label: "ส่งออกไป ZW3D", icon: "export", ic: "green", tip: "เขียนค่าทั้งหมดที่ ZW3D ใช้ทำ Simulation ลงโฟลเดอร์ชื่อเดียวกับ Study", run: () => openCmd("export") },
+        { label: "ZW3D 2027", icon: "link", ic: "blue", tip: "แพ็กเกจและ add-on สำหรับ ZW3D WuKong 2027", run: () => openDoc("zw3d") }] },
+    ]
+  },
+  zw3d: {
+    label: "ZW3D 2027", groups: [
+      { name: "ส่งออก", btns: [
+        { label: "ส่งออกไป ZW3D", icon: "export", ic: "green", tip: "เขียนค่าทั้งหมดที่ ZW3D ใช้ทำ Simulation ลงโฟลเดอร์ แล้ววางไว้ข้างไฟล์ .Z3", run: () => openCmd("export") },
+        { label: "rrs_zw3d.ini", icon: "csv", ic: "green", tip: "แพ็กเกจที่ add-on อ่าน (ASCII · หน่วย SI)", run: dl("/api/export/zw3d") },
+        { label: "ภาพรวม", icon: "link", ic: "blue", tip: "ขั้นตอนใน ZW3D WuKong 2027: ส่วนที่ add-on ทำ และส่วนที่ต้องคีย์เอง", run: () => openDoc("zw3d") }] },
+      { name: "Add-on (C++)", btns: [
+        { label: "ดาวน์โหลด add-on", icon: "plug", ic: "violet", tip: "ซอร์สโค้ด RRSZW3D สำหรับ build ด้วย Visual Studio", run: dl("/api/zw3d/addon") },
+        { label: "วิธีติดตั้ง", icon: "help", ic: "steel", tip: "build, โหลด DLL และเพิ่มปุ่มบน Ribbon ของ ZW3D", run: () => { openDoc("zw3d"); setTimeout(() => $("#zw3d-install")?.scrollIntoView(), 200); } }] },
+      { name: "ตรวจกลับ", btns: [
+        { label: "นำเข้ารายงาน", icon: "report", ic: "green", tip: "นำเข้า rrs_zw3d_report.ini ที่ add-on เขียนไว้", run: () => openCmd("zw3dreport") }] },
     ]
   },
   cert: {
@@ -287,6 +307,7 @@ const TREE_ACT = {
   rdisp: () => { setVp({ result: "disp" }); openDoc("3d"); },
   rfos: () => openDoc("matrix"),
   studies: () => openDoc("studies"),
+  zw3d: () => openDoc("zw3d"),
 };
 
 function studyTree() {
@@ -316,6 +337,8 @@ function studyTree() {
       + node("rdisp", "disp", "Displacement", `${f(ev.defl_lo, 1)}–${f(ev.defl_hi, 1)} mm`, null, "", "ic-blue")
       + node("rfos", "result", `FoS <span class="badge tag ${vtag}">${esc({ pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "เกิน" }[ev.verdict])}</span>`,
         `${f(ev.fos_lo, 2)}–${f(ev.fos_hi, 2)}`, null, "", "ic-green"), "", "ic-amber"))
+    + node("zw3d", "link", `ZW3D 2027 <span class="badge tag ${zwState().tag}">${esc(zwState().short)}</span>`,
+      "add-on", null, "", "ic-blue")
     + node("studies", "list", "Study ที่บันทึก", String(STUDIES.length), saved || "", "", "ic-steel");
 }
 
@@ -673,22 +696,64 @@ const CMDS = {
       return true;   // เปิดฟอร์มค้างไว้ให้นำเข้าไฟล์ถัดไป
     }
   },
+  zw3dreport: {
+    title: "นำเข้ารายงานจาก ZW3D", icon: "report", ic: "green",
+    prompt: "นำเข้ารายงาน: เลือกไฟล์ rrs_zw3d_report.ini ที่ add-on เขียนไว้ข้าง rrs_zw3d.ini แล้วกด ✓",
+    html: () => sec("ไฟล์รายงาน",
+      `<label class="dropzone" id="zwDrop">${icon("report", "ic-green")}<br>ลากไฟล์ rrs_zw3d_report.ini มาวาง หรือคลิกเพื่อเลือก
+        <input type="file" id="zwFile" accept=".ini,text/plain" hidden></label>`)
+      + sec("ข้อความในไฟล์",
+        `<textarea data-k="text" id="zwText" rows="10" class="mono" spellcheck="false"
+          placeholder="[report]&#10;schema=rrs-zw3d-report/1&#10;..."></textarea>`)
+      + `<p class="cmd-note" style="padding:0 10px">ระบบเทียบค่าที่ ZW3D เก็บจริงกับแพ็กเกจปัจจุบัน
+        ตรวจความหนา Sheet Metal และบันทึกมวลชิ้นงาน ผลแสดงในหน้า ZW3D 2027</p>`,
+    wire(body) {
+      const dz = $("#zwDrop", body), inp = $("#zwFile", body), ta = $("#zwText", body);
+      const load = async file => {
+        if (!file) return;
+        ta.value = await file.text();
+        log(`อ่านไฟล์ ${file.name} แล้ว · กด ✓ เพื่อตรวจ`);
+      };
+      inp.onchange = () => load(inp.files[0]);
+      ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
+      ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); }));
+      dz.addEventListener("drop", e => load(e.dataTransfer.files[0]));
+    },
+    async ok(v) {
+      if (!(v.text || "").trim()) throw new Error("เลือกไฟล์รายงาน หรือวางข้อความก่อน");
+      const r = await post("/api/zw3d/report", { text: v.text });
+      log(`รายงาน ZW3D (${r.command || "-"}) ของ ${r.study || "-"} · ${r.zw3d_file || ""}: ${r.ok ? "ผ่านทุกข้อ" : "มีข้อที่ไม่ผ่าน"}`, r.ok ? "o" : "w");
+      r.checks.filter(c => c.ok === false).forEach(c => log(`  ${c.label}: ${c.detail}`, "w"));
+      toast(r.ok ? "รายงานจาก ZW3D ผ่านการตรวจ" : "รายงานจาก ZW3D มีข้อที่ไม่ผ่าน", 4000);
+      await refresh("state");
+      await loadZw3d();
+      openDoc("zw3d");
+    }
+  },
   export: {
-    title: "ส่งออกทั้งชุด", icon: "export", ic: "green",
+    title: "ส่งออกไป ZW3D", icon: "export", ic: "green",
     prompt: "ส่งออก: ระบุโฟลเดอร์ปลายทาง (เว้นว่าง = data/exports) แล้วกด ✓",
     html: () => sec("ปลายทาง",
       fld("โฟลเดอร์", `<input type="text" data-k="dir" class="mono" placeholder="data/exports (ค่าเริ่มต้น)">`, "full")
       + fld("ชื่อโฟลเดอร์ย่อย", ro(esc(studyName(S.thk, S.span)))))
-      + sec("ไฟล์ที่จะเขียน", `<table><tbody>
-        <tr><td>study_setup_*.md</td><td>ใบตั้งค่า</td></tr>
-        <tr><td>material.csv</td><td>ไลบรารีวัสดุ</td></tr>
-        <tr><td>loadcase_*.json</td><td>ค่าทั้งหมด</td></tr>
-        <tr><td>traceability.csv</td><td>Study ↔ Heat</td></tr>
-        <tr><td>mill_certs.csv</td><td>ทะเบียนใบเซอร์</td></tr></tbody></table>
+      + sec("ค่าที่ส่งไป ZW3D", `<table><tbody>
+        <tr><td>Material</td><td class="num">${esc((S.materials.find(m => m.src === "STD") || {}).name || "-")}</td></tr>
+        <tr><td>Shell</td><td class="num">${f(S.thk, 1)} mm</td></tr>
+        <tr><td>Fixed @</td><td class="num">${fi(S.span)} mm</td></tr>
+        <tr><td>Pressure</td><td class="num">${f(S.load.selected.p_design, 5)} MPa</td></tr>
+        <tr><td>Gravity</td><td class="num">−Z 9810 mm/s²</td></tr></tbody></table>`)
+      + sec("ไฟล์ที่จะเขียน · ใช้ใน ZW3D", `<table><tbody>
+        <tr><td>rrs_zw3d.ini</td><td>add-on RRSMaterialSync อ่าน สร้างวัสดุให้เอง</td></tr>
+        <tr><td>study_setup_*.md</td><td>คีย์ Study · Shell · Load · Mesh ตามนี้</td></tr>
+        <tr><td>material.csv</td><td>คีย์วัสดุเอง ถ้าไม่ใช้ add-on</td></tr>
+        <tr><td>loadcase_*.json</td><td>ค่าทั้งหมดแบบโปรแกรมอ่านได้</td></tr>
+        <tr><td>traceability.csv</td><td>หลักฐาน Study ↔ Heat</td></tr>
+        <tr><td>mill_certs.csv</td><td>สำรองทะเบียนใบเซอร์</td></tr></tbody></table>
         <p class="cmd-note">วางโฟลเดอร์นี้ไว้ข้างไฟล์ .Z3 เพื่อให้รู้ว่าวิเคราะห์ด้วยค่าอะไร</p>`),
     async ok(v) {
       const r = await post("/api/export-all", v.dir ? { dir: v.dir } : {});
       log(`เขียน ${r.files.length} ไฟล์ลง ${r.dir}: ${r.files.join(", ")}`, "o");
+      (r.warnings || []).forEach(w => log(w, "w"));
       toast(`เขียน ${r.files.length} ไฟล์แล้ว`);
     }
   },
@@ -744,11 +809,13 @@ const DOCS = {
   matrix: { title: "ตารางความหนา", icon: "matrix", view: docMatrix },
   setup: { title: "ใบตั้งค่า Study", icon: "sheet", view: docSetup },
   studies: { title: "Study ที่บันทึก", icon: "list", view: docStudies },
+  zw3d: { title: "ZW3D 2027", icon: "link", view: docZw3d },
 };
 function openDoc(id) {
   if (id !== "3d" && !docs.find(d => d.id === id)) docs.push({ id, ...DOCS[id] });
   activeDoc = id;
   renderDocs();
+  if (id === "zw3d" && !ZW) loadZw3d().then(() => { if (activeDoc === "zw3d") renderDocs(); });
 }
 function closeDoc(id) {
   docs = docs.filter(d => d.id !== id);
@@ -942,7 +1009,118 @@ function docStudies() {
       : `<div class="empty">ยังไม่มี Study · กด Study ใหม่ เมื่อตั้งค่าเสร็จ</div>`}`;
 }
 
+/* ========================= ZW3D WuKong 2027 ========================= */
+async function loadZw3d() {
+  try {
+    const [pk, rp] = await Promise.all([get("/api/zw3d/package"), get("/api/zw3d/reports")]);
+    ZW = pk; ZWREPORTS = rp.reports;
+  } catch (e) { log(`โหลดแพ็กเกจ ZW3D ไม่ได้ — ${e.message}`, "e"); }
+}
+
+// สถานะการตรวจจาก add-on ของ Study ปัจจุบัน
+function zwState() {
+  const z = S && S.zw3d_last;
+  if (!z) return { tag: "warn", short: "ยังไม่ตรวจ", text: "ยังไม่มีรายงานจาก add-on" };
+  if (z.study !== studyName(S.thk, S.span))
+    return { tag: "warn", short: "ยังไม่ตรวจ", text: `รายงานล่าสุดเป็นของ ${z.study} ไม่ใช่แบบปัจจุบัน` };
+  return z.ok ? { tag: "pass", short: "ตรวจแล้ว", text: `ผ่านทุกข้อ · ${z.created_at.slice(0, 16).replace("T", " ")}` }
+    : { tag: "fail", short: "ไม่ผ่าน", text: z.failed.join(" · ") };
+}
+
+function docZw3d() {
+  if (!ZW) return `<div class="empty">กำลังโหลดแพ็กเกจ ZW3D…</div>`;
+  const P = ZW.package, cur = P.study.name;
+  const lastRow = ZWREPORTS.find(r => r.study_name === cur);
+  const checks = lastRow ? lastRow.result.checks : [];
+  const stepOk = key => {
+    if (!lastRow) return null;
+    if (key === "material") {
+      const cs = checks.filter(c => c.key.startsWith("material:"));
+      return cs.length ? cs.every(c => c.ok) : null;
+    }
+    const c = checks.find(x => x.key === key);
+    return c ? c.ok : null;
+  };
+  const tagOk = v => v === null || v === undefined ? '<span class="tag warn">รอรายงาน</span>'
+    : v ? '<span class="tag pass">ผ่าน</span>' : '<span class="tag fail">ไม่ผ่าน</span>';
+  const nAuto = P.steps.filter(x => x.mode === "auto").length, nMan = P.steps.length - nAuto;
+  const zs = zwState();
+  const rv = lastRow ? lastRow.result : null;
+  const measured = key => !rv ? ""
+    : key === "thickness" && rv.sheet_metal_thickness_mm != null ? ` · โมเดล ${f(rv.sheet_metal_thickness_mm, 2)} mm`
+    : key === "mass" && rv.mass_kg != null ? ` · ${f(rv.mass_kg, 2)} kg` : "";
+  const rows = P.steps.map((x, i) => `<tr>
+    <td class="num">${i + 1}</td><td><b>${esc(x.title)}</b></td>
+    <td>${x.mode === "auto" ? '<span class="tag info">add-on</span>' : '<span class="tag warn">คีย์เอง</span>'}</td>
+    <td style="white-space:normal">${esc(x.value)}${esc(measured(x.key))}${x.copy ? ` <button class="btn ghost sm" data-copy="${esc(x.copy)}" title="คัดลอก ${esc(x.copy)}">คัดลอก</button>` : ""}</td>
+    <td style="white-space:normal;color:var(--ink-2);min-width:200px">${esc(x.how)}</td>
+    <td>${x.mode === "auto" ? tagOk(stepOk(x.key)) : ""}</td></tr>`).join("");
+  const chk = checks.map(c => `<tr><td>${esc(c.label)}</td>
+    <td>${c.ok === null ? '<span class="tag warn">ไม่ทราบ</span>' : c.ok ? '<span class="tag pass">ผ่าน</span>' : '<span class="tag fail">ไม่ผ่าน</span>'}</td>
+    <td style="white-space:normal">${esc(c.detail || "")}</td></tr>`).join("");
+  const hist = ZWREPORTS.map(r => `<tr><td>${esc((r.created_at || "").slice(0, 16).replace("T", " "))}</td>
+    <td>${esc(r.study_name || "-")}</td><td>${esc(r.zw3d_file || "")}</td><td>${esc(r.result.command || "")}</td>
+    <td>${r.ok ? '<span class="tag pass">ผ่าน</span>' : '<span class="tag fail">ไม่ผ่าน</span>'}</td>
+    <td><button class="btn ghost sm" data-delzw="${r.id}" title="ลบ">${icon("trash")}</button></td></tr>`).join("");
+  return `<div class="pg-head"><div><h2>เชื่อมต่อ ZW3D WuKong 2027 — ${esc(cur)}</h2>
+      <p>add-on RRSZW3D สร้างวัสดุ กำหนดวัสดุ และตรวจโมเดลให้อัตโนมัติ · ส่วน Simulation ต้องคีย์เอง
+        เพราะ API ของ ZW3D 2027 ไม่มีฟังก์ชันของโมดูล Simulation</p></div>
+      <div class="row"><a class="btn" href="/api/export/zw3d" download>${icon("csv")}rrs_zw3d.ini</a>
+      <button class="btn ghost" data-cmd="export">${icon("export")}เขียนทั้งชุด</button>
+      <a class="btn ghost" href="/api/zw3d/addon" download>${icon("plug")}add-on</a>
+      <button class="btn ghost" data-cmd="zw3dreport">${icon("report")}นำเข้ารายงาน</button></div></div>
+    ${ZW.error ? `<div class="failbar">สร้างแพ็กเกจไม่ได้: ${esc(ZW.error)}</div>` : ""}
+    <div class="stats">
+      <div class="stat"><b>${esc(P.assign || "—")}</b><small>วัสดุที่กำหนดให้ชิ้นงาน · ${P.materials.length} วัสดุในแพ็กเกจ</small></div>
+      <div class="stat"><b>${nAuto} / ${nMan}</b><small>ขั้นที่ add-on ทำ / ขั้นที่ต้องคีย์เอง</small></div>
+      <div class="stat ${zs.tag === "pass" ? "pass" : zs.tag === "fail" ? "fail" : "marginal"}"><b style="font-family:var(--sans);font-size:14px">${esc(zs.short)}</b><small>${esc(zs.text)}</small></div></div>
+
+    <div class="pg-sec"><h3>ขั้นตอนใน ZW3D</h3>
+      <div class="scroll"><table><thead><tr><th class="num">#</th><th>ขั้นตอน</th><th>ทำโดย</th><th>ค่า</th><th>วิธี</th><th>ผลตรวจ</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      <p class="note">ปุ่มคัดลอกคัดลอกเฉพาะตัวเลขสำหรับวางในช่องของ ZW3D · ค่าทั้งหมดอยู่ใน rrs_zw3d.ini หมวด [simulation] ด้วย</p></div>
+
+    <div class="pg-sec"><h3>รายงานล่าสุดจาก ZW3D</h3>
+      ${lastRow ? `<p class="note" style="margin:0 0 6px">${esc(lastRow.result.command || "")} · ไฟล์ ${esc(lastRow.zw3d_file || "-")}
+        · add-on ${esc(lastRow.result.addon_version || "-")} · ${esc((lastRow.created_at || "").slice(0, 16).replace("T", " "))}</p>
+        <div class="scroll"><table><thead><tr><th>รายการ</th><th>ผล</th><th>รายละเอียด</th></tr></thead><tbody>${chk}</tbody></table></div>`
+      : `<div class="empty">ยังไม่มีรายงานของ ${esc(cur)} · รัน RRSMaterialSync ใน ZW3D แล้วนำเข้าไฟล์ rrs_zw3d_report.ini</div>`}</div>
+
+    <div class="pg-sec" id="zw3d-install"><h3>ติดตั้งและใช้งาน add-on</h3>
+      <ol style="margin:0;padding-left:20px;line-height:1.7">
+        <li>ดาวน์โหลด add-on แล้วแตกไฟล์ ได้โฟลเดอร์ <code>RRSZW3D</code></li>
+        <li>บนเครื่องที่มี ZW3D WuKong 2027 และ Visual Studio 2017/2019/2022 ติดตั้ง <code>ZW3DTemplateVSIXProject.vsix</code>
+          จากโฟลเดอร์ <code>api</code> ของ ZW3D แล้วสร้างโปรเจกต์ชื่อ <code>RRSZW3D</code> จากเทมเพลต</li>
+        <li>แทนไฟล์ .h .cpp .def ของโปรเจกต์ด้วยไฟล์ในโฟลเดอร์ เพิ่ม <code>rrs_ini.hpp</code> แล้ว build แบบ x64 Release ได้ <code>RRSZW3D.dll</code></li>
+        <li>ใน ZW3D โหลดผ่าน Applications and Plugin Manager › Load DLL หรือวาง DLL ในโฟลเดอร์ <code>apilibs</code> ของผู้ใช้</li>
+        <li>คลิกขวาที่ Ribbon › Custom… เพิ่มคำสั่ง <code>RRSMaterialSync</code> <code>RRSModelCheck</code> <code>RRSShowSetup</code> เป็นปุ่ม</li>
+      </ol>
+      <div class="scroll" style="margin-top:8px"><table><thead><tr><th>ลำดับใช้งาน</th><th>ที่ไหน</th><th>ทำอะไร</th></tr></thead><tbody>
+        <tr><td>1</td><td>RRS CAE</td><td style="white-space:normal">เขียนทั้งชุด แล้ววางโฟลเดอร์ <code>${esc(cur)}</code> ไว้ข้างไฟล์ .Z3</td></tr>
+        <tr><td>2</td><td>ZW3D</td><td style="white-space:normal">เปิด .Z3 พื้นกระบะ › <b>RRSMaterialSync</b> › เลือก rrs_zw3d.ini</td></tr>
+        <tr><td>3</td><td>RRS CAE</td><td style="white-space:normal">นำเข้ารายงาน <code>rrs_zw3d_report.ini</code> ที่อยู่ข้าง rrs_zw3d.ini</td></tr>
+        <tr><td>4</td><td>ZW3D</td><td style="white-space:normal"><b>RRSShowSetup</b> แล้วคีย์ Study · Shell · Constraint · Pressure · Gravity · Mesh ตามตารางข้างบน แล้วรัน</td></tr>
+        <tr><td>5</td><td>RRS CAE</td><td style="white-space:normal">กรอกความเค้นสูงสุดและ FoS ที่หน้า Study ที่บันทึก</td></tr>
+      </tbody></table></div></div>
+
+    <div class="pg-sec"><h3>ไฟล์ rrs_zw3d.ini (ปัจจุบัน)</h3>
+      ${ZW.ini ? `<pre class="code">${esc(ZW.ini)}</pre>` : `<div class="empty">ยังสร้างไม่ได้</div>`}</div>
+
+    <div class="pg-sec"><h3>ประวัติรายงาน</h3>
+      ${ZWREPORTS.length ? `<div class="scroll"><table><thead><tr><th>เวลา</th><th>Study</th><th>ไฟล์ .Z3</th><th>คำสั่ง</th><th>ผล</th><th></th></tr></thead>
+        <tbody>${hist}</tbody></table></div>` : `<div class="empty">ยังไม่มีรายงาน</div>`}</div>`;
+}
+
 function wireDoc(pg) {
+  $$("[data-copy]", pg).forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast(`คัดลอก ${b.dataset.copy} แล้ว`); }
+    catch (e) { toast(`คัดลอกไม่ได้ · ค่า: ${b.dataset.copy}`, 5000); }
+  });
+  $$("[data-delzw]", pg).forEach(b => b.onclick = async () => {
+    if (!confirm("ลบรายงานนี้")) return;
+    await del(`/api/zw3d/report?id=${b.dataset.delzw}`);
+    await refresh("state"); await loadZw3d(); renderDocs();
+  });
   $$("[data-cmd]", pg).forEach(b => b.onclick = () => openCmd(b.dataset.cmd, b.dataset.cmd === "cert" ? {} : undefined));
   $$("[data-heat]", pg).forEach(tr => tr.onclick = () => openCmd("cert", HEATS.find(h => h.id === +tr.dataset.heat)));
   $$("[data-mat]", pg).forEach(tr => tr.onclick = () => openCmd("material", { pick: +tr.dataset.mat }));
@@ -1024,6 +1202,7 @@ function renderStatus() {
     <span class="cell hide-sm">P ${f(S.load.selected.p_design, 5)} MPa</span>
     <span class="cell hide-sm">t ${ev.thk} / @${ev.span}</span>
     <span class="cell ${ev.verdict}">${short}</span>
+    <span class="cell hide-sm zw ${zwState().tag}" title="${esc(zwState().text)}">ZW3D ${esc(zwState().short)}</span>
     <span class="cell">mm-N-MPa</span>`;
   $("#docTitle").innerHTML = `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
   $("#dbState").textContent = `ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;

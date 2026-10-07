@@ -12,6 +12,7 @@ python -m PyInstaller --noconfirm --clean --onefile --name RRS_CAE ^
   --paths .. ^
   --add-data "web;rrs_cae/web" ^
   --add-data "db/schema.sql;rrs_cae/db" ^
+  --add-data "zw3d_addon;rrs_cae/zw3d_addon" ^
   --collect-all pdfplumber ^
   --collect-all pdfminer ^
   run.py

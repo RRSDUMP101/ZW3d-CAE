@@ -173,6 +173,43 @@ try:
     ok("ไฟล์สคริปต์ Viewport โหลดได้",
        b"Viewport" in call("/viewport.js", raw=True))
 
+    print("\n[10] เชื่อมต่อ ZW3D WuKong 2027")
+    zp = call("/api/zw3d/package")
+    ok("สร้างแพ็กเกจ ZW3D ได้", zp["error"] is None and zp["ini"], str(zp.get("error")))
+    ok("แพ็กเกจกำหนดวัสดุออกแบบ", zp["package"]["assign"] == "SS400_STD_DESIGN")
+    zini = call("/api/export/zw3d", raw=True)
+    ok("ดาวน์โหลด rrs_zw3d.ini เป็น ASCII", zini.isascii() and b"[material.1]" in zini)
+    zdir = Path(call("/api/export-all", "POST", {})["dir"])
+    ok("เขียนทั้งชุดมี rrs_zw3d.ini", (zdir / "rrs_zw3d.ini").is_file())
+    zpkg = zp["package"]
+    rep = ["[report]", "schema=rrs-zw3d-report/1", "command=RRSMaterialSync",
+           f"study={zpkg['study']['name']}", "zw3d_file=champ_floor",
+           f"assigned={zpkg['assign']}", "assign_status=ok",
+           f"sheet_metal_thickness_mm={zpkg['study']['thickness_mm']}", "mass_kg=21.5"]
+    for i, m in enumerate(zpkg["materials"], 1):
+        rep += [f"[material.{i}]", f"name={m['name']}", "status=created"]
+        rep += [f"{k}={v}" for k, v in m["values"].items()]
+    zr = call("/api/zw3d/report", "POST", {"text": "\r\n".join(rep)})
+    ok("รับรายงานจาก add-on แล้วผ่านการตรวจ", zr["ok"],
+       str([c for c in zr["checks"] if not c["ok"]]))
+    ok("หน้าสถานะเห็นรายงานล่าสุด",
+       call("/api/state")["zw3d_last"]["id"] == zr["id"])
+    try:
+        call("/api/zw3d/report", "POST", {"text": "hello"})
+        ok("ข้อความที่ไม่ใช่รายงานต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ข้อความที่ไม่ใช่รายงานต้องขึ้น error", e.code == 400)
+    urllib.request.urlopen(urllib.request.Request(
+        f"{BASE}/api/zw3d/report?id={zr['id']}", method="DELETE"), timeout=10).read()
+    ok("ลบรายงานทดสอบได้",
+       all(r["id"] != zr["id"] for r in call("/api/zw3d/reports")["reports"]))
+    import io
+    import zipfile
+    zz = zipfile.ZipFile(io.BytesIO(call("/api/zw3d/addon", raw=True)))
+    ok("ดาวน์โหลดซอร์ส add-on ได้ครบ",
+       {"RRSZW3D/RRSZW3D.cpp", "RRSZW3D/RRSZW3D.def", "RRSZW3D/rrs_ini.hpp"}
+       <= set(zz.namelist()), str(zz.namelist()))
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

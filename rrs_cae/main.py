@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import mimetypes
 import re
@@ -14,6 +15,7 @@ import shutil
 import sys
 import threading
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -21,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 from .calc import chemistry
 from .db import repo
 from .export import files as ex
+from .export import zw3d as zx
 from . import service
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +52,7 @@ def api_state(_q, _b):
         "heat_count": len(hs),
         "lowest": {"heat_no": lo["heat_no"], "ys": lo["ys"]} if lo else None,
         "grades": [g["name"] for g in repo.grades_all(CON)],
+        "zw3d_last": _zw3d_last(),
     }
 
 
@@ -168,6 +172,11 @@ def _export_payload(kind: str):
     if kind == "setup":
         return ex.setup_md(st["body"], st["grade"], mats,
                            st["thk"], st["span"], st["df_mat"], hs)
+    if kind == "zw3d":
+        try:
+            return zx.INI_NAME, zx.ini_text(_zw3d_package())
+        except ValueError as e:
+            raise ApiError(f"สร้างแพ็กเกจ ZW3D ไม่ได้: {e}")
     raise ApiError(f"ไม่รู้จักชนิดไฟล์ {kind}", 404)
 
 
@@ -178,11 +187,82 @@ def api_export_all(_q, body):
     target = Path(body.get("dir") or (repo.DATA_DIR / "exports")) / name
     target.mkdir(parents=True, exist_ok=True)
     written = []
-    for kind in ("material", "setup", "loadcase", "trace", "certs"):
-        fname, content = _export_payload(kind)
-        (target / fname).write_text(content, encoding="utf-8")
+    warnings = []
+    for kind in ("material", "setup", "loadcase", "trace", "certs", "zw3d"):
+        try:
+            fname, content = _export_payload(kind)
+        except ApiError as e:
+            warnings.append(e.msg)
+            continue
+        # INI ของ add-on ต้องเป็น ASCII ไม่มี BOM ส่วนไฟล์อื่นเป็น UTF-8
+        (target / fname).write_text(content, encoding="ascii" if kind == "zw3d" else "utf-8",
+                                    newline="")
         written.append(fname)
-    return {"dir": str(target), "files": written}
+    return {"dir": str(target), "files": written, "warnings": warnings}
+
+
+# ------------------------------------------------------- ZW3D WuKong 2027
+ADDON_DIR = HERE / "zw3d_addon"
+
+
+def _zw3d_package():
+    return zx.package(service.design_state(CON), service.grade_map(CON))
+
+
+def _zw3d_last():
+    rows = repo.zw3d_reports(CON, 1)
+    if not rows:
+        return None
+    r = rows[0]
+    res = r["result"]
+    return {"id": r["id"], "ok": bool(r["ok"]), "study": r["study_name"],
+            "zw3d_file": r["zw3d_file"], "created_at": r["created_at"],
+            "failed": [c["label"] for c in res.get("checks", []) if c.get("ok") is False]}
+
+
+def api_zw3d_package(_q, _b):
+    pkg = _zw3d_package()
+    try:
+        ini, err = zx.ini_text(pkg), None
+    except ValueError as e:
+        ini, err = None, str(e)
+    return {"package": pkg, "ini": ini, "error": err, "ini_name": zx.INI_NAME,
+            "report_name": zx.REPORT_NAME, "last": _zw3d_last()}
+
+
+def api_zw3d_report(_q, body):
+    text = body.get("text") or ""
+    if not text.strip():
+        raise ApiError("ไม่มีข้อความรายงาน")
+    if len(text) > 1_000_000:
+        raise ApiError("ไฟล์รายงานใหญ่เกินไป")
+    try:
+        result = zx.evaluate_report(text, _zw3d_package())
+    except ValueError as e:
+        raise ApiError(str(e))
+    rid = repo.zw3d_report_add(CON, result, text)
+    CON.commit()
+    return {"id": rid, **result}
+
+
+def api_zw3d_reports(_q, _b):
+    return {"reports": repo.zw3d_reports(CON)}
+
+
+def api_zw3d_report_delete(q, _b):
+    repo.zw3d_report_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def zw3d_addon_zip() -> bytes:
+    """ซอร์สโค้ด add-on ทั้งโฟลเดอร์เป็น zip สำหรับดาวน์โหลด"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(ADDON_DIR.rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts:
+                z.write(f, Path("RRSZW3D") / f.relative_to(ADDON_DIR))
+    return buf.getvalue()
 
 
 def api_import_pdf(_q, body):
@@ -226,6 +306,10 @@ ROUTES = {
     ("DELETE", "/api/study"): api_study_delete,
     ("POST", "/api/export-all"): api_export_all,
     ("POST", "/api/import-pdf"): api_import_pdf,
+    ("GET", "/api/zw3d/package"): api_zw3d_package,
+    ("POST", "/api/zw3d/report"): api_zw3d_report,
+    ("GET", "/api/zw3d/reports"): api_zw3d_reports,
+    ("DELETE", "/api/zw3d/report"): api_zw3d_report_delete,
 }
 
 
@@ -278,12 +362,20 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
 
+        if self.command in ("GET", "HEAD") and u.path == "/api/zw3d/addon":
+            if not ADDON_DIR.is_dir():
+                raise ApiError("ไม่พบซอร์สโค้ด add-on ในโปรแกรมนี้", 404)
+            self._send(200, zw3d_addon_zip(), "application/zip",
+                       {"Content-Disposition": 'attachment; filename="RRSZW3D_addon.zip"'})
+            return
+
         if u.path.startswith("/api/export/"):
             kind = u.path.rsplit("/", 1)[-1]
             with LOCK:
                 fname, content = _export_payload(kind)
             data = content.encode("utf-8")
-            ctype = ("application/json; charset=utf-8" if fname.endswith("json")
+            ctype = ("text/plain; charset=us-ascii" if fname.endswith(".ini")
+                     else "application/json; charset=utf-8" if fname.endswith("json")
                      else "text/markdown; charset=utf-8" if fname.endswith("md")
                      else "text/csv; charset=utf-8")
             safe = re.sub(r'[^A-Za-z0-9._-]', '_', fname)
