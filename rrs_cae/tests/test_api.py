@@ -153,8 +153,14 @@ try:
             f"{BASE}/api/upload-pdf?name={urllib.parse.quote(name)}",
             data=data, method="POST",
             headers={"Content-Type": "application/pdf"})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code >= 500:   # ให้ log บอกสาเหตุจากเซิร์ฟเวอร์ ไม่ใช่แค่ HTTP 500
+                print(f"  อัปโหลด {name} ได้ HTTP {e.code}: "
+                      f"{e.read().decode('utf-8', 'replace')[:500]}")
+            raise
 
     pdf = ROOT / "rrs_cae" / "data" / "certs" / "hr_2_0.pdf"
     up = upload("hr_2_0.pdf", pdf.read_bytes())

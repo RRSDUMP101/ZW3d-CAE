@@ -158,7 +158,10 @@ jobs:
           git clean -fdxq rrs_cae/data
 
       - name: สร้าง RRS CAE.app และ .dmg ด้วย build_mac.sh
-        run: sh rrs_cae/build_mac.sh
+        run: |
+          which python3 && python3 -VV && python3 -c "import platform; print(platform.machine())"
+          sh rrs_cae/build_mac.sh
+          file "$APP_BIN"
 
       - name: เปิดแอปครั้งแรก (ข้อมูลตั้งต้น) คลิกซ้ำ และปิดจากเมนู
         env:
