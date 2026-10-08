@@ -8,6 +8,10 @@ set -eu
 cd "$(dirname "$0")"
 
 python3 -m pip install --upgrade pyinstaller pdfplumber
+# cryptography (pdfminer ใช้เปิด PDF) รุ่นใหม่ไม่มี wheel สำหรับ Mac Intel จึงถูก build จากซอร์สโดยลิงก์ OpenSSL ของ Homebrew
+# แล้วชนกับ OpenSSL รุ่นเก่าที่ติดมากับ Python ในแอป (Symbol not found: _SSL_get0_group_name) อ่านใบเซอร์ไม่ได้
+# บังคับใช้ wheel สำเร็จรูปซึ่งมี OpenSSL ในตัว — pip เลือกรุ่นล่าสุดที่มี wheel สำหรับเครื่องนี้
+python3 -m pip install --force-reinstall --no-deps --only-binary=:all: cryptography
 
 python3 -m PyInstaller --noconfirm --clean --windowed --name "RRS CAE" \
   --osx-bundle-identifier th.co.rrs.cae \
