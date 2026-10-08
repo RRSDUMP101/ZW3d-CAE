@@ -32,7 +32,7 @@ python -m rrs_cae.seed "C:\path\to\ใบเซอร์"
 
 ### ติดตั้งบน PC (ไม่ต้องติดตั้ง Python)
 
-ดาวน์โหลดที่หน้า **Releases** ของ repo › `RRS CAE สำหรับ Windows`
+ดาวน์โหลดที่หน้า **Releases** ของ repo › `RRS CAE สำหรับ Windows และ macOS`
 
 - **`RRS_CAE_Setup.exe`** — ตัวติดตั้ง ดับเบิลคลิกแล้วกด Next จนเสร็จ ไม่ต้องใช้สิทธิ์ admin
   ติดตั้งที่ `%LOCALAPPDATA%\Programs\RRS CAE` มีไอคอนใน Start Menu และ Desktop

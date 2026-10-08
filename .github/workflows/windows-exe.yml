@@ -255,7 +255,7 @@ jobs:
           echo "สร้างจาก commit ${GITHUB_SHA::7} (branch \`${GITHUB_REF_NAME}\`)" >> notes.md
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" --target "$GITHUB_SHA" --latest \
-            --title "RRS CAE สำหรับ Windows" --notes-file notes.md \
+            --title "RRS CAE สำหรับ Windows และ macOS" --notes-file notes.md \
             dist/RRS_CAE_Setup.exe dist/RRS_CAE_portable.zip \
             dist/RRS_CAE_macOS_AppleSilicon.dmg dist/RRS_CAE_macOS_Intel.dmg
 
