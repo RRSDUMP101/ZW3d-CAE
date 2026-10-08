@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -22,6 +23,9 @@ def _data_dir() -> Path:
     if os.environ.get("RRS_CAE_DATA"):
         return Path(os.environ["RRS_CAE_DATA"]).expanduser().resolve()
     if getattr(sys, "frozen", False):
+        if sys.platform == "darwin":
+            # แอป .app ถูกเซ็นไว้และ Gatekeeper อาจย้ายไปรันในโฟลเดอร์อ่านอย่างเดียว เขียนข้างตัวแอปไม่ได้
+            return Path.home() / "Library" / "Application Support" / "RRS CAE"
         return Path(sys.executable).resolve().parent / "data"
     return ROOT / "data"
 
@@ -30,12 +34,22 @@ DATA_DIR = _data_dir()
 DB_PATH = DATA_DIR / "rrs.db"
 CERT_DIR = DATA_DIR / "certs"
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"
+# ข้อมูลตั้งต้นที่แพ็กมากับแอป macOS (build_mac.sh) — คัดลอกไปโฟลเดอร์ข้อมูลเฉพาะครั้งแรก
+SEED_DIR = ROOT / "starter_data"
 
 JSON_FIELDS = ("specimens", "products")
 
 
 def now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def seed() -> bool:
+    """เปิดแอปครั้งแรกบนเครื่องใหม่: คัดลอกข้อมูลตั้งต้นที่แพ็กมา ไม่ทับฐานข้อมูลที่มีอยู่"""
+    if DB_PATH.exists() or not (SEED_DIR / "rrs.db").is_file():
+        return False
+    shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True)
+    return True
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:

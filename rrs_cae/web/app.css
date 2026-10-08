@@ -350,3 +350,9 @@ pre.code{font-family:var(--mono);font-size:11.5px;line-height:1.45;background:va
 textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .statusbar .cell.warn{color:var(--amber)}
 .cmd-sec table td{white-space:normal}
+
+/* หน้าหลังปิดโปรแกรม */
+.closed{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:100vh;padding:16px;text-align:center;color:var(--ink)}
+.closed h1{font-size:20px;margin:0 0 8px}
+.closed p{margin:0;color:var(--ink-2)}

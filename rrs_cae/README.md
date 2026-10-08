@@ -51,6 +51,29 @@ python -m rrs_cae.seed "C:\path\to\ใบเซอร์"
 ถ้าไม่มีโฟลเดอร์ `data` โปรแกรมจะสร้างฐานข้อมูลว่างให้ใหม่
 ระบุตำแหน่งอื่นได้ด้วยตัวแปร `RRS_CAE_DATA`
 
+### ติดตั้งบน Mac (ไม่ต้องติดตั้ง Python)
+
+ดาวน์โหลดจากหน้า Releases เดียวกัน เลือกไฟล์ให้ตรงกับชิปของเครื่อง (เมนู Apple › About This Mac)
+
+- **`RRS_CAE_macOS_AppleSilicon.dmg`** — ชิป M1 ขึ้นไป
+- `RRS_CAE_macOS_Intel.dmg` — ชิป Intel
+
+1. ดับเบิลคลิก .dmg แล้วลาก **RRS CAE** ไปวางที่ **Applications**
+2. เปิดครั้งแรก macOS จะขึ้นว่าตรวจสอบผู้พัฒนาไม่ได้ (แอปยังไม่ได้เซ็นกับ Apple) ให้กด Done
+   แล้วไปที่ **System Settings › Privacy & Security** กด **Open Anyway**
+   หรือพิมพ์ใน Terminal: `xattr -dr com.apple.quarantine "/Applications/RRS CAE.app"`
+3. เบราว์เซอร์เปิดหน้า `http://127.0.0.1:8742/` เอง โปรแกรมรันเบื้องหลังโดยไม่มีหน้าต่างของตัวเอง
+   ปิดหน้าเว็บไปแล้วคลิกไอคอนอีกครั้งเพื่อเปิดกลับ ปิดโปรแกรมที่เมนู **ไฟล์ › ปิดโปรแกรม**
+
+ข้อมูลบน Mac เก็บที่ `~/Library/Application Support/RRS CAE` (เปิดครั้งแรกจะคัดลอกข้อมูลตั้งต้นมาให้)
+ลบแอปหรือติดตั้งรุ่นใหม่ทับก็ไม่ลบข้อมูลนี้ log ของโปรแกรมอยู่ที่ `rrs_cae.log` ในโฟลเดอร์เดียวกัน
+
+ZW3D มีเฉพาะบน Windows: บน Mac ใช้ทะเบียนใบเซอร์ คำนวณ และส่งออก `rrs_zw3d.ini` ได้ครบ
+แต่ add-on ต้องรันบนเครื่อง Windows ที่มี ZW3D
+
+สร้างเองบน Mac ที่มี Python 3.11 ขึ้นไป: `sh rrs_cae/build_mac.sh`
+จะได้ `dist/RRS CAE.app` และ `.dmg` สำหรับชิปแบบเดียวกับเครื่องที่ build
+
 ---
 
 ## หน้าจอแบบ ZW3D Simulation
@@ -134,10 +157,13 @@ python -m rrs_cae.tests.test_calc    # สูตรคำนวณ 29 ข้อ
 python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 46 ข้อ
 python -m rrs_cae.tests.test_persist # ข้อมูลยังอยู่หลังปิดแล้วเปิดใหม่
 python -m rrs_cae.tests.test_zw3d    # แพ็กเกจและรายงาน ZW3D 2027 (28 ข้อ, 33 ข้อเมื่อตั้ง ZW3D_API_INCLUDE)
+python -m rrs_cae.tests.test_launch  # เปิดแบบแอป Mac: รันเบื้องหลัง คลิกซ้ำ ปิดจากเมนู (macOS/Linux)
 ```
 
-ทดสอบไฟล์ .exe ได้ด้วยชุดเดียวกัน โดยตั้ง `RRS_CAE_EXE` เป็นพาธไฟล์ .exe ก่อนรัน
-ทุกครั้งที่ push GitHub Actions จะรันชุดทดสอบบน Windows สร้าง .exe แล้วทดสอบ .exe ซ้ำอีกรอบ
+ทดสอบไฟล์ .exe หรือแอป Mac ได้ด้วยชุดเดียวกัน โดยตั้ง `RRS_CAE_EXE` เป็นพาธไฟล์ .exe
+หรือ `RRS CAE.app/Contents/MacOS/RRS CAE` ก่อนรัน
+ทุกครั้งที่ push GitHub Actions จะรันชุดทดสอบบน Windows และ macOS (Apple Silicon และ Intel)
+สร้าง .exe และ .app แล้วทดสอบตัวที่แพ็กแล้วซ้ำอีกรอบ
 
 ชุดทดสอบตรึงค่าที่ตรวจสอบแล้วไว้ ถ้าวันหลังแก้สูตรแล้วค่าเพี้ยน จะจับได้ทันที
 
@@ -202,6 +228,8 @@ rrs_cae/
 ├── zw3d_addon/        add-on C++ สำหรับ ZW3D WuKong 2027 (RRSZW3D)
 ├── web/               หน้าจอแบบ ZW3D (index.html, app.js, viewport.js, app.css)
 ├── installer/         ตัวติดตั้ง Windows (Inno Setup)
+├── build_exe.bat      สร้าง .exe บน Windows
+├── build_mac.sh       สร้าง .app และ .dmg บน macOS
 └── tests/
 ```
 

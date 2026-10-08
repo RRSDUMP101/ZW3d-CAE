@@ -95,6 +95,7 @@ const IC = {
   folder: '<path d="M3 6h7l2 2h9v11H3z"/>',
   heat: '<path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3 0-6 2-9z"/>',
   result: '<path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/>',
+  power: '<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   plug: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
@@ -1239,6 +1240,13 @@ function toggleOutput() {
   $("#toggleOut").textContent = o.classList.contains("min") ? "▴" : "▾";
 }
 
+async function shutdown() {
+  if (!confirm("ปิดโปรแกรม RRS CAE?\nข้อมูลที่บันทึกแล้วยังอยู่ครบ เปิดใหม่ได้จากไอคอนโปรแกรม")) return;
+  try { await post("/api/shutdown"); } catch (e) { toast(e.message); return; }
+  document.body.innerHTML = `<div class="closed"><h1>ปิดโปรแกรม RRS CAE แล้ว</h1>
+    <p>ปิดแท็บนี้ได้เลย · เปิดใหม่ได้จากไอคอนโปรแกรม</p></div>`;
+}
+
 function fileMenu() {
   const m = $("#fileMenu"), r = $("#fileBtn").getBoundingClientRect();
   if (!m.hidden) { m.hidden = true; return; }
@@ -1256,6 +1264,8 @@ function fileMenu() {
     null,
     ["refresh", "โหลดข้อมูลใหม่", () => refresh().then(() => log("โหลดข้อมูลใหม่แล้ว"))],
     ["help", "เกี่ยวกับโปรแกรม", () => log("RRS CAE — ทะเบียนวัสดุและค่าตั้งต้น CAE สำหรับ ZW3D Simulation · ไม่คำนวณ FEA แทน ZW3D และไม่แก้ไฟล์ .Z3")],
+    null,
+    ["power", "ปิดโปรแกรม", shutdown],
   ];
   m.innerHTML = items.map((it, i) => it ? `<button data-i="${i}">${icon(it[0])}${esc(it[1])}</button>` : "<hr>").join("");
   m.style.left = r.left + "px"; m.style.top = r.bottom + "px"; m.hidden = false;

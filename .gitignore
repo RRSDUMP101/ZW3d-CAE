@@ -5,3 +5,4 @@ rrs_cae/data/*.db-shm
 build/
 dist/
 *.spec
+rrs_cae/data/*.log

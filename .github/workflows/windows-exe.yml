@@ -121,9 +121,80 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  macos:
+    # แอป macOS แยกตามชิป: Apple Silicon (M1 ขึ้นไป) และ Intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: AppleSilicon
+          - os: macos-15-intel
+            arch: Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      APP_BIN: ${{ github.workspace }}/rrs_cae/dist/RRS CAE.app/Contents/MacOS/RRS CAE
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: ติดตั้ง pdfplumber
+        run: python -m pip install pdfplumber
+
+      - name: ทดสอบจากซอร์ส
+        run: |
+          python -m rrs_cae.tests.test_calc
+          python -m rrs_cae.tests.test_api
+          python -m rrs_cae.tests.test_persist
+          python -m rrs_cae.tests.test_launch
+
+      - name: คืนข้อมูลตั้งต้นที่ชุดทดสอบแก้ไป
+        run: |
+          git checkout -- rrs_cae/data
+          git clean -fdxq rrs_cae/data
+
+      - name: สร้าง RRS CAE.app และ .dmg ด้วย build_mac.sh
+        run: sh rrs_cae/build_mac.sh
+
+      - name: เปิดแอปครั้งแรก (ข้อมูลตั้งต้น) คลิกซ้ำ และปิดจากเมนู
+        env:
+          RRS_CAE_EXE: ${{ env.APP_BIN }}
+        run: |
+          python -m rrs_cae.tests.test_launch
+          test -f "$HOME/Library/Application Support/RRS CAE/rrs.db"
+
+      - name: ทดสอบ API และข้อมูลคงอยู่กับแอป
+        env:
+          RRS_CAE_EXE: ${{ env.APP_BIN }}
+        run: |
+          python -m rrs_cae.tests.test_api
+          python -m rrs_cae.tests.test_persist
+
+      - name: ตรวจไฟล์ .dmg
+        run: |
+          DMG="rrs_cae/dist/RRS_CAE_macOS_${{ matrix.arch }}.dmg"
+          MNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          codesign --verify --deep --strict "$MNT/RRS CAE.app"
+          test -L "$MNT/Applications"
+          file "$MNT/RRS CAE.app/Contents/MacOS/RRS CAE"
+          hdiutil detach "$MNT"
+          ls -l "$DMG"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RRS_CAE-macos-${{ matrix.arch }}
+          path: rrs_cae/dist/RRS_CAE_macOS_${{ matrix.arch }}.dmg
+          retention-days: 30
+          if-no-files-found: error
+
   release:
-    # ลิงก์ดาวน์โหลดถาวรในหน้า Releases — อัปเดตทุกครั้งที่ push และผ่านการทดสอบบน Windows
-    needs: build
+    # ลิงก์ดาวน์โหลดถาวรในหน้า Releases — อัปเดตทุกครั้งที่ push และผ่านการทดสอบบน Windows และ macOS
+    needs: [build, macos]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -136,7 +207,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: RRS_CAE-windows
+          pattern: RRS_CAE-*
+          merge-multiple: true
           path: dist
 
       - name: ปล่อย RRS_CAE_Setup.exe ใน Releases
@@ -148,6 +220,8 @@ jobs:
           |---|---|
           | **RRS_CAE_Setup.exe** | ติดตั้งบน PC (แนะนำ) — มีไอคอนใน Start Menu และบน Desktop ไม่ต้องใช้สิทธิ์ admin |
           | RRS_CAE_portable.zip | ไม่อยากติดตั้ง — แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe` (ต้องเก็บโฟลเดอร์ `data` ไว้ข้างกัน) |
+          | **RRS_CAE_macOS_AppleSilicon.dmg** | Mac ชิป M1/M2/M3/M4 ขึ้นไป (เมนู Apple › About This Mac › Chip: Apple …) |
+          | RRS_CAE_macOS_Intel.dmg | Mac ชิป Intel (เมนู Apple › About This Mac › Processor: Intel …) |
 
           ## ติดตั้ง
 
@@ -155,9 +229,22 @@ jobs:
           2. ถ้า Windows ขึ้น "Windows protected your PC" ให้กด **More info › Run anyway** (ไฟล์ยังไม่ได้เซ็นดิจิทัล)
           3. กด Next จนเสร็จ — โปรแกรมติดตั้งที่ `%LOCALAPPDATA%\Programs\RRS CAE`
           4. เปิด **RRS CAE** จาก Start Menu หรือ Desktop — เบราว์เซอร์จะเปิดหน้า `http://127.0.0.1:8742/` เอง
-          5. ปิดโปรแกรมด้วยการปิดหน้าต่างสีดำ (console)
+          5. ปิดโปรแกรมด้วยการปิดหน้าต่างสีดำ (console) หรือเมนู **ไฟล์ › ปิดโปรแกรม**
 
           ใบเซอร์และ Study ที่บันทึกเก็บในโฟลเดอร์ `data` ของที่ติดตั้ง ติดตั้งรุ่นใหม่ทับหรือถอนการติดตั้งก็ไม่ลบข้อมูลนี้
+
+          ## ติดตั้งบน Mac
+
+          1. ดาวน์โหลด .dmg ให้ตรงกับชิปของเครื่อง แล้วดับเบิลคลิก
+          2. ลาก **RRS CAE** ไปวางที่ **Applications**
+          3. เปิด RRS CAE จาก Applications ครั้งแรก macOS จะขึ้นว่าตรวจสอบผู้พัฒนาไม่ได้ (แอปยังไม่ได้เซ็นกับ Apple) ให้กด **Done**
+             แล้วไปที่ **System Settings › Privacy & Security** เลื่อนลงไปกด **Open Anyway** แล้วยืนยันด้วยรหัสผ่าน
+             (หรือพิมพ์ใน Terminal: `xattr -dr com.apple.quarantine "/Applications/RRS CAE.app"`)
+          4. เบราว์เซอร์จะเปิดหน้า `http://127.0.0.1:8742/` เอง โปรแกรมรันเบื้องหลัง ไม่มีหน้าต่างของตัวเอง
+             ปิดหน้าเว็บแล้วเปิดกลับได้ด้วยการคลิกไอคอนอีกครั้ง ปิดโปรแกรมที่เมนู **ไฟล์ › ปิดโปรแกรม**
+
+          ข้อมูลบน Mac เก็บที่ `~/Library/Application Support/RRS CAE` ลบแอปหรือติดตั้งรุ่นใหม่ก็ไม่ลบข้อมูลนี้
+          ZW3D มีเฉพาะบน Windows: ส่งออก `rrs_zw3d.ini` บน Mac ได้ แต่ต้องรัน add-on บนเครื่อง Windows ที่มี ZW3D
 
           add-on สำหรับ ZW3D 2027 ดาวน์โหลดได้จากในโปรแกรม: Ribbon **ZW3D 2027 › ดาวน์โหลด add-on**
           EOF
@@ -166,7 +253,8 @@ jobs:
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" --target "$GITHUB_SHA" --latest \
             --title "RRS CAE สำหรับ Windows" --notes-file notes.md \
-            dist/RRS_CAE_Setup.exe dist/RRS_CAE_portable.zip
+            dist/RRS_CAE_Setup.exe dist/RRS_CAE_portable.zip \
+            dist/RRS_CAE_macOS_AppleSilicon.dmg dist/RRS_CAE_macOS_Intel.dmg
 
   zw3d-addon:
     # คอมไพล์ add-on กับ header จริงของ ZW3D WuKong 2027 (ดึงจาก Reference Manual ของ ZWSOFT)

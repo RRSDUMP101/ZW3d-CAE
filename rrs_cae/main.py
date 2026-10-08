@@ -12,7 +12,10 @@ import json
 import mimetypes
 import re
 import shutil
+import socket
+import subprocess
 import sys
+import time
 import threading
 import webbrowser
 import zipfile
@@ -37,6 +40,7 @@ class Server(ThreadingHTTPServer):
 
 
 CON = None
+SRV = None
 LOCK = threading.Lock()
 
 
@@ -296,6 +300,13 @@ def api_upload_pdf(name: str, data: bytes):
     return service.import_pdf(CON, str(dest), store_as=str(dest))
 
 
+def api_shutdown(_q, _b):
+    """ปิดโปรแกรมจากเมนูไฟล์ — แอป macOS รันเบื้องหลังไม่มีหน้าต่างให้ปิด"""
+    if SRV:
+        threading.Timer(0.3, SRV.shutdown).start()
+    return {"ok": True}
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/heats"): api_heats,
@@ -316,6 +327,7 @@ ROUTES = {
     ("POST", "/api/zw3d/report"): api_zw3d_report,
     ("GET", "/api/zw3d/reports"): api_zw3d_reports,
     ("DELETE", "/api/zw3d/report"): api_zw3d_report_delete,
+    ("POST", "/api/shutdown"): api_shutdown,
 }
 
 
@@ -407,6 +419,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "ไม่พบปลายทางนี้"}, 404)
             return
 
+        if fn is api_shutdown and not (self.headers.get("Content-Type") or "").startswith(
+                "application/json"):
+            # ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) และเว็บอื่นสั่งปิดโปรแกรมผ่านฟอร์มไม่ได้
+            raise ApiError("ต้องส่งเป็น JSON", 415)
         body = self._read_body() if self.command in ("POST", "PATCH") else {}
         with LOCK:
             self._json(fn(q, body))
@@ -427,12 +443,46 @@ class Handler(BaseHTTPRequestHandler):
 
 def build():
     global CON
+    repo.seed()
     CON = repo.connect()
     repo.init(CON)
     return CON
 
 
+def _running() -> bool:
+    try:
+        with socket.create_connection((HOST, PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _launch(url: str) -> int:
+    """แอป macOS: เปิดเซิร์ฟเวอร์เป็นโปรเซสเบื้องหลังแล้วเปิดเบราว์เซอร์ ตัวเรียกจบทันที
+
+    ถ้าแอปค้างรันอยู่เอง macOS จะไม่เปิดซ้ำเมื่อคลิกไอคอนอีกครั้ง หน้าเว็บที่ปิดไปแล้วจะเปิดกลับไม่ได้
+    แยกเซิร์ฟเวอร์ออกไปจึงคลิกไอคอนเมื่อไรก็ได้หน้าเว็บ ปิดโปรแกรมที่เมนูไฟล์ › ปิดโปรแกรม
+    """
+    if not _running():
+        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False)
+                                  else ["-m", "rrs_cae.main"]) + ["--serve"]
+        repo.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(repo.DATA_DIR / "rrs_cae.log", "ab") as log:
+            subprocess.Popen(cmd, cwd=HERE.parent, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(120):
+            if _running():
+                break
+            time.sleep(0.25)
+        else:
+            print("เซิร์ฟเวอร์ไม่ขึ้น ดู", repo.DATA_DIR / "rrs_cae.log")
+            return 1
+    webbrowser.open(url)
+    return 0
+
+
 def main():
+    global SRV
     # หน้าต่างคำสั่ง Windows หรือการส่งออกไปไฟล์อาจใช้ cp874/cp1252 ซึ่งพิมพ์ข้อความบางตัวไม่ได้
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -440,25 +490,31 @@ def main():
         except (AttributeError, ValueError):
             pass
     url = f"http://{HOST}:{PORT}/"
+    background = "--serve" in sys.argv
+    if "--detach" in sys.argv or (getattr(sys, "frozen", False) and sys.platform == "darwin"
+                                  and not background and "--no-browser" not in sys.argv):
+        sys.exit(_launch(url))
+    browser = not background and "--no-browser" not in sys.argv
     try:
-        srv = Server((HOST, PORT), Handler)
+        SRV = Server((HOST, PORT), Handler)
     except OSError:
         # เปิดโปรแกรมซ้ำ (เช่นดับเบิลคลิกไอคอนอีกครั้ง) — ตัวที่รันอยู่แล้วใช้พอร์ตนี้ แค่เปิดหน้าเว็บให้
         print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
-        if "--no-browser" not in sys.argv:
+        if browser:
             webbrowser.open(url)
         return
     build()
     print(f"RRS CAE  —  {url}")
     print("ฐานข้อมูล:", repo.DB_PATH)
-    print("ปิดโปรแกรมด้วย Ctrl+C")
-    if "--no-browser" not in sys.argv:
+    print("ปิดโปรแกรมด้วย Ctrl+C หรือเมนูไฟล์ › ปิดโปรแกรม")
+    if browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
-        srv.serve_forever()
+        SRV.serve_forever()
     except KeyboardInterrupt:
-        print("\nปิดเรียบร้อย")
-        srv.server_close()
+        pass
+    print("\nปิดเรียบร้อย")
+    SRV.server_close()
 
 
 if __name__ == "__main__":
