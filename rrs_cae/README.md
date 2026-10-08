@@ -30,13 +30,21 @@ python -m rrs_cae.main
 python -m rrs_cae.seed "C:\path\to\ใบเซอร์"
 ```
 
-### ใช้แบบไฟล์ .exe (ไม่ต้องติดตั้ง Python)
+### ติดตั้งบน PC (ไม่ต้องติดตั้ง Python)
 
-ดาวน์โหลดที่ GitHub › Actions › **Windows .exe** › run ล่าสุดที่ผ่าน › Artifacts › `RRS_CAE-windows`
-แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe`
+ดาวน์โหลดที่หน้า **Releases** ของ repo › `RRS CAE สำหรับ Windows`
 
-หรือสร้างเองบนเครื่อง Windows ที่มี Python: ดับเบิลคลิก `build_exe.bat`
+- **`RRS_CAE_Setup.exe`** — ตัวติดตั้ง ดับเบิลคลิกแล้วกด Next จนเสร็จ ไม่ต้องใช้สิทธิ์ admin
+  ติดตั้งที่ `%LOCALAPPDATA%\Programs\RRS CAE` มีไอคอนใน Start Menu และ Desktop
+  ถ้า Windows ขึ้น "Windows protected your PC" ให้กด More info › Run anyway (ไฟล์ยังไม่ได้เซ็นดิจิทัล)
+- `RRS_CAE_portable.zip` — แบบพกพา แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe`
+
+ทุกครั้งที่ push และผ่านการทดสอบบน Windows (รวมการติดตั้งจริงแบบเงียบ) GitHub Actions จะอัปเดตไฟล์ใน Releases ให้เอง
+เปิดโปรแกรมซ้ำขณะที่เปิดอยู่แล้วจะแค่เปิดหน้าเว็บให้ ไม่เปิดตัวที่สอง
+
+สร้างเองบนเครื่อง Windows ที่มี Python: ดับเบิลคลิก `build_exe.bat`
 จะได้ `dist\RRS_CAE.exe` กับโฟลเดอร์ `dist\data`
+ถ้ามี Inno Setup 6 สร้างตัวติดตั้งต่อได้ด้วย `iscc installer\RRS_CAE.iss` จะได้ `dist\RRS_CAE_Setup.exe`
 
 **`RRS_CAE.exe` กับโฟลเดอร์ `data` ต้องอยู่ในโฟลเดอร์เดียวกันเสมอ**
 ฐานข้อมูลและใบเซอร์เก็บใน `data` ข้างไฟล์ .exe ย้ายเครื่องให้คัดลอกไปทั้งคู่
@@ -193,6 +201,7 @@ rrs_cae/
 ├── export/zw3d.py     แพ็กเกจ rrs_zw3d.ini และตรวจรายงานจาก add-on
 ├── zw3d_addon/        add-on C++ สำหรับ ZW3D WuKong 2027 (RRSZW3D)
 ├── web/               หน้าจอแบบ ZW3D (index.html, app.js, viewport.js, app.css)
+├── installer/         ตัวติดตั้ง Windows (Inno Setup)
 └── tests/
 ```
 

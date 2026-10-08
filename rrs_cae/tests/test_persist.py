@@ -74,12 +74,21 @@ try:
     got = after["body"]["payload_kg"]
     same_heats = after["heat_count"] == before["heat_count"]
     call("/api/body", "POST", {"payload_kg": old})
+    # เปิดซ้ำขณะที่ตัวแรกยังรันอยู่ (ดับเบิลคลิกไอคอนอีกครั้ง) ต้องจบเองโดยไม่ error และตัวแรกยังใช้ได้
+    try:
+        second = subprocess.run(CMD, cwd=ROOT, capture_output=True, timeout=60)
+        rc2 = second.returncode
+    except subprocess.TimeoutExpired:
+        rc2 = "ค้าง"
+    first_alive = call("/api/state")["heat_count"] == before["heat_count"]
 finally:
     stop(p)
 
-ok = abs(got - mark) < 1e-6 and same_heats
+ok = abs(got - mark) < 1e-6 and same_heats and rc2 == 0 and first_alive
 print(f"  {'ok  ' if abs(got - mark) < 1e-6 else 'FAIL'} ค่าที่บันทึกยังอยู่หลังเปิดใหม่  "
       f"ตั้ง {mark:g} ได้ {got:g}")
 print(f"  {'ok  ' if same_heats else 'FAIL'} จำนวน Heat เท่าเดิม  "
       f"{before['heat_count']} → {after['heat_count']}")
+print(f"  {'ok  ' if rc2 == 0 and first_alive else 'FAIL'} เปิดซ้ำแล้วจบเอง ตัวแรกยังทำงาน  "
+      f"exit {rc2}")
 sys.exit(0 if ok else 1)

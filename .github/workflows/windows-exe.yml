@@ -1,7 +1,7 @@
 name: Windows .exe
 
-# ทดสอบบน Windows แล้วสร้าง RRS_CAE.exe ด้วย build_exe.bat
-# ไฟล์ .exe ที่ผ่านการทดสอบดาวน์โหลดได้จากหน้า Actions › run นี้ › Artifacts › RRS_CAE-windows
+# ทดสอบบน Windows สร้าง RRS_CAE.exe ด้วย build_exe.bat และตัวติดตั้ง RRS_CAE_Setup.exe
+# เมื่อ push และผ่านทุกขั้น ไฟล์จะขึ้นที่หน้า Releases (แท็ก rrs-cae-windows) เป็นลิงก์ดาวน์โหลดถาวร
 
 on:
   push:
@@ -80,14 +80,93 @@ jobs:
           git clean -fdxq rrs_cae/data
           Copy-Item rrs_cae/data rrs_cae/dist/data -Recurse
 
+      - name: สร้างตัวติดตั้ง RRS_CAE_Setup.exe (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp "/DAppVersion=1.0.${{ github.run_number }}" rrs_cae\installer\RRS_CAE.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: ติดตั้งจริงแบบเงียบ แล้วทดสอบโปรแกรมที่ติดตั้ง
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\RRS CAE"
+          $p = Start-Process rrs_cae\dist\RRS_CAE_Setup.exe -Wait -PassThru `
+                 -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`""
+          if ($p.ExitCode) { throw "ติดตั้งไม่สำเร็จ exit $($p.ExitCode)" }
+          foreach ($f in "RRS_CAE.exe", "data\rrs.db", "unins000.exe") {
+            if (!(Test-Path "$dir\$f")) { throw "ไม่พบ $f หลังติดตั้ง" }
+          }
+          $env:RRS_CAE_EXE = "$dir\RRS_CAE.exe"
+          python -m rrs_cae.tests.test_persist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: แพ็กแบบพกพา (ไม่ต้องติดตั้ง)
+        shell: pwsh
+        run: |
+          $stage = "$env:RUNNER_TEMP\portable\RRS_CAE"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item rrs_cae/dist/RRS_CAE.exe $stage
+          Copy-Item rrs_cae/dist/data "$stage\data" -Recurse
+          Compress-Archive -Path $stage -DestinationPath rrs_cae/dist/RRS_CAE_portable.zip -Force
+          Get-Item rrs_cae/dist/RRS_CAE_Setup.exe, rrs_cae/dist/RRS_CAE_portable.zip | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v4
         with:
           name: RRS_CAE-windows
           path: |
-            rrs_cae/dist/RRS_CAE.exe
-            rrs_cae/dist/data/
+            rrs_cae/dist/RRS_CAE_Setup.exe
+            rrs_cae/dist/RRS_CAE_portable.zip
           retention-days: 30
           if-no-files-found: error
+
+  release:
+    # ลิงก์ดาวน์โหลดถาวรในหน้า Releases — อัปเดตทุกครั้งที่ push และผ่านการทดสอบบน Windows
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: rrs-cae-windows
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RRS_CAE-windows
+          path: dist
+
+      - name: ปล่อย RRS_CAE_Setup.exe ใน Releases
+        run: |
+          cat > notes.md <<'EOF'
+          ## ดาวน์โหลด
+
+          | ไฟล์ | ใช้เมื่อ |
+          |---|---|
+          | **RRS_CAE_Setup.exe** | ติดตั้งบน PC (แนะนำ) — มีไอคอนใน Start Menu และบน Desktop ไม่ต้องใช้สิทธิ์ admin |
+          | RRS_CAE_portable.zip | ไม่อยากติดตั้ง — แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe` (ต้องเก็บโฟลเดอร์ `data` ไว้ข้างกัน) |
+
+          ## ติดตั้ง
+
+          1. ดาวน์โหลด `RRS_CAE_Setup.exe` แล้วดับเบิลคลิก
+          2. ถ้า Windows ขึ้น "Windows protected your PC" ให้กด **More info › Run anyway** (ไฟล์ยังไม่ได้เซ็นดิจิทัล)
+          3. กด Next จนเสร็จ — โปรแกรมติดตั้งที่ `%LOCALAPPDATA%\Programs\RRS CAE`
+          4. เปิด **RRS CAE** จาก Start Menu หรือ Desktop — เบราว์เซอร์จะเปิดหน้า `http://127.0.0.1:8742/` เอง
+          5. ปิดโปรแกรมด้วยการปิดหน้าต่างสีดำ (console)
+
+          ใบเซอร์และ Study ที่บันทึกเก็บในโฟลเดอร์ `data` ของที่ติดตั้ง ติดตั้งรุ่นใหม่ทับหรือถอนการติดตั้งก็ไม่ลบข้อมูลนี้
+
+          add-on สำหรับ ZW3D 2027 ดาวน์โหลดได้จากในโปรแกรม: Ribbon **ZW3D 2027 › ดาวน์โหลด add-on**
+          EOF
+          echo "" >> notes.md
+          echo "สร้างจาก commit ${GITHUB_SHA::7} (branch \`${GITHUB_REF_NAME}\`)" >> notes.md
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+            --title "RRS CAE สำหรับ Windows" --notes-file notes.md \
+            dist/RRS_CAE_Setup.exe dist/RRS_CAE_portable.zip
 
   zw3d-addon:
     # คอมไพล์ add-on กับ header จริงของ ZW3D WuKong 2027 (ดึงจาก Reference Manual ของ ZWSOFT)

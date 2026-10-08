@@ -30,6 +30,12 @@ HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 HOST, PORT = "127.0.0.1", 8742
 
+
+class Server(ThreadingHTTPServer):
+    # บน Windows SO_REUSEADDR ยอมให้สองโปรแกรมจับพอร์ตเดียวกันได้ ต้องปิดไว้จึงรู้ว่าเปิดซ้ำ
+    allow_reuse_address = sys.platform != "win32"
+
+
 CON = None
 LOCK = threading.Lock()
 
@@ -433,9 +439,16 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         except (AttributeError, ValueError):
             pass
-    build()
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
     url = f"http://{HOST}:{PORT}/"
+    try:
+        srv = Server((HOST, PORT), Handler)
+    except OSError:
+        # เปิดโปรแกรมซ้ำ (เช่นดับเบิลคลิกไอคอนอีกครั้ง) — ตัวที่รันอยู่แล้วใช้พอร์ตนี้ แค่เปิดหน้าเว็บให้
+        print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
+        return
+    build()
     print(f"RRS CAE  —  {url}")
     print("ฐานข้อมูล:", repo.DB_PATH)
     print("ปิดโปรแกรมด้วย Ctrl+C")
