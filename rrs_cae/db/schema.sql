@@ -1,0 +1,150 @@
+-- RRS CAE — ฐานข้อมูลทะเบียนวัสดุและค่าตั้งต้น CAE
+-- SQLite ไฟล์เดียว ไม่ต้องติดตั้งเซิร์ฟเวอร์
+
+PRAGMA foreign_keys = ON;
+
+-- ค่ามาตรฐานรายเกรด (ค่าที่ใบเซอร์ไม่ได้ให้)
+CREATE TABLE IF NOT EXISTS grade (
+    name        TEXT PRIMARY KEY,
+    standard    TEXT NOT NULL,
+    thk_note    TEXT,
+    ys_min      REAL NOT NULL,
+    ts_min      REAL NOT NULL,
+    ts_max      REAL,
+    el_min      REAL,
+    e_mpa       REAL NOT NULL,
+    poisson     REAL NOT NULL,
+    density     REAL NOT NULL,   -- kg/m^3
+    cte         REAL,            -- 1/degC
+    k_cond      REAL,            -- W/m.degC
+    cp          REAL,            -- J/kg.degC
+    source_note TEXT
+);
+
+-- ผู้ขาย / ผู้ผลิต
+CREATE TABLE IF NOT EXISTS supplier (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'seller'   -- seller | mill
+);
+
+-- ใบเซอร์ 1 ใบ
+CREATE TABLE IF NOT EXISTS cert (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    cert_no      TEXT NOT NULL UNIQUE,
+    cert_date    TEXT,
+    seller_id    INTEGER REFERENCES supplier(id),
+    mill_id      INTEGER REFERENCES supplier(id),
+    standard     TEXT,
+    grade_name   TEXT REFERENCES grade(name),
+    order_no     TEXT,
+    do_no        TEXT,
+    thk          REAL,
+    width        REAL,
+    form         TEXT DEFAULT 'แผ่นรีดร้อน',
+    spec_ys_min  REAL,            -- ดึงจากแถว Min ในใบเซอร์เอง
+    spec_ts_min  REAL,
+    spec_ts_max  REAL,
+    spec_el_min  REAL,
+    recv_date    TEXT,            -- RRS กรอกเอง
+    po_rrs       TEXT,            -- RRS กรอกเอง
+    pdf_path     TEXT,            -- ไฟล์ PDF ต้นฉบับที่เก็บไว้
+    source       TEXT NOT NULL DEFAULT 'manual',   -- manual | pdf
+    created_at   TEXT NOT NULL
+);
+
+-- 1 Heat No. = 1 แถว
+CREATE TABLE IF NOT EXISTS heat (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    cert_id   INTEGER NOT NULL REFERENCES cert(id) ON DELETE CASCADE,
+    heat_no   TEXT NOT NULL UNIQUE,
+    mass_kg   REAL,
+    c  REAL, si REAL, mn REAL, p  REAL, s  REAL,
+    cr REAL, mo REAL, ni REAL, al REAL, als REAL,
+    b  REAL, cu REAL, n  REAL, nb REAL, ti REAL, v REAL,
+    ce_cert   REAL,       -- CE IIW ที่ผู้ผลิตคำนวณมาให้
+    pcm_cert  REAL,
+    ys        REAL,       -- ค่าจาก specimen ที่ YS ต่ำสุด
+    ts        REAL,
+    el        REAL,
+    sample_no TEXT,
+    specimens TEXT,       -- JSON รายการผลทดสอบทุกชิ้น
+    products  TEXT,       -- JSON รายการ Product No. และน้ำหนักแต่ละม้วน
+    note      TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- วัสดุที่จะสร้างในไลบรารี ZW3D
+CREATE TABLE IF NOT EXISTS material_card (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE,
+    grade_name TEXT NOT NULL REFERENCES grade(name),
+    src        TEXT NOT NULL,     -- STD | CERT
+    heat_id    INTEGER REFERENCES heat(id) ON DELETE SET NULL,
+    df_mat     REAL NOT NULL DEFAULT 1.5,
+    note       TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- ขนาดกระบะและน้ำหนักบรรทุก
+CREATE TABLE IF NOT EXISTS body_spec (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    len_mm     REAL NOT NULL,
+    wid_mm     REAL NOT NULL,
+    ht_mm      REAL NOT NULL,
+    payload_kg REAL NOT NULL,
+    df         REAL NOT NULL DEFAULT 1.5,
+    cargo_key  TEXT NOT NULL DEFAULT 'sand',
+    design_thk  REAL NOT NULL DEFAULT 2.0,   -- ความหนาแผ่นพื้นที่เลือกอยู่
+    design_span REAL NOT NULL DEFAULT 400,   -- ระยะห่างคานรองพื้นที่เลือกอยู่
+    is_active  INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+-- Study ที่ตั้งค่าไว้หรือรันไปแล้ว
+CREATE TABLE IF NOT EXISTS study (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    part          TEXT NOT NULL DEFAULT 'พื้นกระบะ',
+    so_no         TEXT,
+    customer      TEXT,
+    material_id   INTEGER REFERENCES material_card(id),
+    body_id       INTEGER REFERENCES body_spec(id),
+    thk           REAL NOT NULL,
+    span          REAL NOT NULL,
+    pressure      REAL NOT NULL,
+    cargo_name    TEXT,
+    allow_mpa     REAL NOT NULL,
+    exp_lo        REAL NOT NULL,
+    exp_hi        REAL NOT NULL,
+    defl_lo       REAL,
+    defl_hi       REAL,
+    fos_actual    REAL,          -- NULL = ยังไม่ได้กรอกผลกลับ
+    stress_actual REAL,
+    z3_file       TEXT,
+    note          TEXT,
+    created_at    TEXT NOT NULL
+);
+
+-- Study กับ Heat เป็นความสัมพันธ์หลายต่อหลาย
+CREATE TABLE IF NOT EXISTS study_heat (
+    study_id INTEGER NOT NULL REFERENCES study(id) ON DELETE CASCADE,
+    heat_id  INTEGER NOT NULL REFERENCES heat(id)  ON DELETE CASCADE,
+    PRIMARY KEY (study_id, heat_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_heat_cert   ON heat(cert_id);
+CREATE INDEX IF NOT EXISTS ix_heat_no     ON heat(heat_no);
+CREATE INDEX IF NOT EXISTS ix_study_name  ON study(name);
+
+-- รายงานจาก add-on RRSZW3D ใน ZW3D WuKong 2027 (วัสดุที่สร้าง ความหนา มวล)
+CREATE TABLE IF NOT EXISTS zw3d_report (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    study_name TEXT,
+    zw3d_file  TEXT,
+    ok         INTEGER NOT NULL DEFAULT 0,
+    payload    TEXT NOT NULL,   -- ไฟล์รายงานต้นฉบับ
+    result     TEXT NOT NULL,   -- JSON ผลตรวจเทียบกับแพ็กเกจ
+    created_at TEXT NOT NULL
+);

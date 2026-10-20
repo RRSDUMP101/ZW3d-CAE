@@ -1,0 +1,233 @@
+"""ทดสอบ API ทั้งเส้นทาง — รัน: python -m rrs_cae.tests.test_api"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+BASE = "http://127.0.0.1:8742"
+PASS, FAIL = [], []
+
+
+def ok(name, cond, extra=""):
+    (PASS if cond else FAIL).append(name)
+    print(f"  {'ok  ' if cond else 'FAIL'} {name}{('  ' + extra) if extra else ''}")
+
+
+def call(path, method="GET", body=None, raw=False):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        b = r.read()
+        return b if raw else json.loads(b)
+
+
+# RRS_CAE_EXE=พาธไฟล์ .exe เพื่อทดสอบตัวโปรแกรมที่แพ็กแล้วแทนซอร์สโค้ด
+EXE = os.environ.get("RRS_CAE_EXE")
+cmd = ([EXE, "--no-browser"] if EXE
+       else [sys.executable, "-m", "rrs_cae.main", "--no-browser"])
+print("ทดสอบ:", " ".join(cmd))
+proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.STDOUT)
+try:
+    for _ in range(240):
+        if proc.poll() is not None:
+            print(f"เซิร์ฟเวอร์ปิดตัวเอง (exit {proc.returncode})"); sys.exit(1)
+        try:
+            call("/api/state"); break
+        except Exception:
+            time.sleep(0.25)
+    else:
+        print("เซิร์ฟเวอร์ไม่ขึ้น"); sys.exit(1)
+
+    print("\n[1] สถานะและทะเบียน")
+    st = call("/api/state")
+    ok("โหลดสถานะได้", "body" in st and "eval" in st)
+    ok(f"มี {st['heat_count']} Heat ในทะเบียน", st["heat_count"] >= 11)
+    ok("รู้ว่า YS ต่ำสุดคือ Heat 909940",
+       st["lowest"] and st["lowest"]["heat_no"] == "909940",
+       f"ได้ {st['lowest']}")
+    hs = call("/api/heats")["heats"]
+    ok("ทุก Heat ผ่านการตรวจ CE",
+       all(h["ce_check"]["ok"] for h in hs),
+       str([h["heat_no"] for h in hs if not h["ce_check"]["ok"]]))
+    ok("ทุก Heat ผ่านการตรวจรับ",
+       all(h["spec_check"]["ok"] for h in hs))
+
+    print("\n[2] แก้ขนาดกระบะแล้วค่าต้องเปลี่ยนตาม")
+    call("/api/body", "POST", {"payload_kg": 3600})
+    a = call("/api/state")
+    doubled = abs(a["load"]["cases"][0]["mass_kg"] - 3600) < 1
+    ok("น้ำหนักพิกัดอัปเดต", doubled)
+    call("/api/body", "POST", {"payload_kg": 1800})
+    b = call("/api/state")
+    ok("คืนค่าเดิมได้", abs(b["load"]["cases"][0]["mass_kg"] - 1800) < 1)
+    ok("Pressure ทรายเต็มขอบ 0.00662 MPa",
+       abs(b["load"]["selected"]["p_design"] - 0.00662) < 2e-5,
+       f"ได้ {b['load']['selected']['p_design']:.5f}")
+
+    print("\n[3] ตารางความหนา")
+    m = call("/api/matrix?thk=2.0&span=400")
+    ok("ตารางครบ 36 ช่อง", len(m["cells"]) == 36)
+    ok("t2.0/S400 ประเมินเป็นก้ำกึ่ง", m["current"]["verdict"] == "marginal",
+       m["current"]["verdict"])
+    m2 = call("/api/matrix?thk=2.0&span=300")
+    ok("t2.0/S300 ผ่านเกณฑ์", m2["current"]["verdict"] == "pass")
+
+    print("\n[4] วัสดุ")
+    mats = call("/api/materials")["materials"]
+    names = [x["name"] for x in mats]
+    ok("มีวัสดุมาตรฐาน", "SS400_STD_DESIGN" in names)
+    ok("มีวัสดุจากล็อตที่ YS ต่ำสุด", "SS400_CERT_H909940" in names, str(names))
+
+    print("\n[5] Study และการกรอกผลกลับ")
+    before = len(call("/api/studies")["studies"])
+    sid = call("/api/study", "POST", {})["id"]
+    after = call("/api/studies")["studies"]
+    ok("สร้าง Study ได้", len(after) == before + 1)
+    s = next(x for x in after if x["id"] == sid)
+    ok("Study ผูกกับ Heat ที่ความหนาตรงกัน", len(s["heats"]) > 0, str(s["heats"]))
+    ok("ยังไม่มีผล FoS", s["fos_actual"] is None)
+    call("/api/study", "PATCH", {"id": sid, "fos_actual": 1.72,
+                                 "stress_actual": 142})
+    s2 = next(x for x in call("/api/studies")["studies"] if x["id"] == sid)
+    ok("กรอก FoS กลับเข้ามาได้", abs(s2["fos_actual"] - 1.72) < 1e-6)
+
+    print("\n[6] ไฟล์ส่งออก")
+    mcsv = call("/api/export/material", raw=True).decode("utf-8")
+    ok("material.csv มีหัวตารางถูกต้อง",
+       "Young's Modulus (MPa)" in mcsv and "7.850e-09" in mcsv)
+    ok("material.csv มีวัสดุที่สร้างไว้", "SS400_STD_DESIGN" in mcsv)
+    js = json.loads(call("/api/export/loadcase", raw=True).decode("utf-8"))
+    ok("loadcase.json ระบบหน่วยถูกต้อง", js["unitSystem"] == "mm-N-MPa")
+    ok("loadcase.json มีค่า Pressure",
+       abs(js["study"]["pressure_MPa"] - 0.00662) < 2e-5)
+    ok("loadcase.json มี Gravity เป็น mm/s²",
+       js["study"]["gravity"]["value_mm_s2"] == 9810)
+    md = call("/api/export/setup", raw=True).decode("utf-8")
+    ok("study_setup.md มีตารางค่าตั้งค่า", "ค่าที่ต้องกรอกใน ZW3D" in md)
+    ok("study_setup.md เตือน Large Displacement",
+       "Membrane Action" in md)
+    tr = call("/api/export/trace", raw=True).decode("utf-8")
+    ok("traceability.csv มี Study ที่เพิ่งสร้าง", "Floor_t2_S400" in tr)
+    # Study ความหนา 2.0 มม. ต้องผูกกับ Heat ที่หนา 2.0 มม. เท่านั้น
+    ok("traceability.csv มี Heat No. ตรงกับความหนาของ Study",
+       all(h in tr for h in s["heats"]), str(s["heats"]))
+    ok("ไม่เอา Heat ความหนาอื่นมาปน", "909940" not in tr)
+
+    print("\n[7] เขียนไฟล์ทั้งชุด")
+    r = call("/api/export-all", "POST", {})
+    d = Path(r["dir"])
+    ok("สร้างโฟลเดอร์ Study", d.is_dir(), str(d))
+    ok("เขียนครบ 5 ไฟล์", len(list(d.glob("*"))) >= 5,
+       str(sorted(x.name for x in d.glob("*"))))
+
+    print("\n[8] จัดการข้อผิดพลาด")
+    try:
+        call("/api/import-pdf", "POST", {"path": "/ไม่มีไฟล์นี้.pdf"})
+        ok("ไฟล์ไม่มีต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ไฟล์ไม่มีต้องขึ้น error", e.code == 404)
+    try:
+        call("/api/heat", "POST", {"cert": {}, "heat": {}})
+        ok("กรอกไม่ครบต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("กรอกไม่ครบต้องขึ้น error", e.code == 400)
+
+    call("/api/study", "DELETE" if False else "DELETE") if False else None
+    urllib.request.urlopen(urllib.request.Request(
+        f"{BASE}/api/study?id={sid}", method="DELETE"), timeout=10).read()
+    ok("ลบ Study ได้", len(call("/api/studies")["studies"]) == before)
+
+    print("\n[9] อัปโหลด PDF จากเบราว์เซอร์และหน้าจอแบบ ZW3D")
+
+    def upload(name, data):
+        req = urllib.request.Request(
+            f"{BASE}/api/upload-pdf?name={urllib.parse.quote(name)}",
+            data=data, method="POST",
+            headers={"Content-Type": "application/pdf"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code >= 500:   # ให้ log บอกสาเหตุจากเซิร์ฟเวอร์ ไม่ใช่แค่ HTTP 500
+                print(f"  อัปโหลด {name} ได้ HTTP {e.code}: "
+                      f"{e.read().decode('utf-8', 'replace')[:500]}")
+            raise
+
+    pdf = ROOT / "rrs_cae" / "data" / "certs" / "hr_2_0.pdf"
+    up = upload("hr_2_0.pdf", pdf.read_bytes())
+    ok("อัปโหลดใบเซอร์เดิมซ้ำแล้วอัปเดต ไม่เพิ่มแถวซ้ำ",
+       up["updated"] and not up["added"], str(up.get("updated")))
+    ok("จำนวน Heat เท่าเดิมหลังอัปโหลดซ้ำ",
+       call("/api/state")["heat_count"] == st["heat_count"])
+    try:
+        upload("not_a_pdf.pdf", b"hello")
+        ok("ไฟล์ที่ไม่ใช่ PDF ต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ไฟล์ที่ไม่ใช่ PDF ต้องขึ้น error", e.code == 400)
+    html = call("/", raw=True).decode("utf-8")
+    ok("หน้าจอหลักมี Ribbon และ Manager", 'id="ribbon"' in html
+       and 'id="manager"' in html and 'id="viewport"' in html)
+    ok("ไฟล์สคริปต์ Viewport โหลดได้",
+       b"Viewport" in call("/viewport.js", raw=True))
+
+    print("\n[10] เชื่อมต่อ ZW3D WuKong 2027")
+    zp = call("/api/zw3d/package")
+    ok("สร้างแพ็กเกจ ZW3D ได้", zp["error"] is None and zp["ini"], str(zp.get("error")))
+    ok("แพ็กเกจกำหนดวัสดุออกแบบ", zp["package"]["assign"] == "SS400_STD_DESIGN")
+    zini = call("/api/export/zw3d", raw=True)
+    ok("ดาวน์โหลด rrs_zw3d.ini เป็น ASCII", zini.isascii() and b"[material.1]" in zini)
+    zdir = Path(call("/api/export-all", "POST", {})["dir"])
+    ok("เขียนทั้งชุดมี rrs_zw3d.ini", (zdir / "rrs_zw3d.ini").is_file())
+    zpkg = zp["package"]
+    rep = ["[report]", "schema=rrs-zw3d-report/1", "command=RRSMaterialSync",
+           f"study={zpkg['study']['name']}", "zw3d_file=champ_floor",
+           f"assigned={zpkg['assign']}", "assign_status=ok",
+           f"sheet_metal_thickness_mm={zpkg['study']['thickness_mm']}", "mass_kg=21.5"]
+    for i, m in enumerate(zpkg["materials"], 1):
+        rep += [f"[material.{i}]", f"name={m['name']}", "status=created"]
+        rep += [f"{k}={v}" for k, v in m["values"].items()]
+    zr = call("/api/zw3d/report", "POST", {"text": "\r\n".join(rep)})
+    ok("รับรายงานจาก add-on แล้วผ่านการตรวจ", zr["ok"],
+       str([c for c in zr["checks"] if not c["ok"]]))
+    ok("หน้าสถานะเห็นรายงานล่าสุด",
+       call("/api/state")["zw3d_last"]["id"] == zr["id"])
+    try:
+        call("/api/zw3d/report", "POST", {"text": "hello"})
+        ok("ข้อความที่ไม่ใช่รายงานต้องขึ้น error", False)
+    except urllib.error.HTTPError as e:
+        ok("ข้อความที่ไม่ใช่รายงานต้องขึ้น error", e.code == 400)
+    urllib.request.urlopen(urllib.request.Request(
+        f"{BASE}/api/zw3d/report?id={zr['id']}", method="DELETE"), timeout=10).read()
+    ok("ลบรายงานทดสอบได้",
+       all(r["id"] != zr["id"] for r in call("/api/zw3d/reports")["reports"]))
+    import io
+    import zipfile
+    zz = zipfile.ZipFile(io.BytesIO(call("/api/zw3d/addon", raw=True)))
+    ok("ดาวน์โหลดซอร์ส add-on ได้ครบ",
+       {"RRSZW3D/RRSZW3D.cpp", "RRSZW3D/RRSZW3D.def", "RRSZW3D/rrs_ini.hpp"}
+       <= set(zz.namelist()), str(zz.namelist()))
+
+finally:
+    if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+print(f"\n{'=' * 70}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
+for x in FAIL:
+    print("  ไม่ผ่าน:", x)
+sys.exit(1 if FAIL else 0)

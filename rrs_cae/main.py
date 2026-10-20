@@ -1,0 +1,521 @@
+"""RRS CAE — เซิร์ฟเวอร์และ REST API
+
+ใช้ไลบรารีมาตรฐานของ Python ล้วน ไม่มี dependency ภายนอก
+(ยกเว้น pdfplumber ที่ใช้เฉพาะตอนอ่านใบเซอร์ PDF)
+
+รัน:  python -m rrs_cae.main
+"""
+from __future__ import annotations
+
+import io
+import json
+import mimetypes
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import threading
+import webbrowser
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .calc import chemistry
+from .db import repo
+from .export import files as ex
+from .export import zw3d as zx
+from . import service
+
+HERE = Path(__file__).resolve().parent
+WEB = HERE / "web"
+HOST, PORT = "127.0.0.1", 8742
+
+
+class Server(ThreadingHTTPServer):
+    # บน Windows SO_REUSEADDR ยอมให้สองโปรแกรมจับพอร์ตเดียวกันได้ ต้องปิดไว้จึงรู้ว่าเปิดซ้ำ
+    allow_reuse_address = sys.platform != "win32"
+
+
+CON = None
+SRV = None
+LOCK = threading.Lock()
+
+
+class ApiError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.msg, self.code = msg, code
+
+
+# --------------------------------------------------------------- routes
+def api_state(_q, _b):
+    st = service.design_state(CON)
+    hs = service.heats(CON)
+    lo = min((h for h in hs if h.get("ys")), key=lambda h: h["ys"], default=None)
+    return {
+        "body": st["body"], "load": st["load"], "grade": st["grade"],
+        "materials": st["materials"], "df_mat": st["df_mat"],
+        "thk": st["thk"], "span": st["span"], "eval": st["eval"],
+        "heat_count": len(hs),
+        "lowest": {"heat_no": lo["heat_no"], "ys": lo["ys"]} if lo else None,
+        "grades": [g["name"] for g in repo.grades_all(CON)],
+        "zw3d_last": _zw3d_last(),
+    }
+
+
+def api_heats(_q, _b):
+    return {"heats": service.heats(CON)}
+
+
+def api_heat_save(_q, body):
+    cert_in = body.get("cert") or {}
+    heat_in = body.get("heat") or {}
+    if not heat_in.get("heat_no"):
+        raise ApiError("ต้องระบุ Heat No.")
+    if not cert_in.get("cert_no"):
+        raise ApiError("ต้องระบุเลขที่ใบเซอร์")
+    cert_in.setdefault("source", "manual")
+    cid = repo.cert_upsert(CON, cert_in)
+    hid, created = repo.heat_upsert(CON, cid, heat_in)
+    CON.commit()
+    return {"id": hid, "created": created}
+
+
+def api_heat_delete(q, _b):
+    repo.heat_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def api_body_save(_q, body):
+    b = repo.body_update(CON, body)
+    CON.commit()
+    return {"body": b, "load": service.design_state(CON)["load"]}
+
+
+def api_matrix(q, _b):
+    st = service.design_state(CON)
+    thk = float(q.get("thk", [st["thk"]])[0])
+    span = float(q.get("span", [st["span"]])[0])
+    return service.matrix_for(CON, thk, span)
+
+
+def api_materials(_q, _b):
+    st = service.design_state(CON)
+    gname = st["grade"]["name"]
+    return {"materials": service.ensure_materials(CON, gname, st["df_mat"]),
+            "grades": repo.grades_all(CON)}
+
+
+def api_material_save(_q, body):
+    mid = repo.material_upsert(CON, body)
+    CON.commit()
+    return {"id": mid}
+
+
+def api_material_delete(q, _b):
+    repo.material_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def api_studies(_q, _b):
+    return {"studies": repo.studies_all(CON)}
+
+
+def api_study_create(_q, body):
+    st = service.design_state(CON)
+    ev = st["eval"]
+    sel = st["load"]["selected"]
+    mats = st["materials"]
+    primary = next((m for m in mats if m["src"] == "STD"), None)
+    thk, span = st["thk"], st["span"]
+    heat_ids = [h["id"] for h in repo.heats_all(CON)
+                if h.get("thk") is not None and abs(h["thk"] - thk) < 0.01]
+    sid = repo.study_create(CON, {
+        "name": body.get("name") or ex.study_name(thk, span),
+        "part": body.get("part") or "พื้นกระบะ",
+        "so_no": body.get("so_no"), "customer": body.get("customer"),
+        "material_id": primary["id"] if primary else None,
+        "body_id": st["body"]["id"],
+        "thk": thk, "span": span, "pressure": sel["p_design"],
+        "cargo_name": sel["name"], "allow_mpa": ev["allow"],
+        "exp_lo": ev["stress_lo"], "exp_hi": ev["stress_hi"],
+        "defl_lo": ev["defl_lo"], "defl_hi": ev["defl_hi"],
+        "z3_file": body.get("z3_file"), "note": body.get("note"),
+    }, heat_ids)
+    CON.commit()
+    return {"id": sid}
+
+
+def api_study_patch(_q, body):
+    sid = int(body.pop("id"))
+    repo.study_patch(CON, sid, body)
+    CON.commit()
+    return {"ok": True}
+
+
+def api_study_delete(q, _b):
+    repo.study_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def _export_payload(kind: str):
+    st = service.design_state(CON)
+    gm = service.grade_map(CON)
+    mats = st["materials"]
+    hs = repo.heats_all(CON)
+    if kind == "material":
+        return ex.material_csv(mats, gm)
+    if kind == "certs":
+        return ex.certs_csv(service.heats(CON))
+    if kind == "trace":
+        return ex.traceability_csv(repo.studies_all(CON))
+    if kind == "loadcase":
+        primary = next((m for m in mats if m["src"] == "STD"), mats[0])
+        return ex.loadcase_json(st["body"], st["grade"], primary,
+                                st["thk"], st["span"], st["df_mat"])
+    if kind == "setup":
+        return ex.setup_md(st["body"], st["grade"], mats,
+                           st["thk"], st["span"], st["df_mat"], hs)
+    if kind == "zw3d":
+        try:
+            return zx.INI_NAME, zx.ini_text(_zw3d_package())
+        except ValueError as e:
+            raise ApiError(f"สร้างแพ็กเกจ ZW3D ไม่ได้: {e}")
+    raise ApiError(f"ไม่รู้จักชนิดไฟล์ {kind}", 404)
+
+
+def api_export_all(_q, body):
+    """เขียนไฟล์ทั้งชุดลงโฟลเดอร์ชื่อเดียวกับ Study"""
+    st = service.design_state(CON)
+    name = ex.study_name(st["thk"], st["span"])
+    target = Path(body.get("dir") or (repo.DATA_DIR / "exports")) / name
+    target.mkdir(parents=True, exist_ok=True)
+    written = []
+    warnings = []
+    for kind in ("material", "setup", "loadcase", "trace", "certs", "zw3d"):
+        try:
+            fname, content = _export_payload(kind)
+        except ApiError as e:
+            warnings.append(e.msg)
+            continue
+        # INI ของ add-on ต้องเป็น ASCII ไม่มี BOM ส่วนไฟล์อื่นเป็น UTF-8
+        (target / fname).write_text(content, encoding="ascii" if kind == "zw3d" else "utf-8",
+                                    newline="")
+        written.append(fname)
+    return {"dir": str(target), "files": written, "warnings": warnings}
+
+
+# ------------------------------------------------------- ZW3D WuKong 2027
+ADDON_DIR = HERE / "zw3d_addon"
+
+
+def _zw3d_package():
+    return zx.package(service.design_state(CON), service.grade_map(CON))
+
+
+def _zw3d_last():
+    rows = repo.zw3d_reports(CON, 1)
+    if not rows:
+        return None
+    r = rows[0]
+    res = r["result"]
+    return {"id": r["id"], "ok": bool(r["ok"]), "study": r["study_name"],
+            "zw3d_file": r["zw3d_file"], "created_at": r["created_at"],
+            "failed": [c["label"] for c in res.get("checks", []) if c.get("ok") is False]}
+
+
+def api_zw3d_package(_q, _b):
+    pkg = _zw3d_package()
+    try:
+        ini, err = zx.ini_text(pkg), None
+    except ValueError as e:
+        ini, err = None, str(e)
+    return {"package": pkg, "ini": ini, "error": err, "ini_name": zx.INI_NAME,
+            "report_name": zx.REPORT_NAME, "last": _zw3d_last()}
+
+
+def api_zw3d_report(_q, body):
+    text = body.get("text") or ""
+    if not text.strip():
+        raise ApiError("ไม่มีข้อความรายงาน")
+    if len(text) > 1_000_000:
+        raise ApiError("ไฟล์รายงานใหญ่เกินไป")
+    try:
+        result = zx.evaluate_report(text, _zw3d_package())
+    except ValueError as e:
+        raise ApiError(str(e))
+    rid = repo.zw3d_report_add(CON, result, text)
+    CON.commit()
+    return {"id": rid, **result}
+
+
+def api_zw3d_reports(_q, _b):
+    return {"reports": repo.zw3d_reports(CON)}
+
+
+def api_zw3d_report_delete(q, _b):
+    repo.zw3d_report_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def zw3d_addon_zip() -> bytes:
+    """ซอร์สโค้ด add-on ทั้งโฟลเดอร์เป็น zip สำหรับดาวน์โหลด"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(ADDON_DIR.rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts:
+                z.write(f, Path("RRSZW3D") / f.relative_to(ADDON_DIR))
+    return buf.getvalue()
+
+
+def api_import_pdf(_q, body):
+    src = Path(body.get("path", "")).expanduser()
+    if not src.is_file():
+        raise ApiError(f"ไม่พบไฟล์ {src}", 404)
+    repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
+    dest = repo.CERT_DIR / src.name
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    return service.import_pdf(CON, str(dest), store_as=str(dest))
+
+
+MAX_UPLOAD = 25 * 1024 * 1024
+
+
+def api_upload_pdf(name: str, data: bytes):
+    """รับไฟล์ PDF ที่ลากวางจากเบราว์เซอร์ — เก็บลง data/certs แล้วอ่านเหมือน import-pdf"""
+    if not data.startswith(b"%PDF"):
+        raise ApiError("ไฟล์ที่ส่งมาไม่ใช่ PDF")
+    stem = re.sub(r"[^\w.\-]", "_", Path(name).stem, flags=re.UNICODE) or "upload"
+    repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
+    dest = repo.CERT_DIR / f"{stem}.pdf"
+    dest.write_bytes(data)
+    return service.import_pdf(CON, str(dest), store_as=str(dest))
+
+
+def api_shutdown(_q, _b):
+    """ปิดโปรแกรมจากเมนูไฟล์ — แอป macOS รันเบื้องหลังไม่มีหน้าต่างให้ปิด"""
+    if SRV:
+        threading.Timer(0.3, SRV.shutdown).start()
+    return {"ok": True}
+
+
+ROUTES = {
+    ("GET", "/api/state"): api_state,
+    ("GET", "/api/heats"): api_heats,
+    ("POST", "/api/heat"): api_heat_save,
+    ("DELETE", "/api/heat"): api_heat_delete,
+    ("POST", "/api/body"): api_body_save,
+    ("GET", "/api/matrix"): api_matrix,
+    ("GET", "/api/materials"): api_materials,
+    ("POST", "/api/material"): api_material_save,
+    ("DELETE", "/api/material"): api_material_delete,
+    ("GET", "/api/studies"): api_studies,
+    ("POST", "/api/study"): api_study_create,
+    ("PATCH", "/api/study"): api_study_patch,
+    ("DELETE", "/api/study"): api_study_delete,
+    ("POST", "/api/export-all"): api_export_all,
+    ("POST", "/api/import-pdf"): api_import_pdf,
+    ("GET", "/api/zw3d/package"): api_zw3d_package,
+    ("POST", "/api/zw3d/report"): api_zw3d_report,
+    ("GET", "/api/zw3d/reports"): api_zw3d_reports,
+    ("DELETE", "/api/zw3d/report"): api_zw3d_report_delete,
+    ("POST", "/api/shutdown"): api_shutdown,
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "RRS-CAE"
+
+    def log_message(self, fmt, *args):
+        if "--verbose" in sys.argv:
+            super().log_message(fmt, *args)
+
+    # -------------------------------------------------------- helpers
+    def _send(self, code, body: bytes, ctype: str, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str
+                                    ).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _read_body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        raw = self.rfile.read(n).decode("utf-8")
+        try:
+            return json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            raise ApiError("ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง")
+
+    def _static(self, path: str):
+        rel = (path.lstrip("/") or "index.html")
+        f = (WEB / rel).resolve()
+        if not str(f).startswith(str(WEB.resolve())) or not f.is_file():
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or "javascript" in ctype:
+            ctype += "; charset=utf-8"
+        self._send(200, f.read_bytes(), ctype)
+
+    def _dispatch(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/zw3d/addon":
+            if not ADDON_DIR.is_dir():
+                raise ApiError("ไม่พบซอร์สโค้ด add-on ในโปรแกรมนี้", 404)
+            self._send(200, zw3d_addon_zip(), "application/zip",
+                       {"Content-Disposition": 'attachment; filename="RRSZW3D_addon.zip"'})
+            return
+
+        if u.path.startswith("/api/export/"):
+            kind = u.path.rsplit("/", 1)[-1]
+            with LOCK:
+                fname, content = _export_payload(kind)
+            data = content.encode("utf-8")
+            ctype = ("text/plain; charset=us-ascii" if fname.endswith(".ini")
+                     else "application/json; charset=utf-8" if fname.endswith("json")
+                     else "text/markdown; charset=utf-8" if fname.endswith("md")
+                     else "text/csv; charset=utf-8")
+            safe = re.sub(r'[^A-Za-z0-9._-]', '_', fname)
+            self._send(200, data, ctype,
+                       {"Content-Disposition":
+                        f'attachment; filename="{safe}"'})
+            return
+
+        if self.command == "POST" and u.path == "/api/upload-pdf":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_UPLOAD:
+                raise ApiError("ไฟล์ใหญ่เกิน 25 MB", 413)
+            data = self.rfile.read(n)
+            with LOCK:
+                self._json(api_upload_pdf(q.get("name", ["upload.pdf"])[0], data))
+            return
+
+        fn = ROUTES.get((self.command, u.path))
+        if not fn:
+            if self.command in ("GET", "HEAD"):
+                self._static(u.path)
+            else:
+                self._json({"error": "ไม่พบปลายทางนี้"}, 404)
+            return
+
+        if fn is api_shutdown and not (self.headers.get("Content-Type") or "").startswith(
+                "application/json"):
+            # ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) และเว็บอื่นสั่งปิดโปรแกรมผ่านฟอร์มไม่ได้
+            raise ApiError("ต้องส่งเป็น JSON", 415)
+        body = self._read_body() if self.command in ("POST", "PATCH") else {}
+        with LOCK:
+            self._json(fn(q, body))
+
+    def _run(self):
+        try:
+            self._dispatch()
+        except ApiError as e:
+            self._json({"error": e.msg}, e.code)
+        except Exception as e:                       # noqa: BLE001
+            import traceback
+            if "--verbose" in sys.argv:
+                traceback.print_exc()
+            self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = _run
+
+
+def build():
+    global CON
+    repo.seed()
+    CON = repo.connect()
+    repo.init(CON)
+    return CON
+
+
+def _running() -> bool:
+    try:
+        with socket.create_connection((HOST, PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _launch(url: str) -> int:
+    """แอป macOS: เปิดเซิร์ฟเวอร์เป็นโปรเซสเบื้องหลังแล้วเปิดเบราว์เซอร์ ตัวเรียกจบทันที
+
+    ถ้าแอปค้างรันอยู่เอง macOS จะไม่เปิดซ้ำเมื่อคลิกไอคอนอีกครั้ง หน้าเว็บที่ปิดไปแล้วจะเปิดกลับไม่ได้
+    แยกเซิร์ฟเวอร์ออกไปจึงคลิกไอคอนเมื่อไรก็ได้หน้าเว็บ ปิดโปรแกรมที่เมนูไฟล์ › ปิดโปรแกรม
+    """
+    if not _running():
+        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False)
+                                  else ["-m", "rrs_cae.main"]) + ["--serve"]
+        repo.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(repo.DATA_DIR / "rrs_cae.log", "ab") as log:
+            subprocess.Popen(cmd, cwd=HERE.parent, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(120):
+            if _running():
+                break
+            time.sleep(0.25)
+        else:
+            print("เซิร์ฟเวอร์ไม่ขึ้น ดู", repo.DATA_DIR / "rrs_cae.log")
+            return 1
+    webbrowser.open(url)
+    return 0
+
+
+def main():
+    global SRV
+    # หน้าต่างคำสั่ง Windows หรือการส่งออกไปไฟล์อาจใช้ cp874/cp1252 ซึ่งพิมพ์ข้อความบางตัวไม่ได้
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except (AttributeError, ValueError):
+            pass
+    url = f"http://{HOST}:{PORT}/"
+    background = "--serve" in sys.argv
+    if "--detach" in sys.argv or (getattr(sys, "frozen", False) and sys.platform == "darwin"
+                                  and not background and "--no-browser" not in sys.argv):
+        sys.exit(_launch(url))
+    browser = not background and "--no-browser" not in sys.argv
+    try:
+        SRV = Server((HOST, PORT), Handler)
+    except OSError:
+        # เปิดโปรแกรมซ้ำ (เช่นดับเบิลคลิกไอคอนอีกครั้ง) — ตัวที่รันอยู่แล้วใช้พอร์ตนี้ แค่เปิดหน้าเว็บให้
+        print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
+        if browser:
+            webbrowser.open(url)
+        return
+    build()
+    print(f"RRS CAE  —  {url}")
+    print("ฐานข้อมูล:", repo.DB_PATH)
+    print("ปิดโปรแกรมด้วย Ctrl+C หรือเมนูไฟล์ › ปิดโปรแกรม")
+    if browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        SRV.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    print("\nปิดเรียบร้อย")
+    SRV.server_close()
+
+
+if __name__ == "__main__":
+    main()

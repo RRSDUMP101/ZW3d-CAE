@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+rrs_cae/data/*.db-wal
+rrs_cae/data/*.db-shm
+build/
+dist/
+*.spec
+rrs_cae/data/*.log

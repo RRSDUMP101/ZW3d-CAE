@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RRS CAE Simulation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- แถบชื่อ + Quick Access แบบ ZW3D -->
+  <header class="titlebar">
+    <button class="filebtn" id="fileBtn" aria-haspopup="menu">ไฟล์</button>
+    <div class="qat" id="qat"></div>
+    <div class="doc-title" id="docTitle">RRS CAE</div>
+    <div class="title-right">
+      <span class="db-state" id="dbState">กำลังโหลด…</span>
+    </div>
+  </header>
+
+  <!-- Ribbon -->
+  <nav class="ribbon-tabs" id="ribbonTabs" role="tablist"></nav>
+  <div class="ribbon" id="ribbon"></div>
+
+  <div class="main" id="main">
+    <!-- Manager: ต้นไม้ Study หรือฟอร์มคำสั่ง -->
+    <aside class="manager" id="manager"></aside>
+    <div class="splitter" id="splitter" aria-hidden="true"></div>
+
+    <!-- พื้นที่ทำงาน: แท็บเอกสาร + Viewport -->
+    <section class="workspace">
+      <div class="doc-tabs" id="docTabs" role="tablist"></div>
+      <div class="doc-body">
+        <div class="viewport" id="viewport">
+          <canvas id="vpCanvas"></canvas>
+          <div class="hud" id="hud"></div>
+          <div class="legend" id="legend"></div>
+          <div class="result-box" id="resultBox"></div>
+          <div class="probe" id="probe" hidden></div>
+          <div class="vp-note" id="vpNote"></div>
+        </div>
+        <div class="doc-page" id="docPage" hidden></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- หน้าต่างข้อความ -->
+  <section class="output" id="output">
+    <div class="output-head">
+      <span>ข้อความ</span>
+      <button class="icon-btn" id="clearLog" title="ล้างข้อความ">ล้าง</button>
+      <button class="icon-btn" id="toggleOut" title="ย่อ/ขยาย">▾</button>
+    </div>
+    <div class="output-body" id="log"></div>
+  </section>
+
+  <footer class="statusbar" id="statusbar"></footer>
+</div>
+
+<div class="menu" id="fileMenu" role="menu" hidden></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="viewport.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

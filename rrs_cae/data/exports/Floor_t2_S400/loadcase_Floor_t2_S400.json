@@ -1,0 +1,95 @@
+{
+  "generated": "2026-10-02",
+  "unitSystem": "mm-N-MPa",
+  "body": {
+    "length_mm": 2670.0,
+    "width_mm": 1960.0,
+    "sideHeight_mm": 300.0,
+    "ratedPayload_kg": 1800.0,
+    "dynamicFactor": 1.5,
+    "floorArea_m2": 5.2332,
+    "volume_m3": 1.57
+  },
+  "cargoCases": [
+    {
+      "name": "พิกัดที่แจ้งลูกค้า",
+      "density_kgm3": null,
+      "mass_kg": 1800,
+      "pressureRaw_MPa": 0.003374,
+      "pressureDesign_MPa": 0.005061
+    },
+    {
+      "name": "ดินร่วนเต็มขอบ",
+      "density_kgm3": 1400,
+      "mass_kg": 2198,
+      "pressureRaw_MPa": 0.00412,
+      "pressureDesign_MPa": 0.00618
+    },
+    {
+      "name": "ทรายแห้งเต็มขอบ",
+      "density_kgm3": 1500,
+      "mass_kg": 2355,
+      "pressureRaw_MPa": 0.004415,
+      "pressureDesign_MPa": 0.006622
+    },
+    {
+      "name": "หินคลุกเต็มขอบ",
+      "density_kgm3": 1600,
+      "mass_kg": 2512,
+      "pressureRaw_MPa": 0.004709,
+      "pressureDesign_MPa": 0.007063
+    },
+    {
+      "name": "ทรายชื้น/กรวดเต็มขอบ",
+      "density_kgm3": 1800,
+      "mass_kg": 2826,
+      "pressureRaw_MPa": 0.005297,
+      "pressureDesign_MPa": 0.007946
+    }
+  ],
+  "selectedCase": "ทรายแห้งเต็มขอบ",
+  "material": {
+    "name": "SS400_STD_DESIGN",
+    "youngsModulus_MPa": 206000.0,
+    "poisson": 0.3,
+    "density_tonne_mm3": 7.85e-09,
+    "density_kg_m3": 7850.0,
+    "yield_MPa": 245.0,
+    "tensile_MPa": 400.0
+  },
+  "study": {
+    "name": "Floor_t2_S400",
+    "elementType": "shell",
+    "analysis": "linear static + large displacement",
+    "thickness_mm": 2.0,
+    "crossMemberSpacing_mm": 400.0,
+    "pressure_MPa": 0.006622,
+    "gravity": {
+      "axis": "-Z",
+      "value_mm_s2": 9810.0,
+      "value_m_s2": 9.81
+    },
+    "constraint": "weld line to cross members",
+    "meshGeneral_mm": [
+      15,
+      20
+    ],
+    "meshRefined_mm": 5
+  },
+  "acceptance": {
+    "allowable_MPa": 163.3,
+    "expectedStress_MPa": [
+      132.4,
+      198.7
+    ],
+    "expectedDeflection_mm": [
+      3.21,
+      16.07
+    ],
+    "expectedFoS": [
+      1.23,
+      1.85
+    ],
+    "verdict": "marginal"
+  }
+}
