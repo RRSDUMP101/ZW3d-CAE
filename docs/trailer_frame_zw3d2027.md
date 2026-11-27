@@ -47,7 +47,9 @@
 
 ## 4. Study และ Shell
 
-* Study: **Linear Static** หนึ่ง Study ต่อหนึ่ง Load case (ข้อ 6)
+* Study: Ribbon **Simulation › New Structure** › หัวข้อ **Structural Statics › Static** › กด ✓ — หนึ่ง Study ต่อหนึ่ง Load case (ข้อ 6)
+* ตรวจโก่งเดาะ: New Structure › Structural Statics › **Linear Buckling** (ข้อ 9)
+* ผิวกลางสำหรับ Shell: Ribbon Simulation › กลุ่ม Geometry Process › **Mid-surface by Offset**
 * ชิ้นพับและแผ่นทั้งหมดใช้ **Shell** ตามความหนาจริง:
 
 | ชิ้น | ความหนา Shell |
@@ -127,7 +129,7 @@ Study เป็นเชิงเส้น ถ้าไม่สะดวกท�
 
 แบบ A ท้ายตกเกิน 20 มม. จึงต้องพึ่งโครงตู้ (แบบ B) — ถ้าแบบ B ยังเกิน ให้ใส่ค้ำทแยงผนังหน้า/ท้าย หรือย้ายเพลาไปหลังอีกเล็กน้อย โดยแรงที่หัวลากต้องไม่เกิน 10 %
 
-ถ้า ZW3D รุ่นที่ใช้มี **Buckling** ให้รัน LC3 ด้วย: ตัวคูณการโก่งเดาะต้อง ≥ 3 (ปีกล่าง C หนา 3 มม. เหนือเพลาถูกกด)
+รัน **Linear Buckling** กับ LC3 ด้วย: ตัวคูณการโก่งเดาะต้อง ≥ 3 (ปีกล่าง C หนา 3 มม. เหนือเพลาถูกกด)
 
 ## 10. ที่มาของตัวเลข
 
