@@ -18,7 +18,7 @@
 
 | ลำดับ | ปุ่ม (กลุ่ม) | ใช้กับข้อ |
 |---|---|---|
-| 1 | Global Settings (Simulation Task) | หน่วย mm · N · MPa |
+| 1 | Unit Manager (Utilities) — ถ้าไม่มีหน่วยให้เลือก ดูที่ Global Settings | ระบบหน่วย mm · N · s · t (ความเค้น MPa, Density t/mm³, Gravity mm/s²) |
 | 2 | Material Library (Property) | ข้อ 3 วัสดุ |
 | 3 | Mid-surface by Offset (Geometry Process) | ข้อ 4 ผิวกลางชิ้นแผ่น |
 | 4 | Section Manager (Property) | ข้อ 4 ความหนา Shell |
