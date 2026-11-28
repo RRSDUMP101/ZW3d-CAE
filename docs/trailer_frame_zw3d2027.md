@@ -12,6 +12,26 @@
 | แรงกดลูกบอล | ≤ 10 % ของน้ำหนักหาง (ออกแบบไว้ 7 %) | Ford |
 | บรรทุกสูงสุด | 3,200 กก. | 4,500 − 1,300 |
 
+## ปุ่มบน Ribbon ZW3D 2027X (แท็บ Simulation หลังสร้าง Study แล้ว)
+
+ภาพประกอบ: `zw3d_trailer_step1.png` · `zw3d_trailer_step2.png` · `zw3d_trailer_step3.png`
+
+| ลำดับ | ปุ่ม (กลุ่ม) | ใช้กับข้อ |
+|---|---|---|
+| 1 | Global Settings (Simulation Task) | หน่วย mm · N · MPa |
+| 2 | Material Library (Property) | ข้อ 3 วัสดุ |
+| 3 | Mid-surface by Offset (Geometry Process) | ข้อ 4 ผิวกลางชิ้นแผ่น |
+| 4 | Section Manager (Property) | ข้อ 4 ความหนา Shell |
+| 5 | Bonded Contact (Interaction) · ต้นไม้ Static1 › Bonded Contact | ข้อ 2 ชิ้นที่เชื่อมติดกัน |
+| P | ต้นไม้ Static1 › Part | ข้อ 2 เลือกเฉพาะชิ้นโครง |
+| 6 | Fixed Geometry ▾ (Mechanical Boundary) · ต้นไม้ › Constraint | ข้อ 7 |
+| 7 | Force ▾ (Mechanical Boundary) · ต้นไม้ › Mechanical Load | ข้อ 5–6 |
+| 8 | Create Mesh · Edge Control (Mesh) | ข้อ 8 |
+| 9 | Check แล้ว Calculate (Analysis) | รัน |
+| 10 | Switch Post-Processing (Analysis) | ข้อ 9 อ่านผล |
+
+ชนิดย่อยใต้ปุ่ม ▾ (เช่น Pressure, Gravity, การยึดทีละแกน) ยังไม่ได้ยืนยันจากหน้าจอ
+
 ## 1. ระบบพิกัด (เดียวกับไฟล์ .Z3)
 
 * Y ตามยาวหาง **หน้าเป็นลบ** · กึ่งกลางตู้ y = 0 · ตัวตู้ y −2,850 … +2,850
