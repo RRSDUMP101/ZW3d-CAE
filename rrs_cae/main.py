@@ -309,10 +309,10 @@ def _fea_error(fn):
 
 
 def api_fea_defaults(q, _b):
-    from .fea import body as fb, sections as fs
+    from .fea import sections as fs
     kind = q.get("kind", ["dump"])[0]
-    return {"spec": _fea_error(lambda: fb.normalize({"kind": kind})),
-            "materials": service.fea_materials(CON),
+    return {"spec": _fea_error(lambda: service._fea_body().normalize({"kind": kind})),
+            "materials": _fea_error(lambda: service.fea_materials(CON)),
             "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON)}
 
 

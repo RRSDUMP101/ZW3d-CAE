@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from .calc import chemistry, load, plate
 from .db import repo
-from .fea import body as fea_body
-from .fea import sections as fea_sections
 
 
 def grade_map(con) -> dict[str, dict]:
@@ -124,10 +122,19 @@ def import_pdf(con, path: str, store_as: str | None = None) -> dict:
 
 
 # ------------------------------------------------------------------ RRS FEA
+def _fea_body():
+    """โหลดตัวแก้ตอนใช้งาน — ส่วนอื่นของโปรแกรม (ใบเซอร์ ส่งออก ZW3D) ทำงานได้แม้เครื่องไม่มี numpy"""
+    try:
+        from .fea import body
+    except ImportError as e:
+        raise ValueError("RRS FEA ต้องใช้ numpy — ติดตั้งด้วยคำสั่ง pip install numpy") from e
+    return body
+
+
 def fea_materials(con) -> dict:
     """วัสดุสำหรับ FEA: ค่าในตัวโปรแกรม ทับด้วยค่ามาตรฐานรายเกรดในฐานข้อมูล"""
     out = {n: {"E": v[0], "nu": v[1], "density": v[2], "fy": v[3]}
-           for n, v in fea_body.MATERIALS.items()}
+           for n, v in _fea_body().MATERIALS.items()}
     for g in repo.grades_all(con):
         out[g["name"]] = {"E": g["e_mpa"], "nu": g["poisson"], "density": g["density"],
                           "fy": g["ys_min"]}
@@ -141,7 +148,7 @@ def fea_report_no(mid: int | None, rev: int | None) -> str:
 def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True) -> dict:
     """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง"""
     spec = {k: v for k, v in (spec or {}).items() if k != "materials"}
-    res = fea_body.analyze({**spec, "materials": fea_materials(con)}, detail=detail)
+    res = _fea_body().analyze({**spec, "materials": fea_materials(con)}, detail=detail)
     res["spec"].pop("materials", None)
     res["id"], res["rev"] = mid, None
     if save:
@@ -170,4 +177,5 @@ def fea_models(con) -> list[dict]:
 
 
 def fea_section(text: str) -> dict:
-    return fea_sections.parse(text).to_dict()
+    from .fea import sections
+    return sections.parse(text).to_dict()
