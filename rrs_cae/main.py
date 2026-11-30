@@ -322,6 +322,33 @@ def api_fea_run(_q, body):
                                               bool(body.get("save")), body.get("detail", True)))
 
 
+def api_fea_capacity(_q, body):
+    return _fea_error(lambda: service.fea_capacity(CON, body.get("spec") or {}))
+
+
+def api_fea_advise(_q, body):
+    return _fea_error(lambda: service.fea_advise(CON, body.get("spec") or {}))
+
+
+def api_fea_inp(_q, body):
+    return _fea_error(lambda: service.fea_inp(CON, body.get("spec") or {}, body.get("case") or ""))
+
+
+def api_fea_ccx(_q, body):
+    return _fea_error(lambda: service.fea_ccx(CON, body.get("spec") or {}, body.get("case") or ""))
+
+
+def api_fea_ccx_status(_q, _b):
+    exe = service.ccx_find(CON)
+    return {"found": bool(exe), "exe": exe, "setting": repo.setting_get(CON, "ccx_path", "")}
+
+
+def api_fea_ccx_path(_q, body):
+    repo.setting_set(CON, "ccx_path", (body.get("path") or "").strip() or None)
+    CON.commit()
+    return api_fea_ccx_status(_q, body)
+
+
 def api_fea_models(_q, _b):
     return {"models": service.fea_models(CON)}
 
@@ -398,6 +425,12 @@ ROUTES = {
     ("DELETE", "/api/zw3d/report"): api_zw3d_report_delete,
     ("GET", "/api/fea/defaults"): api_fea_defaults,
     ("POST", "/api/fea/run"): api_fea_run,
+    ("POST", "/api/fea/capacity"): api_fea_capacity,
+    ("POST", "/api/fea/advise"): api_fea_advise,
+    ("POST", "/api/fea/inp"): api_fea_inp,
+    ("POST", "/api/fea/ccx"): api_fea_ccx,
+    ("GET", "/api/fea/ccx"): api_fea_ccx_status,
+    ("POST", "/api/fea/ccx-path"): api_fea_ccx_path,
     ("GET", "/api/fea/models"): api_fea_models,
     ("GET", "/api/fea/model"): api_fea_model,
     ("DELETE", "/api/fea/model"): api_fea_model_delete,

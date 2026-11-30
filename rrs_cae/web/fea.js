@@ -7,8 +7,13 @@
 const FEA = (() => {
   const st = {
     spec: null, res: null, id: null, models: [], mats: {}, vehicles: [], busy: false, dirty: false,
-    view: { case: null, mode: "stress", amp: 1, yaw: -0.65, el: 0.55, zf: 1, pan: [0, 0], xray: false, mesh: true },
+    cap: null, adv: null, ccx: null, ccxInfo: null, work: "",
+    view: { case: "__env", mode: "util", amp: 1, yaw: -0.65, el: 0.55, zf: 1, pan: [0, 0], xray: false, mesh: true,
+            hide: {}, anim: false },
   };
+  const ENV = "__env";
+  const GL = { floor: "แผ่นพื้น", cross: "คานขวาง", rail: "คานยาว", edge: "คานขอบ", side: "ฝาข้าง", front: "หน้าโปร",
+               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก" };
   const KIND = { dump: "กระบะดั้มพ์", flat: "กระบะพื้นเรียบ", trailer: "หางลาก" };
   const STL = { pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "ไม่ผ่าน", info: "ข้อมูล" };
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
@@ -28,7 +33,7 @@ const FEA = (() => {
   async function loadDefaults(kind, replace = true) {
     const r = await get(`/api/fea/defaults?kind=${kind}`);
     st.mats = r.materials; st.vehicles = r.vehicles;
-    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; keep(); }
+    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.cap = st.adv = st.ccx = null; keep(); }
   }
   async function loadModels() { st.models = (await get("/api/fea/models")).models; }
   async function init() {
@@ -45,7 +50,7 @@ const FEA = (() => {
   }
   async function openModel(id) {
     const r = await get(`/api/fea/model?id=${id}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; keep();
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.cap = st.adv = st.ccx = null; keep();
     openDoc("fea");
     await run(false);
   }
@@ -69,7 +74,8 @@ const FEA = (() => {
       if (save) { st.id = r.id; await loadModels(); }
       keep();
       const keys = r.cases.map(c => c.key);
-      if (!keys.includes(st.view.case)) st.view.case = (r.worst && keys.includes(r.worst.case)) ? r.worst.case : keys[0];
+      if (!keys.includes(st.view.case)) st.view.case = ENV;
+      st.view.hide = {}; st.cap = st.ccx = null;
       const w = r.worst;
       log(`FEA ${r.name}: ${STL[r.status]} · ${n0(r.model.dof)} องศาอิสระ · ${r.seconds} วินาที`
         + (w ? ` · หนักสุด ${w.label} ${w.what} ${(w.util * 100).toFixed(0)} %` : "")
@@ -82,13 +88,60 @@ const FEA = (() => {
     }
     return good;
   }
+  /* ---------------------------- ผู้ช่วย ---------------------------- */
+  const worstCase = () => { const r = st.res; return (r && r.worst && r.cases.some(c => c.key === r.worst.case)) ? r.worst.case : r.cases[0].key; };
+  const curCase = () => (st.view.case === ENV ? worstCase() : st.view.case);
+  async function assist(label, fn) {
+    if (!st.spec || st.busy || st.work) return;
+    st.work = label; openDoc("fea"); prompt_(label);
+    try { await fn(); } catch (e) { toast(e.message, 7000); log(`${label} ${e.message}`, "e"); }
+    finally { st.work = ""; prompt_(IDLE_PROMPT); renderDocs(); }
+  }
+  const capacity = () => assist("กำลังหาน้ำหนักบรรทุกสูงสุด…", async () => {
+    st.cap = await post("/api/fea/capacity", { spec: st.spec });
+    log(`น้ำหนักบรรทุกสูงสุดของแบบนี้ ≈ ${n0(st.cap.payload_max)} กก.` + (st.cap.governed ? ` · จำกัดโดย ${st.cap.governed.label}` : ""), "o");
+  });
+  const advise = () => assist("กำลังลองแก้แบบให้ผ่าน… (อาจใช้เวลา 10–30 วินาที)", async () => {
+    st.adv = await post("/api/fea/advise", { spec: st.spec });
+    log(st.adv.changes.length ? `แนะนำการแก้ ${st.adv.changes.length} รายการ → ${STL[st.adv.after.status]}` : "ไม่มีรายการที่ต้องแก้", st.adv.after.status === "pass" ? "o" : "w");
+  });
+  function applyAdvice() {
+    if (!st.adv || !st.adv.spec) return;
+    st.spec = st.adv.spec; st.dirty = true; st.adv = null; keep();
+    log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่", "o");
+    run(false);
+  }
+  const ccxCheck = () => assist("กำลังให้ CalculiX แก้โมเดลเดียวกันเพื่อเทียบผล…", async () => {
+    st.ccxInfo = await get("/api/fea/ccx");
+    if (!st.ccxInfo.found) { st.ccx = { missing: true }; return; }
+    st.ccx = await post("/api/fea/ccx", { spec: st.spec, case: curCase() });
+    log(`CalculiX เทียบกับ RRS FEA (${st.ccx.title}): ต่างกันสูงสุด ${f(st.ccx.max_diff_pct, 1)} %`, st.ccx.agree === "poor" ? "w" : "o");
+  });
+  async function ccxPath(path) {
+    st.ccxInfo = await post("/api/fea/ccx-path", { path });
+    if (st.ccxInfo.found) { toast("พบ CalculiX แล้ว"); st.ccx = null; ccxCheck(); } else { toast("ไม่พบไฟล์ ccx ในตำแหน่งนี้", 5000); renderDocs(); }
+  }
+  async function inpDownload() {
+    try {
+      const r = await post("/api/fea/inp", { spec: st.spec, case: curCase() });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([r.text], { type: "text/plain" })); a.download = r.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      log(`ส่งออก ${r.name} (เปิดใน PrePoMax หรือรันด้วย ccx ได้)`, "o");
+    } catch (e) { toast(e.message, 6000); }
+  }
+
   function report() {
     if (!st.id || st.dirty || !st.res) { toast("กด \"บันทึกผล\" ก่อน จึงจะออกรายงานพร้อมเลขที่ได้", 5000); return; }
     window.open(`/api/fea/report?id=${st.id}`, "_blank");
   }
 
   /* ------------------------------ Ribbon ------------------------------ */
-  const mode = m => () => { st.view.mode = m; if (activeDoc === "fea") renderDocs(); else openDoc("fea"); };
+  const mode = m => () => { setMode(m); if (activeDoc === "fea") renderDocs(); else openDoc("fea"); };
+  function setMode(m) {
+    st.view.mode = m;
+    if (m !== "util" && st.view.case === ENV && st.res) st.view.case = worstCase();
+  }
   const ribbon = {
     label: "โครงสร้าง FEA", groups: [
       { name: "แบบใหม่", btns: [
@@ -100,7 +153,12 @@ const FEA = (() => {
       { name: "วิเคราะห์", btns: [
         { label: "วิเคราะห์", icon: "study", ic: "green", tip: "สร้าง Mesh แก้สมการ และตัดสินผลทุกกรณีโหลด", run: () => run(false) },
         { label: "บันทึกผล", icon: "export", ic: "blue", tip: "วิเคราะห์แล้วบันทึกลงทะเบียนแบบ พร้อมออกเลขรายงาน", run: () => run(true) }] },
+      { name: "ผู้ช่วย", btns: [
+        { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
+        { label: "แนะนำการแก้", icon: "help", ic: "violet", tip: "ให้โปรแกรมลองขยับขนาดชิ้นส่วนที่ไม่ผ่านจนผ่าน แล้วบอกว่าต้องเปลี่ยนอะไร", run: advise },
+        { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
+        { label: "ใช้กำลัง %", icon: "matrix", ic: "green", tip: "สีเขียว-เหลือง-แดง ตามสัดส่วนที่ใช้ไปเทียบเกณฑ์", run: mode("util"), on: () => st.view.mode === "util" },
         { label: "ความเค้น", icon: "stress", tip: "สีตามความเค้น (MPa)", run: mode("stress"), on: () => st.view.mode === "stress" },
         { label: "ระยะยุบ", icon: "disp", ic: "blue", tip: "สีตามระยะเคลื่อนตัว (มม.)", run: mode("disp"), on: () => st.view.mode === "disp" },
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "รูปทรงอย่างเดียว", run: mode("none"), on: () => st.view.mode === "none" }] },
@@ -294,23 +352,37 @@ const FEA = (() => {
 
   /* --------------------------- ภาพ 3 มิติ --------------------------- */
   const STOPS = [[43, 95, 217], [25, 182, 201], [95, 208, 104], [242, 212, 61], [226, 59, 46]];
+  const USTOPS = [[0, [46, 158, 91]], [0.6, [120, 190, 80]], [0.85, [240, 196, 50]], [1.0, [226, 83, 46]], [1.4, [150, 18, 40]]];
+  const rgb = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
   function pal(t) {
     t = Math.max(0, Math.min(1, t)) * (STOPS.length - 1);
-    const i = Math.min(STOPS.length - 2, Math.floor(t)), k = t - i, a = STOPS[i], b = STOPS[i + 1];
-    return `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
+    const i = Math.min(STOPS.length - 2, Math.floor(t));
+    return rgb(STOPS[i], STOPS[i + 1], t - i);
+  }
+  function palU(u) {                         // เขียว = เหลือเผื่อมาก · เหลือง = ใกล้เกณฑ์ · แดง = เกินเกณฑ์
+    if (!(u > 0)) return rgb(USTOPS[0][1], USTOPS[0][1], 0);
+    for (let i = 1; i < USTOPS.length; i++)
+      if (u <= USTOPS[i][0]) return rgb(USTOPS[i - 1][1], USTOPS[i][1], (u - USTOPS[i - 1][0]) / (USTOPS[i][0] - USTOPS[i - 1][0]));
+    return rgb(USTOPS[4][1], USTOPS[4][1], 0);
   }
   let proj = null, raf = 0;
   const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
 
-  function fieldOf(M, C) {
-    const nn = M.xyz.length / 3, v = st.view;
-    if (v.mode === "stress") {
+  function caseData(M) {
+    if (st.view.case !== ENV) return M.cases[st.view.case];
+    if (!M._env) M._env = { u: new Float32Array(M.xyz.length), vm: null, beam_stress: null, nu: M.env.nu, bu: M.env.bu };
+    return M._env;
+  }
+  function fieldOf(M, C, mode) {
+    const nn = M.xyz.length / 3;
+    if (mode === "util") return { node: C.nu, beam: C.bu, max: 1, unit: "%", title: "ใช้กำลังไปเทียบเกณฑ์", util: true };
+    if (mode === "stress") {
       let mx = 0;
       for (const x of C.vm) if (x > mx) mx = x;
       for (const x of C.beam_stress) if (x > mx) mx = x;
       return { node: C.vm, beam: C.beam_stress, max: mx, unit: "MPa", title: "ความเค้น" };
     }
-    if (v.mode === "disp") {
+    if (mode === "disp") {
       const d = new Float32Array(nn);
       let mx = 0;
       for (let i = 0; i < nn; i++) { d[i] = Math.hypot(C.u[3 * i], C.u[3 * i + 1], C.u[3 * i + 2]); if (d[i] > mx) mx = d[i]; }
@@ -318,13 +390,15 @@ const FEA = (() => {
     }
     return null;
   }
+  const fmtVal = (F, x) => (F.util ? `${Math.round(x * 100)} %` : `${f(x, F.max < 10 ? 2 : 0)} ${F.unit}`);
 
   function draw() {
     const cv = $("#feaCanvas");
     if (!cv || !st.res || !st.res.mesh) return;
-    const M = st.res.mesh, C = M.cases[st.view.case];
+    const M = st.res.mesh, C = caseData(M);
     if (!C) return;
-    const v = st.view, dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    const v = st.view, isEnv = v.case === ENV, mode = isEnv ? "util" : v.mode;
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -337,31 +411,31 @@ const FEA = (() => {
     }
     let umax = 0;
     for (let i = 0; i < U.length; i++) { const a = Math.abs(U[i]); if (a > umax) umax = a; }
-    const amp = umax > 0 ? v.amp * 0.06 * 2 * M._b.r / umax : 0;
+    const full = umax > 0 ? v.amp * 0.06 * 2 * M._b.r / umax : 0;
+    const playing = v.anim && !isEnv && full > 0;
+    const amp = full * (playing ? 0.5 - 0.5 * Math.cos(performance.now() / 1400 * 2 * Math.PI) : 1);
     const cyw = Math.cos(v.yaw), syw = Math.sin(v.yaw), ce = Math.cos(v.el), se = Math.sin(v.el);
     const zoom = v.zf * 0.46 * Math.min(w, h * 1.5) / M._b.r;
     const ox = w / 2 + v.pan[0], oy = h / 2 + v.pan[1];
     const px = new Float32Array(nn), py = new Float32Array(nn), pd = new Float32Array(nn);
-    const P = (x, y, z) => {
-      const xr = x * cyw - y * syw, yr = x * syw + y * cyw;
-      return [ox + xr * zoom, oy - (yr * se + z * ce) * zoom, yr * ce - z * se];
-    };
     for (let i = 0; i < nn; i++) {
-      const p = P(X[3 * i] - M._b.c[0] + U[3 * i] * amp, X[3 * i + 1] - M._b.c[1] + U[3 * i + 1] * amp, X[3 * i + 2] - M._b.c[2] + U[3 * i + 2] * amp);
-      px[i] = p[0]; py[i] = p[1]; pd[i] = p[2];
+      const x = X[3 * i] - M._b.c[0] + U[3 * i] * amp, y = X[3 * i + 1] - M._b.c[1] + U[3 * i + 1] * amp, z = X[3 * i + 2] - M._b.c[2] + U[3 * i + 2] * amp;
+      const xr = x * cyw - y * syw, yr = x * syw + y * cyw;
+      px[i] = ox + xr * zoom; py[i] = oy - (yr * se + z * ce) * zoom; pd[i] = yr * ce - z * se;
     }
-    const F = fieldOf(M, C), css = getComputedStyle(document.documentElement);
+    const F = fieldOf(M, C, mode), css = getComputedStyle(document.documentElement);
     const ink = css.getPropertyValue("--ink-3").trim() || "#888", steel = css.getPropertyValue("--surface-3").trim() || "#ccc";
+    const col = F ? (F.util ? palU : (x => pal(x / (F.max || 1)))) : null;
     const items = [];
-    M.quads.forEach((q, i) => items.push([0, i, (pd[q[0]] + pd[q[1]] + pd[q[2]] + pd[q[3]]) / 4]));
-    const bo = M.beams.map(b => {
-      // ระยะเยื้องของคานหมุนตามมุมมองด้วย
+    M.quads.forEach((q, i) => { if (!v.hide[M.quad_groups[q[4]]]) items.push([0, i, (pd[q[0]] + pd[q[1]] + pd[q[2]] + pd[q[3]]) / 4]); });
+    const bo = M.beams.map(b => {                      // ระยะเยื้องของคานหมุนตามมุมมองด้วย
       const xr = b[5] * cyw - b[6] * syw, yr = b[5] * syw + b[6] * cyw;
       return [xr * zoom, -(yr * se + b[7] * ce) * zoom, yr * ce - b[7] * se];
     });
-    M.beams.forEach((b, i) => items.push([1, i, (pd[b[0]] + pd[b[1]]) / 2 + bo[i][2]]));
+    M.beams.forEach((b, i) => { if (!v.hide[M.beam_groups[b[2]]]) items.push([1, i, (pd[b[0]] + pd[b[1]]) / 2 + bo[i][2]]); });
     items.sort((a, b) => b[2] - a[2]);
     g.lineJoin = "round"; g.lineCap = "round";
+    const mk = { val: -1, x: 0, y: 0, part: "" };
     for (const [t, i] of items) {
       if (t === 0) {
         const q = M.quads[i];
@@ -369,7 +443,12 @@ const FEA = (() => {
         for (let k = 1; k < 4; k++) g.lineTo(px[q[k]], py[q[k]]);
         g.closePath();
         g.globalAlpha = v.xray ? 0.3 : 1;
-        g.fillStyle = F ? pal((F.node[q[0]] + F.node[q[1]] + F.node[q[2]] + F.node[q[3]]) / 4 / (F.max || 1)) : steel;
+        if (F) {
+          // เฉดตามค่าสูงสุดของสี่มุมในโหมดใช้กำลัง (จุดที่เกินเกณฑ์ต้องไม่ถูกเฉลี่ยให้หาย)
+          const a = F.node[q[0]], b = F.node[q[1]], c = F.node[q[2]], d = F.node[q[3]];
+          g.fillStyle = col(F.util ? Math.max(a, b, c, d) : (a + b + c + d) / 4);
+          for (let k = 0; k < 4; k++) if (F.node[q[k]] > mk.val) { mk.val = F.node[q[k]]; mk.x = px[q[k]]; mk.y = py[q[k]]; mk.part = M.quad_groups[q[4]]; }
+        } else g.fillStyle = steel;
         g.fill();
         if (v.mesh) { g.globalAlpha = v.xray ? 0.25 : 0.35; g.strokeStyle = ink; g.lineWidth = 0.5; g.stroke(); }
         g.globalAlpha = 1;
@@ -377,24 +456,43 @@ const FEA = (() => {
         const b = M.beams[i], o = bo[i];
         g.beginPath(); g.moveTo(px[b[0]] + o[0], py[b[0]] + o[1]); g.lineTo(px[b[1]] + o[0], py[b[1]] + o[1]);
         g.lineWidth = Math.max(1.6, Math.min(9, Math.max(b[3], b[4]) * zoom * 0.55));
-        g.strokeStyle = F ? pal(F.beam[i] / (F.max || 1)) : "#5d6b7a";
+        g.strokeStyle = F ? col(F.beam[i]) : "#5d6b7a";
         g.stroke();
+        if (F && F.beam[i] > mk.val) { mk.val = F.beam[i]; mk.x = (px[b[0]] + px[b[1]]) / 2 + o[0]; mk.y = (py[b[0]] + py[b[1]]) / 2 + o[1]; mk.part = M.beam_groups[b[2]]; }
       }
     }
     // จุดรองรับของกรณีนี้
     const info = st.res.cases.find(c => c.key === v.case);
-    const sup = (M.supports[info.support] || []);
+    const sup = info ? (M.supports[info.support] || []) : [];
     const stepS = sup.length > 60 ? Math.ceil(sup.length / 40) : 1;
     g.fillStyle = "#1c9a57"; g.strokeStyle = "#fff"; g.lineWidth = 1;
     sup.forEach(([n], i) => {
       if (i % stepS) return;
       g.beginPath(); g.moveTo(px[n], py[n]); g.lineTo(px[n] - 6, py[n] + 11); g.lineTo(px[n] + 6, py[n] + 11); g.closePath(); g.fill(); g.stroke();
     });
-    proj = { px, py, F, nn, C, X };
+    // หมุดชี้จุดที่ค่าสูงสุด
+    if (F && mk.val > 0 && !playing) {
+      const txt = `${F.util ? "ใช้กำลังสูงสุด" : "สูงสุด"} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
+      g.font = "600 12px 'IBM Plex Sans Thai', sans-serif";
+      const tw = g.measureText(txt).width + 14, bx = Math.min(Math.max(mk.x + 16, 6), w - tw - 6), by = Math.max(mk.y - 40, 8);
+      g.strokeStyle = "#16202a"; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(mk.x, mk.y); g.lineTo(bx + 10, by + 22); g.stroke();
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(mk.x, mk.y, 5, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = F.util && mk.val > 1 ? "#b3261e" : "#16202a";
+      g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 22, 3) : g.rect(bx, by, tw, 22); g.fill();
+      g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(txt, bx + 7, by + 11.5);
+    }
+    proj = { px, py, F, nn, C, X, isEnv };
     const lg = $("#feaLegend");
-    if (lg) lg.innerHTML = F ? `<b>${F.title} (${F.unit})</b><div class="bar"></div>
-      <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 ? 2 : 0)}</span><span>${f(F.max, F.max < 10 ? 2 : 0)}</span></div>
-      <small>ภาพขยายการเสียรูป ×${amp >= 10 ? Math.round(amp) : f(amp, 1)}</small>` : `<small>ภาพขยายการเสียรูป ×${Math.round(amp)}</small>`;
+    if (lg) {
+      const note = isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
+      lg.innerHTML = !F ? `<small>${note}</small>` : F.util
+        ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>85</span><span>100 %+</span></div>
+           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ · แดง = เกิน<br>${note}</small>`
+        : `<b>${F.title} (${F.unit})</b><div class="bar"></div>
+           <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 ? 2 : 0)}</span><span>${f(F.max, F.max < 10 ? 2 : 0)}</span></div><small>${note}</small>`;
+    }
+    if (playing) redraw();
   }
 
   function wireCanvas(cv) {
@@ -419,8 +517,8 @@ const FEA = (() => {
       if (best < 0) { pr.hidden = true; return; }
       const C = proj.C, X = proj.X;
       pr.hidden = false; pr.style.left = (mx + 14) + "px"; pr.style.top = (my + 10) + "px";
-      pr.innerHTML = `x ${f(X[3 * best], 0)} · y ${f(X[3 * best + 1], 0)} · z ${f(X[3 * best + 2], 0)}<br>
-        ความเค้น ${f(C.vm[best], 1)} MPa · ยุบ ${f(-C.u[3 * best + 2], 2)} มม.`;
+      pr.innerHTML = `x ${f(X[3 * best], 0)} · y ${f(X[3 * best + 1], 0)} · z ${f(X[3 * best + 2], 0)}<br>ใช้กำลัง ${Math.round(C.nu[best] * 100)} %`
+        + (proj.isEnv ? "" : ` · ความเค้น ${f(C.vm[best], 1)} MPa · ยุบ ${f(-C.u[3 * best + 2], 2)} มม.`);
     });
     cv.addEventListener("pointerleave", () => { const pr = $("#feaProbe"); if (pr) pr.hidden = true; });
     cv.addEventListener("wheel", e => { e.preventDefault(); v.zf = Math.max(0.3, Math.min(12, v.zf * (e.deltaY < 0 ? 1.12 : 0.89))); redraw(); }, { passive: false });
@@ -441,6 +539,58 @@ const FEA = (() => {
     }).join("")}</tbody></table></div>`;
   }
 
+  const QIC = { pass: "✓", marginal: "!", fail: "✕", info: "i" };
+  function answersHtml(r) {
+    if (!r.answers || !r.answers.length) return "";
+    return `<div class="qa">${r.answers.map(a => `<div class="qa-item ${tagc(a.status)}" ${a.case ? `data-fea-pick="${a.case}" title="คลิกเพื่อดูกรณีนี้บนภาพ"` : ""}>
+      <span class="qa-ic">${QIC[a.status] || "i"}</span><div><b>${esc(a.q)}</b><p>${esc(a.a)}</p>${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</div></div>`).join("")}</div>`;
+  }
+
+  function assistHtml(r) {
+    const dis = st.busy || st.work ? "disabled" : "";
+    let h = `<div class="assist"><b>ผู้ช่วย</b>
+      <button class="btn ghost" data-fea="cap" ${dis}>${icon("cargo")}บรรทุกได้สูงสุดเท่าไร</button>
+      <button class="btn ghost" data-fea="adv" ${dis}>${icon("help")}แนะนำการแก้แบบ</button>
+      <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
+      ${st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
+    const c = st.cap;
+    if (c) {
+      h += c.payload_max > 0
+        ? `<div class="infobar">แบบนี้บรรทุกได้สูงสุดประมาณ <b>${n0(c.payload_max)} กก.</b> โดยทุกรายการตรวจยังผ่าน (พิกัดที่ตั้งไว้ ${n0(c.rated)} กก.)
+           ${c.governed ? ` · ตัวจำกัดคือ ${esc(c.governed.label)} — ${esc(c.governed.what)} ในกรณี${esc(c.governed.case)}` : ""}</div>`
+        : `<div class="failbar">แบบนี้ยังไม่ผ่านแม้ลดน้ำหนักบรรทุก${c.governed ? ` — ติดที่ ${esc(c.governed.label)}: ${esc(c.governed.what)}` : ""} ให้กด "แนะนำการแก้แบบ"</div>`;
+    }
+    const a = st.adv;
+    if (a) {
+      h += `<div class="panel"><h3>ผู้ช่วยแก้แบบ — ก่อนแก้: ${STL[a.before.status]} · หลังแก้: ${tag(a.after.status)}</h3>`;
+      if (!a.changes.length) h += `<p>${a.before.status === "fail" ? "ไม่มีขนาดมาตรฐานที่แก้ได้" : "แบบนี้ผ่านอยู่แล้ว ไม่ต้องแก้"}</p>`;
+      else h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>ของเดิม</th><th>เปลี่ยนเป็น</th><th>เพราะ</th></tr></thead><tbody>
+          ${a.changes.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.from)}</td><td><b>${esc(x.to)}</b>${x.note ? `<br><small>${esc(x.note)}</small>` : ""}</td><td>${esc(x.why)}</td></tr>`).join("")}
+          </tbody></table></div>
+          <p>น้ำหนักโครง ${n0(a.before.body_kg)} → <b>${n0(a.after.body_kg)} กก.</b> (${a.after.body_kg >= a.before.body_kg ? "+" : ""}${n0(a.after.body_kg - a.before.body_kg)} กก.)
+          ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${f(a.after.min_sf, 2)}` : ""} · ลองคำนวณ ${a.runs} รอบ ${a.seconds} วินาที</p>
+          <button class="btn" data-fea="apply">ใช้ค่าที่แนะนำ แล้ววิเคราะห์ใหม่</button>`;
+      if (a.notes.length) h += `<div class="warnbar">ยังเหลือที่โปรแกรมแก้เองไม่ได้:<ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+      h += `<p class="note">ผู้ช่วยขยับขนาดขึ้นทีละขั้นจากรายการขนาดมาตรฐาน เป็นข้อเสนอให้ผู้ออกแบบพิจารณา ไม่ใช่คำตอบเดียว</p></div>`;
+    }
+    const x = st.ccx;
+    if (x && x.missing) {
+      h += `<div class="panel"><h3>ตรวจซ้ำด้วย CalculiX</h3><p>ยังไม่พบตัวแก้ CalculiX ในเครื่องนี้ — วางตำแหน่ง <b>โฟลเดอร์ PrePoMax</b> (ข้างในมี <code>Solver\\ccx_dynamic.exe</code>) หรือไฟล์ ccx แล้วกดบันทึก</p>
+        <div class="row"><input type="text" id="ccxPath" placeholder="เช่น D:\\PrePoMax v3.0.1 dev" value="${esc((st.ccxInfo && st.ccxInfo.setting) || "")}">
+        <button class="btn" data-fea="ccxpath">บันทึกและตรวจ</button></div></div>`;
+    } else if (x) {
+      const word = { good: "ตรงกันดี", fair: "ใกล้เคียง", poor: "ต่างกันมาก ควรตรวจโมเดล" }[x.agree];
+      h += `<div class="panel"><h3>ตรวจซ้ำด้วย CalculiX — ${esc(x.title)} <span class="tag ${x.agree === "good" ? "pass" : x.agree === "fair" ? "warn" : "fail"}">${word}</span></h3>
+        <div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th class="num">RRS FEA</th><th class="num">CalculiX</th><th class="num">ต่างกัน</th></tr></thead><tbody>
+        ${x.rows.map(q => `<tr><td>${esc(q.what)}</td><td class="num">${f(q.rrs, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${f(q.ccx, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${q.diff_pct >= 0 ? "+" : ""}${f(q.diff_pct, 1)} %</td></tr>`).join("")}
+        </tbody></table></div>
+        <p class="note">CalculiX แก้โมเดลเดียวกัน (${n0(x.nodes)} จุดต่อ เอลิเมนต์ S8R/B32R) ใน ${x.seconds} วินาที · โหลดชุดเดียวกัน · ค่าไม่คูณตัวคูณแรงกระแทก
+        · คานสั้นที่รับแรงเฉือนมาก CalculiX จะแข็งกว่าเล็กน้อยเพราะคิดให้ปีกคานช่วยรับแรงเฉือน</p>
+        <button class="btn ghost sm" data-fea="inp">ดาวน์โหลดไฟล์ .inp ของกรณีนี้</button></div>`;
+    }
+    return h;
+  }
+
   function doc() {
     const s = st.spec;
     if (!s) return `<div class="empty">กำลังโหลด…</div>`;
@@ -454,11 +604,13 @@ const FEA = (() => {
       return `<div class="pg-head"><div><h2>${esc(s.name || KIND[s.kind])}</h2>
         <p>${KIND[s.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก.</p></div>${btns}</div>
         <div class="empty">${st.busy ? "กำลังสร้าง Mesh และแก้สมการ…" : "ยังไม่ได้วิเคราะห์ — กด <b>วิเคราะห์</b> หรือ <b>แก้ค่า</b> ตามแบบจริงก่อน"}</div>
-        <div class="infobar">โปรแกรมสร้าง Mesh ใส่จุดรองรับ ใส่โหลด และตัดสินผลให้เองจากค่าที่กรอก ไม่ต้องตั้ง Study ทีละขั้น
-        ค่าตั้งต้นเป็นตัวอย่าง ต้องแก้หน้าตัดและความหนาให้ตรงแบบจริงก่อนใช้ผล</div>`;
+        <div class="infobar">ใช้งาน 3 ขั้น: <b>1</b> เลือกชนิดงานบนแถบด้านบน · <b>2</b> กรอกขนาด หน้าตัด และน้ำหนักบรรทุกตามแบบ แล้วกด ✓
+        · <b>3</b> อ่านคำตอบ สีเขียว = ผ่าน เหลือง = ใกล้เกณฑ์ แดง = ต้องแก้ — ไม่ต้องตั้ง Mesh จุดรองรับ หรือโหลดเอง
+        ค่าตั้งต้นเป็นตัวอย่าง ต้องแก้ให้ตรงแบบจริงก่อนใช้ผล</div>`;
     }
-    const v = st.view, c = r.cases.find(x => x.key === v.case) || r.cases[0];
-    const sf = r.min_sf, w = r.worst;
+    const v = st.view, isEnv = v.case === ENV, c = isEnv ? null : (r.cases.find(x => x.key === v.case) || r.cases[0]);
+    const mode = isEnv ? "util" : v.mode;
+    const sf = r.min_sf, w = r.worst, M = r.mesh;
     const head = `<div class="pg-head"><div><h2>${esc(r.name)} ${tag(r.status)}${st.dirty ? ` <span class="tag warn">แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่</span>` : ""}</h2>
       <p>${KIND[r.kind]} · ${st.id && !st.dirty ? `รายงาน ${esc(r.report_no)}` : "ยังไม่ได้บันทึก"} · ${n0(r.model.nodes)} จุดต่อ · ${n0(r.model.dof)} องศาอิสระ · Mesh ${r.model.mesh} มม. · ${r.seconds} วินาที</p></div>${btns}</div>`;
     const stats = `<div class="stats">
@@ -466,32 +618,45 @@ const FEA = (() => {
       <div class="stat ${sf ? (sf.value >= sf.required ? "pass" : "fail") : ""}"><b>${sf ? f(sf.value, 2) : "—"}</b><small>ค่าความปลอดภัยต่ำสุด (เกณฑ์ ≥ ${s.limits.sf})${sf ? ` · ${esc(sf.label)}` : ""}</small></div>
       <div class="stat"><b>${n0(r.mass.body_kg)} กก.</b><small>น้ำหนักโครงสร้างในโมเดล</small></div>
       <div class="stat"><b>${n0(s.payload_kg)} กก.</b><small>น้ำหนักบรรทุกพิกัดที่ตรวจ</small></div></div>`;
-    const tr = c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : "";
-    const pt = c.point ? `<div class="infobar">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. เมื่อคิดแรงกระแทก)</div>` : "";
-    const view = `<div class="fea-grid"><div class="fea-view">
-        <div class="fea-bar">
-          <select data-fea-case title="กรณีโหลด">${r.cases.map(x => `<option value="${x.key}" ${x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
-          <span class="seg">${[["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${v.mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
-          <span class="seg">${[["iso", "เฉียง"], ["under", "ใต้ท้อง"], ["side", "ข้าง"], ["top", "บน"], ["back", "ท้าย"]].map(([k, l]) => `<button data-fea-view="${k}">${l}</button>`).join("")}</span>
-          <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
-          <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
-        </div>
-        <canvas id="feaCanvas"></canvas><div class="fea-legend" id="feaLegend"></div><div class="probe" id="feaProbe" hidden></div>
-        <div class="fea-hint">ลากเพื่อหมุน · Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม · ชี้เพื่อดูค่า · สามเหลี่ยมเขียว = จุดรองรับ</div>
-      </div>
-      <div class="fea-side"><h3>${esc(c.title)} ${tag(c.status)}</h3>
+    const parts = M ? [...M.quad_groups, ...M.beam_groups.filter(gp_ => !M.quad_groups.includes(gp_))] : [];
+    const top = [...r.cases.filter(x => !x.advisory).flatMap(x => x.checks.map(k => ({ ...k, title: x.title }))), ...r.rules.filter(k => k.status !== "info").map(k => ({ ...k, title: "ข้อกำหนดน้ำหนัก" }))]
+      .sort((a, b) => b.util - a.util).slice(0, 6);
+    const side = isEnv
+      ? `<h3>ภาพรวมทุกกรณี ${tag(r.status)}</h3>
+         <p class="note">ภาพแสดงค่าที่หนักที่สุดของแต่ละจุดจากทุกกรณีโหลดที่ใช้ตัดสิน หมุดสีดำชี้จุดที่ใช้กำลังมากที่สุด</p>
+         <table class="fea-tbl"><thead><tr><th>6 รายการที่ใช้กำลังมากสุด</th><th>ใช้ไป</th></tr></thead><tbody>
+         ${top.map(k => `<tr class="pick" ${k.case !== "rules" ? `data-fea-pick="${k.case}"` : ""}><td>${esc(k.label)} — ${esc(k.what)}<br><small>${esc(k.title)}</small></td>
+           <td><div class="ubar ${tagc(k.status)}"><i style="width:${Math.min(100, Math.round(k.util * 100))}%"></i><span>${Math.round(k.util * 100)}%</span></div></td></tr>`).join("")}
+         </tbody></table>`
+      : `<h3>${esc(c.title)} ${tag(c.status)}</h3>
         <p class="note">${esc(c.note)} · จุดรองรับ: ${SUP[c.support] || c.support}</p>
         <table class="fea-tbl"><tbody>
           <tr><td>น้ำหนักรวมบนโครง</td><td class="num">${n0(c.total_kg)} กก.</td></tr>
           ${c.reactions.map(x => `<tr><td>ลง${esc(x.label)}</td><td class="num">${n0(x.kg)} กก.</td></tr>`).join("")}
           <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)</td><td class="num">${f(c.max_dz, 2)} มม.</td></tr></tbody></table>
-        ${tr}${pt}${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}
-      </div></div>`;
-    const over = `<div class="pg-sec"><h3>ผลตรวจกรณี: ${esc(c.title)}</h3>${checksTable(c.checks)}</div>
+        ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
+        ${c.point ? `<div class="infobar">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. เมื่อคิดแรงกระแทก)</div>` : ""}
+        ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
+    const view = `<div class="fea-grid"><div class="fea-view">
+        <div class="fea-bar">
+          <select data-fea-case title="กรณีโหลด"><option value="${ENV}" ${isEnv ? "selected" : ""}>ภาพรวมทุกกรณี — จุดที่ใช้กำลังมากสุด</option>
+            ${r.cases.map(x => `<option value="${x.key}" ${!isEnv && x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
+          <span class="seg">${[["util", "ใช้กำลัง %"], ["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
+          <span class="seg">${[["iso", "เฉียง"], ["under", "ใต้ท้อง"], ["side", "ข้าง"], ["top", "บน"], ["back", "ท้าย"]].map(([k, l]) => `<button data-fea-view="${k}">${l}</button>`).join("")}</span>
+          <span class="seg"><button data-fea-anim class="${v.anim ? "on" : ""}" ${isEnv ? "disabled" : ""} title="เล่นภาพการเสียรูป">${v.anim ? "■ หยุด" : "▶ เล่น"}</button></span>
+          <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
+          <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
+        </div>
+        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}</div>
+        <canvas id="feaCanvas"></canvas><div class="fea-legend" id="feaLegend"></div><div class="probe" id="feaProbe" hidden></div>
+        <div class="fea-hint">ลากเพื่อหมุน · Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม · ชี้เพื่อดูค่า · สามเหลี่ยมเขียว = จุดรองรับ</div>
+      </div>
+      <div class="fea-side">${side}</div></div>`;
+    const over = `${c ? `<div class="pg-sec"><h3>ผลตรวจกรณี: ${esc(c.title)}</h3>${checksTable(c.checks)}</div>` : ""}
       ${r.rules.length ? `<div class="pg-sec"><h3>ข้อกำหนดน้ำหนัก</h3>${checksTable(r.rules)}</div>` : ""}
       <div class="pg-sec"><h3>สรุปทุกกรณีโหลด</h3><div class="scroll"><table class="fea-tbl"><thead><tr><th>กรณี</th><th>จุดรองรับ</th>
         <th class="num">ตัวคูณ</th><th class="num">ยุบสูงสุด</th><th>รายการที่หนักสุด</th><th>ผล</th></tr></thead><tbody>
-        ${r.cases.map(x => `<tr class="pick ${x.key === c.key ? "here" : ""}" data-fea-pick="${x.key}"><td>${esc(x.title)}</td><td>${SUP[x.support] || x.support}</td>
+        ${r.cases.map(x => `<tr class="pick ${c && x.key === c.key ? "here" : ""}" data-fea-pick="${x.key}"><td>${esc(x.title)}</td><td>${SUP[x.support] || x.support}</td>
           <td class="num">${x.factor}</td><td class="num">${f(x.max_dz, 2)} มม.</td>
           <td>${x.worst ? `${esc(x.worst.label)} — ${esc(x.worst.what)} ${(x.worst.util * 100).toFixed(0)} %` : "—"}</td><td>${tag(x.status)}</td></tr>`).join("")}
         </tbody></table></div></div>
@@ -500,7 +665,7 @@ const FEA = (() => {
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
-    return head + stats + view + over;
+    return head + answersHtml(r) + assistHtml(r) + view + stats + over;
   }
 
   function docModels() {
@@ -518,15 +683,20 @@ const FEA = (() => {
   }
 
   function wire(pg) {
-    $$("[data-fea]", pg).forEach(b => b.onclick = () => ({ edit: () => openCmd("feaspec"), run: () => run(false), save: () => run(true), report }[b.dataset.fea])());
+    const acts = { edit: () => openCmd("feaspec"), run: () => run(false), save: () => run(true), report, cap: capacity, adv: advise,
+                   ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
+    $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-open]", pg).forEach(b => b.onclick = () => openModel(+b.dataset.feaOpen));
     $$("[data-fea-del]", pg).forEach(b => b.onclick = () => removeModel(+b.dataset.feaDel));
     $$("[data-fea-pick]", pg).forEach(tr => tr.onclick = () => { st.view.case = tr.dataset.feaPick; renderDocs(); });
     const cs = $("[data-fea-case]", pg);
     if (cs) cs.onchange = () => { st.view.case = cs.value; renderDocs(); };
-    $$("[data-fea-mode]", pg).forEach(b => b.onclick = () => { st.view.mode = b.dataset.feaMode; renderDocs(); renderRibbon(); });
+    $$("[data-fea-mode]", pg).forEach(b => b.onclick = () => { setMode(b.dataset.feaMode); renderDocs(); renderRibbon(); });
     const V = { iso: [-0.65, 0.55], under: [-0.65, -0.5], side: [0, 0], top: [0, 1.5708], back: [-1.5708, 0.12] };
     $$("[data-fea-view]", pg).forEach(b => b.onclick = () => { [st.view.yaw, st.view.el] = V[b.dataset.feaView]; st.view.pan = [0, 0]; st.view.zf = 1; redraw(); });
+    $$("[data-fea-part]", pg).forEach(b => b.onclick = () => { const k = b.dataset.feaPart; st.view.hide[k] = !st.view.hide[k]; b.classList.toggle("off", !!st.view.hide[k]); redraw(); });
+    const an = $("[data-fea-anim]", pg);
+    if (an) an.onclick = () => { st.view.anim = !st.view.anim; an.classList.toggle("on", st.view.anim); an.textContent = st.view.anim ? "■ หยุด" : "▶ เล่น"; redraw(); };
     const xr = $("[data-fea-xray]", pg);
     if (xr) xr.onchange = () => { st.view.xray = xr.checked; redraw(); };
     const am = $("[data-fea-amp]", pg);

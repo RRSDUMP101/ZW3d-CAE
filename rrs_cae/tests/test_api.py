@@ -248,6 +248,26 @@ try:
     tr = call("/api/fea/run", "POST", {"spec": {"kind": "trailer", "mesh": 120}, "detail": False})
     ok("หางลากตามแบบเดิม: แรงกดลูกบอลติดลบและผลไม่ผ่าน", tr["status"] == "fail" and any(
         c["key"] == "uniform" and c["trailer"]["ball_pct"] < 0 for c in tr["cases"]))
+    ok("ผลมีคำตอบภาษาคนและข้อมูลภาพรวมทุกกรณี", {a["key"] for a in fr["answers"]} >= {"load", "defl", "lift"}
+       and len(fr["mesh"]["env"]["nu"]) == fr["model"]["nodes"])
+    ok("รายงานมีส่วนสรุปสำหรับผู้ใช้งาน", "สรุปสำหรับผู้ใช้งาน" in rep)
+
+    def long_post(path, body):
+        rq = urllib.request.Request(BASE + path, data=json.dumps(body).encode(), method="POST",
+                                    headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(rq, timeout=300) as resp:
+            return json.loads(resp.read())
+
+    cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
+    ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
+    av = long_post("/api/fea/advise", {"spec": {"kind": "dump", "mesh": 100, "payload_kg": 3000,
+                                                "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}})
+    ok("ผู้ช่วยแก้แบบคืนรายการเปลี่ยนและสเปกใหม่", av["after"]["status"] != "fail" and av["changes"]
+       and "materials" not in av["spec"], str([c["part"] for c in av["changes"]]))
+    ip = long_post("/api/fea/inp", {"spec": {"kind": "dump", "mesh": 100}, "case": "lift"})
+    ok("ส่งออกไฟล์ CalculiX .inp", ip["name"].endswith(".inp") and "*BEAM SECTION" in ip["text"])
+    cs = call("/api/fea/ccx")
+    ok("สถานะตัวแก้ CalculiX ตอบได้", "found" in cs)
     urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={fr['id']}", method="DELETE"),
                            timeout=10).read()
     ok("ลบแบบทดสอบได้", all(m["id"] != fr["id"] for m in call("/api/fea/models")["models"]))

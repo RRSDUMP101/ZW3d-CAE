@@ -103,6 +103,11 @@ def html(res: dict, meta: dict | None = None) -> str:
     worst = (f'รายการที่ใช้กำลังมากที่สุด: {e(w["label"])} — {e(w["what"])} {w["util"] * 100:.0f} % ของเกณฑ์'
              if w else "")
     mdl = res["model"]
+    answers = ""
+    if res.get("answers"):
+        answers = "<h2>สรุปสำหรับผู้ใช้งาน</h2><table>" + "".join(
+            f'<tr><th style="width:38%">{e(a["q"])}</th><td>{_tag(a["status"]) if a["status"] != "info" else ""} '
+            f'{e(a["a"])}<br><span class="note">{e(a["detail"])}</span></td></tr>' for a in res["answers"]) + "</table>"
     return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
 <title>{e(meta.get("report_no", "รายงานคำนวณ"))} — {e(res["name"])}</title>
 <style>
@@ -130,6 +135,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 {("<br>SO " + e(meta["so_no"])) if meta.get("so_no") else ""}</div></div>
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}</b><br>{sf_txt}<br>{worst}</div>
 
+{answers}
 <h2>1. ข้อมูลแบบ</h2><table class="kv">{spec_tbl}</table>
 <h2>2. วัสดุและเกณฑ์</h2>
 <table><tr><th>วัสดุ</th><th class="r">E (MPa)</th><th class="r">ν</th><th class="r">กก./ลบ.ม.</th>

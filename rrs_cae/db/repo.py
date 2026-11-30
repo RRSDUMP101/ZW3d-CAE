@@ -401,3 +401,14 @@ def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
 
 def fea_model_delete(con, mid: int) -> None:
     con.execute("DELETE FROM fea_model WHERE id=?", (mid,))
+
+
+# ---------------------------------------------------------------- setting
+def setting_get(con, key: str, default=None):
+    r = con.execute("SELECT value FROM setting WHERE key=?", (key,)).fetchone()
+    return r["value"] if r and r["value"] is not None else default
+
+
+def setting_set(con, key: str, value) -> None:
+    con.execute("INSERT INTO setting (key, value) VALUES (?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))

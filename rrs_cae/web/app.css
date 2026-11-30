@@ -400,3 +400,40 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .sec-hint.bad{color:var(--fail)}
 .fld textarea,.cmd-sec textarea{font-family:var(--mono);font-size:12px}
 @media (max-width:900px){.fea-grid{grid-template-columns:1fr}}
+
+/* ---- RRS FEA: คำตอบภาษาคน ผู้ช่วย และตัวเลือกภาพ ---- */
+.qa{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;margin:8px 0 4px}
+.qa-item{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line-2);border-left-width:4px;
+  border-radius:3px;background:var(--surface-2)}
+.qa-item[data-fea-pick]{cursor:pointer}
+.qa-item[data-fea-pick]:hover{background:var(--surface-3)}
+.qa-item b{display:block;font-size:12.5px}
+.qa-item p{margin:1px 0 0;font-size:13px;font-weight:600}
+.qa-item small{display:block;margin-top:2px;color:var(--ink-2);font-size:11px;line-height:1.35}
+.qa-ic{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;font-size:13px}
+.qa-item.pass{border-left-color:var(--pass)} .qa-item.pass .qa-ic{background:var(--pass)} .qa-item.pass p{color:var(--pass)}
+.qa-item.warn{border-left-color:var(--amber)} .qa-item.warn .qa-ic{background:var(--amber)} .qa-item.warn p{color:var(--amber)}
+.qa-item.fail{border-left-color:var(--fail);background:var(--fail-soft)} .qa-item.fail .qa-ic{background:var(--fail)} .qa-item.fail p{color:var(--fail)}
+.qa-item.info{border-left-color:var(--accent)} .qa-item.info .qa-ic{background:var(--accent)}
+.assist{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0;padding:6px 8px;background:var(--surface-2);
+  border:1px solid var(--line-2);border-radius:3px}
+.assist > b{font-size:12.5px;margin-right:4px}
+.assist .btn{display:inline-flex;align-items:center;gap:5px}
+.assist .btn svg{width:15px;height:15px}
+.working{font-size:12px;color:var(--amber);font-weight:600}
+.panel{border:1px solid var(--line);border-radius:3px;padding:8px 10px;margin:8px 0;background:var(--surface)}
+.panel h3{font-size:13px;margin:0 0 6px}
+.panel p{margin:6px 0;font-size:12.5px}
+.panel ul{margin:4px 0 0;padding-left:18px}
+.panel .row{display:flex;gap:6px}
+.fea-bar.chips{gap:4px 5px;font-size:11.5px;color:var(--ink-2)}
+.chip{border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:10px;padding:0 8px;
+  font-size:11.5px;cursor:pointer;line-height:18px}
+.chip.off{border-color:var(--line);background:transparent;color:var(--ink-3);text-decoration:line-through}
+.fea-bar .seg button:disabled{opacity:.4;cursor:not-allowed}
+.fea-legend .bar.util{background:linear-gradient(90deg,rgb(46,158,91) 0%,rgb(120,190,80) 43%,rgb(240,196,50) 61%,rgb(226,83,46) 71%,rgb(150,18,40) 100%)}
+.fea-side{min-width:0}
+.fea-side table{table-layout:fixed;width:100%}
+.fea-side th:last-child,.fea-side td:last-child{width:104px}
+.fea-grid + .stats{margin-top:12px}
+.fea-side td:first-child{white-space:normal;overflow-wrap:anywhere}

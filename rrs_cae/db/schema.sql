@@ -181,3 +181,9 @@ CREATE TABLE IF NOT EXISTS fea_model (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- ค่าตั้งของโปรแกรม (เช่น ตำแหน่งตัวแก้ CalculiX สำหรับตรวจผลซ้ำ)
+CREATE TABLE IF NOT EXISTS setting (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);

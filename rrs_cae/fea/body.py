@@ -590,6 +590,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     body_kg = sum(mass.values())
 
     cases_out, checks = [], []
+    hot_by: dict[str, np.ndarray] = {}
     for lc in m.cases:
         r = res[lc.name]
         u = r["u"]
@@ -599,6 +600,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
         if sup["discrete"]:
             hot[[n for n in sup["labels"] if n < len(hot)]] = True
         hot[meta["hot"]] = True
+        hot_by[lc.name] = hot
         for node, _f in lc.node_forces:
             hot[node] = True
         rows = []
@@ -760,7 +762,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                         for n, v in meta["mats"].items()
                         if n in {b.mat["name"] for b in m.beams} | {sh.mat["name"] for sh in m.shells}}
     if detail:
-        out["mesh"] = _mesh_out(m, meta, res)
+        out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by)
     out["seconds"] = round(time.time() - t0, 2)
     return out
 
@@ -857,7 +859,7 @@ def _rules(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
     return rows
 
 
-def _mesh_out(m: Model, meta: dict, res: dict) -> dict:
+def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict) -> dict:
     """ข้อมูลวาดภาพ 3 มิติ: จุดต่อ แผ่น คาน และผลต่อกรณีโหลด"""
     X = m.coords
     gl = sorted({sh.group for sh in m.shells})
@@ -875,12 +877,23 @@ def _mesh_out(m: Model, meta: dict, res: dict) -> dict:
         "cases": {},
     }
     kb = np.array([k for k, _ in beams], int)
+    allow = {g: next(sh.mat["fy"] for sh in m.shells if sh.group == g) / sf for g in gl}
+    env_n, env_b = np.zeros(len(X)), np.zeros(len(kb))
     for lc in m.cases:
         r = res[lc.name]
+        # สัดส่วนการใช้กำลัง = ความเค้น ÷ ความเค้นที่ยอมให้ของวัสดุชิ้นนั้น (จุดรองรับไม่นำมาคิด)
+        nu = np.zeros(len(X))
+        for g in gl:
+            nu = np.maximum(nu, r["group_node_vm"][g] / allow[g])
+        nu[hot_by[lc.name]] = 0.0
+        bu = r["beam_util"][kb] * sf if len(kb) else np.zeros(0)
+        if not lc.info.get("advisory"):
+            env_n, env_b = np.maximum(env_n, nu), np.maximum(env_b, bu)
         out["cases"][lc.name] = {
             "u": np.round(r["u"][:, :3], 4).ravel().tolist(),
             "vm": np.round(r["node_vm"], 2).tolist(),
             "beam_stress": np.round(r["beam_stress"][kb], 2).tolist() if len(kb) else [],
-            "beam_util": np.round(r["beam_util"][kb], 4).tolist() if len(kb) else [],
+            "nu": np.round(nu, 3).tolist(), "bu": np.round(bu, 3).tolist(),
         }
+    out["env"] = {"nu": np.round(env_n, 3).tolist(), "bu": np.round(env_b, 3).tolist()}
     return out

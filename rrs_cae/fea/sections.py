@@ -29,6 +29,7 @@ class Section:
     z_bot: float        # ระยะจากศูนย์ถ่วงถึงผิวล่าง
     y_max: float        # ระยะจากศูนย์ถ่วงถึงผิวข้างที่ไกลสุด
     dims: dict = field(default_factory=dict)
+    parts: list = field(default_factory=list)   # สี่เหลี่ยมที่ประกอบเป็นหน้าตัด (กว้าง y, สูง z, y, z) วัดจากศูนย์ถ่วง
 
     @property
     def Zy(self) -> float:
@@ -62,7 +63,8 @@ def _compose(name, kind, h, b, t, rects, J, Wt, dims) -> Section:
     left = min(cy - w / 2 for w, _, cy, _ in rects)
     right = max(cy + w / 2 for w, _, cy, _ in rects)
     return Section(name, kind, h, b, t, A, Iy, Iz, J, Wt, Asy, Asz,
-                   top - zc, zc - bot, max(yc - left, right - yc), dims)
+                   top - zc, zc - bot, max(yc - left, right - yc), dims,
+                   [(w, d, cy - yc, cz - zc) for w, d, cy, cz in rects])
 
 
 def box(h: float, b: float, t: float, name: str | None = None) -> Section:
@@ -141,14 +143,20 @@ def pipe(d: float, t: float, name: str | None = None) -> Section:
     ri = d / 2 - t
     A = math.pi * ((d / 2) ** 2 - ri ** 2)
     I = math.pi * ((d / 2) ** 4 - ri ** 4) / 4
+    # ชิ้นส่วนสี่เหลี่ยมเทียบเท่า (กล่องจัตุรัสพื้นที่เท่ากัน) ใช้ตอนส่งออกไปโปรแกรมที่ไม่มีหน้าตัดท่อ
+    a = d * 0.886
+    te = A / (4 * (a - t))
+    eq = [(a, te, 0.0, (a - te) / 2), (a, te, 0.0, -(a - te) / 2),
+          (te, a - 2 * te, (a - te) / 2, 0.0), (te, a - 2 * te, -(a - te) / 2, 0.0)]
     return Section(name or f"ท่อ {d:g}×{t:g}", "pipe", d, d, t, A, I, I, 2 * I, 4 * I / d,
-                   A / 2, A / 2, d / 2, d / 2, d / 2, {"d": d, "t": t})
+                   A / 2, A / 2, d / 2, d / 2, d / 2, {"d": d, "t": t}, eq)
 
 
 def rotated(s: Section) -> Section:
     """วางหน้าตัดนอน (หมุน 90°) — สลับแกนตั้งกับแกนนอน"""
     return Section(s.name + " (นอน)", s.kind, s.b, s.h, s.t, s.A, s.Iz, s.Iy, s.J, s.Wt,
-                   s.Asz, s.Asy, s.y_max, s.y_max, max(s.z_top, s.z_bot), dict(s.dims, rot=1))
+                   s.Asz, s.Asy, s.y_max, s.y_max, max(s.z_top, s.z_bot), dict(s.dims, rot=1),
+                   [(d, w, cz, cy) for w, d, cy, cz in s.parts])
 
 
 _KINDS = {

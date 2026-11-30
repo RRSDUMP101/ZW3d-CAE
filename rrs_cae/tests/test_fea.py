@@ -248,6 +248,71 @@ near("เพลาหน้า", ax["front"], 1200 + 400 * 500 / 3000, 0.001)
 near("น้ำหนักบรรทุกสูงสุด จำกัดด้วยเพลาหลัง", ax["payload_max"], 2800 - 800 - 400 * 2500 / 3000, 0.01)
 ok("ไม่มีข้อมูลรถ = ไม่คำนวณ", body.axle_loads({"gvm": 4500}, 1, 1, 1, 1) is None)
 
+print("\n[9] ผู้ช่วย: คำตอบภาษาคน น้ำหนักบรรทุกสูงสุด และการแนะนำแก้แบบ")
+from rrs_cae.fea import assist, calculix          # noqa: E402
+
+ans = {a["key"]: a for a in assist.answers(res["dump"])}
+ok("ดั้มพ์: ตอบครบ รับน้ำหนัก ยุบ ยกดั้มพ์ น้ำหนักรถ ของหนักเป็นจุด",
+   {"load", "defl", "lift", "weight", "point"} <= set(ans), str(list(ans)))
+ok("ดั้มพ์: คำตอบตรงกับผลตรวจ", ans["load"]["status"] == "pass" and ans["lift"]["status"] == "pass"
+   and ans["weight"]["status"] == "info")
+ta = {a["key"]: a for a in assist.answers(res["trailer"])}
+ok("หางลากแบบเดิม: บอกว่าแรงกดลูกบอลติดลบ ต้องย้ายเพลาไปทางท้าย",
+   ta["weight"]["status"] == "fail" and "ย้ายเพลา" in ta["weight"]["a"])
+cap = assist.capacity({"kind": "dump", "mesh": 80})
+chk = body.analyze({"kind": "dump", "mesh": 80, "payload_kg": cap["payload_max"]}, detail=False)
+over = body.analyze({"kind": "dump", "mesh": 80, "payload_kg": cap["payload_max"] * 1.06}, detail=False)
+ok("ดั้มพ์: น้ำหนักบรรทุกสูงสุดมากกว่าพิกัดที่ผ่านอยู่", cap["payload_max"] > 1800, f'{cap["payload_max"]} กก.')
+ok("ดั้มพ์: ที่น้ำหนักสูงสุดยังผ่าน และเกินไป 6 % ไม่ผ่าน", chk["status"] != "fail" and over["status"] == "fail",
+   f'{chk["status"]} / {over["status"]}')
+weak = {"kind": "dump", "mesh": 80, "payload_kg": 3000, "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}
+adv = assist.advise(weak)
+ok("ดั้มพ์โครงบาง: ผู้ช่วยแก้จนผ่าน และบอกรายการที่เปลี่ยน",
+   adv["before"]["status"] == "fail" and adv["after"]["status"] != "fail" and len(adv["changes"]) >= 2,
+   f'{[c["part"] for c in adv["changes"]]}')
+ok("ดั้มพ์โครงบาง: สเปกที่แนะนำวิเคราะห์แล้วผ่านจริง",
+   body.analyze(adv["spec"], detail=False)["status"] != "fail")
+tadv = assist.advise({"kind": "trailer", "mesh": 120})
+axle = next((c for c in tadv["changes"] if c["part"] == "ชุดเพลา"), None)
+ok("หางลาก: ผู้ช่วยย้ายเพลาไปทางท้าย", bool(axle) and tadv["spec"]["tow"]["axle_x"] > 2625, str(axle))
+after = body.analyze(tadv["spec"], detail=False)
+ok("หางลาก: หลังแก้ แรงกดลูกบอลอยู่ในเกณฑ์ และโครงไม่มีรายการเกินกำลัง",
+   all(k["status"] == "pass" for k in after["rules"] if "ลูกบอล" in k["what"])
+   and not any(k["status"] == "fail" for c in after["cases"] if not c.get("advisory") for k in c["checks"]))
+ok("ขนาดถัดไปของหน้าตัดแข็งแรงกว่าเดิม", sx.parse(assist.next_section("box 100x50x2.3")).Zy > b.Zy
+   and assist.next_section("box 200x100x6") is None)
+
+print("\n[10] ส่งออก CalculiX (.inp) และตรวจซ้ำด้วย ccx ถ้ามีในเครื่อง")
+import shutil                                       # noqa: E402
+import subprocess                                   # noqa: E402
+import tempfile                                     # noqa: E402
+m, meta = body.build({"kind": "dump", "mesh": 100})
+inp = calculix.to_inp(m, "lift", "test")
+ok("ไฟล์ .inp มีจุดต่อ แผ่น คาน วัสดุ จุดรองรับ และโหลด",
+   all(k in inp for k in ("*NODE", "TYPE=S8R", "TYPE=B32R", "*SHELL SECTION", "*BEAM SECTION", "*BOUNDARY",
+                          "*CLOAD", "*STATIC")))
+ok("ไฟล์ .inp เป็นอักขระ ASCII ล้วน (PrePoMax และ ccx อ่านได้)", inp.isascii())
+ccx = shutil.which("ccx") or shutil.which("ccx_dynamic") or shutil.which("ccx_static")
+if ccx:
+    r = solver.solve(m)["lift"]
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(inp, encoding="ascii")
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        d = calculix.read_dat(Path(tmp, "j.dat").read_text())
+    lab = meta["sup"]["lift"]["labels"]
+    for name in ("บานพับท้าย", "หัวกระบอก"):
+        ns = [n for n, l in lab.items() if l == name]
+        near(f"CalculiX: แรงที่{name}ตรงกับ RRS FEA", sum(d["rf"][n][2] for n in ns),
+             sum(float(r["reactions"][n][2]) for n in ns), 1.0)
+    ids = sorted(d["u"])
+    uc = np.array([d["u"][i][2] for i in ids])
+    ur = r["u"][ids, 2]
+    near("CalculiX: รูปร่างการยุบสอดคล้องกัน (สหสัมพันธ์)", float(np.corrcoef(uc, ur)[0, 1]), 1.0, 1.0)
+    near("CalculiX: ระยะยุบสูงสุดใกล้เคียง (คานสั้นของ ccx แข็งกว่า)", float(np.abs(uc).max()),
+         float(np.abs(ur).max()), 16.0)
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้")
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

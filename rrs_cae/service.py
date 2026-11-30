@@ -150,6 +150,8 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     spec = {k: v for k, v in (spec or {}).items() if k != "materials"}
     res = _fea_body().analyze({**spec, "materials": fea_materials(con)}, detail=detail)
     res["spec"].pop("materials", None)
+    from .fea import assist
+    res["answers"] = assist.answers(res)
     res["id"], res["rev"] = mid, None
     if save:
         summary = {k: v for k, v in res.items() if k != "mesh"}
@@ -179,3 +181,121 @@ def fea_models(con) -> list[dict]:
 def fea_section(text: str) -> dict:
     from .fea import sections
     return sections.parse(text).to_dict()
+
+
+def _fea_spec(con, spec: dict) -> dict:
+    return {**{k: v for k, v in (spec or {}).items() if k != "materials"}, "materials": fea_materials(con)}
+
+
+def fea_capacity(con, spec: dict) -> dict:
+    _fea_body()
+    from .fea import assist
+    return assist.capacity(_fea_spec(con, spec))
+
+
+def fea_advise(con, spec: dict) -> dict:
+    _fea_body()
+    from .fea import assist
+    out = assist.advise(_fea_spec(con, spec))
+    if out.get("spec"):
+        out["spec"].pop("materials", None)
+    return out
+
+
+# ------------------------------------------------- ตรวจผลซ้ำด้วย CalculiX
+def ccx_find(con) -> str | None:
+    """หาตัวแก้ CalculiX: ค่าที่ตั้งไว้ → ตัวแปร RRS_CCX → PATH · รับได้ทั้งไฟล์และโฟลเดอร์ (เช่น โฟลเดอร์ PrePoMax)"""
+    import os
+    import shutil
+    from pathlib import Path
+    names = ("ccx_dynamic.exe", "ccx_static.exe", "ccx.exe", "ccx", "ccx_dynamic", "ccx_static")
+    for cand in (repo.setting_get(con, "ccx_path"), os.environ.get("RRS_CCX")):
+        if not cand:
+            continue
+        p = Path(cand.strip().strip('"')).expanduser()
+        if p.is_file():
+            return str(p)
+        if p.is_dir():
+            for sub in ("", "Solver", "solver", "bin"):
+                for n in names:
+                    if (p / sub / n).is_file():
+                        return str(p / sub / n)
+    for n in names:
+        w = shutil.which(n)
+        if w:
+            return w
+    return None
+
+
+def fea_inp(con, spec: dict, case: str) -> dict:
+    """ไฟล์ CalculiX .inp ของกรณีโหลดที่เลือก"""
+    import re
+    body = _fea_body()
+    from .fea import calculix
+    m, meta = body.build(_fea_spec(con, spec))
+    name = re.sub(r"[^A-Za-z0-9_-]", "_", f"rrs_fea_{meta['spec']['kind']}_{case}")
+    return {"name": name + ".inp", "text": calculix.to_inp(m, case, name)}
+
+
+def fea_ccx(con, spec: dict, case: str, timeout: int = 600) -> dict:
+    """แก้โมเดลเดียวกันด้วย CalculiX แล้วเทียบกับผลของ RRS FEA: แรงที่จุดรองรับและระยะเคลื่อนตัว"""
+    import os
+    import re
+    import subprocess
+    import time
+    import numpy as np
+    exe = ccx_find(con)
+    if not exe:
+        raise ValueError("ยังไม่พบตัวแก้ CalculiX — ใส่ตำแหน่งโฟลเดอร์ PrePoMax หรือไฟล์ ccx ในช่องตั้งค่าก่อน")
+    body = _fea_body()
+    from .fea import calculix, solver
+    m, meta = body.build(_fea_spec(con, spec))
+    lc = next((c for c in m.cases if c.name == case), None)
+    if lc is None:
+        raise ValueError(f"ไม่พบกรณีโหลด '{case}'")
+    r = solver.solve(m)[case]
+    work = repo.DATA_DIR / "ccx"
+    work.mkdir(parents=True, exist_ok=True)
+    job = re.sub(r"[^A-Za-z0-9_]", "_", f"rrs_{meta['spec']['kind']}_{case}")
+    for ext in ("inp", "dat", "frd", "sta", "cvg", "12d"):
+        (work / f"{job}.{ext}").unlink(missing_ok=True)
+    (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job), encoding="ascii")
+    t0 = time.time()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        p = subprocess.run([exe, job], cwd=work, capture_output=True, text=True, timeout=timeout,
+                           creationflags=flags, errors="replace")
+    except subprocess.TimeoutExpired as e:
+        raise ValueError(f"CalculiX ใช้เวลาเกิน {timeout} วินาที — ลองเพิ่มขนาด Mesh") from e
+    except OSError as e:
+        raise ValueError(f"เรียก CalculiX ไม่ได้: {e}") from e
+    dat = work / f"{job}.dat"
+    d = calculix.read_dat(dat.read_text(errors="replace")) if dat.is_file() else {"u": {}, "rf": {}}
+    if not d["u"]:
+        tail = " ".join((p.stdout or "").split()[-40:])
+        raise ValueError(f"CalculiX ไม่ได้ผลลัพธ์ — {tail or p.stderr}")
+    gf = lc.info["gf"]
+    labels = meta["sup"][lc.support]["labels"]
+    rows = []
+    for lab in sorted(set(labels.values())):
+        ns = [n for n, l in labels.items() if l == lab]
+        a = sum(float(r["reactions"][n][2]) for n in ns if n in r["reactions"]) / body.G * 1000 / gf
+        b = sum(d["rf"].get(n, [0, 0, 0])[2] for n in ns) / body.G * 1000 / gf
+        rows.append({"what": f"น้ำหนักลง{lab}", "unit": "กก.", "rrs": a, "ccx": b})
+    ids = np.array(sorted(d["u"]))
+    uc = np.array([d["u"][i] for i in ids])
+    ur = r["u"][ids, :3]
+    k = int(np.abs(ur[:, 2]).argmax())
+    rows.append({"what": "ระยะยุบที่จุดยุบมากสุด", "unit": "มม.", "rrs": float(-ur[k, 2]) / gf,
+                 "ccx": float(-uc[k, 2]) / gf})
+    rows.append({"what": "ระยะเคลื่อนตัวสูงสุดทั้งโมเดล", "unit": "มม.", "rrs": float(np.abs(ur).max()) / gf,
+                 "ccx": float(np.abs(uc).max()) / gf})
+    for row in rows:
+        ref = max(abs(row["rrs"]), abs(row["ccx"]))
+        row["diff_pct"] = 100 * (row["ccx"] - row["rrs"]) / ref if ref > 1e-9 else 0.0
+    rms = float(np.sqrt((uc[:, 2] ** 2).mean() / max((ur[:, 2] ** 2).mean(), 1e-30)))
+    worst = max(abs(x["diff_pct"]) for x in rows)
+    return {"case": case, "title": lc.title, "rows": rows, "shape_ratio": rms, "max_diff_pct": worst,
+            "agree": "good" if worst <= 5 else "fair" if worst <= 15 else "poor",
+            "exe": exe, "seconds": round(time.time() - t0, 1), "file": str(work / f"{job}.inp"),
+            "nodes": len(m.xyz)}

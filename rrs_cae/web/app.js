@@ -837,6 +837,7 @@ function renderDocs() {
     t.onkeydown = e => { if (e.key === "Enter") t.click(); };
   });
   const pg = $("#docPage");
+  if (S) renderStatus();
   if (activeDoc === "3d") { pg.hidden = true; Viewport.redraw(); }
   else {
     const top = pg.dataset.doc === activeDoc ? pg.scrollTop : 0;
@@ -1211,7 +1212,10 @@ function renderStatus() {
     <span class="cell ${ev.verdict}">${short}</span>
     <span class="cell hide-sm zw ${zwState().tag}" title="${esc(zwState().text)}">ZW3D ${esc(zwState().short)}</span>
     <span class="cell">mm-N-MPa</span>`;
-  $("#docTitle").innerHTML = `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
+  const fs = activeDoc === "fea" && FEA.st.spec;       // แท็บ FEA เปิดอยู่: แสดงชื่อแบบที่กำลังวิเคราะห์
+  $("#docTitle").innerHTML = fs
+    ? `<b>${esc(fs.name || "RRS FEA")}</b> <span>· วิเคราะห์โครงสร้าง · RRS CAE</span>`
+    : `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
   $("#dbState").textContent = `ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
   document.title = `${studyName(ev.thk, ev.span)} — RRS CAE`;
 }
