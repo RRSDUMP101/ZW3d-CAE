@@ -31,11 +31,14 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: ติดตั้ง pdfplumber
-        run: python -m pip install pdfplumber
+      - name: ติดตั้ง pdfplumber และ numpy
+        run: python -m pip install pdfplumber numpy
 
       - name: ทดสอบสูตรคำนวณ (ซอร์ส)
         run: python -m rrs_cae.tests.test_calc
+
+      - name: ทดสอบตัวแก้ RRS FEA เทียบสูตรตำรา (ซอร์ส)
+        run: python -m rrs_cae.tests.test_fea
 
       - name: ทดสอบ API (ซอร์ส)
         run: python -m rrs_cae.tests.test_api
@@ -142,12 +145,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: ติดตั้ง pdfplumber
-        run: python -m pip install pdfplumber
+      - name: ติดตั้ง pdfplumber และ numpy
+        run: python -m pip install pdfplumber numpy
 
       - name: ทดสอบจากซอร์ส
         run: |
           python -m rrs_cae.tests.test_calc
+          python -m rrs_cae.tests.test_fea
           python -m rrs_cae.tests.test_api
           python -m rrs_cae.tests.test_persist
           python -m rrs_cae.tests.test_launch

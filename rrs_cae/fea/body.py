@@ -1,0 +1,888 @@
+"""สร้างโมเดลโครงสร้างกระบะจากค่าไม่กี่ตัว แล้ววิเคราะห์และตัดสินผล
+
+ผู้ใช้กรอกขนาด หน้าตัด ความหนา และน้ำหนักบรรทุก — โปรแกรมแบ่ง Mesh ใส่จุดรองรับ ใส่โหลด
+แก้สมการ และสรุปผ่าน/ไม่ผ่านเอง ไม่ต้องตั้ง Study ทีละขั้น
+
+พิกัด: x ตามยาว (0 = หน้ากระบะ บวกไปท้าย) · y ตามขวาง (0 = กึ่งกลาง) · z ขึ้น (0 = กึ่งกลางความหนาพื้น)
+
+ชนิดงาน (kind)
+  dump     กระบะดั้มพ์: วิ่งบนถนน (นั่งบนเฟรมล่าง) และตอนเริ่มยก (บานพับท้าย + หัวกระบอก)
+  flat     กระบะพื้นเรียบ: นั่งบนจุดยึดกับแชสซี
+  trailer  หางลาก: หัวลาก (ลูกบอล) + ขาแขวนแหนบ
+"""
+from __future__ import annotations
+
+import copy
+import math
+import time
+
+import numpy as np
+
+from . import sections as sx
+from .model import Model, material
+from .solver import Unstable, solve
+
+G = 9810.0          # มม./วินาที²
+
+MATERIALS = {
+    # name: E MPa, nu, kg/m³, fy MPa
+    "SS400": (206000, 0.30, 7850, 245),
+    "SS490": (206000, 0.30, 7850, 285),
+    "SM490A": (206000, 0.30, 7850, 325),
+    "S355JR": (210000, 0.30, 7850, 355),
+    "S500MC": (210000, 0.30, 7850, 500),
+    "S700MC": (210000, 0.30, 7850, 700),
+    "AL5052_H32": (70000, 0.33, 2680, 160),      # ASTM B209 ค่าขั้นต่ำ
+}
+
+LIMITS = {"sf": 1.5, "floor_ratio": 150.0, "beam_ratio": 250.0, "cantilever_ratio": 125.0}
+
+GROUP_LABEL = {
+    "floor": "แผ่นพื้น", "cross": "คานขวาง/กระดูกรองพื้น", "rail": "คานยาว", "edge": "คานขอบพื้น",
+    "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
+    "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
+}
+
+
+# ------------------------------------------------------------------ ค่าตั้งต้น
+def defaults(kind: str = "dump") -> dict:
+    """ค่าตั้งต้นของแต่ละชนิดงาน — เป็นตัวอย่างให้แก้ตามแบบจริง ไม่ใช่ค่าของแบบใดแบบหนึ่ง"""
+    if kind == "dump":
+        return {
+            "kind": "dump", "name": "กระบะดั้มพ์ 2.40 × 1.75 ม.",
+            "L": 2400, "W": 1750, "mesh": 50,
+            "floor": {"t": 3.0, "mat": "SS400"},
+            "cross": {"sec": "hat 60x60x3", "pitch": 400, "first": 100, "mat": "SS400"},
+            "rails": {"sec": "box 100x50x3.2", "spacing": 850, "stacked": True, "mat": "SS400"},
+            "edge": {"sec": "channel 75x40x3", "mat": "SS400"},
+            "sides": {"h": 400, "t": 2.0, "mat": "SS400", "top": "box 50x50x2.3",
+                      "post": "box 50x25x2.3", "post_pitch": 800, "structural": True},
+            "front": {"h": 400, "t": 2.0, "top": "box 50x50x2.3"},
+            "tail": {"h": 400, "t": 2.0},
+            "extra_kg": 40,
+            "payload_kg": 1800, "df": 1.5, "df_lift": 1.2,
+            "lift": {"hinge_x": 2250, "cyl_x": 900, "cyl_y": [0], "cyl_sec": "box 100x50x3.2",
+                     "cyl_angle": 50, "cyl_cap_kg": 5000},
+            "point": {"kg": 300, "a": 200, "b": 200},
+            "bulk": {"rho": 1600, "k": 0.4},
+        }
+    if kind == "flat":
+        return {
+            "kind": "flat", "name": "กระบะพื้นเรียบ 2.60 × 1.96 ม.",
+            "L": 2600, "W": 1960, "mesh": 50,
+            "floor": {"t": 3.0, "mat": "SS400"},
+            "cross": {"sec": "box 50x50x2.3", "pitch": 400, "first": 50, "mat": "SS400"},
+            "rails": {"sec": "box 100x50x3.2", "spacing": 1000, "stacked": True, "mat": "SS400"},
+            "edge": {"sec": "channel 100x50x3.2", "mat": "SS400"},
+            "front": {"h": 500, "t": 2.0, "top": "box 50x50x2.3"},
+            "extra_kg": 40,
+            "payload_kg": 2000, "df": 1.5,
+            "mounts": {"x": [200, 1000, 1800, 2400]},
+            "point": {"kg": 1000, "a": 1200, "b": 1000},
+        }
+    if kind == "trailer":
+        return {
+            "kind": "trailer", "name": "หางลาก 5.70 × 1.80 ม.",
+            "L": 5700, "W": 1800, "mesh": 75,
+            "floor": {"t": 3.2, "mat": "SS400"},
+            "cross": {"sec": "box 50x50x2.3", "pitch": 600, "first": 450, "mat": "SS400"},
+            "rails": {"sec": "box 100x50x2.3", "spacing": 1714, "stacked": False, "mat": "SS400"},
+            "edge": {"sec": "box 50x50x2.3", "mat": "SS400"},
+            "extra_kg": 583, "unsprung_kg": 250,
+            "payload_kg": 3200, "df": 2.0,
+            "tow": {"coupling_x": -1556, "axle_x": 2625, "hanger_dx": 450,
+                    "drawbar": "box 100x50x3.2", "attach_x": 1200},
+            "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000},
+                        {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
+            "rules": {"gross_max": 4500, "tare_max": 1300, "ball_min": 4.0, "ball_max": 10.0,
+                      "tail_drop": 20.0},
+        }
+    raise ValueError(f"ไม่รู้จักชนิดงาน '{kind}'")
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if v is None:
+            out.pop(k, None)
+        elif isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def normalize(spec: dict) -> dict:
+    """เติมค่าที่ไม่ได้กรอกด้วยค่าตั้งต้นของชนิดงาน และตรวจค่าที่เป็นไปไม่ได้"""
+    kind = (spec or {}).get("kind", "dump")
+    base = defaults(kind)
+    s = _merge(base, spec or {})
+    for k in ("L", "W", "mesh", "payload_kg", "df"):
+        s[k] = float(s[k])
+    if not (500 <= s["L"] <= 14000 and 500 <= s["W"] <= 3000):
+        raise ValueError("ขนาดพื้นต้องอยู่ในช่วง ยาว 500–14,000 มม. กว้าง 500–3,000 มม.")
+    if not (0.8 <= float(s["floor"]["t"]) <= 25):
+        raise ValueError("ความหนาแผ่นพื้นต้องอยู่ในช่วง 0.8–25 มม.")
+    if s["payload_kg"] < 0 or s["df"] < 1:
+        raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
+    s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
+    s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    return s
+
+
+def _mats(s: dict) -> dict:
+    table = dict(MATERIALS)
+    for name, v in (s.get("materials") or {}).items():
+        table[name] = (v["E"], v["nu"], v["density"], v["fy"])
+    return {n: material(n, *v) for n, v in table.items()}
+
+
+def _lines(points, h: float) -> np.ndarray:
+    """เส้นกริด: ผ่านทุกจุดบังคับ และแบ่งช่วงให้ไม่ยาวเกิน h"""
+    pts = sorted({round(float(p), 3) for p in points})
+    out = [pts[0]]
+    for a, b in zip(pts, pts[1:]):
+        if b - a < 1.0:
+            continue
+        n = max(1, math.ceil((b - a) / h - 1e-9))
+        out.extend(a + (b - a) * k / n for k in range(1, n + 1))
+    return np.array(out)
+
+
+def _cross_positions(s: dict) -> list[float]:
+    c = s["cross"]
+    if c.get("x"):
+        return sorted(float(v) for v in c["x"])
+    first = float(c.get("first", 0))
+    span = s["L"] - 2 * first
+    n = max(1, round(span / float(c["pitch"])))
+    return [first + span * k / n for k in range(n + 1)]
+
+
+# ------------------------------------------------------------------ สร้างโมเดล
+def build(spec: dict):
+    s = normalize(spec)
+    kind = s["kind"]
+    mats = _mats(s)
+    L, W, h = s["L"], s["W"], s["mesh"]
+    tf = float(s["floor"]["t"])
+    cm_sec = sx.parse(s["cross"]["sec"])
+    cm_x = _cross_positions(s)
+    rl = s["rails"]
+    rail_sec = sx.parse(rl["sec"])
+    ry = float(rl["spacing"]) / 2
+    if ry > W / 2 + 1e-6:
+        raise ValueError("ระยะห่างคานยาวมากกว่าความกว้างพื้น")
+    rx0, rx1 = float(rl.get("x0", 0)), float(rl.get("x1", L))
+    stacked = bool(rl.get("stacked", True))
+
+    xpts = [0, L, rx0, rx1, *cm_x]
+    ypts = [-W / 2, W / 2, 0, -ry, ry]
+    patches = []            # (ชื่อ, กก., x0, x1, y0, y1)
+
+    def patch(name, kg, xc, yc, a, b):
+        x0, x1 = max(0, xc - a / 2), min(L, xc + a / 2)
+        y0, y1 = max(-W / 2, yc - b / 2), min(W / 2, yc + b / 2)
+        xpts.extend([x0, x1]); ypts.extend([y0, y1])
+        patches.append((name, float(kg), x0, x1, y0, y1))
+
+    lift = s.get("lift") if kind == "dump" else None
+    mounts = s.get("mounts") if kind == "flat" else None
+    tow = s.get("tow") if kind == "trailer" else None
+    if lift:
+        xpts += [float(lift["hinge_x"]), float(lift["cyl_x"])]
+        ypts += [float(v) for v in lift.get("cyl_y", [0])]
+    if mounts and mounts.get("x"):
+        xpts += [float(v) for v in mounts["x"]]
+    hang_x = []
+    if tow:
+        ax, dx = float(tow["axle_x"]), float(tow.get("hanger_dx", 0))
+        hang_x = sorted({ax - dx, ax + dx})
+        xpts += hang_x + [float(tow.get("attach_x", 0))]
+        xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
+        if xa > 1:                    # คันลากลอดใต้คานขวางหน้า
+            ypts += [ry * (0 - xc) / (xa - xc), -ry * (0 - xc) / (xa - xc)]
+    pt = s.get("point")
+    if pt and float(pt.get("kg", 0)) > 0:
+        # วางกลางช่องระหว่างคานขวาง และกึ่งกลางระหว่างคานยาวกับขอบ — จุดที่พื้นอ่อนที่สุด
+        mid = len(cm_x) // 2
+        bay = (cm_x[mid - 1] + cm_x[mid]) / 2 if len(cm_x) > 1 else L / 2
+        px = float(pt.get("x", bay))
+        py = float(pt.get("y", 0.0 if kind != "trailer" else 0.0))
+        patch("point", pt["kg"], px, py, float(pt.get("a", 200)), float(pt.get("b", 200)))
+    for i, p in enumerate(s.get("pallets") or []):
+        patch(f"pallet{i}", p["kg"], float(p["x"]), float(p.get("y", 0)), float(p["a"]), float(p["b"]))
+    sides = s.get("sides") if s.get("sides") and float(s["sides"].get("h", 0)) > 0 else None
+    post_x = []
+    if sides and sides.get("post") and float(sides.get("post_pitch", 0)) > 0:
+        n = max(1, round(L / float(sides["post_pitch"])))
+        post_x = [L * k / n for k in range(n + 1)]
+        xpts += post_x
+
+    xs, ys = _lines(xpts, h), _lines(ypts, h)
+    nx, ny = len(xs), len(ys)
+    if nx * ny > 12000:
+        raise ValueError("Mesh ละเอียดเกินไปสำหรับขนาดนี้ — เพิ่มขนาด Mesh")
+    ix = {round(float(v), 3): i for i, v in enumerate(xs)}
+    iy = {round(float(v), 3): j for j, v in enumerate(ys)}
+    I = lambda x: ix[round(float(x), 3)]
+    J = lambda y: iy[round(float(y), 3)]
+
+    m = Model()
+    fm = mats[s["floor"]["mat"]]
+    floor_structural = bool(s["floor"].get("structural", True))
+    if not floor_structural:          # พื้นไม่ได้เชื่อมติดโครง: ส่งน้ำหนักลงคานได้ แต่ไม่ช่วยรับแรงดัด
+        fm = dict(fm, E=fm["E"] * 0.01)
+    N = np.array([[m.node(x, y, 0.0) for y in ys] for x in xs])
+    floor_ids = np.zeros((nx - 1, ny - 1), int)
+    for i in range(nx - 1):
+        for j in range(ny - 1):
+            floor_ids[i, j] = m.shell(N[i, j], N[i + 1, j], N[i + 1, j + 1], N[i, j + 1], tf, fm, "floor")
+
+    # คานขวางใต้พื้น (เชื่อมติดพื้นตลอดแนว)
+    cmat = mats[s["cross"].get("mat", "SS400")]
+    cm_off = (0.0, 0.0, -(tf / 2 + cm_sec.z_top))
+    cm_i = [I(x) for x in cm_x]
+    j0, j1 = (J(-ry), J(ry)) if s["cross"].get("between_rails") else (0, ny - 1)
+    for i in cm_i:
+        for j in range(j0, j1):
+            m.beam(N[i, j], N[i, j + 1], cm_sec, cmat, "cross", off=cm_off)
+
+    # คานขอบพื้น
+    edge = s.get("edge")
+    if edge and edge.get("sec"):
+        es, em = sx.parse(edge["sec"]), mats[edge.get("mat", "SS400")]
+        eo = (0.0, 0.0, -(tf / 2 + es.z_top))
+        for j in (0, ny - 1):
+            if abs(abs(ys[j]) - ry) < 1 and not stacked:
+                continue                      # คานยาวอยู่ที่ขอบอยู่แล้ว
+            for i in range(nx - 1):
+                m.beam(N[i, j], N[i + 1, j], es, em, "edge", off=eo)
+        for i in (0, nx - 1):
+            if i in cm_i:
+                continue
+            for j in range(ny - 1):
+                m.beam(N[i, j], N[i, j + 1], es, em, "edge", off=eo)
+
+    # คานยาว
+    rmat = mats[rl.get("mat", "SS400")]
+    ir0, ir1 = I(rx0), I(rx1)
+    jr = [J(-ry), J(ry)]
+    if stacked:
+        zr = -(tf / 2 + cm_sec.h + rail_sec.z_top)
+        RN = {j: {i: m.node(xs[i], ys[j], zr) for i in range(ir0, ir1 + 1)} for j in jr}
+        for j in jr:
+            for i in range(ir0, ir1):
+                m.beam(RN[j][i], RN[j][i + 1], rail_sec, rmat, "rail")
+            for i in cm_i:
+                if ir0 <= i <= ir1:
+                    m.link(N[i, j], RN[j][i], rmat)
+        rail_off = (0.0, 0.0, 0.0)
+    else:
+        zr = -(tf / 2 + rail_sec.z_top)
+        RN = {j: {i: int(N[i, j]) for i in range(ir0, ir1 + 1)} for j in jr}
+        rail_off = (0.0, 0.0, zr)
+        for j in jr:
+            for i in range(ir0, ir1):
+                m.beam(N[i, j], N[i + 1, j], rail_sec, rmat, "rail", off=rail_off)
+    rail_beams = [k for k, b in enumerate(m.beams) if b.group == "rail"]
+
+    # ฝาข้าง หน้าโปร (เชื่อมติดพื้น) — ฝาที่เปิดได้ไม่คิดเป็นโครงสร้าง ใส่เป็นน้ำหนักอย่างเดียว
+    tail_mass = 0.0
+    side_ids: dict[int, list] = {}
+    zs = None
+
+    def wall(nodes_line, hgt, t, mat, group, top, sign_normal):
+        """สร้างผนังตั้งจากแนวจุดต่อขอบพื้น คืนตารางจุดต่อ [แนว][ชั้น z]"""
+        nonlocal zs
+        zl = _lines([0, hgt], h)
+        rows = [[n] + [m.node(*(m.xyz[n][:2]), z) for z in zl[1:]] for n in nodes_line]
+        ids = []
+        for a in range(len(rows) - 1):
+            for k in range(len(zl) - 1):
+                q = (rows[a][k], rows[a + 1][k], rows[a + 1][k + 1], rows[a][k + 1])
+                ids.append(m.shell(*(q if sign_normal > 0 else q[::-1]), t, mat, group))
+        if top:
+            ts = sx.parse(top)
+            for a in range(len(rows) - 1):
+                m.beam(rows[a][-1], rows[a + 1][-1], ts, mat, "top")
+        return rows, ids, zl
+
+    side_rows = {}
+    if sides:
+        smat = mats[sides.get("mat", "SS400")]
+        if sides.get("structural", True):
+            for j, sgn in ((0, -1), (ny - 1, 1)):
+                rows, ids, zs = wall([N[i, j] for i in range(nx)], float(sides["h"]), float(sides["t"]),
+                                     smat, "side", sides.get("top"), sgn)
+                side_rows[j], side_ids[j] = rows, ids
+                if post_x:
+                    ps = sx.parse(sides["post"])
+                    for x in post_x:
+                        col = rows[I(x)]
+                        for k in range(len(col) - 1):
+                            m.beam(col[k], col[k + 1], ps, smat, "post", up=(1.0, 0.0, 0.0),
+                                   off=(0.0, sgn * ps.b / 2, 0.0))
+        else:
+            kg = 2 * L * float(sides["h"]) * float(sides["t"]) * smat["rho"] * 1000 * 1.25
+            for j in (0, ny - 1):
+                for i in range(nx):
+                    m.extra_mass.append((int(N[i, j]), kg / 1000 / (2 * nx)))
+    front = s.get("front")
+    if front and float(front.get("h", 0)) > 0:
+        fmat = mats[front.get("mat", "SS400")]
+        rows, _, _ = wall([N[0, j] for j in range(ny)], float(front["h"]), float(front["t"]),
+                          fmat, "front", front.get("top"), -1)
+    tail = s.get("tail")
+    if tail and float(tail.get("h", 0)) > 0:
+        tail_mass = float(tail.get("kg", W * float(tail["h"]) * float(tail["t"]) * 7850e-9 * 1.3))
+        for j in range(ny):
+            m.extra_mass.append((int(N[nx - 1, j]), tail_mass / 1000 / ny))
+
+    # คันลากของหางลาก
+    coupling = None
+    hot_nodes: list[int] = []
+    if tow:
+        ds = sx.parse(tow["drawbar"])
+        dm = mats[tow.get("mat", "SS400")]
+        xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
+        zd = -(tf / 2 + (rail_sec.h if not stacked else cm_sec.h + rail_sec.h) + ds.z_top)
+        coupling = m.node(xc, 0.0, zd)
+        for sgn in (-1, 1):
+            pts = [(xc, 0.0)]
+            if xa > 1:
+                pts.append((0.0, sgn * ry * (0 - xc) / (xa - xc)))
+            pts.append((xa, sgn * ry))
+            chain = []
+            for a, b in zip(pts, pts[1:]):
+                n = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * h)))
+                for k in range(n + (1 if b is pts[-1] else 0)):
+                    chain.append((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n))
+            ids = [m.node(x, y, zd) for x, y in chain]
+            for a, b in zip(ids, ids[1:]):
+                m.beam(a, b, ds, dm, "drawbar")
+            for (x, y) in pts[1:]:
+                top = m.find(x, y, 0.0)
+                if top is not None:
+                    m.link(m.node(x, y, zd), top, dm)
+                    hot_nodes.append(top)
+
+    # มวลที่ไม่ใช่โครงสร้าง กระจายตามพื้นที่พื้น
+    area_n = np.zeros(len(m.xyz))
+    dxs, dys = np.diff(xs), np.diff(ys)
+    cell = np.outer(dxs, dys) / 4
+    for di in (0, 1):
+        for dj in (0, 1):
+            np.add.at(area_n, N[di:nx - 1 + di, dj:ny - 1 + dj].ravel(), cell.ravel())
+    extra = float(s.get("extra_kg", 0))
+    if extra > 0:
+        fl = N.ravel()
+        for n in fl:
+            m.extra_mass.append((int(n), extra / 1000 * area_n[n] / (L * W)))
+
+    # จุดรองรับ
+    sup_info = {}
+
+    def pin_plane(name, nodes):
+        """กันเลื่อนในระนาบ: ตรึง x,y ที่จุดแรก และ y ที่จุดไกลสุดตามยาว"""
+        a = nodes[0]
+        far = max(nodes, key=lambda n: abs(m.xyz[n][0] - m.xyz[a][0]))
+        m.fix(a, "x y", name)
+        m.fix(far, "y", name)
+        if abs(m.xyz[far][0] - m.xyz[a][0]) < 1:           # จุดรองรับอยู่แนวขวางเดียวกัน
+            side = max(nodes, key=lambda n: abs(m.xyz[n][1] - m.xyz[a][1]))
+            m.fix(side, "x", name)
+
+    if kind in ("dump", "flat"):
+        if mounts and mounts.get("x"):
+            nodes = [RN[j][I(x)] for x in mounts["x"] for j in jr]
+            labels = {RN[j][I(x)]: f"จุดยึด x={float(x):.0f}" for x in mounts["x"] for j in jr}
+        else:
+            nodes = [RN[j][i] for j in jr for i in range(ir0, ir1 + 1)]
+            labels = {n: "นั่งบนเฟรมล่าง" for n in nodes}
+        for n in nodes:
+            m.fix(n, "z", "rest")
+        pin_plane("rest", nodes)
+        sup_info["rest"] = {"labels": labels, "discrete": bool(mounts and mounts.get("x"))}
+    if lift:
+        ih = I(lift["hinge_x"])
+        ic = I(lift["cyl_x"])
+        labels = {}
+        hinge = [RN[j][ih] for j in jr]
+        m.fix(hinge[0], "x y z", "lift")
+        m.fix(hinge[1], "x z", "lift")
+        labels[hinge[0]] = labels[hinge[1]] = "บานพับท้าย"
+        cyl_y = [float(v) for v in lift.get("cyl_y", [0])]
+        cs = sx.parse(lift["cyl_sec"]) if lift.get("cyl_sec") else None
+        if cs:
+            if stacked:
+                zc = -(tf / 2 + cm_sec.h + cs.z_top)
+                line = [m.node(xs[ic], ys[j], zc) if j not in jr or abs(zc - zr) > 0.01 else RN[j][ic]
+                        for j in range(jr[0], jr[1] + 1)]
+                for a, b in zip(line, line[1:]):
+                    m.beam(a, b, cs, rmat, "cyl")
+                for j, n in ((jr[0], line[0]), (jr[1], line[-1])):
+                    if n != RN[j][ic]:
+                        m.link(n, RN[j][ic], rmat)
+                cyl_nodes = [line[J(y) - jr[0]] for y in cyl_y]
+            else:
+                for j in range(jr[0], jr[1]):
+                    m.beam(N[ic, j], N[ic, j + 1], cs, rmat, "cyl", off=(0.0, 0.0, -(tf / 2 + cs.z_top)))
+                cyl_nodes = [int(N[ic, J(y)]) for y in cyl_y]
+        else:
+            cyl_nodes = [RN[J(y)][ic] if J(y) in jr else int(N[ic, J(y)]) for y in cyl_y]
+        for n in cyl_nodes:
+            m.fix(n, "z", "lift")
+            labels[n] = "หัวกระบอก"
+        sup_info["lift"] = {"labels": labels, "discrete": True}
+    if tow:
+        labels = {coupling: "หัวลาก (ลูกบอล)"}
+        m.fix(coupling, "x y z", "tow")
+        ax = float(tow["axle_x"])
+        if len(hang_x) == 2:
+            # แหนบ/คานถ่วงน้ำหนักเฉลี่ยแรงลงขาแขวนหน้า-หลังเท่ากัน: จำลองเป็นคานกระดกหมุนรอบศูนย์ชุดเพลา
+            ze = zr - rail_sec.z_bot - 150.0
+            for j in jr:
+                e = [m.node(x, ys[j], ze) for x in (hang_x[0], ax, hang_x[1])]
+                m.link(e[0], e[1], rmat)
+                m.link(e[1], e[2], rmat)
+                m.strut(RN[j][I(hang_x[0])], e[0], rmat)
+                m.strut(RN[j][I(hang_x[1])], e[2], rmat)
+                m.fix(e[1], "x y z rx rz", "tow")
+                labels[e[1]] = "ชุดเพลา"
+                hot_nodes += [RN[j][I(hang_x[0])], RN[j][I(hang_x[1])]]
+        else:
+            for j in jr:
+                m.fix(RN[j][I(ax)], "z", "tow")
+                labels[RN[j][I(ax)]] = "ชุดเพลา"
+        m.fix(RN[jr[0]][I(hang_x[-1])], "y", "tow")
+        sup_info["tow"] = {"labels": labels, "discrete": True}
+
+    meta = {"spec": s, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
+            "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
+            "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
+            "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
+            "hot": hot_nodes, "floor_structural": floor_structural,
+            "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n,
+            "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats}
+    _cases(m, meta)
+    return m, meta
+
+
+# ------------------------------------------------------------------ กรณีโหลด
+def _cases(m: Model, meta: dict):
+    s = meta["spec"]
+    kind, L, W = s["kind"], s["L"], s["W"]
+    xs, ys, fid = meta["xs"], meta["ys"], meta["floor_ids"]
+    xc = (xs[:-1] + xs[1:]) / 2
+    yc = (ys[:-1] + ys[1:]) / 2
+    pay, df = s["payload_kg"], s["df"]
+
+    def floor_load(lc, kg, x0=0.0, x1=None, y0=None, y1=None):
+        x1 = L if x1 is None else x1
+        y0 = -W / 2 if y0 is None else y0
+        y1 = W / 2 if y1 is None else y1
+        area = (x1 - x0) * (y1 - y0)
+        if kg <= 0 or area <= 0:
+            return
+        p = kg * G / 1000 / area
+        mi = np.flatnonzero((xc > x0) & (xc < x1))
+        mj = np.flatnonzero((yc > y0) & (yc < y1))
+        for i in mi:
+            for j in mj:
+                lc.shell_traction.append((int(fid[i, j]), (0.0, 0.0, -p)))
+
+    def case(key, support, title, gf, note=""):
+        lc = m.case(key, support, title)
+        lc.gravity = (0.0, 0.0, -G * gf)
+        lc.info = {"gf": gf, "note": note, "payload_kg": 0.0, "factor": gf}
+        return lc
+
+    def uniform(lc, kg, factor, **kw):
+        floor_load(lc, kg * factor, **kw)
+        lc.info["payload_kg"] += kg
+
+    def patch_load(lc, name, factor, scale=1.0):
+        for nm, kg, x0, x1, y0, y1 in meta["patches"]:
+            if nm.startswith(name):
+                floor_load(lc, kg * scale * factor, x0, x1, y0, y1)
+                lc.info["payload_kg"] += kg * scale
+
+    if kind in ("dump", "flat"):
+        lc = case("road", "rest", f"วิ่งบนถนน บรรทุกเต็มพิกัด (× {df:g})", df,
+                  "น้ำหนักบรรทุกแผ่เต็มพื้น คูณตัวคูณแรงกระแทก")
+        uniform(lc, pay, df)
+        lc = case("static", "rest", "จอดนิ่ง บรรทุกเต็มพิกัด", 1.0, "ใช้ดูระยะยุบและน้ำหนักลงจุดรองรับ")
+        uniform(lc, pay, 1.0)
+        if any(p[0] == "point" for p in meta["patches"]):
+            kg = next(p[1] for p in meta["patches"] if p[0] == "point")
+            lc = case("point", "rest", f"ของหนักกดเป็นจุด {kg:,.0f} กก. (× {df:g})", df,
+                      "ของชิ้นเดียววางกลางช่องระหว่างคาน")
+            patch_load(lc, "point", df)
+            lc.info["advisory"] = True       # ใช้บอกน้ำหนักกดเป็นจุดที่พื้นรับได้ ไม่ใช้ตัดสินแบบ
+    if kind == "dump":
+        dl = float(s.get("df_lift", 1.2))
+        lc = case("lift", "lift", f"เริ่มยกดั้มพ์ บรรทุกเต็มพิกัด (× {dl:g})", dl,
+                  "กระบะลอยจากเฟรมล่าง รับที่บานพับท้ายกับหัวกระบอก")
+        uniform(lc, pay, dl)
+        lc = case("lift_rear", "lift", f"เริ่มยก ของกองค่อนท้าย (× {dl:g})", dl,
+                  "น้ำหนักบรรทุกทั้งหมดอยู่บนครึ่งท้ายของพื้น")
+        uniform(lc, pay, dl, x0=L / 2)
+        if meta["side_ids"] and s.get("bulk"):
+            rho, k = float(s["bulk"]["rho"]), float(s["bulk"].get("k", 0.4))
+            H = float(s["sides"]["h"])
+            lc = case("side", "rest", f"แรงดันวัสดุดันฝาข้าง (× {df:g})", df,
+                      f"วัสดุ {rho:,.0f} กก./ลบ.ม. เต็มขอบ สัมประสิทธิ์แรงดันด้านข้าง {k:g}")
+            uniform(lc, min(pay, rho * L * W * H / 1e9), df)
+            X = m.coords
+            for j, ids in meta["side_ids"].items():
+                sgn = -1.0 if j == 0 else 1.0
+                for e in ids:
+                    zc = X[list(m.shells[e].nodes), 2].mean()
+                    p = k * rho * 1e-12 * G * max(0.0, H - zc) * df
+                    lc.shell_traction.append((e, (0.0, sgn * p, 0.0)))
+    if kind == "flat" and meta["patches"]:
+        pass
+    if kind == "trailer":
+        lc = case("uniform", "tow", "บรรทุกเต็มพิกัด แผ่เต็มพื้น (จอดนิ่ง)", 1.0,
+                  "ใช้ดูแรงกดลูกบอล น้ำหนักลงเพลา และท้ายตก")
+        uniform(lc, pay, 1.0)
+        if any(p[0].startswith("pallet") for p in meta["patches"]):
+            lc = case("pallet", "tow", "พาเลทตามที่กำหนด (จอดนิ่ง)", 1.0, "ตรงกับการทดสอบบรรทุกจริง")
+            patch_load(lc, "pallet", 1.0)
+        lc = case("road", "tow", f"วิ่งบนถนน บรรทุกเต็มพิกัด (× {df:g})", df,
+                  "ใช้ตัดสินความเค้น")
+        uniform(lc, pay, df)
+        if any(p[0].startswith("pallet") for p in meta["patches"]):
+            lc = case("pallet_road", "tow", f"วิ่งบนถนน พาเลทตามที่กำหนด (× {df:g})", df,
+                      "ใช้ตัดสินความเค้น")
+            patch_load(lc, "pallet", df)
+        lc = case("empty", "tow", "หางเปล่า", 1.0, "ใช้ดูแรงกดลูกบอลตอนไม่บรรทุก")
+        lc = case("rear", "tow", "วางผิด: ของทั้งหมดอยู่ครึ่งท้าย (จอดนิ่ง)", 1.0,
+                  "ให้เห็นผลของการวางของผิดตำแหน่ง ไม่ใช้ตัดสินแบบ")
+        uniform(lc, pay, 1.0, x0=L / 2)
+        lc.info["advisory"] = True
+
+
+# ------------------------------------------------------------------ วิเคราะห์และสรุปผล
+def _status(util: float) -> str:
+    return "fail" if util > 1.0 else "marginal" if util > 0.9 else "pass"
+
+
+STATUS_LABEL = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
+
+
+def analyze(spec: dict, detail: bool = True) -> dict:
+    """สร้างโมเดล แก้ทุกกรณีโหลด และสรุปผลตรวจ — คืนค่าที่แปลงเป็น JSON ได้"""
+    t0 = time.time()
+    m, meta = build(spec)
+    s = meta["spec"]
+    try:
+        res = solve(m)
+    except Unstable as e:
+        raise ValueError(str(e)) from e
+    lim = s["limits"]
+    X = m.coords
+    N, xs, ys = meta["N"], meta["xs"], meta["ys"]
+    cm_i, jr = meta["cm_i"], meta["jr"]
+    groups = sorted({b.group for b in m.beams if not b.rigid} | {sh.group for sh in m.shells})
+    bgroup = np.array([b.group for b in m.beams])
+    bfy = np.array([b.mat["fy"] for b in m.beams])
+    mass = m.mass_by_group()
+    body_kg = sum(mass.values())
+
+    cases_out, checks = [], []
+    for lc in m.cases:
+        r = res[lc.name]
+        u = r["u"]
+        advisory = bool(lc.info.get("advisory"))
+        sup = meta["sup"][lc.support]
+        hot = np.zeros(len(X), bool)
+        if sup["discrete"]:
+            hot[[n for n in sup["labels"] if n < len(hot)]] = True
+        hot[meta["hot"]] = True
+        for node, _f in lc.node_forces:
+            hot[node] = True
+        rows = []
+
+        def add(part, what, value, limit, unit, where="", kind_="stress"):
+            if kind_ == "defl":           # ระยะยุบตัดสินที่น้ำหนักใช้งานจริง ไม่คูณตัวคูณแรงกระแทก
+                value = value / lc.info["gf"]
+            util = value / limit if limit else 0.0
+            st = "info" if advisory else _status(util)
+            row = {"case": lc.name, "part": part, "label": GROUP_LABEL.get(part, part), "what": what,
+                   "value": float(value), "limit": float(limit), "unit": unit, "util": float(util),
+                   "status": st, "where": where, "kind": kind_}
+            rows.append(row)
+            return row
+
+        # ความเค้น
+        for g in groups:
+            if g == "floor" and not meta["floor_structural"]:
+                continue
+            if g in r["group_node_vm"]:
+                vm = np.where(hot, 0.0, r["group_node_vm"][g])
+                n = int(vm.argmax())
+                fy = next(sh.mat["fy"] for sh in m.shells if sh.group == g)
+                add(g, "ความเค้นฟอนมิสเซส", vm[n], fy / lim["sf"], "MPa",
+                    f"x={X[n, 0]:.0f} y={X[n, 1]:.0f} z={X[n, 2]:.0f}")
+            sel = np.flatnonzero(bgroup == g)
+            if len(sel):
+                k = sel[int(r["beam_stress"][sel].argmax())]
+                b = m.beams[k]
+                c = (X[b.n1] + X[b.n2]) / 2
+                add(g, "ความเค้นรวม (ดัด+แรงตามแนว+เฉือน)", r["beam_stress"][k], bfy[k] / lim["sf"],
+                    "MPa", f"x={c[0]:.0f} y={c[1]:.0f}")
+
+        # ระยะยุบ
+        wz = u[N, 2]                                   # (nx, ny)
+        if len(cm_i) > 1 and meta["floor_structural"]:  # พื้นยุบระหว่างคานขวาง
+            best = (0.0, 0.0, 0, 0)
+            for a, b in zip(cm_i, cm_i[1:]):
+                if b - a < 2:
+                    continue
+                f = ((xs[a:b + 1] - xs[a]) / (xs[b] - xs[a]))[:, None]
+                rel = wz[a:b + 1] - (wz[a] * (1 - f) + wz[b] * f)
+                k = np.unravel_index(np.abs(rel).argmax(), rel.shape)
+                span = xs[b] - xs[a]
+                # ช่องระหว่างคานยาว/ขอบ ก็เป็นช่วงของแผ่นเช่นกัน ใช้ช่วงสั้นกว่าเป็นตัวหาร
+                if abs(rel[k]) / span > best[0]:
+                    best = (abs(rel[k]) / span, abs(rel[k]), span, (a + k[0], k[1]))
+            if best[2]:
+                i, j = best[3]
+                add("floor", f"พื้นยุบระหว่างคานขวาง (ช่วง {best[2]:.0f} มม.)", best[1],
+                    best[2] / lim["floor_ratio"], "มม.", f"x={xs[i]:.0f} y={ys[j]:.0f}", "defl")
+        if cm_i:                                       # คานขวาง: ปลายยื่น และกลางช่วงระหว่างคานยาว
+            a, b = jr
+            mid_rel = wz[cm_i][:, a:b + 1] - ((wz[cm_i][:, [a]] + wz[cm_i][:, [b]]) / 2)
+            k = np.unravel_index(np.abs(mid_rel).argmax(), mid_rel.shape)
+            span = ys[b] - ys[a]
+            add("cross", f"คานขวางแอ่นระหว่างคานยาว (ช่วง {span:.0f} มม.)", abs(mid_rel[k]),
+                span / lim["beam_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl")
+            over = ys[a] - ys[0]
+            if over > 50:
+                tip = np.abs(np.c_[wz[cm_i][:, 0] - wz[cm_i][:, a], wz[cm_i][:, -1] - wz[cm_i][:, b]])
+                k = np.unravel_index(tip.argmax(), tip.shape)
+                add("cross", f"ปลายคานขวางตก (ยื่น {over:.0f} มม.)", tip[k],
+                    over / lim["cantilever_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl")
+        # คานยาว: เทียบเส้นตรงระหว่างจุดรองรับ
+        ref_x = sorted({round(X[n, 0], 1) for n in sup["labels"]}) if sup["discrete"] else []
+        tail_drop = None
+        if len(ref_x) >= 2:
+            ir0, ir1 = meta["ir"]
+            rx = xs[ir0:ir1 + 1]
+            rw = np.mean([[u[meta["RN"][j][i], 2] for i in range(ir0, ir1 + 1)] for j in jr], axis=0)
+            if s["kind"] == "trailer":
+                xa = float(s["tow"]["axle_x"])
+                wa = float(np.interp(xa, rx, rw))
+                xc_, wc = X[meta["coupling"], 0], 0.0
+                chord = wc + (wa - wc) * (rx - xc_) / (xa - xc_)
+                rel = rw - chord
+                tail_drop = float(-rel[-1]) / lc.info["gf"]
+                add("rail", "ท้ายตก เทียบเส้นตรงหัวลาก–เพลา", abs(rel[-1]),
+                    float((s.get("rules") or {}).get("tail_drop", 20.0)), "มม.", f"x={rx[-1]:.0f}", "defl")
+            else:
+                x0_, x1_ = ref_x[0], ref_x[-1]
+                w0, w1 = float(np.interp(x0_, rx, rw)), float(np.interp(x1_, rx, rw))
+                rel = rw - (w0 + (w1 - w0) * (rx - x0_) / (x1_ - x0_))
+                inside = (rx >= x0_) & (rx <= x1_)
+                if inside.any():
+                    k = int(np.abs(np.where(inside, rel, 0)).argmax())
+                    add("rail", f"คานยาวแอ่นระหว่างจุดรองรับ (ช่วง {x1_ - x0_:.0f} มม.)", abs(rel[k]),
+                        (x1_ - x0_) / lim["beam_ratio"], "มม.", f"x={rx[k]:.0f}", "defl")
+                for end, ov in ((0, x0_ - rx[0]), (-1, rx[-1] - x1_)):
+                    if ov > 50:
+                        add("rail", f"ปลายคานยาวตก (ยื่น {ov:.0f} มม.)", abs(rel[end]),
+                            ov / lim["cantilever_ratio"], "มม.", f"x={rx[end]:.0f}", "defl")
+        if meta["side_rows"] and lc.name == "side":
+            H = float(s["sides"]["h"])
+            topn = np.array([[row[-1] for row in rows_] for rows_ in meta["side_rows"].values()])
+            base = np.array([[row[0] for row in rows_] for rows_ in meta["side_rows"].values()])
+            d = np.abs(u[topn, 1] - u[base, 1])
+            k = np.unravel_index(d.argmax(), d.shape)
+            add("side", f"ขอบบนฝาข้างเบ่งออก (ฝาสูง {H:.0f} มม.)", d[k], H / lim["cantilever_ratio"] * 2,
+                "มม.", f"x={X[topn[k], 0]:.0f}", "defl")
+
+        # แรงที่จุดรองรับ
+        reac: dict[str, float] = {}
+        for node, f in r["reactions"].items():
+            lab = sup["labels"].get(node)
+            if lab:
+                reac[lab] = reac.get(lab, 0.0) + float(f[2])
+        total_kg = float(-r["applied"][2]) / G * 1000
+        gf = lc.info["gf"]
+        info = {"key": lc.name, "title": lc.title, "note": lc.info["note"], "support": lc.support,
+                "factor": gf, "payload_kg": lc.info["payload_kg"], "advisory": advisory,
+                "total_kg": total_kg / gf,
+                "reactions": [{"label": k, "n": v, "kg": v / G * 1000 / gf} for k, v in reac.items()],
+                "max_disp": float(np.abs(u[:, :3]).max()) / gf,
+                "max_dz": float(-u[:, 2].min()) / gf,
+                "unbalance": r["unbalance"], "checks": rows}
+        if s["kind"] == "trailer":
+            ball = reac.get("หัวลาก (ลูกบอล)", 0.0) / G * 1000 / gf
+            info["reactions"].append({"label": "ล้อ เพลา แหนบ (ไม่อยู่บนโครง)", "n": 0.0,
+                                      "kg": float(s.get("unsprung_kg", 0))})
+            gross = info["total_kg"] + float(s.get("unsprung_kg", 0))
+            info["trailer"] = {"ball_kg": ball, "gross_kg": gross,
+                               "ball_pct": 100 * ball / gross if gross else 0.0,
+                               "axle_kg": gross - ball, "tail_drop": tail_drop}
+        worst = max((c for c in rows if c["status"] != "info"), key=lambda c: c["util"], default=None)
+        if lc.name == "point" and rows:
+            fl = max((c["util"] for c in rows if c["part"] == "floor"), default=0.0)
+            if fl > 0:
+                p = next(q for q in meta["patches"] if q[0] == "point")
+                info["point"] = {"kg": p[1], "a": p[3] - p[2], "b": p[5] - p[4],
+                                 "allow_kg": p[1] / fl, "allow_static_kg": p[1] * gf / fl}
+        info["status"] = "info" if advisory else (worst["status"] if worst else "pass")
+        info["worst"] = worst
+        cases_out.append(info)
+        checks.extend(rows)
+
+    _, cg = m.mass_cg()
+    out = {"spec": s, "name": s.get("name", ""), "kind": s["kind"],
+           "mass": {"groups": [{"group": g, "label": GROUP_LABEL.get(g, g), "kg": kg}
+                               for g, kg in sorted(mass.items(), key=lambda kv: -kv[1])],
+                    "body_kg": body_kg, "cg_x": float(cg[0]), "cg_z": float(cg[2])},
+           "cases": cases_out, "rules": _rules(s, cases_out, body_kg, float(cg[0])),
+           "sections": {k: v.to_dict() for k, v in meta["sec"].items()},
+           "model": {"nodes": len(X), "shells": len(m.shells), "beams": len(m.beams),
+                     "dof": 6 * len(X), "mesh": s["mesh"]}}
+    judged = [c for c in checks if c["status"] != "info"] + [r for r in out["rules"] if r["status"] != "info"]
+    worst = max(judged, key=lambda c: c["util"], default=None)
+    out["status"] = worst["status"] if worst else "pass"
+    out["worst"] = worst
+    out["status_label"] = STATUS_LABEL[out["status"]]
+    st = max((c for c in checks if c["kind"] == "stress" and c["status"] != "info"),
+             key=lambda c: c["util"], default=None)
+    if st and st["util"] > 0:
+        out["min_sf"] = {"value": lim["sf"] / st["util"], "case": st["case"], "label": st["label"],
+                         "title": next(c["title"] for c in cases_out if c["key"] == st["case"]),
+                         "stress": st["value"], "required": lim["sf"]}
+    out["materials"] = {n: {"E": v["E"], "nu": v["nu"], "fy": v["fy"], "density": v["rho"] * 1e12}
+                        for n, v in meta["mats"].items()
+                        if n in {b.mat["name"] for b in m.beams} | {sh.mat["name"] for sh in m.shells}}
+    if detail:
+        out["mesh"] = _mesh_out(m, meta, res)
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
+
+
+def _rule_row(rows, what, value, limit, unit, lower=None, note=""):
+    if lower is not None and value < lower:
+        util, st = 1.01 + (lower - value) / max(abs(lower), 1.0), "fail"
+    else:
+        util = value / limit if limit else 0.0
+        st = "fail" if util > 1.0005 else "pass"
+    rows.append({"case": "rules", "part": "rule", "label": "ข้อกำหนดน้ำหนัก", "what": what,
+                 "value": float(value), "limit": float(limit), "unit": unit, "util": float(util),
+                 "status": st, "where": note, "kind": "rule", "lower": lower})
+
+
+def axle_loads(v: dict, body_kg: float, body_cg_x: float, payload_kg: float, payload_cg_x: float) -> dict | None:
+    """น้ำหนักลงเพลาหน้า/หลังของรถเมื่อติดตั้งกระบะและบรรทุก — สมดุลโมเมนต์รอบเพลาหน้า
+
+    ระยะในข้อมูลรถวัดจากเพลาหน้าไปทางท้าย · body_cg_x และ payload_cg_x วัดจากหน้ากระบะ
+    """
+    need = ("wheelbase", "kerb_front", "kerb_rear", "body_x0")
+    if not v or any(v.get(k) in (None, "") for k in need):
+        return None
+    wb, x0 = float(v["wheelbase"]), float(v["body_x0"])
+    items = [("กระบะ", body_kg, x0 + body_cg_x), ("น้ำหนักบรรทุก", payload_kg, x0 + payload_cg_x),
+             ("คนขับและผู้โดยสาร", float(v.get("crew_kg") or 0), float(v.get("crew_x") or 0.35 * wb)),
+             ("เฟรมล่าง/ชุดไฮดรอลิก/อุปกรณ์", float(v.get("kit_kg") or 0),
+              float(v.get("kit_x") or x0 + body_cg_x))]
+    rear = float(v["kerb_rear"]) + sum(kg * x / wb for _, kg, x in items)
+    total = float(v["kerb_front"]) + float(v["kerb_rear"]) + sum(kg for _, kg, _ in items)
+    front = total - rear
+    out = {"front": front, "rear": rear, "total": total, "items": items,
+           "front_pct": 100 * front / total if total else 0.0}
+    # น้ำหนักบรรทุกสูงสุดที่ไม่เกินพิกัดใดเลย (ทุกพิกัดเป็นเส้นตรงกับน้ำหนักบรรทุก)
+    lims = []
+    px = (x0 + payload_cg_x) / wb
+    if v.get("gvm"):
+        lims.append(("น้ำหนักรวมรถ (GVM)", payload_kg + float(v["gvm"]) - total))
+    if v.get("gawr_r") and px > 0:
+        lims.append(("พิกัดเพลาหลัง", payload_kg + (float(v["gawr_r"]) - rear) / px))
+    if v.get("gawr_f") and px < 1:
+        lims.append(("พิกัดเพลาหน้า", payload_kg + (float(v["gawr_f"]) - front) / (1 - px)))
+    if lims:
+        name, kg = min(lims, key=lambda t: t[1])
+        out["payload_max"] = max(0.0, kg)
+        out["payload_limit_by"] = name
+    return out
+
+
+def _rules(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
+    """ข้อกำหนดน้ำหนัก: หางลาก (น้ำหนักรวม น้ำหนักเปล่า แรงกดลูกบอล) · รถ (GVM พิกัดเพลา) · กระบอกยก"""
+    by = {c["key"]: c for c in cases}
+    rows: list = []
+    if s["kind"] == "trailer":
+        ru = s.get("rules") or {}
+        tare = by["empty"]["trailer"]["gross_kg"]
+        full = by["uniform"]["trailer"]
+        if ru.get("tare_max"):
+            _rule_row(rows, "น้ำหนักหางเปล่า", tare, ru["tare_max"], "กก.")
+        if ru.get("gross_max"):
+            _rule_row(rows, "น้ำหนักรวมบรรทุกเต็มพิกัด", full["gross_kg"], ru["gross_max"], "กก.")
+        if ru.get("ball_max"):
+            for key, name in (("empty", "หางเปล่า"), ("uniform", "บรรทุกเต็มแผ่เต็มพื้น"),
+                              ("pallet", "พาเลทตามที่กำหนด")):
+                if key in by:
+                    _rule_row(rows, f"แรงกดลูกบอล — {name}", by[key]["trailer"]["ball_pct"],
+                              ru["ball_max"], "%", lower=ru.get("ball_min", 0),
+                              note=f"{by[key]['trailer']['ball_kg']:,.0f} กก.")
+        return rows
+    lift = s.get("lift") or {}
+    if s["kind"] == "dump" and lift.get("cyl_cap_kg") and "lift" in by:
+        ang = math.radians(float(lift.get("cyl_angle", 90)))
+        for key in ("lift", "lift_rear"):
+            c = by.get(key)
+            rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก") if c else 0.0
+            if rz > 0:
+                _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang),
+                          float(lift["cyl_cap_kg"]), "กก.",
+                          note=f"กระบอกเอียง {float(lift.get('cyl_angle', 90)):g}° จากแนวนอนตอนเริ่มยก")
+    v = s.get("vehicle")
+    ax = axle_loads(v, body_kg, cg_x, s["payload_kg"], s["L"] / 2)
+    if ax:
+        if v.get("gvm"):
+            _rule_row(rows, "น้ำหนักรวมรถ (GVM)", ax["total"], float(v["gvm"]), "กก.")
+        if v.get("gawr_f"):
+            _rule_row(rows, "น้ำหนักลงเพลาหน้า", ax["front"], float(v["gawr_f"]), "กก.")
+        if v.get("gawr_r"):
+            _rule_row(rows, "น้ำหนักลงเพลาหลัง", ax["rear"], float(v["gawr_r"]), "กก.")
+        if "payload_max" in ax:
+            rows.append({"case": "rules", "part": "rule", "label": "ข้อกำหนดน้ำหนัก",
+                         "what": f"น้ำหนักบรรทุกสูงสุดที่รถรับได้ (จำกัดโดย{ax['payload_limit_by']})",
+                         "value": ax["payload_max"], "limit": 0.0, "unit": "กก.", "util": 0.0,
+                         "status": "info", "where": "", "kind": "rule", "lower": None})
+    return rows
+
+
+def _mesh_out(m: Model, meta: dict, res: dict) -> dict:
+    """ข้อมูลวาดภาพ 3 มิติ: จุดต่อ แผ่น คาน และผลต่อกรณีโหลด"""
+    X = m.coords
+    gl = sorted({sh.group for sh in m.shells})
+    bl = sorted({b.group for b in m.beams if not b.rigid})
+    beams = [(k, b) for k, b in enumerate(m.beams) if not b.rigid]
+    out = {
+        "xyz": np.round(X, 2).ravel().tolist(),
+        "quads": [list(map(int, sh.nodes)) + [gl.index(sh.group)] for sh in m.shells],
+        "quad_groups": gl,
+        "beams": [[int(b.n1), int(b.n2), bl.index(b.group), round(b.sec.h, 1), round(b.sec.b, 1),
+                   *[round(float(v), 1) for v in b.off]] for _, b in beams],
+        "beam_groups": bl,
+        "supports": {name: [[int(n), lab] for n, lab in info["labels"].items()]
+                     for name, info in meta["sup"].items()},
+        "cases": {},
+    }
+    kb = np.array([k for k, _ in beams], int)
+    for lc in m.cases:
+        r = res[lc.name]
+        out["cases"][lc.name] = {
+            "u": np.round(r["u"][:, :3], 4).ravel().tolist(),
+            "vm": np.round(r["node_vm"], 2).tolist(),
+            "beam_stress": np.round(r["beam_stress"][kb], 2).tolist() if len(kb) else [],
+            "beam_util": np.round(r["beam_util"][kb], 4).tolist() if len(kb) else [],
+        }
+    return out

@@ -5,7 +5,7 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-python -m pip install --upgrade pyinstaller pdfplumber
+python -m pip install --upgrade pyinstaller pdfplumber numpy
 if errorlevel 1 goto fail
 
 python -m PyInstaller --noconfirm --clean --onefile --name RRS_CAE ^

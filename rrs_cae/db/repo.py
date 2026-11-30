@@ -76,6 +76,13 @@ def init(con: sqlite3.Connection) -> None:
             "INSERT INTO body_spec (name,len_mm,wid_mm,ht_mm,payload_kg,df,"
             "cargo_key,is_active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
             ("กระบะ champ", 2670, 1960, 300, 1800, 1.5, "sand", now()))
+    if not con.execute("SELECT 1 FROM vehicle").fetchone():
+        # พิกัดจาก Ford BEMM E455418 (03/2026) — ฐานล้อและน้ำหนักรถเปล่าต้องกรอกจากใบชั่งจริง
+        con.execute(
+            "INSERT INTO vehicle (name,gvm,gawr_f,gawr_r,gcm,crew_kg,note,created_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("Ford Ranger Super Duty Single Cab", 4500, 1900, 2800, 8000, 150,
+             "พิกัดจาก Ford BEMM E455418 (03/2026) · ฐานล้อ น้ำหนักรถเปล่า และระยะหน้ากระบะ ต้องกรอกจากรถจริง",
+             now()))
     con.commit()
 
 
@@ -330,3 +337,67 @@ def zw3d_reports(con, limit: int = 20) -> list[dict]:
 
 def zw3d_report_delete(con, rid: int) -> None:
     con.execute("DELETE FROM zw3d_report WHERE id=?", (rid,))
+
+
+# ---------------------------------------------------------------- vehicle
+VEHICLE_FIELDS = ("name wheelbase kerb_front kerb_rear gvm gawr_f gawr_r gcm body_x0 "
+                  "crew_kg kit_kg note").split()
+
+
+def vehicles_all(con) -> list[dict]:
+    return rows(con, "SELECT * FROM vehicle ORDER BY name")
+
+
+def vehicle_upsert(con, data: dict) -> int:
+    vals = {k: data.get(k) for k in VEHICLE_FIELDS if k in data}
+    if not vals.get("name"):
+        raise ValueError("ต้องระบุชื่อรุ่นรถ")
+    old = one(con, "SELECT id FROM vehicle WHERE name=?", (vals["name"],))
+    if old:
+        sets = ",".join(f"{k}=?" for k in vals)
+        con.execute(f"UPDATE vehicle SET {sets} WHERE id=?", (*vals.values(), old["id"]))
+        return old["id"]
+    vals["created_at"] = now()
+    cur = con.execute(f"INSERT INTO vehicle ({','.join(vals)}) VALUES ({','.join('?' * len(vals))})",
+                      tuple(vals.values()))
+    return cur.lastrowid
+
+
+def vehicle_delete(con, vid: int) -> None:
+    con.execute("DELETE FROM vehicle WHERE id=?", (vid,))
+
+
+# -------------------------------------------------------------- fea model
+def _fea_row(r) -> dict | None:
+    if r is None:
+        return None
+    d = dict(r)
+    d["spec"] = json.loads(d["spec"])
+    d["summary"] = json.loads(d["summary"]) if d.get("summary") else None
+    return d
+
+
+def fea_models(con) -> list[dict]:
+    return [_fea_row(r) for r in con.execute("SELECT * FROM fea_model ORDER BY updated_at DESC, id DESC")]
+
+
+def fea_model_get(con, mid: int) -> dict | None:
+    return _fea_row(con.execute("SELECT * FROM fea_model WHERE id=?", (mid,)).fetchone())
+
+
+def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
+                   status: str | None, summary: dict | None, so_no: str | None = None) -> int:
+    js = json.dumps(spec, ensure_ascii=False)
+    sm = json.dumps(summary, ensure_ascii=False) if summary is not None else None
+    if mid and fea_model_get(con, mid):
+        con.execute("UPDATE fea_model SET name=?, kind=?, spec=?, status=?, summary=?, so_no=?, "
+                    "rev=rev+1, updated_at=? WHERE id=?",
+                    (name, kind, js, status, sm, so_no, now(), mid))
+        return mid
+    cur = con.execute("INSERT INTO fea_model (name,kind,spec,status,summary,rev,so_no,created_at,updated_at)"
+                      " VALUES (?,?,?,?,?,1,?,?,?)", (name, kind, js, status, sm, so_no, now(), now()))
+    return cur.lastrowid
+
+
+def fea_model_delete(con, mid: int) -> None:
+    con.execute("DELETE FROM fea_model WHERE id=?", (mid,))

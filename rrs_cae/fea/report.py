@@ -1,0 +1,153 @@
+"""รายงานคำนวณโครงสร้าง (HTML พิมพ์ได้) — แนบใบวิศวกร และอ้างอิงในสมุดรับประกัน"""
+from __future__ import annotations
+
+from html import escape as e
+
+KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
+ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
+SUPPORT = {"rest": "นั่งบนเฟรมล่าง/จุดยึดกับแชสซี", "lift": "บานพับท้าย + หัวกระบอก",
+           "tow": "หัวลาก (ลูกบอล) + ชุดเพลา"}
+
+
+def _n(v, d=0):
+    try:
+        return f"{float(v):,.{d}f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _tag(st):
+    return f'<span class="t {st}">{ST.get(st, st)}</span>'
+
+
+def _checks(rows):
+    out = ['<table><tr><th>ชิ้นส่วน</th><th>รายการตรวจ</th><th class="r">ค่าที่ได้</th>'
+           '<th class="r">เกณฑ์</th><th class="r">ใช้ไป</th><th>ผล</th><th>ตำแหน่ง</th></tr>']
+    for c in rows:
+        d = 2 if c["unit"] == "มม." else 1
+        lim = f'{_n(c["limit"], d)} {e(c["unit"])}' if c["limit"] else "—"
+        if c.get("lower") is not None:
+            lim = f'{_n(c["lower"], d)}–{lim}'
+        util = f'{c["util"] * 100:.0f} %' if c["limit"] and c["status"] != "info" else "—"
+        out.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["what"])}</td>'
+                   f'<td class="r">{_n(c["value"], d)} {e(c["unit"])}</td><td class="r">{lim}</td>'
+                   f'<td class="r">{util}</td><td>{_tag(c["status"])}</td><td>{e(c["where"])}</td></tr>')
+    out.append("</table>")
+    return "".join(out)
+
+
+def html(res: dict, meta: dict | None = None) -> str:
+    """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no}"""
+    meta = meta or {}
+    s = res["spec"]
+    lim = s["limits"]
+    rows = [("ชนิดงาน", KIND.get(res["kind"], res["kind"])),
+            ("ขนาดพื้น ยาว × กว้าง", f'{_n(s["L"])} × {_n(s["W"])} มม.'),
+            ("แผ่นพื้น", f'หนา {s["floor"]["t"]:g} มม. {s["floor"]["mat"]}'
+                         + ("" if s["floor"].get("structural", True) else " (ไม่คิดเป็นโครงสร้าง)")),
+            ("คานขวาง/กระดูกรองพื้น", f'{s["cross"]["sec"]} {s["cross"].get("mat", "SS400")} '
+                                      + (f'ทุก {s["cross"]["pitch"]:g} มม.' if not s["cross"].get("x") else
+                                         f'{len(s["cross"]["x"])} ตัว')),
+            ("คานยาว", f'{s["rails"]["sec"]} {s["rails"].get("mat", "SS400")} ห่างกัน {s["rails"]["spacing"]:g} มม. '
+                       + ("(คานขวางวางบนคานยาว)" if s["rails"].get("stacked", True) else "(ระดับเดียวกับคานขวาง)"))]
+    if s.get("edge", {}).get("sec"):
+        rows.append(("คานขอบพื้น", f'{s["edge"]["sec"]} {s["edge"].get("mat", "SS400")}'))
+    if s.get("sides") and float(s["sides"].get("h", 0)) > 0:
+        sd = s["sides"]
+        rows.append(("ฝาข้าง", f'สูง {sd["h"]:g} มม. หนา {sd["t"]:g} มม. '
+                               + ("เชื่อมติดพื้น" if sd.get("structural", True) else "เปิดได้ ไม่คิดเป็นโครงสร้าง")))
+    if res["kind"] == "dump" and s.get("lift"):
+        lf = s["lift"]
+        rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
+                              f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))
+    if res["kind"] == "trailer" and s.get("tow"):
+        tw = s["tow"]
+        rows.append(("ชุดลาก", f'หัวลากอยู่หน้าตู้ {_n(-float(tw["coupling_x"]))} มม. · ศูนย์ชุดเพลาที่ x = '
+                               f'{_n(tw["axle_x"])} มม. · คันลาก {tw["drawbar"]}'))
+    rows += [("น้ำหนักบรรทุกพิกัด", f'{_n(s["payload_kg"])} กก.'),
+             ("น้ำหนักโครงสร้างในโมเดล", f'{_n(res["mass"]["body_kg"])} กก.'),
+             ("ตัวคูณแรงกระแทกขณะวิ่ง", f'{s["df"]:g}')]
+    spec_tbl = "".join(f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in rows)
+
+    mats = "".join(f'<tr><td>{e(n)}</td><td class="r">{_n(v["E"])}</td><td class="r">{v["nu"]:g}</td>'
+                   f'<td class="r">{_n(v["density"])}</td><td class="r">{_n(v["fy"])}</td>'
+                   f'<td class="r">{_n(v["fy"] / lim["sf"], 1)}</td></tr>'
+                   for n, v in (res.get("materials") or {}).items())
+    mass = "".join(f'<tr><td>{e(g["label"])}</td><td class="r">{_n(g["kg"], 1)}</td></tr>'
+                   for g in res["mass"]["groups"])
+
+    cases = []
+    for i, c in enumerate(res["cases"], 1):
+        reac = " · ".join(f'{e(r["label"])} {_n(r["kg"])} กก.' for r in c["reactions"])
+        extra = ""
+        if c.get("trailer"):
+            t = c["trailer"]
+            extra = (f'<p>น้ำหนักรวม {_n(t["gross_kg"])} กก. · แรงกดลูกบอล {_n(t["ball_kg"])} กก. '
+                     f'({t["ball_pct"]:.1f} %) · ลงชุดเพลา {_n(t["axle_kg"])} กก.</p>')
+        if c.get("point"):
+            p = c["point"]
+            extra += (f'<p>ของชิ้นเดียวบนพื้นที่ {_n(p["a"])} × {_n(p["b"])} มม. กลางช่องคาน: '
+                      f'พื้นรับได้ไม่เกิน <b>{_n(p["allow_static_kg"])} กก.</b> (จอดนิ่ง) '
+                      f'หรือ {_n(p["allow_kg"])} กก. เมื่อคิดแรงกระแทกขณะวิ่ง</p>')
+        cases.append(
+            f'<h3>4.{i} {e(c["title"])} {_tag(c["status"])}</h3>'
+            f'<p class="note">{e(c["note"])} · จุดรองรับ: {e(SUPPORT.get(c["support"], c["support"]))} · '
+            f'น้ำหนักรวมบนโครง {_n(c["total_kg"])} กก. · ระยะยุบสูงสุด {_n(c["max_dz"], 2)} มม.</p>'
+            f'<p class="note">แรงที่จุดรองรับ (ไม่คูณตัวคูณ): {reac}</p>{extra}{_checks(c["checks"])}')
+
+    rules = f'<h2>5. ข้อกำหนดน้ำหนัก</h2>{_checks(res["rules"])}' if res["rules"] else ""
+    sf = res.get("min_sf")
+    sf_txt = (f'ค่าความปลอดภัยต่ำสุดเทียบกำลังคราก <b>{sf["value"]:.2f}</b> ที่{e(sf["label"])} '
+              f'ในกรณี "{e(sf["title"])}" (เกณฑ์ ≥ {sf["required"]:g})') if sf else ""
+    w = res.get("worst")
+    worst = (f'รายการที่ใช้กำลังมากที่สุด: {e(w["label"])} — {e(w["what"])} {w["util"] * 100:.0f} % ของเกณฑ์'
+             if w else "")
+    mdl = res["model"]
+    return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
+<title>{e(meta.get("report_no", "รายงานคำนวณ"))} — {e(res["name"])}</title>
+<style>
+body{{font-family:"IBM Plex Sans Thai","Noto Sans Thai",Tahoma,sans-serif;font-size:12.5px;color:#16202a;
+max-width:190mm;margin:12mm auto;line-height:1.5}}
+h1{{font-size:19px;margin:0}} h2{{font-size:14.5px;margin:18px 0 6px;border-bottom:1.5px solid #1e3a55;padding-bottom:2px}}
+h3{{font-size:13px;margin:14px 0 2px}} p{{margin:3px 0}} .note{{color:#55606c;font-size:11.5px}}
+table{{border-collapse:collapse;width:100%;margin:5px 0;font-size:11.5px}}
+th,td{{border:1px solid #c3cad3;padding:2px 6px;text-align:left;vertical-align:top}}
+th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap}}
+.kv th{{width:34%}} .t{{padding:0 6px;border-radius:2px;font-size:11px;white-space:nowrap}}
+.t.pass{{background:#dff0e6;color:#1d5c3c}} .t.fail{{background:#f9e1df;color:#9c1f18}}
+.t.marginal{{background:#fbefd9;color:#8a5505}} .t.info{{background:#dceafb;color:#0f4f9c}}
+.head{{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px}}
+.verdict{{font-size:15px;padding:8px 12px;margin:8px 0;border-left:5px solid}}
+.verdict.pass{{background:#dff0e6;border-color:#24704a}} .verdict.fail{{background:#f9e1df;border-color:#b3261e}}
+.verdict.marginal{{background:#fbefd9;border-color:#b06d06}}
+.sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}}
+.sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
+@media print{{body{{margin:0}} h3{{break-after:avoid}} tr{{break-inside:avoid}} .noprint{{display:none}}}}
+</style></head><body>
+<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
+<div class="head"><div><h1>รายงานคำนวณโครงสร้าง</h1><div>{e(res["name"])}</div></div>
+<div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}
+{("<br>SO " + e(meta["so_no"])) if meta.get("so_no") else ""}</div></div>
+<div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}</b><br>{sf_txt}<br>{worst}</div>
+
+<h2>1. ข้อมูลแบบ</h2><table class="kv">{spec_tbl}</table>
+<h2>2. วัสดุและเกณฑ์</h2>
+<table><tr><th>วัสดุ</th><th class="r">E (MPa)</th><th class="r">ν</th><th class="r">กก./ลบ.ม.</th>
+<th class="r">กำลังคราก (MPa)</th><th class="r">ความเค้นที่ยอมให้ (MPa)</th></tr>{mats}</table>
+<p>ความเค้นที่ยอมให้ = กำลังครากขั้นต่ำ ÷ {lim["sf"]:g} · ระยะยุบที่ยอมให้: แผ่นพื้น ช่วง/{lim["floor_ratio"]:g} ·
+คาน ช่วง/{lim["beam_ratio"]:g} · ปลายยื่น ระยะยื่น/{lim["cantilever_ratio"]:g} ·
+ความเค้นตัดสินที่น้ำหนักคูณตัวคูณแรงกระแทก ระยะยุบตัดสินที่น้ำหนักใช้งานจริง (ไม่คูณ)</p>
+<h2>3. วิธีวิเคราะห์และน้ำหนักโครงสร้าง</h2>
+<p>วิเคราะห์ด้วย RRS FEA (ไฟไนต์เอลิเมนต์สถิตเชิงเส้น): แผ่นพื้นและฝาเป็น Shell 4 จุดต่อ (MITC4 + QM6)
+คานเป็นคาน 3 มิติแบบ Timoshenko ยึดกับแผ่นด้วยระยะเยื้องศูนย์จริง · ขนาด Mesh {mdl["mesh"]:g} มม. ·
+{_n(mdl["nodes"])} จุดต่อ · {_n(mdl["shells"])} แผ่น · {_n(mdl["beams"])} คาน · {_n(mdl["dof"])} องศาอิสระ</p>
+<table style="width:60%"><tr><th>กลุ่มชิ้นส่วน</th><th class="r">กก.</th></tr>{mass}
+<tr><th>รวม</th><th class="r">{_n(res["mass"]["body_kg"], 1)}</th></tr></table>
+<h2>4. กรณีโหลดและผลตรวจ</h2>{"".join(cases)}
+{rules}
+<h2>{"6" if res["rules"] else "5"}. ข้อจำกัดของการวิเคราะห์</h2>
+<p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า
+การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง
+ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>
+<div class="sign"><div>ผู้คำนวณ</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
+</body></html>'''

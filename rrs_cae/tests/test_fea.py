@@ -1,0 +1,254 @@
+"""ทดสอบตัวแก้ RRS FEA เทียบสูตรตำรา และตรึงผลของกรณีใช้งานจริง — รัน: python -m rrs_cae.tests.test_fea"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import numpy as np                                     # noqa: E402
+
+from rrs_cae.fea import body, sections as sx, solver   # noqa: E402
+from rrs_cae.fea.model import Model, material          # noqa: E402
+
+PASS, FAIL = [], []
+E, NU = 206000.0, 0.3
+G = E / (2 * (1 + NU))
+ST = material("SS400", E, NU, 7850, 245)
+
+
+def near(name, got, want, pct):
+    err = abs(got / want - 1) * 100 if want else abs(got)
+    ok = err <= pct
+    (PASS if ok else FAIL).append(name)
+    print(f"  {'ok  ' if ok else 'FAIL'} {name:<58} ได้ {got:>11.5g}  ตำรา {want:>11.5g}  คลาด {err:5.2f} % (ยอม {pct:g} %)")
+
+
+def ok(name, cond, extra=""):
+    (PASS if cond else FAIL).append(name)
+    print(f"  {'ok  ' if cond else 'FAIL'} {name}{('  ' + extra) if extra else ''}")
+
+
+# ------------------------------------------------------------------ หน้าตัด
+print("\n[1] หน้าตัด")
+c = sx.parse("c 180x70x20x3")
+near("C 180×70×20×3 พื้นที่", c.A, 1044.0, 0.1)
+near("C 180×70×20×3 Iy", c.Iy, 5.235e6, 0.2)
+near("C 180×70×20×3 Zy", c.Zy, 58.2e3, 0.2)
+b = sx.parse("box 100x50x2.3")
+near("กล่อง 100×50×2.3 Zy", b.Zy, 2 * (50 * 100 ** 3 - 45.4 * 95.4 ** 3) / 12 / 100, 0.01)
+near("กล่อง 100×50×2.3 กก./ม.", b.mass_per_m(), 5.25, 0.5)
+near("กล่องวางนอน สลับแกน", sx.parse("box 100x50x2.3@90").Iy, b.Iz, 0.001)
+try:
+    sx.parse("abc 1x2")
+    ok("หน้าตัดที่ไม่รู้จักต้องแจ้งข้อผิดพลาด", False)
+except ValueError:
+    ok("หน้าตัดที่ไม่รู้จักต้องแจ้งข้อผิดพลาด", True)
+
+# ------------------------------------------------------------------ คาน
+print("\n[2] คาน 3 มิติ")
+L, P = 2000.0, 1000.0
+m = Model()
+ns = [m.node(x, 0, 0) for x in np.linspace(0, L, 21)]
+for a, c2 in zip(ns, ns[1:]):
+    m.beam(a, c2, b, ST, "b")
+m.fix(ns[0], "x y z rx ry rz")
+m.case("tip").force(ns[-1], fz=-P)
+m.case("lat").force(ns[-1], fy=P)
+m.case("tor").force(ns[-1], mx=1e5)
+r = solver.solve(m)
+near("คานยื่น ปลายตก (ดัด+เฉือน)", -r["tip"]["u"][ns[-1], 2], P * L ** 3 / (3 * E * b.Iy) + P * L / (G * b.Asz), 0.01)
+near("คานยื่น ดัดด้านข้าง", r["lat"]["u"][ns[-1], 1], P * L ** 3 / (3 * E * b.Iz) + P * L / (G * b.Asy), 0.01)
+near("คานยื่น มุมบิด", r["tor"]["u"][ns[-1], 3], 1e5 * L / (G * b.J), 0.01)
+near("คานยื่น โมเมนต์ที่โคน", abs(r["tip"]["reactions"][ns[0]][4]), P * L, 0.001)
+near("คานยื่น ความเค้นที่โคน", r["tip"]["beam_stress"][0], P * L / b.Zy, 0.2)
+
+m = Model()
+ns = [m.node(x, 0, 0) for x in np.linspace(0, L, 41)]
+for a, c2 in zip(ns, ns[1:]):
+    m.beam(a, c2, b, ST, "b")
+m.fix(ns[0], "x y z rx")
+m.fix(ns[-1], "y z")
+m.case("g").gravity = (0, 0, -9810.0)
+r = solver.solve(m)["g"]
+w = ST["rho"] * b.A * 9810
+near("คานช่วงเดียว น้ำหนักตัวเอง ยุบกลางช่วง", -r["u"][ns[20], 2],
+     5 * w * L ** 4 / (384 * E * b.Iy) + w * L ** 2 / (8 * G * b.Asz), 0.01)
+near("คานช่วงเดียว แรงปฏิกิริยา", r["reactions"][ns[0]][2], w * L / 2, 0.001)
+near("มวลจากโมเดล", m.mass_by_group()["b"], b.mass_per_m() * 2, 0.001)
+
+
+# ------------------------------------------------------------------ แผ่น
+def plate(n, clamp=False, a=1000.0, t=5.0, q=0.01):
+    m = Model()
+    xs = np.linspace(0, a, n + 1)
+    for i in range(n):
+        for j in range(n):
+            m.shell(m.node(xs[i], xs[j], 0), m.node(xs[i + 1], xs[j], 0), m.node(xs[i + 1], xs[j + 1], 0),
+                    m.node(xs[i], xs[j + 1], 0), t, ST, "p")
+    for i in range(n + 1):
+        for j in range(n + 1):
+            if i in (0, n) or j in (0, n):
+                m.fix(m.node(xs[i], xs[j], 0), "x y z rx ry rz" if clamp else "z")
+    m.fix(m.node(0, 0, 0), "x y")
+    m.fix(m.node(a, 0, 0), "y")
+    m.case("q").shell_traction = [(i, (0, 0, -q)) for i in range(len(m.shells))]
+    r = solver.solve(m)["q"]
+    D = E * t ** 3 / (12 * (1 - NU ** 2))
+    mid = m.node(a / 2, a / 2, 0)
+    return -r["u"][mid, 2] / (q * a ** 4 / D), r["node_vm"][mid] / (6 * q * a * a / t ** 2), r
+
+
+print("\n[3] แผ่น Shell (Timoshenko: แผ่นสี่เหลี่ยมจัตุรัสรับแรงดันสม่ำเสมอ)")
+wc, sc, _ = plate(16)
+near("วางอิสระสี่ด้าน ยุบกลางแผ่น 0.00406 qa⁴/D", wc, 0.004062, 0.3)
+near("วางอิสระสี่ด้าน โมเมนต์กลางแผ่น 0.0479 qa²", sc, 0.0479, 0.3)
+wc, _, r = plate(16, clamp=True)
+near("ยึดแน่นสี่ด้าน ยุบกลางแผ่น 0.00126 qa⁴/D", wc, 0.00126, 0.5)
+wc, _, r = plate(32, clamp=True)
+near("ยึดแน่นสี่ด้าน ความเค้นที่กลางขอบ 0.0513 qa²", r["node_vm"].max() / (6 * 0.01 * 1e6 / 25),
+     0.0513 * np.sqrt(1 - NU + NU ** 2), 4.0)
+
+print("\n[4] เมมเบรน และแผ่นกับคานทำงานร่วมกัน")
+m = Model()
+Lm, hm, tm = 1000.0, 100.0, 5.0
+xs, zs = np.linspace(0, Lm, 21), np.linspace(0, hm, 3)
+for i in range(20):
+    for j in range(2):
+        m.shell(m.node(xs[i], 0, zs[j]), m.node(xs[i + 1], 0, zs[j]), m.node(xs[i + 1], 0, zs[j + 1]),
+                m.node(xs[i], 0, zs[j + 1]), tm, ST, "w")
+for z in zs:
+    m.fix(m.node(0, 0, z), "x y z rx ry rz")
+lc = m.case("p")
+for k, z in enumerate(zs):
+    lc.force(m.node(Lm, 0, z), fz=-P / 2 * (0.5 if k in (0, 2) else 1))
+r = solver.solve(m)["p"]
+I = tm * hm ** 3 / 12
+near("แผ่นตั้งเป็นคานยื่น (ดัดในระนาบ) ปลายตก", -r["u"][m.node(Lm, 0, 0), 2],
+     P * Lm ** 3 / (3 * E * I) + 1.2 * P * Lm / (G * hm * tm), 1.0)
+
+m = Model()
+Lt, Bt, tp = 2000.0, 400.0, 4.0
+rib = sx.flat(80, 6)
+xs, ys = np.linspace(0, Lt, 41), np.linspace(-Bt / 2, Bt / 2, 9)
+for i in range(40):
+    for j in range(8):
+        m.shell(m.node(xs[i], ys[j], 0), m.node(xs[i + 1], ys[j], 0), m.node(xs[i + 1], ys[j + 1], 0),
+                m.node(xs[i], ys[j + 1], 0), tp, ST, "p")
+    m.beam(m.node(xs[i], 0, 0), m.node(xs[i + 1], 0, 0), rib, ST, "rib", off=(0, 0, -(tp / 2 + 40)))
+for y in ys:
+    m.fix(m.node(0, y, 0), "z")
+    m.fix(m.node(Lt, y, 0), "z")
+m.fix(m.node(0, 0, 0), "x y")
+m.fix(m.node(Lt, 0, 0), "y")
+q = 0.002
+m.case("q").shell_traction = [(i, (0, 0, -q)) for i in range(len(m.shells))]
+r = solver.solve(m)["q"]
+A1, A2, z2 = Bt * tp, rib.A, -(tp / 2 + 40)
+zc = A2 * z2 / (A1 + A2)
+It = Bt * tp ** 3 / 12 + A1 * zc ** 2 + rib.Iy + A2 * (z2 - zc) ** 2
+near("แผ่น + ครีบเยื้องศูนย์ = คานตัวที ยุบกลางช่วง", -r["u"][m.node(Lt / 2, 0, 0), 2],
+     5 * q * Bt * Lt ** 4 / (384 * E * It), 5.0)
+near("แผ่น + ครีบเยื้องศูนย์ ความเค้นใต้ครีบ", r["beam_stress"][20],
+     q * Bt * Lt ** 2 / 8 * abs(-(tp / 2 + 80) - zc) / It, 2.5)
+
+print("\n[5] ตัวแก้บล็อกสามแนวทแยง เทียบการแก้เมทริกซ์เต็ม")
+asm = solver._assemble(m)
+nd = 6 * asm["nn"]
+K = np.zeros((nd, nd))
+np.add.at(K, (asm["rows"], asm["cols"]), asm["vals"])
+fixed = np.zeros(nd, bool)
+for node, dofs in m.supports["default"].items():
+    for d in dofs:
+        fixed[6 * node + d] = True
+F, _ = solver._load_vector(m, asm, m.cases[0])
+free = ~fixed
+ud = np.zeros(nd)
+ud[free] = np.linalg.solve(K[np.ix_(free, free)], F[free])
+ub = solver._solve_block(asm, m.coords, fixed, F[:, None])[:, 0]
+ok("ผลตรงกับการแก้เมทริกซ์เต็ม", np.abs(ub - ud).max() <= 1e-7 * np.abs(ud).max(),
+   f"ต่างสูงสุด {np.abs(ub - ud).max():.2e} จาก {np.abs(ud).max():.3f}")
+
+m2 = Model()
+a, c2 = m2.node(0, 0, 0), m2.node(1000, 0, 0)
+m2.beam(a, c2, b, ST, "b")
+m2.fix(a, "z")
+m2.case("p").force(c2, fz=-1)
+try:
+    solver.solve(m2)
+    ok("โมเดลที่จุดรองรับไม่พอต้องแจ้งว่าไม่มั่นคง", False)
+except solver.Unstable:
+    ok("โมเดลที่จุดรองรับไม่พอต้องแจ้งว่าไม่มั่นคง", True)
+
+# ------------------------------------------------------------------ โมเดลกระบะ
+print("\n[6] โมเดลกระบะ: สมดุลแรง และกรณีใช้งาน")
+res = {}
+for kind in ("dump", "flat", "trailer"):
+    r = res[kind] = body.analyze({"kind": kind}, detail=(kind == "dump"))
+    bal = max(abs(sum(x["kg"] for x in c["reactions"] if "ไม่อยู่บนโครง" not in x["label"]) - c["total_kg"])
+              for c in r["cases"])
+    ok(f"{kind}: ผลรวมแรงที่จุดรองรับ = น้ำหนักบนโครง ทุกกรณี", bal < 0.01, f"ต่างสูงสุด {bal:.2e} กก.")
+    ok(f"{kind}: แรงไม่สมดุลที่จุดต่อน้อยมาก", max(c["unbalance"] for c in r["cases"]) < 0.01)
+d = res["dump"]
+by = {c["key"]: c for c in d["cases"]}
+ok("ดั้มพ์: มีกรณีวิ่ง จอด เริ่มยก ของกองท้าย ดันฝาข้าง และกดเป็นจุด",
+   {"road", "static", "lift", "lift_rear", "side", "point"} <= set(by), str(list(by)))
+near("ดั้มพ์: น้ำหนักบนโครง = โครง + 1,800 กก.", by["static"]["total_kg"], d["mass"]["body_kg"] + 1800, 0.01)
+hinge = next(x["kg"] for x in by["lift"]["reactions"] if x["label"] == "บานพับท้าย")
+cyl = next(x["kg"] for x in by["lift"]["reactions"] if x["label"] == "หัวกระบอก")
+W = by["lift"]["total_kg"]
+xg = (d["mass"]["body_kg"] * d["mass"]["cg_x"] + 1800 * 1200) / W
+near("ดั้มพ์: แรงที่หัวกระบอกตรงกับสมดุลโมเมนต์รอบบานพับ", cyl, W * (2250 - xg) / (2250 - 900), 0.05)
+ok("ดั้มพ์: กรณีกดเป็นจุดบอกน้ำหนักที่พื้นรับได้", by["point"].get("point", {}).get("allow_static_kg", 0) > 0)
+ok("ดั้มพ์: ข้อมูลภาพ 3 มิติครบทุกกรณี", set(d["mesh"]["cases"]) == set(by)
+   and len(d["mesh"]["cases"]["road"]["vm"]) == d["model"]["nodes"])
+fine = body.analyze({"kind": "dump", "mesh": 35}, detail=False)
+bf = {c["key"]: c for c in fine["cases"]}
+
+
+def val(case, part, kind_):
+    return max(k["value"] for k in case["checks"] if k["part"] == part and k["kind"] == kind_)
+
+
+near("ดั้มพ์: ความเค้นคานยาวตอนยก ไม่เปลี่ยนเมื่อ Mesh ละเอียดขึ้น", val(by["lift"], "rail", "stress"),
+     val(bf["lift"], "rail", "stress"), 5.0)
+near("ดั้มพ์: พื้นยุบระหว่างคาน ไม่เปลี่ยนเมื่อ Mesh ละเอียดขึ้น", val(by["road"], "floor", "defl"),
+     val(bf["road"], "floor", "defl"), 8.0)
+
+print("\n[7] หางลาก Ford: แบบที่สร้างจริง เทียบแบบแก้ไข")
+t = res["trailer"]
+tb = {c["key"]: c for c in t["cases"]}
+ok("แบบเดิม (เพลาหน้ากึ่งกลาง 225 มม.): แรงกดลูกบอลติดลบ", -7 < tb["uniform"]["trailer"]["ball_pct"] < -3,
+   f'{tb["uniform"]["trailer"]["ball_pct"]:.1f} %')
+ok("แบบเดิม (คานแม่ 100×50×2.3): คานยาวไม่ผ่านแม้จอดนิ่ง",
+   any(k["part"] == "rail" and k["kind"] == "stress" and k["status"] == "fail" for k in tb["pallet"]["checks"]))
+ok("แบบเดิม: ผลรวมไม่ผ่าน", t["status"] == "fail")
+near("แบบเดิม: น้ำหนักหางเปล่า 1.3 ตัน", tb["empty"]["trailer"]["gross_kg"], 1300, 1.0)
+fix = body.analyze({"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"},
+                    "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3180}}, detail=False)
+fb = {c["key"]: c for c in fix["cases"]}
+near("แบบแก้ (เพลาหลังกึ่งกลาง 330 มม.): แรงกดลูกบอลบรรทุกเต็ม 7 %", fb["uniform"]["trailer"]["ball_pct"], 7.0, 6.0)
+near("แบบแก้: แรงกดลูกบอลหางเปล่า 7 %", fb["empty"]["trailer"]["ball_pct"], 7.0, 12.0)
+ok("แบบแก้: น้ำหนักหางเปล่าไม่เกิน 1,300 กก.", fb["empty"]["trailer"]["gross_kg"] <= 1300,
+   f'{fb["empty"]["trailer"]["gross_kg"]:.0f} กก.')
+ok("แบบแก้ (C 180×70×20×3 S700MC): คานยาวผ่านขณะวิ่ง",
+   all(k["status"] == "pass" for k in fb["road"]["checks"] if k["part"] == "rail" and k["kind"] == "stress"))
+ok("แบบแก้: ข้อกำหนดน้ำหนักผ่านทุกข้อ", all(k["status"] == "pass" for k in fix["rules"]),
+   str([k["what"] for k in fix["rules"] if k["status"] != "pass"]))
+bare = body.analyze({"kind": "trailer", "floor": {"structural": False}, "tow": {"hanger_dx": 0}}, detail=False)
+bb = {c["key"]: c for c in bare["cases"]}
+# สูตรคานมือ: คานแม่ 2 เส้นรับเท่ากัน รองรับที่หัวลากกับเพลาจุดเดียว โมเมนต์เหนือเพลา = ของที่อยู่หลังเพลา × แขน
+m_hand = (1600 * (4275 - 2625) + (bare["mass"]["body_kg"]) * (3075 / 5700) * 3075 / 2) * 9.81 / 2
+near("แบบเดิม คานแม่เปล่า เพลาจุดเดียว: ความเค้นใกล้สูตรคานมือ M ÷ Z (พื้นยังช่วยเล็กน้อย)",
+     val(bb["pallet"], "rail", "stress"), m_hand / b.Zy, 20.0)
+
+print("\n[8] น้ำหนักลงเพลารถ")
+ax = body.axle_loads({"wheelbase": 3000, "kerb_front": 1200, "kerb_rear": 800, "body_x0": 1500,
+                      "gvm": 4500, "gawr_f": 1900, "gawr_r": 2800, "crew_kg": 0}, 400, 1000, 1000, 1500)
+near("เพลาหลัง = รถเปล่า + โมเมนต์ของกระบะและของบรรทุก", ax["rear"], 800 + 400 * 2500 / 3000 + 1000, 0.001)
+near("เพลาหน้า", ax["front"], 1200 + 400 * 500 / 3000, 0.001)
+near("น้ำหนักบรรทุกสูงสุด จำกัดด้วยเพลาหลัง", ax["payload_max"], 2800 - 800 - 400 * 2500 / 3000, 0.01)
+ok("ไม่มีข้อมูลรถ = ไม่คำนวณ", body.axle_loads({"gvm": 4500}, 1, 1, 1, 1) is None)
+
+print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
+for x in FAIL:
+    print("  ไม่ผ่าน:", x)
+sys.exit(1 if FAIL else 0)

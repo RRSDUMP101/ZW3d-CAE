@@ -114,7 +114,7 @@ let MATRIX = null;
 let STUDIES = [];
 let ZW = null;         // /api/zw3d/package
 let ZWREPORTS = [];    // /api/zw3d/reports
-let ribbonTab = store.get("ribbon", "sim");
+let ribbonTab = store.get("ribbon", "fea");
 let mgrTab = "study";
 let cmd = null;        // คำสั่งที่เปิดอยู่ใน Manager
 let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none", fixed: true }];
@@ -139,6 +139,7 @@ const dl = href => () => { const a = document.createElement("a"); a.href = href;
 const vpOn = (k, v) => () => Viewport.opts[k] === v;
 
 const RIBBON = {
+  fea: FEA.ribbon,
   sim: {
     label: "Simulation", groups: [
       { name: "Study", btns: [
@@ -760,6 +761,8 @@ const CMDS = {
   },
 };
 
+Object.assign(CMDS, FEA.cmds);
+
 const HEAT_KEEP = ["al", "als", "b", "n", "nb", "ti", "pcm_cert", "sample_no", "specimens", "products"];
 
 function geoPrev(g) {
@@ -811,6 +814,8 @@ const DOCS = {
   setup: { title: "ใบตั้งค่า Study", icon: "sheet", view: docSetup },
   studies: { title: "Study ที่บันทึก", icon: "list", view: docStudies },
   zw3d: { title: "ZW3D 2027", icon: "link", view: docZw3d },
+  fea: { title: "โครงสร้าง FEA", icon: "stress", view: FEA.doc },
+  feamodels: { title: "ทะเบียนแบบ FEA", icon: "list", view: FEA.docModels },
 };
 function openDoc(id) {
   if (id !== "3d" && !docs.find(d => d.id === id)) docs.push({ id, ...DOCS[id] });
@@ -1113,6 +1118,7 @@ function docZw3d() {
 }
 
 function wireDoc(pg) {
+  FEA.wire(pg);
   $$("[data-copy]", pg).forEach(b => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`คัดลอก ${b.dataset.copy} แล้ว`); }
     catch (e) { toast(`คัดลอกไม่ได้ · ค่า: ${b.dataset.copy}`, 5000); }
@@ -1319,7 +1325,8 @@ function bindChrome() {
   bindChrome();
   renderHud();
   prompt_(IDLE_PROMPT);
-  refresh().then(() => {
+  refresh().then(() => FEA.init()).then(() => {
+    if (ribbonTab === "fea") openDoc("fea");
     log(`เชื่อมต่อฐานข้อมูลแล้ว · ${S.heat_count} Heat · ${STUDIES.length} Study`, "o");
     const bad = HEATS.filter(h => h.ce_check.ok === false || h.spec_check.ok === false);
     if (bad.length) log(`มี ${bad.length} Heat ที่ต้องตรวจ: ${bad.map(h => h.heat_no).join(", ")}`, "w");

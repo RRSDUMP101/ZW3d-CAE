@@ -1,0 +1,155 @@
+"""โมเดลไฟไนต์เอลิเมนต์ — จุดต่อ คาน แผ่น จุดรองรับ และกรณีโหลด"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .sections import Section
+
+DOF = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5}
+
+
+def material(name: str, e_mpa: float, nu: float, density_kg_m3: float, fy: float) -> dict:
+    """วัสดุในหน่วยของตัวแก้ (ความหนาแน่น t/mm³)"""
+    return {"name": name, "E": float(e_mpa), "nu": float(nu),
+            "rho": float(density_kg_m3) * 1e-12, "fy": float(fy)}
+
+
+@dataclass
+class Beam:
+    n1: int
+    n2: int
+    sec: Section
+    mat: dict
+    group: str
+    up: tuple = (0.0, 0.0, 1.0)
+    off: tuple = (0.0, 0.0, 0.0)      # ระยะเยื้องจากจุดต่อถึงศูนย์ถ่วงหน้าตัด (แกนรวม)
+    rigid: bool = False               # ตัวต่อแข็งเกร็ง ไม่คิดน้ำหนักและความเค้น
+
+
+@dataclass
+class Shell:
+    nodes: tuple
+    t: float
+    mat: dict
+    group: str
+
+
+@dataclass
+class LoadCase:
+    name: str
+    support: str = "default"
+    title: str = ""
+    gravity: tuple | None = None                  # ความเร่ง (มม./วินาที²) คูณมวลของทุกชิ้น
+    node_forces: list = field(default_factory=list)      # (node, [6])
+    beam_udl: list = field(default_factory=list)         # (beam index, (wx, wy, wz) N/มม. แกนรวม)
+    shell_traction: list = field(default_factory=list)   # (shell index, (px, py, pz) MPa แกนรวม)
+    info: dict = field(default_factory=dict)
+
+    def force(self, node: int, fx=0.0, fy=0.0, fz=0.0, mx=0.0, my=0.0, mz=0.0):
+        self.node_forces.append((node, [fx, fy, fz, mx, my, mz]))
+
+
+class Model:
+    def __init__(self, tol: float = 0.01):
+        self.tol = tol
+        self.xyz: list[tuple] = []
+        self._index: dict[tuple, int] = {}
+        self.beams: list[Beam] = []
+        self.shells: list[Shell] = []
+        self.supports: dict[str, dict[int, set]] = {"default": {}}
+        self.springs: list[tuple] = []            # (node, dof, k)
+        self.cases: list[LoadCase] = []
+        self.extra_mass: list[tuple] = []         # (node, ตัน) มวลที่ไม่ใช่โครงสร้าง
+
+    # ---- จุดต่อ
+    def node(self, x: float, y: float, z: float) -> int:
+        key = (round(x / self.tol), round(y / self.tol), round(z / self.tol))
+        i = self._index.get(key)
+        if i is None:
+            i = len(self.xyz)
+            self._index[key] = i
+            self.xyz.append((float(x), float(y), float(z)))
+        return i
+
+    def find(self, x: float, y: float, z: float) -> int | None:
+        return self._index.get((round(x / self.tol), round(y / self.tol), round(z / self.tol)))
+
+    @property
+    def coords(self) -> np.ndarray:
+        return np.asarray(self.xyz, float)
+
+    # ---- เอลิเมนต์
+    def beam(self, n1, n2, sec, mat, group, up=(0.0, 0.0, 1.0), off=(0.0, 0.0, 0.0)) -> int:
+        if n1 == n2:
+            raise ValueError("คานต้องมีจุดต่อสองจุดที่ต่างกัน")
+        self.beams.append(Beam(n1, n2, sec, mat, group, tuple(up), tuple(off)))
+        return len(self.beams) - 1
+
+    def link(self, n1, n2, mat, group="link") -> int:
+        """ตัวต่อแข็งเกร็งระหว่างสองจุดต่อ (เช่น คานขวางวางบนคานยาว)"""
+        from .sections import Section as S
+        stiff = S("link", "link", 100, 100, 100, 1e4, 1e8, 1e8, 1e8, 1e6, 1e4, 1e4, 50, 50, 50)
+        self.beams.append(Beam(n1, n2, stiff, mat, group, rigid=True))
+        return len(self.beams) - 1
+
+    def strut(self, n1, n2, mat, group="link") -> int:
+        """ก้านรับแรงตามแนวอย่างเดียว ปลายหมุนได้ (เช่น หูแหนบ)"""
+        from .sections import Section as S
+        pin = S("strut", "link", 50, 50, 50, 2000.0, 1.0, 1.0, 1.0, 1.0, 2000.0, 2000.0, 25, 25, 25)
+        self.beams.append(Beam(n1, n2, pin, mat, group, rigid=True))
+        return len(self.beams) - 1
+
+    def shell(self, n1, n2, n3, n4, t, mat, group) -> int:
+        self.shells.append(Shell((n1, n2, n3, n4), float(t), mat, group))
+        return len(self.shells) - 1
+
+    # ---- จุดรองรับ
+    def fix(self, node: int, dofs="x y z", support: str = "default"):
+        s = self.supports.setdefault(support, {})
+        s.setdefault(node, set()).update(DOF[d] for d in dofs.split())
+
+    def case(self, name: str, support: str = "default", title: str = "") -> LoadCase:
+        lc = LoadCase(name, support, title or name)
+        self.cases.append(lc)
+        return lc
+
+    # ---- มวล
+    def mass_by_group(self) -> dict[str, float]:
+        """มวลของโมเดลแยกกลุ่มชิ้นส่วน (กก.)"""
+        X = self.coords
+        out: dict[str, float] = {}
+        for b in self.beams:
+            if b.rigid:
+                continue
+            L = float(np.linalg.norm(X[b.n2] - X[b.n1]))
+            out[b.group] = out.get(b.group, 0.0) + b.sec.A * L * b.mat["rho"] * 1000.0
+        for s in self.shells:
+            p = X[list(s.nodes)]
+            a = 0.5 * float(np.linalg.norm(np.cross(p[2] - p[0], p[3] - p[1])))
+            out[s.group] = out.get(s.group, 0.0) + a * s.t * s.mat["rho"] * 1000.0
+        if self.extra_mass:
+            out["อุปกรณ์/สี/อื่น ๆ"] = sum(m for _, m in self.extra_mass) * 1000.0
+        return out
+
+    def mass_cg(self) -> tuple[float, np.ndarray]:
+        """มวลรวม (กก.) และจุดศูนย์ถ่วงของโมเดล"""
+        X = self.coords
+        tot, mom = 0.0, np.zeros(3)
+        for b in self.beams:
+            if b.rigid:
+                continue
+            L = float(np.linalg.norm(X[b.n2] - X[b.n1]))
+            kg = b.sec.A * L * b.mat["rho"] * 1000.0
+            tot += kg
+            mom += kg * ((X[b.n1] + X[b.n2]) / 2 + np.asarray(b.off))
+        for s in self.shells:
+            p = X[list(s.nodes)]
+            kg = 0.5 * float(np.linalg.norm(np.cross(p[2] - p[0], p[3] - p[1]))) * s.t * s.mat["rho"] * 1000.0
+            tot += kg
+            mom += kg * p.mean(axis=0)
+        for n, t in self.extra_mass:
+            tot += t * 1000.0
+            mom += t * 1000.0 * X[n]
+        return tot, (mom / tot if tot else mom)

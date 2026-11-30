@@ -1,0 +1,197 @@
+"""หน้าตัดเหล็กรูปพรรณและเหล็กพับที่ใช้ทำกระบะ — พื้นที่ โมเมนต์ความเฉื่อย ค่าบิด
+
+แกนของหน้าตัด: y แนวนอน (ความกว้าง b) · z แนวตั้ง (ความลึก h)
+Iy = ความเฉื่อยรอบแกน y ใช้กับการดัดในแนวตั้ง (รับน้ำหนักบรรทุก) · Iz = ดัดด้านข้าง
+คิดจากผนังบางมุมฉาก ไม่คิดรัศมีพับ พื้นที่จึงต่างจากตารางผู้ผลิตได้ราว 2–4 %
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Section:
+    name: str
+    kind: str
+    h: float            # ความลึกแนวตั้ง มม.
+    b: float            # ความกว้างแนวนอน มม.
+    t: float            # ความหนาผนัง มม.
+    A: float            # มม.²
+    Iy: float           # มม.⁴ ดัดแนวตั้ง
+    Iz: float           # มม.⁴ ดัดด้านข้าง
+    J: float            # มม.⁴ ค่าคงที่การบิด
+    Wt: float           # มม.³ โมดูลัสการบิด (ความเค้นเฉือนจากการบิด = T / Wt)
+    Asy: float          # พื้นที่รับแรงเฉือนแนวนอน
+    Asz: float          # พื้นที่รับแรงเฉือนแนวตั้ง
+    z_top: float        # ระยะจากศูนย์ถ่วงถึงผิวบน
+    z_bot: float        # ระยะจากศูนย์ถ่วงถึงผิวล่าง
+    y_max: float        # ระยะจากศูนย์ถ่วงถึงผิวข้างที่ไกลสุด
+    dims: dict = field(default_factory=dict)
+
+    @property
+    def Zy(self) -> float:
+        return self.Iy / max(self.z_top, self.z_bot)
+
+    @property
+    def Zz(self) -> float:
+        return self.Iz / self.y_max
+
+    def mass_per_m(self, density: float = 7850.0) -> float:
+        """กก. ต่อเมตร"""
+        return self.A * density / 1e6
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "kind": self.kind, "h": self.h, "b": self.b, "t": self.t,
+                "A": self.A, "Iy": self.Iy, "Iz": self.Iz, "J": self.J,
+                "Zy": self.Zy, "Zz": self.Zz, "kg_m": self.mass_per_m()}
+
+
+def _compose(name, kind, h, b, t, rects, J, Wt, dims) -> Section:
+    """rects = [(กว้าง y, สูง z, ศูนย์ y, ศูนย์ z)] วัดจากมุมล่างซ้ายของกรอบหน้าตัด"""
+    A = sum(w * d for w, d, _, _ in rects)
+    yc = sum(w * d * cy for w, d, cy, _ in rects) / A
+    zc = sum(w * d * cz for w, d, _, cz in rects) / A
+    Iy = sum(w * d ** 3 / 12 + w * d * (cz - zc) ** 2 for w, d, _, cz in rects)
+    Iz = sum(d * w ** 3 / 12 + w * d * (cy - yc) ** 2 for w, d, cy, _ in rects)
+    Asz = sum(w * d for w, d, _, _ in rects if d >= w) or A * 5 / 6
+    Asy = sum(w * d for w, d, _, _ in rects if w > d) or A * 5 / 6
+    top = max(cz + d / 2 for _, d, _, cz in rects)
+    bot = min(cz - d / 2 for _, d, _, cz in rects)
+    left = min(cy - w / 2 for w, _, cy, _ in rects)
+    right = max(cy + w / 2 for w, _, cy, _ in rects)
+    return Section(name, kind, h, b, t, A, Iy, Iz, J, Wt, Asy, Asz,
+                   top - zc, zc - bot, max(yc - left, right - yc), dims)
+
+
+def box(h: float, b: float, t: float, name: str | None = None) -> Section:
+    """เหล็กกล่อง h × b × t"""
+    rects = [(b, t, b / 2, t / 2), (b, t, b / 2, h - t / 2),
+             (t, h - 2 * t, t / 2, h / 2), (t, h - 2 * t, b - t / 2, h / 2)]
+    hm, bm = h - t, b - t
+    J = 2 * t * hm ** 2 * bm ** 2 / (hm + bm)          # Bredt
+    return _compose(name or f"กล่อง {h:g}×{b:g}×{t:g}", "box", h, b, t, rects,
+                    J, 2 * hm * bm * t, {"h": h, "b": b, "t": t})
+
+
+def channel(h: float, b: float, t: float, lip: float = 0.0, name: str | None = None) -> Section:
+    """เหล็กราง / C พับ h × b × t (lip = ความยาวขอบพับ 0 = ไม่มี) เอวตั้ง"""
+    rects = [(t, h, t / 2, h / 2),
+             (b - t, t, t + (b - t) / 2, t / 2), (b - t, t, t + (b - t) / 2, h - t / 2)]
+    length = h + 2 * (b - t)
+    if lip > t:
+        rects += [(t, lip - t, b - t / 2, t + (lip - t) / 2),
+                  (t, lip - t, b - t / 2, h - t - (lip - t) / 2)]
+        length += 2 * (lip - t)
+    J = length * t ** 3 / 3
+    nm = name or (f"C {h:g}×{b:g}×{lip:g}×{t:g}" if lip > t else f"ราง {h:g}×{b:g}×{t:g}")
+    return _compose(nm, "channel", h, b, t, rects, J, J / t, {"h": h, "b": b, "t": t, "lip": lip})
+
+
+def cee(h: float, b: float, lip: float, t: float, name: str | None = None) -> Section:
+    """C พับมีขอบ เรียงค่าแบบที่เรียกกันในโรงงาน h × b × ขอบ × t"""
+    return channel(h, b, t, lip, name)
+
+
+def hat(h: float, b: float, t: float, flange: float = 0.0, name: str | None = None) -> Section:
+    """กระดูกพับตัวยู h × b × t ปากหงายขึ้นเชื่อมใต้พื้น (flange = ปีกยื่นออกข้างละ)"""
+    rects = [(b, t, flange + b / 2, t / 2),
+             (t, h - t, flange + t / 2, t + (h - t) / 2),
+             (t, h - t, flange + b - t / 2, t + (h - t) / 2)]
+    length = b + 2 * (h - t)
+    if flange > 0:
+        rects += [(flange, t, flange / 2, h - t / 2), (flange, t, flange + b + flange / 2, h - t / 2)]
+        length += 2 * flange
+    J = length * t ** 3 / 3
+    nm = name or f"ตัวยู {h:g}×{b:g}×{t:g}"
+    return _compose(nm, "hat", h, b + 2 * flange, t, rects, J, J / t,
+                    {"h": h, "b": b, "t": t, "flange": flange})
+
+
+def flat(h: float, t: float, name: str | None = None) -> Section:
+    """เหล็กแบน / แผ่นตั้ง สูง h หนา t"""
+    a, c = max(h, t), min(h, t)
+    beta = 1 / 3 - 0.21 * (c / a) * (1 - c ** 4 / (12 * a ** 4))
+    J = beta * a * c ** 3
+    s = _compose(name or f"แบน {h:g}×{t:g}", "flat", h, t, t, [(t, h, t / 2, h / 2)],
+                 J, J / c, {"h": h, "t": t})
+    s.Asy = s.Asz = s.A * 5 / 6
+    return s
+
+
+def angle(h: float, b: float, t: float, name: str | None = None) -> Section:
+    """เหล็กฉาก h × b × t (แกนหลักเอียงไม่ได้คิด ใช้กับชิ้นรอง)"""
+    rects = [(t, h, t / 2, h / 2), (b - t, t, t + (b - t) / 2, t / 2)]
+    J = (h + b - t) * t ** 3 / 3
+    return _compose(name or f"ฉาก {h:g}×{b:g}×{t:g}", "angle", h, b, t, rects, J, J / t,
+                    {"h": h, "b": b, "t": t})
+
+
+def ibeam(h: float, b: float, tw: float, tf: float, name: str | None = None) -> Section:
+    """เหล็กไอ / เอช h × b × tw × tf"""
+    rects = [(b, tf, b / 2, tf / 2), (b, tf, b / 2, h - tf / 2), (tw, h - 2 * tf, b / 2, h / 2)]
+    J = (2 * b * tf ** 3 + (h - 2 * tf) * tw ** 3) / 3
+    return _compose(name or f"ไอ {h:g}×{b:g}×{tw:g}×{tf:g}", "ibeam", h, b, tw, rects, J,
+                    J / max(tw, tf), {"h": h, "b": b, "tw": tw, "tf": tf})
+
+
+def pipe(d: float, t: float, name: str | None = None) -> Section:
+    """ท่อกลม เส้นผ่านศูนย์กลางนอก d หนา t"""
+    ri = d / 2 - t
+    A = math.pi * ((d / 2) ** 2 - ri ** 2)
+    I = math.pi * ((d / 2) ** 4 - ri ** 4) / 4
+    return Section(name or f"ท่อ {d:g}×{t:g}", "pipe", d, d, t, A, I, I, 2 * I, 4 * I / d,
+                   A / 2, A / 2, d / 2, d / 2, d / 2, {"d": d, "t": t})
+
+
+def rotated(s: Section) -> Section:
+    """วางหน้าตัดนอน (หมุน 90°) — สลับแกนตั้งกับแกนนอน"""
+    return Section(s.name + " (นอน)", s.kind, s.b, s.h, s.t, s.A, s.Iz, s.Iy, s.J, s.Wt,
+                   s.Asz, s.Asy, s.y_max, s.y_max, max(s.z_top, s.z_bot), dict(s.dims, rot=1))
+
+
+_KINDS = {
+    "box": (box, "h b t"), "channel": (channel, "h b t"), "c": (cee, "h b lip t"),
+    "hat": (hat, "h b t"), "flat": (flat, "h t"), "angle": (angle, "h b t"),
+    "pipe": (pipe, "d t"), "ibeam": (ibeam, "h b tw tf"),
+}
+
+KIND_LABEL = {
+    "box": "เหล็กกล่อง", "channel": "เหล็กราง (C ไม่มีขอบ)", "c": "C พับมีขอบ",
+    "hat": "กระดูกพับตัวยู", "flat": "เหล็กแบน", "angle": "เหล็กฉาก",
+    "pipe": "ท่อกลม", "ibeam": "เหล็กไอ/เอช",
+}
+
+
+def parse(spec) -> Section:
+    """สร้างหน้าตัดจากข้อความ เช่น 'box 100x50x2.3' · 'c 180x70x20x3' · 'hat 60x80x3' · 'flat 50x6'
+
+    เติม '@90' ต่อท้ายเพื่อวางนอน หรือส่ง dict {"kind": "box", "h": 100, "b": 50, "t": 2.3}
+    """
+    if isinstance(spec, Section):
+        return spec
+    if isinstance(spec, dict):
+        kind = str(spec.get("kind", "box")).lower()
+        fn, keys = _KINDS[kind]
+        s = fn(*[float(spec[k]) for k in keys.split()])
+        return rotated(s) if spec.get("rot") else s
+    txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
+    rot = txt.endswith("@90")
+    if rot:
+        txt = txt[:-3].strip()
+    m = re.match(r"^([a-z]+)\s*([0-9.x\s]+)$", txt)
+    if not m or m.group(1) not in _KINDS:
+        raise ValueError(f"ไม่รู้จักหน้าตัด '{spec}' — ตัวอย่าง: box 100x50x2.3, c 180x70x20x3, "
+                         f"channel 100x50x5, hat 60x80x3, flat 50x6")
+    kind = m.group(1)
+    nums = [float(v) for v in m.group(2).replace(" ", "").split("x") if v]
+    fn, keys = _KINDS[kind]
+    if kind == "c" and len(nums) == 3:
+        kind, (fn, keys) = "channel", _KINDS["channel"]
+    if len(nums) != len(keys.split()):
+        raise ValueError(f"หน้าตัด '{spec}' ต้องมี {len(keys.split())} ค่า ({keys.replace(' ', ' × ')})")
+    if min(nums) <= 0:
+        raise ValueError(f"หน้าตัด '{spec}' มีค่าที่ไม่มากกว่าศูนย์")
+    s = fn(*nums)
+    return rotated(s) if rot else s

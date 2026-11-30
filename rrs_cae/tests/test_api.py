@@ -216,6 +216,42 @@ try:
        {"RRSZW3D/RRSZW3D.cpp", "RRSZW3D/RRSZW3D.def", "RRSZW3D/rrs_ini.hpp"}
        <= set(zz.namelist()), str(zz.namelist()))
 
+    print("\n[FEA] วิเคราะห์โครงสร้างด้วยตัวแก้ของ RRS")
+    d = call("/api/fea/defaults?kind=dump")
+    ok("ค่าตั้งต้นกระบะดั้มพ์ครบ", d["spec"]["kind"] == "dump" and "SS400" in d["materials"]
+       and "lift" in d["spec"])
+    ok("ทะเบียนรุ่นรถมี Ford Ranger Super Duty พิกัด GVM 4,500",
+       any(v["name"].startswith("Ford Ranger Super Duty") and v["gvm"] == 4500 for v in d["vehicles"]))
+    sec = call("/api/fea/section?spec=" + urllib.parse.quote("c 180x70x20x3"))
+    ok("คุณสมบัติหน้าตัด C 180×70×20×3", abs(sec["A"] - 1044) < 1 and abs(sec["Zy"] - 58200) < 100,
+       f"A {sec['A']:.0f} Zy {sec['Zy']:.0f}")
+    spec = dict(d["spec"], name="ทดสอบ API ดั้มพ์", mesh=80)
+    req = urllib.request.Request(BASE + "/api/fea/run", data=json.dumps({"spec": spec, "save": True}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        fr = json.loads(resp.read())
+    ok("วิเคราะห์กระบะดั้มพ์ได้ผลครบทุกกรณี", {c["key"] for c in fr["cases"]} >=
+       {"road", "static", "lift", "lift_rear"} and fr["status"] in ("pass", "marginal", "fail"),
+       f"{fr.get('status')} {fr.get('seconds')} วินาที")
+    ok("มีข้อมูลภาพ 3 มิติและค่าความปลอดภัยต่ำสุด", len(fr["mesh"]["xyz"]) == 3 * fr["model"]["nodes"]
+       and fr["min_sf"]["value"] > 0)
+    ok("บันทึกแล้วได้เลขรายงาน", bool(fr["id"]) and fr["report_no"].startswith("RRS-FEA-"), fr["report_no"])
+    ms = call("/api/fea/models")["models"]
+    ok("แบบที่บันทึกอยู่ในทะเบียน", any(m["id"] == fr["id"] and m["status"] == fr["status"] for m in ms))
+    rep = call(f"/api/fea/report?id={fr['id']}", raw=True).decode("utf-8")
+    ok("รายงานคำนวณมีเลขที่และผลตรวจ", fr["report_no"] in rep and "กรณีโหลด" in rep and "วิศวกรผู้รับรอง" in rep)
+    try:
+        call("/api/fea/run", "POST", {"spec": {"kind": "dump", "cross": {"sec": "zzz 1x2"}}})
+        ok("หน้าตัดผิดต้องตอบ 400 พร้อมข้อความ", False)
+    except urllib.error.HTTPError as e:
+        ok("หน้าตัดผิดต้องตอบ 400 พร้อมข้อความ", e.code == 400 and "หน้าตัด" in json.loads(e.read())["error"])
+    tr = call("/api/fea/run", "POST", {"spec": {"kind": "trailer", "mesh": 120}, "detail": False})
+    ok("หางลากตามแบบเดิม: แรงกดลูกบอลติดลบและผลไม่ผ่าน", tr["status"] == "fail" and any(
+        c["key"] == "uniform" and c["trailer"]["ball_pct"] < 0 for c in tr["cases"]))
+    urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={fr['id']}", method="DELETE"),
+                           timeout=10).read()
+    ok("ลบแบบทดสอบได้", all(m["id"] != fr["id"] for m in call("/api/fea/models")["models"]))
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

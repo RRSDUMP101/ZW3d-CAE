@@ -148,3 +148,36 @@ CREATE TABLE IF NOT EXISTS zw3d_report (
     result     TEXT NOT NULL,   -- JSON ผลตรวจเทียบกับแพ็กเกจ
     created_at TEXT NOT NULL
 );
+
+-- ทะเบียนรุ่นรถ: ค่าที่ใช้คำนวณน้ำหนักลงเพลาและพิกัดบรรทุก (ระยะวัดจากเพลาหน้าไปทางท้าย)
+CREATE TABLE IF NOT EXISTS vehicle (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE,
+    wheelbase  REAL,            -- ฐานล้อ มม.
+    kerb_front REAL,            -- น้ำหนักลงเพลาหน้า รถเปล่ายังไม่ติดกระบะ กก.
+    kerb_rear  REAL,            -- น้ำหนักลงเพลาหลัง รถเปล่ายังไม่ติดกระบะ กก.
+    gvm        REAL,            -- น้ำหนักรวมสูงสุด กก.
+    gawr_f     REAL,            -- พิกัดเพลาหน้า กก.
+    gawr_r     REAL,            -- พิกัดเพลาหลัง กก.
+    gcm        REAL,            -- น้ำหนักรวมรถกับหางลาก กก.
+    body_x0    REAL,            -- เพลาหน้าถึงหน้ากระบะ มม.
+    crew_kg    REAL,
+    kit_kg     REAL,            -- เฟรมล่าง ชุดไฮดรอลิก อุปกรณ์ที่ไม่อยู่ในโมเดลกระบะ กก.
+    note       TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- แบบโครงสร้างที่วิเคราะห์ด้วย RRS FEA (แบบกระบะ × รุ่นย่อย) และผลล่าสุด
+CREATE TABLE IF NOT EXISTS fea_model (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL,           -- dump | flat | trailer
+    spec       TEXT NOT NULL,           -- JSON ค่าที่กรอก
+    status     TEXT,                    -- pass | marginal | fail | NULL = ยังไม่ได้วิเคราะห์
+    summary    TEXT,                    -- JSON ผลล่าสุด (ไม่รวม Mesh)
+    rev        INTEGER NOT NULL DEFAULT 0,
+    so_no      TEXT,
+    note       TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

@@ -1,7 +1,7 @@
 """RRS CAE — เซิร์ฟเวอร์และ REST API
 
-ใช้ไลบรารีมาตรฐานของ Python ล้วน ไม่มี dependency ภายนอก
-(ยกเว้น pdfplumber ที่ใช้เฉพาะตอนอ่านใบเซอร์ PDF)
+เซิร์ฟเวอร์ใช้ไลบรารีมาตรฐานของ Python ล้วน
+dependency ภายนอกมีแค่ numpy (ตัวแก้ RRS FEA) และ pdfplumber (อ่านใบเซอร์ PDF)
 
 รัน:  python -m rrs_cae.main
 """
@@ -300,6 +300,75 @@ def api_upload_pdf(name: str, data: bytes):
     return service.import_pdf(CON, str(dest), store_as=str(dest))
 
 
+# ------------------------------------------------------------ RRS FEA
+def _fea_error(fn):
+    try:
+        return fn()
+    except (ValueError, KeyError) as e:
+        raise ApiError(str(e) if isinstance(e, ValueError) else f"ค่าที่กรอกไม่ครบ: {e}") from e
+
+
+def api_fea_defaults(q, _b):
+    from .fea import body as fb, sections as fs
+    kind = q.get("kind", ["dump"])[0]
+    return {"spec": _fea_error(lambda: fb.normalize({"kind": kind})),
+            "materials": service.fea_materials(CON),
+            "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON)}
+
+
+def api_fea_run(_q, body):
+    mid = body.get("id")
+    return _fea_error(lambda: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
+                                              bool(body.get("save")), body.get("detail", True)))
+
+
+def api_fea_models(_q, _b):
+    return {"models": service.fea_models(CON)}
+
+
+def api_fea_model(q, _b):
+    row = repo.fea_model_get(CON, int(q["id"][0]))
+    if not row:
+        raise ApiError("ไม่พบแบบนี้", 404)
+    row["report_no"] = service.fea_report_no(row["id"], row["rev"])
+    return row
+
+
+def api_fea_model_delete(q, _b):
+    repo.fea_model_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
+def api_fea_section(q, _b):
+    return _fea_error(lambda: service.fea_section(q.get("spec", [""])[0]))
+
+
+def fea_report_html(mid: int) -> str:
+    from .fea import report
+    row = repo.fea_model_get(CON, mid)
+    if not row or not row.get("summary"):
+        raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
+    return report.html(row["summary"], {"report_no": service.fea_report_no(row["id"], row["rev"]),
+                                        "date": (row["updated_at"] or "")[:10], "so_no": row.get("so_no")})
+
+
+def api_vehicles(_q, _b):
+    return {"vehicles": repo.vehicles_all(CON)}
+
+
+def api_vehicle_save(_q, body):
+    vid = _fea_error(lambda: repo.vehicle_upsert(CON, body))
+    CON.commit()
+    return {"id": vid}
+
+
+def api_vehicle_delete(q, _b):
+    repo.vehicle_delete(CON, int(q["id"][0]))
+    CON.commit()
+    return {"ok": True}
+
+
 def api_shutdown(_q, _b):
     """ปิดโปรแกรมจากเมนูไฟล์ — แอป macOS รันเบื้องหลังไม่มีหน้าต่างให้ปิด"""
     if SRV:
@@ -327,6 +396,15 @@ ROUTES = {
     ("POST", "/api/zw3d/report"): api_zw3d_report,
     ("GET", "/api/zw3d/reports"): api_zw3d_reports,
     ("DELETE", "/api/zw3d/report"): api_zw3d_report_delete,
+    ("GET", "/api/fea/defaults"): api_fea_defaults,
+    ("POST", "/api/fea/run"): api_fea_run,
+    ("GET", "/api/fea/models"): api_fea_models,
+    ("GET", "/api/fea/model"): api_fea_model,
+    ("DELETE", "/api/fea/model"): api_fea_model_delete,
+    ("GET", "/api/fea/section"): api_fea_section,
+    ("GET", "/api/vehicles"): api_vehicles,
+    ("POST", "/api/vehicle"): api_vehicle_save,
+    ("DELETE", "/api/vehicle"): api_vehicle_delete,
     ("POST", "/api/shutdown"): api_shutdown,
 }
 
@@ -385,6 +463,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("ไม่พบซอร์สโค้ด add-on ในโปรแกรมนี้", 404)
             self._send(200, zw3d_addon_zip(), "application/zip",
                        {"Content-Disposition": 'attachment; filename="RRSZW3D_addon.zip"'})
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/report":
+            with LOCK:
+                page = fea_report_html(int(q.get("id", ["0"])[0]))
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if u.path.startswith("/api/export/"):
