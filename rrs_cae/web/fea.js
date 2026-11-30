@@ -59,7 +59,8 @@ const FEA = (() => {
   }
 
   async function run(save) {
-    if (!st.spec || st.busy) return;
+    if (!st.spec || st.busy) return false;
+    let good = false;
     st.busy = true; openDoc("fea");
     prompt_("กำลังสร้าง Mesh และแก้สมการ…");
     try {
@@ -73,11 +74,13 @@ const FEA = (() => {
       log(`FEA ${r.name}: ${STL[r.status]} · ${n0(r.model.dof)} องศาอิสระ · ${r.seconds} วินาที`
         + (w ? ` · หนักสุด ${w.label} ${w.what} ${(w.util * 100).toFixed(0)} %` : "")
         + (save ? ` · บันทึกเป็น ${r.report_no}` : ""), r.status === "pass" ? "o" : r.status === "fail" ? "e" : "w");
+      good = true;
     } catch (e) {
       toast(e.message, 6000); log(`FEA: ${e.message}`, "e");
     } finally {
       st.busy = false; prompt_(IDLE_PROMPT); renderDocs();
     }
+    return good;
   }
   function report() {
     if (!st.id || st.dirty || !st.res) { toast("กด \"บันทึกผล\" ก่อน จึงจะออกรายงานพร้อมเลขที่ได้", 5000); return; }
@@ -284,7 +287,7 @@ const FEA = (() => {
           st.vehicles = (await get("/api/vehicles")).vehicles;
         }
         st.spec = s; st.dirty = true; keep();
-        await run(false);
+        return !(await run(false));          // วิเคราะห์ไม่สำเร็จ = เปิดฟอร์มค้างไว้ให้แก้
       },
     },
   };

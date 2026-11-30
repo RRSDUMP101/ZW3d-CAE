@@ -208,7 +208,7 @@ def build(spec: dict):
         mid = len(cm_x) // 2
         bay = (cm_x[mid - 1] + cm_x[mid]) / 2 if len(cm_x) > 1 else L / 2
         px = float(pt.get("x", bay))
-        py = float(pt.get("y", 0.0 if kind != "trailer" else 0.0))
+        py = float(pt.get("y", 0.0))
         patch("point", pt["kg"], px, py, float(pt.get("a", 200)), float(pt.get("b", 200)))
     for i, p in enumerate(s.get("pallets") or []):
         patch(f"pallet{i}", p["kg"], float(p["x"]), float(p.get("y", 0)), float(p["a"]), float(p["b"]))
@@ -541,8 +541,6 @@ def _cases(m: Model, meta: dict):
                     zc = X[list(m.shells[e].nodes), 2].mean()
                     p = k * rho * 1e-12 * G * max(0.0, H - zc) * df
                     lc.shell_traction.append((e, (0.0, sgn * p, 0.0)))
-    if kind == "flat" and meta["patches"]:
-        pass
     if kind == "trailer":
         lc = case("uniform", "tow", "บรรทุกเต็มพิกัด แผ่เต็มพื้น (จอดนิ่ง)", 1.0,
                   "ใช้ดูแรงกดลูกบอล น้ำหนักลงเพลา และท้ายตก")
@@ -586,7 +584,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     N, xs, ys = meta["N"], meta["xs"], meta["ys"]
     cm_i, jr = meta["cm_i"], meta["jr"]
     groups = sorted({b.group for b in m.beams if not b.rigid} | {sh.group for sh in m.shells})
-    bgroup = np.array([b.group for b in m.beams])
+    bgroup = np.array([("" if b.rigid else b.group) for b in m.beams])
     bfy = np.array([b.mat["fy"] for b in m.beams])
     mass = m.mass_by_group()
     body_kg = sum(mass.values())
