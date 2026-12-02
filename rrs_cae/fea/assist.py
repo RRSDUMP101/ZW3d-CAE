@@ -26,15 +26,18 @@ LADDER = {
     "flat": ["flat 50x6", "flat 65x6", "flat 75x9", "flat 100x9", "flat 100x12"],
     "angle": ["angle 40x40x4", "angle 50x50x4", "angle 50x50x6", "angle 65x65x6", "angle 75x75x6"],
 }
-THICK = [1.6, 2.0, 2.3, 2.5, 3.0, 3.2, 4.0, 4.5, 5.0, 6.0, 8.0, 9.0]
-PART_PATH = {"cross": ("cross", "sec"), "rail": ("rails", "sec"), "edge": ("edge", "sec"),
+# ความหนาเหล็กแผ่นที่มีใบเซอร์ในทะเบียน (รีดร้อน SS400) — ชิ้นพับและแผ่นพื้นขยับตามรายการนี้
+# ตอนใช้งานจริงโปรแกรมอ่านรายการจากทะเบียนใบเซอร์ในฐานข้อมูลมาแทน
+STOCK_T = [2.0, 2.5, 3.0, 4.0, 5.0, 7.0]
+BENT = {"hat", "channel", "c", "angle"}       # หน้าตัดที่โรงงานพับเองจากเหล็กแผ่น
+PART_PATH = {"cross": ("cross", "sec"), "rail": ("rails", "sec"), "edge": ("edge", "sec"), "spine": ("spine", "sec"),
              "cyl": ("lift", "cyl_sec"), "drawbar": ("tow", "drawbar"), "top": ("sides", "top"),
              "post": ("sides", "post")}
 SHELL_PATH = {"floor": ("floor", "t"), "side": ("sides", "t"), "front": ("front", "t")}
 # เกรดเหล็กเรียงตามกำลังคราก — ใช้เมื่อน้ำหนักใกล้เกินเกณฑ์ เพิ่มกำลังได้โดยไม่เพิ่มน้ำหนัก
 GRADES = ["SS400", "SM490A", "S355JR", "S500MC", "S700MC"]
-MAT_PATH = {"cross": "cross", "rail": "rails", "edge": "edge", "drawbar": "tow", "floor": "floor",
-            "side": "sides", "front": "front"}
+# แผ่นพื้นและฝาไม่อยู่ในรายการ: เหล็กลายและเหล็กแผ่นทั่วไปหาเกรดสูงยาก จึงแก้ด้วยความหนาหรือระยะคานแทน
+MAT_PATH = {"cross": "cross", "rail": "rails", "edge": "edge", "spine": "spine", "drawbar": "tow"}
 
 
 def next_grade(name: str) -> str | None:
@@ -50,18 +53,41 @@ def _kind_of(text) -> str:
     return str(text).strip().lower().split()[0] if isinstance(text, str) else str(text.get("kind", "box"))
 
 
-def next_section(text) -> str | None:
-    """ขนาดถัดไปที่แข็งแรงกว่าในชนิดหน้าตัดเดียวกัน"""
-    cur = sx.parse(text)
-    for cand in LADDER.get(_kind_of(text), []):
-        s = sx.parse(cand)
-        if s.Zy > cur.Zy * 1.05 and s.Iy > cur.Iy * 1.05:
-            return cand
-    return None
+def _fmt(kind: str, nums) -> str:
+    return f"{kind} " + "x".join(f"{v:g}" for v in nums)
 
 
-def next_thickness(t: float) -> float | None:
-    return next((v for v in THICK if v > float(t) + 1e-6), None)
+def next_section(text, stock=None) -> str | None:
+    """ขนาดถัดไปที่แข็งแรงกว่าและเบาที่สุด: เหล็กกล่องเลือกจากรายการ · ชิ้นพับเพิ่มความหนาตามแผ่นที่มี หรือเพิ่มความลึก"""
+    txt = str(text).strip().lower().replace("×", "x")
+    if "+" in txt:                              # หน้าตัดประกอบ: ขยับเฉพาะชิ้นหลัก (ชิ้นแรก)
+        first, rest = txt.split("+", 1)
+        n = next_section(first.strip(), stock)
+        return f"{n} + {rest.strip()}" if n else None
+    rot = txt.endswith("@90")
+    base = txt[:-3].strip() if rot else txt
+    kind = base.split()[0]
+    cur = sx.parse(base)
+    cands = list(LADDER.get(kind, []))
+    if kind in BENT:
+        nums = [float(v) for v in base[len(kind):].replace(" ", "").split("x") if v]
+        for dh in (0, 20, 40, 60, 80):
+            for t in sorted(stock or STOCK_T):
+                if t >= nums[-1] - 1e-6:
+                    cands.append(_fmt(kind, [nums[0] + dh, *nums[1:-1], t]))
+    best = None
+    for cand in cands:
+        try:
+            c = sx.parse(cand)
+        except ValueError:
+            continue
+        if c.Zy > cur.Zy * 1.05 and c.Iy > cur.Iy * 1.05 and (best is None or c.A < best[1]):
+            best = (cand, c.A)
+    return (best[0] + ("@90" if rot else "")) if best else None
+
+
+def next_thickness(t: float, stock=None) -> float | None:
+    return next((v for v in sorted(stock or STOCK_T) if v > float(t) + 1e-6), None)
 
 
 # ------------------------------------------------------------------ ตอบเป็นภาษาคน
@@ -184,7 +210,7 @@ def _scaled(spec: dict, payload: float, rated: float) -> dict:
 
 
 # ------------------------------------------------------------------ แนะนำการแก้แบบ
-def advise(spec: dict, max_steps: int = 22) -> dict:
+def advise(spec: dict, max_steps: int = 22, stock=None) -> dict:
     """ลองขยับขนาดชิ้นส่วนที่ไม่ผ่านขึ้นทีละขั้นจนผ่าน แล้วบอกว่าต้องเปลี่ยนอะไร หนักขึ้นเท่าไร"""
     t0 = time.time()
     cur = copy.deepcopy(body.normalize(spec))
@@ -263,7 +289,7 @@ def advise(spec: dict, max_steps: int = 22) -> dict:
         if not done and part in PART_PATH:
             a, b = PART_PATH[part]
             old = (cur.get(a) or {}).get(b)
-            new = next_section(old) if old else None
+            new = next_section(old, stock) if old else None
             if new:
                 cur[a][b] = new
                 changes.append({"part": k["label"], "from": str(old), "to": new, "why": why})
@@ -271,7 +297,7 @@ def advise(spec: dict, max_steps: int = 22) -> dict:
         elif not done and part in SHELL_PATH:
             a, b = SHELL_PATH[part]
             old = float(cur[a][b])
-            new = next_thickness(old)
+            new = next_thickness(old, stock)
             pitch = float(cur["cross"].get("pitch", 0))
             # พื้น: เทียบน้ำหนักที่เพิ่มระหว่าง "หนาขึ้นหนึ่งขั้น" กับ "คานขวางถี่ขึ้น" แล้วเลือกทางที่เบากว่า
             closer = part == "floor" and pitch > 250 and not cur["cross"].get("x")
@@ -329,4 +355,4 @@ def advise(spec: dict, max_steps: int = 22) -> dict:
             "before": {"status": first["status"], "body_kg": float(first["mass"]["body_kg"])},
             "after": {"status": final["status"], "body_kg": float(final["mass"]["body_kg"]),
                       "min_sf": (final.get("min_sf") or {}).get("value")},
-            "notes": notes, "runs": runs, "seconds": round(time.time() - t0, 1)}
+            "notes": notes, "stock": sorted(stock or STOCK_T), "runs": runs, "seconds": round(time.time() - t0, 1)}

@@ -196,7 +196,9 @@ def fea_capacity(con, spec: dict) -> dict:
 def fea_advise(con, spec: dict) -> dict:
     _fea_body()
     from .fea import assist
-    out = assist.advise(_fea_spec(con, spec))
+    # ความหนาเหล็กแผ่นที่มีจริง = ความหนาในทะเบียนใบเซอร์ (ถ้ามีน้อยกว่า 3 ค่าใช้รายการตั้งต้น)
+    stock = sorted({float(r["thk"]) for r in con.execute("SELECT DISTINCT thk FROM cert WHERE thk > 0")})
+    out = assist.advise(_fea_spec(con, spec), stock=stock if len(stock) >= 3 else None)
     if out.get("spec"):
         out["spec"].pop("materials", None)
     return out

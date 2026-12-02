@@ -13,7 +13,7 @@ const FEA = (() => {
   };
   const ENV = "__env";
   const GL = { floor: "แผ่นพื้น", cross: "คานขวาง", rail: "คานยาว", edge: "คานขอบ", side: "ฝาข้าง", front: "หน้าโปร",
-               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก" };
+               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง" };
   const KIND = { dump: "กระบะดั้มพ์", flat: "กระบะพื้นเรียบ", trailer: "หางลาก" };
   const STL = { pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "ไม่ผ่าน", info: "ข้อมูล" };
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
@@ -198,7 +198,11 @@ const FEA = (() => {
       fld("หน้าตัด", X("rails.sec")) + fld("วัสดุ", M("rails.mat"))
       + fld("ระยะห่างสองเส้น", N("rails.spacing", "mm", 10))
       + fld("", B("rails.stacked", "คานขวางวางบนคานยาว (ไม่ติ๊ก = ระดับเดียวกัน)"), "full"));
-    h += sec("คานขอบพื้น", fld("หน้าตัด (ว่าง = ไม่มี)", X("edge.sec", "channel 75x40x3")) + fld("วัสดุ", M("edge.mat")), false);
+    h += sec("คานกลางใต้พื้น และคานขอบพื้น",
+      fld("คานกลางตามยาว (ว่าง = ไม่มี)", X("spine.sec", "hat 76x86x1.5")) + fld("วัสดุคานกลาง", M("spine.mat"))
+      + fld("คานขอบข้าง (ว่าง = ไม่มี)", X("edge.sec", "channel 75x40x3"))
+      + fld("คานปิดหัว", X("edge.front", "ว่าง = เหมือนขอบข้าง")) + fld("คานปิดท้าย", X("edge.rear", "ว่าง = เหมือนขอบข้าง"))
+      + fld("วัสดุคานขอบ", M("edge.mat")), false);
     if (k !== "trailer") {
       h += sec("ฝาข้าง หน้าโปร ฝาท้าย",
         fld("", opt("sides", "มีฝาข้าง"), "full")
@@ -238,6 +242,8 @@ const FEA = (() => {
         + fld("ศูนย์ชุดเพลา ห่างจากหน้าตู้", N("tow.axle_x", "mm", 5))
         + fld("ขาแขวนแหนบ ห่างศูนย์เพลา ±", N("tow.hanger_dx", "mm", 10))
         + fld("คันลาก", X("tow.drawbar")) + fld("คันลากยึดคานยาวที่", N("tow.attach_x", "mm", 50))
+        + fld("คานขวางใต้คานยาว รับปลายคันลาก", X("tow.cross", "ว่าง = ไม่มี"))
+        + fld("", B("tow.tongue", "มีคานกลางคันลาก (จากหัวลากตรงเข้าใต้ตู้)", false), "full")
         + fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10))
         + fld("ล้อ เพลา แหนบ", N("unsprung_kg", "kg", 10))
         + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ คิดเป็นน้ำหนักแผ่บนพื้น</p>`);
@@ -270,7 +276,8 @@ const FEA = (() => {
       + fld("ปลายยื่นตก ระยะยื่น /", N("limits.cantilever_ratio", "", 5)), false);
     return h + `<p class="cmd-note" style="padding:0 10px 10px">หน้าตัดพิมพ์เป็น <code>ชนิด ขนาด</code> เช่น
       <code>box 100x50x3.2</code> · <code>c 180x70x20x3</code> · <code>channel 100x50x5</code> ·
-      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน</p>`;
+      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน
+      · สองชิ้นเชื่อมคู่กัน: <code>box 100x50x3 + box 75x38x3 ^62.5 >44</code> (^ = ชิ้นที่สองสูงกว่า, > = เยื้องข้าง มม.)</p>`;
   }
 
   function collect(body) {
@@ -291,7 +298,11 @@ const FEA = (() => {
         const a = el.value.split(/[,\s]+/).filter(Boolean).map(Number).filter(isFinite);
         setp(s, p, a.length ? a : null);
       } else if (t === "sec") {
-        if (el.value.trim() === "") { if (p === "edge.sec") s.edge = null; else if (p === "lift.cyl_sec") setp(s, p, null); else if (p.startsWith("sides.")) setp(s, p, null); return; }
+        if (el.value.trim() === "") {
+          if (p === "spine.sec") s.spine = null;
+          else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
+          return;
+        }
         setp(s, p, el.value.trim());
       } else setp(s, p, el.value);
     });
@@ -300,6 +311,7 @@ const FEA = (() => {
       s.pallets = pal.value.split("\n").map(l => l.split(/[,\s]+/).filter(Boolean).map(Number))
         .filter(a => a.length >= 4 && a.every(isFinite)).map(a => ({ kg: a[0], x: a[1], a: a[2], b: a[3] }));
     }
+    if (s.edge && !s.edge.sec && !s.edge.front && !s.edge.rear) s.edge = null;
     if (s.vehicle && !s.vehicle.name && !s.vehicle.wheelbase) s.vehicle = null;
     return s;
   }

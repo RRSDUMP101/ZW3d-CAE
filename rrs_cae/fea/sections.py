@@ -159,6 +159,25 @@ def rotated(s: Section) -> Section:
                    [(d, w, cz, cy) for w, d, cy, cz in s.parts])
 
 
+def compound(items: list, name: str | None = None) -> Section:
+    """หน้าตัดประกอบจากหลายชิ้นที่เชื่อมติดกันตลอดแนว — items = [(Section, dy, dz)] วัดจากศูนย์ถ่วงชิ้นแรก"""
+    A = sum(s.A for s, _, _ in items)
+    yc = sum(s.A * dy for s, dy, _ in items) / A
+    zc = sum(s.A * dz for s, _, dz in items) / A
+    Iy = sum(s.Iy + s.A * (dz - zc) ** 2 for s, _, dz in items)
+    Iz = sum(s.Iz + s.A * (dy - yc) ** 2 for s, dy, _ in items)
+    J = sum(s.J for s, _, _ in items)
+    top = max(dz + s.z_top for s, _, dz in items)
+    bot = min(dz - s.z_bot for s, _, dz in items)
+    left = min(dy - s.y_max for s, dy, _ in items)
+    right = max(dy + s.y_max for s, dy, _ in items)
+    parts = [(w, d, cy + dy - yc, cz + dz - zc) for s, dy, dz in items for w, d, cy, cz in s.parts]
+    return Section(name or " + ".join(s.name for s, _, _ in items), "compound", top - bot, right - left,
+                   items[0][0].t, A, Iy, Iz, J, J / max(s.J / s.Wt for s, _, _ in items),
+                   sum(s.Asy for s, _, _ in items), sum(s.Asz for s, _, _ in items),
+                   top - zc, zc - bot, max(yc - left, right - yc), {"items": len(items)}, parts)
+
+
 _KINDS = {
     "box": (box, "h b t"), "channel": (channel, "h b t"), "c": (cee, "h b lip t"),
     "hat": (hat, "h b t"), "flat": (flat, "h t"), "angle": (angle, "h b t"),
@@ -185,6 +204,17 @@ def parse(spec) -> Section:
         s = fn(*[float(spec[k]) for k in keys.split()])
         return rotated(s) if spec.get("rot") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
+    if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
+        items = []
+        for k, piece in enumerate(txt.split("+")):
+            m2 = re.match(r"^(.*?)((?:\s*[\^>]\s*-?[0-9.]+)*)\s*$", piece.strip())
+            dz = re.search(r"\^\s*(-?[0-9.]+)", m2.group(2))
+            dy = re.search(r">\s*(-?[0-9.]+)", m2.group(2))
+            if k == 0 and (dz or dy):
+                raise ValueError("ชิ้นแรกของหน้าตัดประกอบเป็นจุดอ้างอิง ใส่ระยะเยื้องได้เฉพาะชิ้นถัดไป")
+            items.append((parse(m2.group(1).strip()), float(dy.group(1)) if dy else 0.0,
+                          float(dz.group(1)) if dz else 0.0))
+        return compound(items)
     rot = txt.endswith("@90")
     if rot:
         txt = txt[:-3].strip()

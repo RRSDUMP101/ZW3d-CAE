@@ -39,6 +39,7 @@ LIMITS = {"sf": 1.5, "floor_ratio": 150.0, "beam_ratio": 250.0, "cantilever_rati
 
 GROUP_LABEL = {
     "floor": "แผ่นพื้น", "cross": "คานขวาง/กระดูกรองพื้น", "rail": "คานยาว", "edge": "คานขอบพื้น",
+    "spine": "คานกลางใต้พื้น",
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
 }
@@ -67,31 +68,43 @@ def defaults(kind: str = "dump") -> dict:
             "bulk": {"rho": 1600, "k": 0.4},
         }
     if kind == "flat":
+        # ค่าจากแบบ 3 มิติ "พื้นเรียบ Ford.stp" (23 พ.ย. 2569): ขนาด ตำแหน่ง และความหนาวัดจากชิ้นงานในแบบ
+        # วัสดุในแบบไม่ได้ระบุ ใช้ SS400 · ฝาข้างและฝาท้ายเปิดได้ จึงคิดเป็นน้ำหนักอย่างเดียว
         return {
-            "kind": "flat", "name": "กระบะพื้นเรียบ 2.60 × 1.96 ม.",
-            "L": 2600, "W": 1960, "mesh": 50,
-            "floor": {"t": 3.0, "mat": "SS400"},
-            "cross": {"sec": "box 50x50x2.3", "pitch": 400, "first": 50, "mat": "SS400"},
-            "rails": {"sec": "box 100x50x3.2", "spacing": 1000, "stacked": True, "mat": "SS400"},
-            "edge": {"sec": "channel 100x50x3.2", "mat": "SS400"},
-            "front": {"h": 500, "t": 2.0, "top": "box 50x50x2.3"},
-            "extra_kg": 40,
+            "kind": "flat", "name": "กระบะพื้นเรียบ Ford Ranger Super Duty 2.67 × 1.96 ม.",
+            "L": 2670, "W": 1874, "mesh": 50,
+            "floor": {"t": 1.2, "mat": "SS400"},
+            "cross": {"sec": "hat 77x95x1.5", "x": [153, 687, 1220, 1939, 2441], "pitch": 533, "first": 153,
+                      "mat": "SS400"},
+            "spine": {"sec": "hat 76x86x1.5", "mat": "SS400"},
+            "rails": {"sec": "angle 102x92x2", "spacing": 1180, "stacked": True, "x0": 0, "x1": 2633,
+                      "mat": "SS400"},
+            "edge": {"sec": "channel 99x68x2", "front": "channel 77x62x2", "rear": "channel 77x35x2",
+                     "mat": "SS400"},
+            "front": {"h": 310, "t": 2.0},
+            "extra_kg": 250,
             "payload_kg": 2000, "df": 1.5,
-            "mounts": {"x": [200, 1000, 1800, 2400]},
+            "mounts": {"x": [27, 783, 1675, 2180]},
             "point": {"kg": 1000, "a": 1200, "b": 1000},
         }
     if kind == "trailer":
+        # ค่าจากแบบ 3 มิติ "รวมหางลาก ford.igs" (24 พ.ย. 2569): โครงล่างของหางลากตู้ทึบ 5.7 × 1.8 ม.
+        # คานแม่กล่อง 100×50×3 เชื่อมคู่กับท่อขอบพื้น 75×38×3 · คานขวางพื้น 50×50×2.3 ทุก 600 มม. · คานกลาง 75×38×3
+        # เพลาคู่ที่ 2,144 และ 3,124 มม. จากหน้าตู้ (ศูนย์ชุดเพลาอยู่หน้ากึ่งกลางตู้ 216 มม.) · วัสดุในแบบไม่ได้ระบุ ใช้ SS400
+        # โครงตู้ ผนัง ประตู หลังคา ไม่อยู่ในโมเดล คิดเป็นน้ำหนักแผ่บนพื้น (extra_kg) ให้หางเปล่ารวม 1,300 กก.
         return {
-            "kind": "trailer", "name": "หางลาก 5.70 × 1.80 ม.",
+            "kind": "trailer", "name": "หางลากตู้ทึบ Ford 5.70 × 1.80 ม.",
             "L": 5700, "W": 1800, "mesh": 75,
-            "floor": {"t": 3.2, "mat": "SS400"},
+            "floor": {"t": 3.0, "mat": "SS400"},
             "cross": {"sec": "box 50x50x2.3", "pitch": 600, "first": 450, "mat": "SS400"},
-            "rails": {"sec": "box 100x50x2.3", "spacing": 1714, "stacked": False, "mat": "SS400"},
-            "edge": {"sec": "box 50x50x2.3", "mat": "SS400"},
-            "extra_kg": 583, "unsprung_kg": 250,
+            "spine": {"sec": "box 75x38x3", "mat": "SS400"},
+            "rails": {"sec": "box 100x50x3 + box 75x38x3 ^62.5 >44", "spacing": 1712, "stacked": False,
+                      "mat": "SS400"},
+            "edge": {"front": "box 75x38x3", "rear": "box 75x38x3", "mat": "SS400"},
+            "extra_kg": 511, "unsprung_kg": 250,
             "payload_kg": 3200, "df": 2.0,
-            "tow": {"coupling_x": -1556, "axle_x": 2625, "hanger_dx": 450,
-                    "drawbar": "box 100x50x3.2", "attach_x": 1200},
+            "tow": {"coupling_x": -1556, "axle_x": 2634, "hanger_dx": 490,
+                    "drawbar": "box 100x50x3", "attach_x": 700, "tongue": True, "cross": "box 100x50x3"},
             "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000},
                         {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
             "rules": {"gross_max": 4500, "tare_max": 1300, "ball_min": 4.0, "ball_max": 10.0,
@@ -250,19 +263,28 @@ def build(spec: dict):
 
     # คานขอบพื้น
     edge = s.get("edge")
-    if edge and edge.get("sec"):
-        es, em = sx.parse(edge["sec"]), mats[edge.get("mat", "SS400")]
-        eo = (0.0, 0.0, -(tf / 2 + es.z_top))
+    if edge and (edge.get("sec") or edge.get("front") or edge.get("rear")):
+        em = mats[edge.get("mat", "SS400")]
+        es = sx.parse(edge["sec"]) if edge.get("sec") else None
         for j in (0, ny - 1):
-            if abs(abs(ys[j]) - ry) < 1 and not stacked:
-                continue                      # คานยาวอยู่ที่ขอบอยู่แล้ว
+            if es is None or (abs(abs(ys[j]) - ry) < 1 and not stacked):
+                continue                      # ไม่มีคานขอบข้าง หรือคานยาวอยู่ที่ขอบอยู่แล้ว
             for i in range(nx - 1):
-                m.beam(N[i, j], N[i + 1, j], es, em, "edge", off=eo)
-        for i in (0, nx - 1):
-            if i in cm_i:
+                m.beam(N[i, j], N[i + 1, j], es, em, "edge", off=(0.0, 0.0, -(tf / 2 + es.z_top)))
+        for i, key in ((0, "front"), (nx - 1, "rear")):
+            if i in cm_i or not (edge.get(key) or es):
                 continue
+            ends = sx.parse(edge[key]) if edge.get(key) else es       # คานปิดหัว/ท้ายคนละหน้าตัดได้
             for j in range(ny - 1):
-                m.beam(N[i, j], N[i, j + 1], es, em, "edge", off=eo)
+                m.beam(N[i, j], N[i, j + 1], ends, em, "edge", off=(0.0, 0.0, -(tf / 2 + ends.z_top)))
+
+    # คานกลางใต้พื้น (ตามยาว กึ่งกลางความกว้าง) เชื่อมติดพื้นและคานขวาง
+    spine = s.get("spine")
+    if spine and spine.get("sec"):
+        ss, sm = sx.parse(spine["sec"]), mats[spine.get("mat", "SS400")]
+        jc = J(0)
+        for i in range(nx - 1):
+            m.beam(N[i, jc], N[i + 1, jc], ss, sm, "spine", off=(0.0, 0.0, -(tf / 2 + ss.z_top)))
 
     # คานยาว
     rmat = mats[rl.get("mat", "SS400")]
@@ -365,6 +387,29 @@ def build(spec: dict):
                 top = m.find(x, y, 0.0)
                 if top is not None:
                     m.link(m.node(x, y, zd), top, dm)
+                    hot_nodes.append(top)
+        if tow.get("cross") and xa > 1:      # คานขวางใต้คานยาว รับปลายคันลาก
+            cs2 = sx.parse(tow["cross"])
+            line = [m.node(xa, ys[j], zd) for j in range(jr[0], jr[1] + 1)]
+            for a, b in zip(line, line[1:]):
+                m.beam(a, b, cs2, dm, "drawbar")
+        if tow.get("tongue") and xa > 1:     # คานกลางคันลาก จากหัวลากตรงเข้าใต้ตู้
+            stations = [xc, 0.0, xa]
+            ids = []
+            for a, b in zip(stations, stations[1:]):
+                n = max(1, math.ceil((b - a) / (2 * h)))
+                ids += [m.node(a + (b - a) * k / n, 0.0, zd) for k in range(n)]
+            ids.append(m.node(xa, 0.0, zd))
+            for a, b in zip(ids, ids[1:]):
+                m.beam(a, b, ds, dm, "drawbar")
+            top = m.find(0.0, 0.0, 0.0)
+            if top is not None:
+                m.link(m.node(0.0, 0.0, zd), top, dm)
+                hot_nodes.append(top)
+            if not tow.get("cross"):
+                top = m.find(xa, 0.0, 0.0)
+                if top is not None:
+                    m.link(m.node(xa, 0.0, zd), top, dm)
                     hot_nodes.append(top)
 
     # มวลที่ไม่ใช่โครงสร้าง กระจายตามพื้นที่พื้น

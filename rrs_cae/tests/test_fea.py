@@ -213,32 +213,39 @@ near("ดั้มพ์: ความเค้นคานยาวตอนย
 near("ดั้มพ์: พื้นยุบระหว่างคาน ไม่เปลี่ยนเมื่อ Mesh ละเอียดขึ้น", val(by["road"], "floor", "defl"),
      val(bf["road"], "floor", "defl"), 8.0)
 
-print("\n[7] หางลาก Ford: แบบที่สร้างจริง เทียบแบบแก้ไข")
+print("\n[7] หางลาก Ford: ตามแบบ 3 มิติ (คานแม่ 100×50×3 + ท่อขอบ 75×38×3) เทียบแบบแก้ไข")
+rail = sx.parse("box 100x50x3 + box 75x38x3 ^62.5 >44")
+near("หน้าตัดประกอบ: พื้นที่ = ผลรวมสองชิ้น", rail.A, sx.box(100, 50, 3).A + sx.box(75, 38, 3).A, 0.001)
+near("หน้าตัดประกอบ: Iy ตามทฤษฎีแกนขนาน", rail.Iy, 3.02e6, 1.0)
+ok("หน้าตัดประกอบ: ลึก 150 มม. และแข็งแรงกว่าคานแม่เดี่ยวเกิน 2 เท่า", abs(rail.h - 150) < 0.01
+   and rail.Zy > 2 * sx.box(100, 50, 2.3).Zy)
 t = res["trailer"]
 tb = {c["key"]: c for c in t["cases"]}
-ok("แบบเดิม (เพลาหน้ากึ่งกลาง 225 มม.): แรงกดลูกบอลติดลบ", -7 < tb["uniform"]["trailer"]["ball_pct"] < -3,
+ok("แบบเดิม (ศูนย์เพลาหน้ากึ่งกลางตู้ 216 มม.): แรงกดลูกบอลติดลบ", -7 < tb["uniform"]["trailer"]["ball_pct"] < -2,
    f'{tb["uniform"]["trailer"]["ball_pct"]:.1f} %')
-ok("แบบเดิม (คานแม่ 100×50×2.3): คานยาวไม่ผ่านแม้จอดนิ่ง",
-   any(k["part"] == "rail" and k["kind"] == "stress" and k["status"] == "fail" for k in tb["pallet"]["checks"]))
+ok("แบบเดิม: คานยาวเกินเกณฑ์ตอนจอดนิ่ง แต่ยังไม่ถึงจุดคราก (ตรงกับที่ทดสอบ: โก่งแล้วคืนรูป)",
+   163.3 < val(tb["pallet"], "rail", "stress") < 245, f'{val(tb["pallet"], "rail", "stress"):.0f} MPa')
 ok("แบบเดิม: ผลรวมไม่ผ่าน", t["status"] == "fail")
 near("แบบเดิม: น้ำหนักหางเปล่า 1.3 ตัน", tb["empty"]["trailer"]["gross_kg"], 1300, 1.0)
 fix = body.analyze({"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"},
                     "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3180}}, detail=False)
 fb = {c["key"]: c for c in fix["cases"]}
-near("แบบแก้ (เพลาหลังกึ่งกลาง 330 มม.): แรงกดลูกบอลบรรทุกเต็ม 7 %", fb["uniform"]["trailer"]["ball_pct"], 7.0, 6.0)
-near("แบบแก้: แรงกดลูกบอลหางเปล่า 7 %", fb["empty"]["trailer"]["ball_pct"], 7.0, 12.0)
+ok("แบบแก้ (เพลาหลังกึ่งกลาง 330 มม.): แรงกดลูกบอลอยู่ในช่วง 4–10 % ทั้งเปล่าและบรรทุกเต็ม",
+   4 <= fb["uniform"]["trailer"]["ball_pct"] <= 10 and 4 <= fb["empty"]["trailer"]["ball_pct"] <= 10,
+   f'{fb["empty"]["trailer"]["ball_pct"]:.1f} / {fb["uniform"]["trailer"]["ball_pct"]:.1f} %')
 ok("แบบแก้: น้ำหนักหางเปล่าไม่เกิน 1,300 กก.", fb["empty"]["trailer"]["gross_kg"] <= 1300,
    f'{fb["empty"]["trailer"]["gross_kg"]:.0f} กก.')
 ok("แบบแก้ (C 180×70×20×3 S700MC): คานยาวผ่านขณะวิ่ง",
    all(k["status"] == "pass" for k in fb["road"]["checks"] if k["part"] == "rail" and k["kind"] == "stress"))
 ok("แบบแก้: ข้อกำหนดน้ำหนักผ่านทุกข้อ", all(k["status"] == "pass" for k in fix["rules"]),
    str([k["what"] for k in fix["rules"] if k["status"] != "pass"]))
-bare = body.analyze({"kind": "trailer", "floor": {"structural": False}, "tow": {"hanger_dx": 0}}, detail=False)
+bare = body.analyze({"kind": "trailer", "floor": {"structural": False}, "spine": None,
+                     "tow": {"hanger_dx": 0}}, detail=False)
 bb = {c["key"]: c for c in bare["cases"]}
 # สูตรคานมือ: คานแม่ 2 เส้นรับเท่ากัน รองรับที่หัวลากกับเพลาจุดเดียว โมเมนต์เหนือเพลา = ของที่อยู่หลังเพลา × แขน
-m_hand = (1600 * (4275 - 2625) + (bare["mass"]["body_kg"]) * (3075 / 5700) * 3075 / 2) * 9.81 / 2
-near("แบบเดิม คานแม่เปล่า เพลาจุดเดียว: ความเค้นใกล้สูตรคานมือ M ÷ Z (พื้นยังช่วยเล็กน้อย)",
-     val(bb["pallet"], "rail", "stress"), m_hand / b.Zy, 20.0)
+m_hand = (1600 * (4275 - 2634) + bare["mass"]["body_kg"] * (3066 / 5700) * 3066 / 2) * 9.81 / 2
+near("คานแม่เปล่า เพลาจุดเดียว ไม่มีคานกลาง: ความเค้นใกล้สูตรคานมือ M ÷ Z (พื้นยังช่วยเล็กน้อย)",
+     val(bb["pallet"], "rail", "stress"), m_hand / rail.Zy, 20.0)
 
 print("\n[8] น้ำหนักลงเพลารถ")
 ax = body.axle_loads({"wheelbase": 3000, "kerb_front": 1200, "kerb_rear": 800, "body_x0": 1500,
