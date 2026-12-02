@@ -1,7 +1,15 @@
-"""ผู้ช่วยสำหรับผู้ใช้ที่ไม่ใช่วิศวกร — ตอบเป็นภาษาคน หาน้ำหนักบรรทุกสูงสุด และแนะนำการแก้แบบ
+"""ผู้ช่วยสำหรับผู้ใช้ที่ไม่ใช่วิศวกร — ตอบเป็นภาษาคน หาน้ำหนักบรรทุกสูงสุด และแก้แบบให้ผ่านด้วยเหล็กที่มีในสต็อก
 
 แนวคิดจาก PrePoMax: ค่าความปลอดภัย (limit) · ผลรวมทุกขั้น (envelope) · พารามิเตอร์แล้วคำนวณซ้ำ (regenerate)
 ต่างกันที่ที่นี่โปรแกรมเป็นฝ่ายลองเปลี่ยนค่าและอ่านผลให้เอง ผู้ใช้ไม่ต้องตั้งค่าหรือแปลผล
+
+ผู้ช่วยแก้แบบ (advise) ทำงานแบบนี้
+  1. หารายการที่เกินเกณฑ์มากที่สุด แล้วคำนวณว่าชิ้นนั้นต้องแข็งแรง/แข็งเกร็งขึ้นกี่เท่า
+  2. สร้างทางเลือกจากเหล็กในสต็อกเท่านั้น: ท่อกล่องที่มี · ท่อซ้อน/ประกบ · ชิ้นพับจากเหล็กแผ่นที่มี ·
+     เสริมท่อหรือเหล็กแบนใต้ชิ้นเดิม · เพิ่มคานขวาง · เพิ่มความหนาพื้น · ย้ายเพลา (หางลาก)
+  3. เลือกทางที่เพิ่มน้ำหนักน้อยที่สุด คำนวณไฟไนต์เอลิเมนต์ซ้ำเพื่อยืนยัน ถ้าไม่ดีขึ้นจริงก็ถอยไปลองทางถัดไป
+  4. ถ้าน้ำหนักเกินเกณฑ์ ลดขนาดชิ้นที่ยังเหลือกำลังมาก · ถ้ายังไม่ผ่าน บอกน้ำหนักบรรทุกสูงสุดที่ผ่านได้จริง
+ไม่มีการเสนอเหล็กเกรดสูงที่ไม่มีในสต็อก
 """
 from __future__ import annotations
 
@@ -12,36 +20,48 @@ import time
 from . import body
 from . import sections as sx
 
-# ขนาดที่หาซื้อได้ทั่วไป เรียงจากเล็กไปใหญ่ — ผู้ช่วยขยับขึ้นทีละขั้น (แก้รายการนี้ให้ตรงของในสโตร์ได้)
-LADDER = {
-    "box": ["box 50x25x2.3", "box 50x50x2.3", "box 75x45x2.3", "box 75x45x3.2", "box 100x50x2.3",
-            "box 100x50x3.2", "box 100x50x4.5", "box 125x75x3.2", "box 125x75x4.5", "box 150x75x4.5",
-            "box 150x100x4.5", "box 200x100x4.5", "box 200x100x6"],
-    "channel": ["channel 75x40x3", "channel 75x40x5", "channel 100x50x3.2", "channel 100x50x5",
-                "channel 125x65x6", "channel 150x75x6.5", "channel 200x80x7.5"],
-    "hat": ["hat 50x50x2.3", "hat 60x60x3", "hat 80x60x3", "hat 80x60x4", "hat 100x60x4", "hat 100x80x4.5",
-            "hat 120x80x4.5"],
-    "c": ["c 100x50x20x2.3", "c 100x50x20x3.2", "c 125x50x20x3.2", "c 150x65x20x3.2", "c 150x75x25x4.5",
-          "c 180x70x20x3", "c 200x75x25x4.5"],
-    "flat": ["flat 50x6", "flat 65x6", "flat 75x9", "flat 100x9", "flat 100x12"],
-    "angle": ["angle 40x40x4", "angle 50x50x4", "angle 50x50x6", "angle 65x65x6", "angle 75x75x6"],
+# เหล็กที่มีในสต็อก — ตั้งต้นจากใบเซอร์ (เหล็กแผ่น SS400 2.0–7.0 มม.) และขนาดที่พบในแบบจริงของโรงงาน
+# ผู้ใช้แก้รายการนี้ได้ในโปรแกรม (ผู้ช่วย › สต็อกเหล็ก) ผู้ช่วยจะไม่เสนอขนาดหรือเกรดนอกรายการ
+DEFAULT_STOCK = {
+    "plates": [1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.0],
+    "tubes": ["box 25x25x1.5", "box 50x50x2.3", "box 50x50x3", "box 75x38x3", "box 100x50x2.3", "box 100x50x3"],
+    "grades": ["SS400"],
+    "brake_len": 3000,          # ความยาวชิ้นพับสูงสุดที่เครื่องพับของโรงงานทำได้ (มม.)
 }
-# ความหนาเหล็กแผ่นที่มีใบเซอร์ในทะเบียน (รีดร้อน SS400) — ชิ้นพับและแผ่นพื้นขยับตามรายการนี้
-# ตอนใช้งานจริงโปรแกรมอ่านรายการจากทะเบียนใบเซอร์ในฐานข้อมูลมาแทน
-STOCK_T = [2.0, 2.5, 3.0, 4.0, 5.0, 7.0]
+STOCK_T = DEFAULT_STOCK["plates"]
 BENT = {"hat", "channel", "c", "angle"}       # หน้าตัดที่โรงงานพับเองจากเหล็กแผ่น
-PART_PATH = {"cross": ("cross", "sec"), "rail": ("rails", "sec"), "edge": ("edge", "sec"), "spine": ("spine", "sec"),
-             "cyl": ("lift", "cyl_sec"), "drawbar": ("tow", "drawbar"), "top": ("sides", "top"),
-             "post": ("sides", "post")}
 SHELL_PATH = {"floor": ("floor", "t"), "side": ("sides", "t"), "front": ("front", "t")}
-# เกรดเหล็กเรียงตามกำลังคราก — ใช้เมื่อน้ำหนักใกล้เกินเกณฑ์ เพิ่มกำลังได้โดยไม่เพิ่มน้ำหนัก
-GRADES = ["SS400", "SM490A", "S355JR", "S500MC", "S700MC"]
-# แผ่นพื้นและฝาไม่อยู่ในรายการ: เหล็กลายและเหล็กแผ่นทั่วไปหาเกรดสูงยาก จึงแก้ด้วยความหนาหรือระยะคานแทน
-MAT_PATH = {"cross": "cross", "rail": "rails", "edge": "edge", "spine": "spine", "drawbar": "tow"}
+# ชิ้นที่ช่วยรับแทนได้เมื่อแก้ที่ชิ้นนั้นเองแล้วไม่ดีขึ้น
+HELPERS = {"floor": ["cross", "spine", "rail"], "cross": ["spine", "rail"], "spine": ["cross"], "edge": ["cross"],
+           "side": ["top", "post"], "rail": ["drawbar"], "drawbar": ["rail"]}
+TARGET = 0.90          # แก้ให้เหลือการใช้กำลังไม่เกินค่านี้ (ต่ำกว่า 0.90 = "ผ่าน" ไม่ใช่ "ก้ำกึ่ง")
+RHO = 7.85e-6          # กก./มม.³
 
 
-def next_grade(name: str) -> str | None:
-    return GRADES[GRADES.index(name) + 1] if name in GRADES[:-1] else None
+def stock_of(stock=None) -> dict:
+    """จัดรูปรายการสต็อก: รับ None · รายการความหนาแผ่น (แบบเก่า) · หรือ dict {plates, tubes, grades}"""
+    out = copy.deepcopy(DEFAULT_STOCK)
+    if isinstance(stock, (list, tuple)):
+        stock = {"plates": list(stock)}
+    for k in ("plates", "tubes", "grades"):
+        if stock and stock.get(k):
+            out[k] = list(stock[k])
+    out["plates"] = sorted({round(float(v), 2) for v in out["plates"] if 0.5 <= float(v) <= 25})
+    tubes = []
+    for t in out["tubes"]:
+        try:
+            sx.parse(str(t))
+            tubes.append(" ".join(str(t).lower().replace("×", "x").split()))
+        except (ValueError, IndexError, AttributeError):
+            continue
+    out["tubes"] = list(dict.fromkeys(tubes))
+    try:
+        out["brake_len"] = float((stock or {}).get("brake_len") or DEFAULT_STOCK["brake_len"]) if isinstance(stock, dict) \
+            else float(DEFAULT_STOCK["brake_len"])
+    except (TypeError, ValueError):
+        out["brake_len"] = float(DEFAULT_STOCK["brake_len"])
+    out["grades"] = [g for g in dict.fromkeys(str(g).strip() for g in out["grades"]) if g in body.MATERIALS] or ["SS400"]
+    return out
 
 
 def _judged(res: dict) -> list:
@@ -49,45 +69,114 @@ def _judged(res: dict) -> list:
     return [k for k in rows if k["status"] != "info"]
 
 
-def _kind_of(text) -> str:
-    return str(text).strip().lower().split()[0] if isinstance(text, str) else str(text.get("kind", "box"))
-
-
 def _fmt(kind: str, nums) -> str:
     return f"{kind} " + "x".join(f"{v:g}" for v in nums)
 
 
+def _norm(text) -> str:
+    return " ".join(str(text).strip().lower().replace("×", "x").split())
+
+
+def _sec(text):
+    try:
+        return sx.parse(text)
+    except (ValueError, IndexError, AttributeError, ZeroDivisionError):
+        return None
+
+
+def compact(text) -> bool:
+    """ผนังหน้าตัดไม่บางเกินไป (กันผนังย่นก่อนถึงกำลัง): ท่อ ≤ 50t · เอวชิ้นพับ ≤ 60t · ปีกยื่นอิสระ ≤ 16t"""
+    try:
+        pieces = sx._split(_norm(text).replace("@90", ""))
+    except AttributeError:
+        return False
+    for piece, _, _ in pieces:
+        kind = piece.split()[0]
+        n = [float(v) for v in piece[len(kind):].replace(" ", "").split("x") if v]
+        if kind == "box" and max(n[0], n[1]) / n[2] > 50:
+            return False
+        if kind == "channel" and (n[0] / n[2] > 60 or (n[1] - n[2]) / n[2] > 16):
+            return False
+        if kind == "c" and (n[0] / n[3] > 60 or n[1] / n[3] > 40):
+            return False
+        if kind == "hat" and (n[0] / n[2] > 60 or n[1] / n[2] > 50):
+            return False
+        if kind == "angle" and max(n[0], n[1]) / n[2] > 16:
+            return False
+    return True
+
+
+def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0, length: float = 0.0) -> list:
+    """ทางเลือกหน้าตัดจากสต็อกสำหรับแทนหรือเสริมชิ้นเดิม — คืน [(ข้อความหน้าตัด, วิธี)]
+
+    วิธี: replace = เปลี่ยนชิ้นใหม่ · under = เชื่อมเสริมใต้ท้องชิ้นเดิม · beside = เชื่อมประกบข้างชิ้นเดิม
+    โหมด retrofit (งานที่ผลิตแล้ว) ให้เฉพาะการเสริม ไม่เปลี่ยนชิ้นเดิม
+    """
+    old = _norm(old)
+    rot = old.endswith("@90")
+    base = old[:-3].strip() if rot else old
+    cur = _sec(old)
+    out: list = []
+    if cur is None:
+        return out
+    tubes, plates = stock["tubes"], stock["plates"]
+    pieces = sx._split(base)
+    first = pieces[0][0]
+    kind = first.split()[0]
+    if not rot:
+        # เสริมใต้ท้อง: ท่อในสต็อก หรือเหล็กแบนตัดจากแผ่น (วางนอน กว้างเท่าท้องชิ้นเดิม)
+        for t in tubes:
+            out.append((sx.add_piece(base, t, "under"), "under"))
+        wide = max(25.0, min(round(cur.b / 5) * 5, 150.0))
+        for t in plates:
+            if t >= 3.0:
+                out.append((sx.add_piece(base, f"flat {wide:g}x{t:g}@90", "under"), "under"))
+        if len(pieces) == 1 and kind == "box":
+            out.append((sx.add_piece(base, first, "beside"), "beside"))
+    if mode != "retrofit":
+        def put(new_first):
+            txt = sx.replace_first(base, new_first) if len(pieces) > 1 else new_first
+            out.append((txt + ("@90" if rot else ""), "replace"))
+        for t in tubes:
+            put(t)
+            if len(pieces) == 1 and not rot:
+                for t2 in tubes:                   # ท่อสองเส้นซ้อนกัน เชื่อมตลอดแนว
+                    if sx.parse(t2).b <= sx.parse(t).b + 1e-6:
+                        out.append((sx.add_piece(t, t2, "under"), "replace"))
+        can_bend = length <= float(stock.get("brake_len", 3000)) + 1e-6
+        if kind in BENT:                           # ชิ้นพับ (โรงงานพับชิ้นนี้อยู่แล้ว): ความหนาตามแผ่นที่มี ลึกขึ้นทีละ 10 มม.
+            nums = [float(v) for v in first[len(kind):].replace(" ", "").split("x") if v]
+            for dh in range(-40, int(room) + 1, 10):
+                for t in plates:
+                    if nums[0] + dh >= 40 and t >= 1.2:
+                        put(_fmt(kind, [nums[0] + dh, *nums[1:-1], t]))
+        elif can_bend and len(pieces) == 1:        # รางพับจากแผ่น แทนท่อกล่อง (เฉพาะชิ้นที่สั้นพอเข้าเครื่องพับ)
+            for hh, bb in ((75, 40), (100, 50), (125, 60), (150, 65), (180, 70), (200, 75), (250, 80)):
+                for t in plates:
+                    if 3.0 <= t <= 7.0:
+                        put(_fmt("channel", [hh, bb, t]))
+    seen, uniq = {old}, []
+    for txt, how in out:
+        txt = _norm(txt)
+        if txt not in seen and (how != "replace" or compact(txt)):
+            seen.add(txt)
+            uniq.append((txt, how))
+    return uniq
+
+
 def next_section(text, stock=None) -> str | None:
-    """ขนาดถัดไปที่แข็งแรงกว่าและเบาที่สุด: เหล็กกล่องเลือกจากรายการ · ชิ้นพับเพิ่มความหนาตามแผ่นที่มี หรือเพิ่มความลึก"""
-    txt = str(text).strip().lower().replace("×", "x")
-    if "+" in txt:                              # หน้าตัดประกอบ: ขยับเฉพาะชิ้นหลัก (ชิ้นแรก)
-        first, rest = txt.split("+", 1)
-        n = next_section(first.strip(), stock)
-        return f"{n} + {rest.strip()}" if n else None
-    rot = txt.endswith("@90")
-    base = txt[:-3].strip() if rot else txt
-    kind = base.split()[0]
-    cur = sx.parse(base)
-    cands = list(LADDER.get(kind, []))
-    if kind in BENT:
-        nums = [float(v) for v in base[len(kind):].replace(" ", "").split("x") if v]
-        for dh in (0, 20, 40, 60, 80):
-            for t in sorted(stock or STOCK_T):
-                if t >= nums[-1] - 1e-6:
-                    cands.append(_fmt(kind, [nums[0] + dh, *nums[1:-1], t]))
+    """ขนาดถัดไปจากสต็อกที่แข็งแรงกว่าเดิมและเบาที่สุด"""
+    cur = _sec(text)
     best = None
-    for cand in cands:
-        try:
-            c = sx.parse(cand)
-        except ValueError:
-            continue
-        if c.Zy > cur.Zy * 1.05 and c.Iy > cur.Iy * 1.05 and (best is None or c.A < best[1]):
+    for cand, _ in candidates(text, stock_of(stock), "redesign", room=80):
+        c = _sec(cand)
+        if c and c.Zy > cur.Zy * 1.05 and c.Iy > cur.Iy * 1.05 and (best is None or c.A < best[1]):
             best = (cand, c.A)
-    return (best[0] + ("@90" if rot else "")) if best else None
+    return best[0] if best else None
 
 
 def next_thickness(t: float, stock=None) -> float | None:
-    return next((v for v in sorted(stock or STOCK_T) if v > float(t) + 1e-6), None)
+    return next((v for v in stock_of(stock)["plates"] if v > float(t) + 1e-6), None)
 
 
 # ------------------------------------------------------------------ ตอบเป็นภาษาคน
@@ -152,8 +241,11 @@ def answers(res: dict) -> list:
 
 
 # ------------------------------------------------------------------ น้ำหนักบรรทุกสูงสุด
-def capacity(spec: dict) -> dict:
-    """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 3 รอบแล้วประมาณเชิงเส้น"""
+def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
+    """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 3 รอบแล้วประมาณเชิงเส้น
+
+    ignore_fixed: ข้ามรายการที่เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก (เช่น น้ำหนักเปล่า) แล้วรายงานแยกใน "fixed"
+    """
     t0 = time.time()
     base = body.normalize(spec)
     p1 = float(base["payload_kg"]) or 1000.0
@@ -164,6 +256,7 @@ def capacity(spec: dict) -> dict:
 
     rows1, r1 = run(p1)
     rows2, _ = run(p1 / 2)
+    fixed: dict = {}
 
     def estimate(a_rows, pa, b_rows, pb):
         best, gov = math.inf, None
@@ -174,7 +267,9 @@ def capacity(spec: dict) -> dict:
             slope = (ua - ub) / (pa - pb)
             if slope <= 1e-12:
                 if ua > 1.0005:
-                    return 0.0, k               # เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก
+                    if not ignore_fixed:
+                        return 0.0, k           # เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก
+                    fixed[(k["part"], k["what"])] = k
                 continue
             p = pa + (1.0 - ua) / slope
             if p < best:
@@ -196,6 +291,8 @@ def capacity(spec: dict) -> dict:
     return {"payload_max": math.floor(p_max / 10) * 10, "rated": p1,
             "governed": ({"label": gov["label"], "what": gov["what"], "case": title} if gov else None),
             "rated_util": worst["util"] if worst else 0.0, "rated_status": r1["status"],
+            "fixed": [{"label": k["label"], "what": k["what"], "value": k["value"], "limit": k["limit"],
+                       "unit": k["unit"]} for k in fixed.values()],
             "runs": runs, "seconds": round(time.time() - t0, 1)}
 
 
@@ -209,150 +306,498 @@ def _scaled(spec: dict, payload: float, rated: float) -> dict:
     return s
 
 
-# ------------------------------------------------------------------ แนะนำการแก้แบบ
-def advise(spec: dict, max_steps: int = 22, stock=None) -> dict:
-    """ลองขยับขนาดชิ้นส่วนที่ไม่ผ่านขึ้นทีละขั้นจนผ่าน แล้วบอกว่าต้องเปลี่ยนอะไร หนักขึ้นเท่าไร"""
+# ------------------------------------------------------------------ แก้แบบให้ผ่านด้วยเหล็กในสต็อก
+def _xy(where: str) -> tuple[float, float]:
+    out = {}
+    for tok in str(where).split():
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            try:
+                out[k] = float(v)
+            except ValueError:
+                pass
+    return out.get("x", math.nan), out.get("y", math.nan)
+
+
+def _beam_path(spec: dict, part: str, where: str = ""):
+    """ตำแหน่งในสเปกของหน้าตัดที่ตรงกับชิ้นส่วนในผลตรวจ (คานขอบและคันลากมีหลายหน้าตัดในกลุ่มเดียว)"""
+    x, y = _xy(where)
+    L, W = float(spec["L"]), float(spec["W"])
+    if part == "cross":
+        return ("cross", "sec")
+    if part == "rail":
+        return ("rails", "sec")
+    if part == "spine":
+        return ("spine", "sec") if (spec.get("spine") or {}).get("sec") else None
+    if part == "edge":
+        e = spec.get("edge") or {}
+        if not (abs(y) >= W / 2 - 1) and not math.isnan(y):
+            key = "front" if x < L / 2 else "rear"
+            if e.get(key):
+                return ("edge", key)
+        return ("edge", "sec") if e.get("sec") else next((("edge", k) for k in ("front", "rear") if e.get(k)), None)
+    if part == "cyl":
+        return ("lift", "cyl_sec") if (spec.get("lift") or {}).get("cyl_sec") else None
+    if part == "drawbar":
+        t = spec.get("tow") or {}
+        if t.get("cross") and abs(x - float(t.get("attach_x", -1))) < 1:
+            return ("tow", "cross")
+        return ("tow", "drawbar") if t.get("drawbar") else None
+    if part == "top":
+        if x < 1 and (spec.get("front") or {}).get("top"):
+            return ("front", "top")
+        return ("sides", "top") if (spec.get("sides") or {}).get("top") else None
+    if part == "post":
+        return ("sides", "post") if (spec.get("sides") or {}).get("post") else None
+    return None
+
+
+PATH_LABEL = {("cross", "sec"): "คานขวาง/กระดูกรองพื้น", ("rails", "sec"): "คานยาว", ("spine", "sec"): "คานกลางใต้พื้น",
+              ("edge", "sec"): "คานขอบข้าง", ("edge", "front"): "คานขอบหน้า", ("edge", "rear"): "คานขอบท้าย",
+              ("lift", "cyl_sec"): "คานรับหัวกระบอก", ("tow", "drawbar"): "คันลาก", ("tow", "cross"): "คานขวางรับคันลาก",
+              ("sides", "top"): "ขอบบนฝาข้าง", ("front", "top"): "ขอบบนหน้าโปร", ("sides", "post"): "เสาฝาข้าง"}
+PATH_GROUP = {("cross", "sec"): "cross", ("rails", "sec"): "rail", ("spine", "sec"): "spine", ("edge", "sec"): "edge",
+              ("edge", "front"): "edge", ("edge", "rear"): "edge", ("lift", "cyl_sec"): "cyl", ("tow", "drawbar"): "drawbar",
+              ("tow", "cross"): "drawbar", ("sides", "top"): "top", ("front", "top"): "top", ("sides", "post"): "post"}
+HOW = {"replace": "เปลี่ยนเป็น", "under": "เชื่อมเสริมใต้ท้องตลอดแนว", "beside": "เชื่อมประกบข้างตลอดแนว"}
+
+
+def _name(text) -> str:
+    c = _sec(text)
+    return c.name if c else str(text)
+
+
+def _room(spec: dict, path: tuple, cur) -> float:
+    """ความลึกสูงสุดที่ยอมให้ของชิ้นนั้น (มม.) — คานยาวและคันลากลึกได้มาก ชิ้นใต้พื้นลึกได้จำกัด"""
+    rail = _sec(spec["rails"]["sec"])
+    flush = not spec["rails"].get("stacked", True)
+    if path == ("rails", "sec"):
+        return max(260.0, cur.h)
+    if path[0] == "tow":
+        return max(200.0, cur.h)
+    if path in (("cross", "sec"), ("spine", "sec")) and flush and rail:
+        return max(cur.h + 50.0, rail.h)
+    if path[0] in ("sides", "front"):
+        return cur.h + 25.0
+    return cur.h + 50.0
+
+
+def _length(spec: dict, path: tuple) -> float:
+    """ความยาวโดยประมาณของชิ้นนั้น (มม.) ใช้ตัดสินว่าพับเองได้ไหม"""
+    L, W = float(spec["L"]), float(spec["W"])
+    if path in (("cross", "sec"), ("edge", "front"), ("edge", "rear"), ("front", "top")):
+        return W
+    if path in (("lift", "cyl_sec"), ("tow", "cross")):
+        return float(spec["rails"]["spacing"])
+    if path == ("tow", "drawbar"):
+        t = spec["tow"]
+        return math.hypot(float(t.get("attach_x", 0)) - float(t["coupling_x"]), float(spec["rails"]["spacing"]) / 2)
+    if path == ("sides", "post"):
+        return float(spec["sides"]["h"])
+    return L
+
+
+def _part_util(res: dict, part: str) -> tuple[float, float]:
+    us = max((k["util"] for k in _judged(res) if k["part"] == part and k["kind"] == "stress"), default=0.0)
+    ud = max((k["util"] for k in _judged(res) if k["part"] == part and k["kind"] == "defl"), default=0.0)
+    return us, ud
+
+
+def _group_kg(res: dict, group: str) -> float:
+    return next((g["kg"] for g in res["mass"]["groups"] if g["group"] == group), 0.0)
+
+
+def _cross_x(spec: dict) -> list:
+    return body._cross_positions(spec)
+
+
+def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_runs: int = 44,
+           max_steps: int | None = None) -> dict:
+    """แก้แบบให้ผ่านทุกรายการตรวจด้วยเหล็กในสต็อก โดยเพิ่มน้ำหนักน้อยที่สุด
+
+    mode: redesign = ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · retrofit = ผลิตแล้ว เสริมได้อย่างเดียว (ไม่เปลี่ยนชิ้นเดิม)
+    progress: ฟังก์ชันรับ dict {text, runs, fails, worst} เรียกทุกครั้งที่คำนวณเสร็จหนึ่งรอบ
+    """
     t0 = time.time()
+    stock = stock_of(stock)
+    retro = mode == "retrofit"
     cur = copy.deepcopy(body.normalize(spec))
     cur.pop("materials", None)
     mats = spec.get("materials")
-    work_mesh = max(float(cur["mesh"]), 60.0)
+    real_mesh = float(cur["mesh"])
+    state = {"runs": 0, "mesh": real_mesh}
+    log: list = []
+
+    def say(text, res=None):
+        if progress:
+            fails = [k for k in _judged(res) if k["status"] == "fail"] if res else None
+            progress({"text": text, "runs": state["runs"],
+                      "fails": len({(k["part"], k["what"]) for k in fails}) if fails is not None else None,
+                      "worst": max((k["util"] for k in fails), default=0.0) if fails else None})
 
     def run(s, mesh=None):
-        return body.analyze({**s, "mesh": mesh or work_mesh, **({"materials": mats} if mats else {})},
+        state["runs"] += 1
+        return body.analyze({**s, "mesh": mesh or state["mesh"], **({"materials": mats} if mats else {})},
                             detail=False)
 
-    first = run(cur)
-    res, runs, changes, blocked = first, 1, [], []
+    say("คำนวณแบบตั้งต้น")
+    first = run(cur, real_mesh)
+    # เครื่องช้า: ค้นหาด้วย Mesh หยาบก่อน แล้วยืนยันด้วย Mesh จริงตอนท้าย
+    if first["seconds"] > 1.5 and real_mesh < 100:
+        state["mesh"] = 100.0
+    res = first if state["mesh"] == real_mesh else run(cur)
+    start = copy.deepcopy(cur)
+    changes: dict = {}                 # path/คีย์ → รายการเปลี่ยน
+    blocked: set = set()
+    tried: set = set()
 
-    # หางลาก: แรงกดลูกบอลแก้ด้วยการย้ายเพลา ไม่ใช่เพิ่มเหล็ก
-    if cur["kind"] == "trailer":
-        ru = cur.get("rules") or {}
-        ball = [k for k in res["rules"] if "ลูกบอล" in k["what"] and k["status"] == "fail"]
-        if ball and ru.get("ball_max"):
-            target = (float(ru.get("ball_min", 4)) + float(ru["ball_max"])) / 2
-            a0 = float(cur["tow"]["axle_x"])
+    def get(path):
+        return (cur.get(path[0]) or {}).get(path[1])
 
-            def ball_pct(r):
-                return next(c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] == "uniform")
+    def tgt():
+        """น้ำหนักตึง (ใกล้หรือเกินเกณฑ์) แก้ให้พอดีเกณฑ์ ไม่เผื่อเหล็กเกิน"""
+        tight = any(k["util"] > 0.97 for k in res["rules"] if k["status"] != "info" and k.get("lower") is None
+                    and "กระบอก" not in k["what"])
+        return 0.97 if tight else TARGET
 
-            b0 = ball_pct(res)
-            trial = copy.deepcopy(cur)
-            trial["tow"]["axle_x"] = a0 + 300
-            b1 = ball_pct(run(trial))
-            runs += 1
-            if abs(b1 - b0) > 1e-6:
-                a = a0 + (target - b0) * 300 / (b1 - b0)
-                dx = float(cur["tow"].get("hanger_dx", 0))
-                a = min(max(a, dx + 100), cur["L"] - dx - 100)
-                a = round(a / 5) * 5
-                changes.append({"part": "ชุดเพลา", "from": f"x = {a0:,.0f} มม.", "to": f"x = {a:,.0f} มม.",
-                                "why": f"แรงกดลูกบอล {b0:.1f} % ให้เป็นราว {target:g} %",
-                                "note": f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a > a0 else "มาทางหน้า"} {abs(a - a0):,.0f} มม.'})
-                cur["tow"]["axle_x"] = a
-                res = run(cur)
-                runs += 1
+    def fails_of(r):
+        return sorted((k for k in _judged(r) if k["status"] == "fail"), key=lambda k: -k["util"])
 
-    def weight_tight(r) -> bool:
-        """น้ำหนักใกล้หรือเกินเกณฑ์ — ต้องเลือกวิธีแก้ที่ไม่เพิ่มเหล็ก"""
-        return any(k["part"] == "rule" and k.get("lower") is None and k["util"] > 0.93
-                   and k["status"] != "info" and "กระบอก" not in k["what"] for k in r["rules"])
+    def util_of(r, k):
+        return max((q["util"] for q in _judged(r) if q["part"] == k["part"] and q["what"] == k["what"]
+                    and q["case"] == k["case"]), default=0.0)
 
-    def group_kg(r, part) -> float:
-        return next((g["kg"] for g in r["mass"]["groups"] if g["group"] == part), 0.0)
+    def weight_fail(r):
+        return [k for k in r["rules"] if k["status"] == "fail" and k.get("lower") is None
+                and "กระบอก" not in k["what"]]
 
-    for _ in range(max_steps):
-        fails = sorted((k for k in _judged(res) if k["status"] == "fail"
-                        and (k["part"], k["what"]) not in blocked), key=lambda k: -k["util"])
-        if not fails:
-            break
-        k = fails[0]
-        part, done = k["part"], False
-        why = f'{k["what"]} {k["util"] * 100:.0f} %'
-        tight = weight_tight(res)
-
-        def upgrade_grade() -> bool:
-            sec = MAT_PATH.get(part)
-            if not sec or not isinstance(cur.get(sec), dict):
-                return False
-            old = cur[sec].get("mat", "SS400")
-            new = next_grade(old)
-            if not new:
-                return False
-            cur[sec]["mat"] = new
-            changes.append({"part": f'{k["label"]} (วัสดุ)', "from": old, "to": new, "why": why})
-            return True
-
-        # ความเค้นเกินและน้ำหนักตึง: เปลี่ยนเกรดเหล็กก่อน (ไม่เพิ่มน้ำหนัก) · ระยะยุบเกิน: ต้องเพิ่มความแข็ง
-        if k["kind"] == "stress" and tight and k["util"] < 3.0:
-            done = upgrade_grade()
-        if not done and part in PART_PATH:
-            a, b = PART_PATH[part]
-            old = (cur.get(a) or {}).get(b)
-            new = next_section(old, stock) if old else None
-            if new:
-                cur[a][b] = new
-                changes.append({"part": k["label"], "from": str(old), "to": new, "why": why})
-                done = True
-        elif not done and part in SHELL_PATH:
-            a, b = SHELL_PATH[part]
-            old = float(cur[a][b])
-            new = next_thickness(old, stock)
-            pitch = float(cur["cross"].get("pitch", 0))
-            # พื้น: เทียบน้ำหนักที่เพิ่มระหว่าง "หนาขึ้นหนึ่งขั้น" กับ "คานขวางถี่ขึ้น" แล้วเลือกทางที่เบากว่า
-            closer = part == "floor" and pitch > 250 and not cur["cross"].get("x")
-            add_t = (group_kg(res, "floor") * (new - old) / old) if new else math.inf
-            add_c = group_kg(res, "cross") / 3 if closer else math.inf
-            if closer and add_c < add_t:
-                cur["cross"]["pitch"] = round(pitch * 0.75 / 10) * 10
-                changes.append({"part": "ระยะคานขวาง", "from": f"ทุก {pitch:g} มม.",
-                                "to": f'ทุก {cur["cross"]["pitch"]:g} มม.', "why": why})
-                done = True
-            elif new:
-                cur[a][b] = new
-                changes.append({"part": f'{k["label"]} (ความหนา)', "from": f"{old:g} มม.", "to": f"{new:g} มม.",
-                                "why": why})
-                done = True
-        if not done and k["kind"] == "stress":
-            done = upgrade_grade()
-        if not done:
-            blocked.append((k["part"], k["what"]))
-            continue
-        res = run(cur)
-        runs += 1
-
-    # รวมการเปลี่ยนซ้ำของชิ้นเดียวกันให้เหลือ จาก → ถึง
-    merged: dict[str, dict] = {}
-    for c in changes:
-        if c["part"] in merged:
-            merged[c["part"]]["to"] = c["to"]
+    def record(key, label, frm, to, why, how, kind="fix"):
+        if key in changes:
+            changes[key].update(to=to, how=how)
+            if kind == "fix":
+                changes[key]["why"] = changes[key]["why"] if why in changes[key]["why"] else changes[key]["why"] + " · " + why
         else:
-            merged[c["part"]] = dict(c)
-    for c in list(merged.values()):
+            changes[key] = {"part": label, "from": frm, "to": to, "why": why, "how": how, "kind": kind}
+
+    # ---------- ทางแก้ของคาน: เลือกหน้าตัดเบาที่สุดจากสต็อกที่แข็งแรงพอ
+    def beam_moves(path, need_z, need_i, why, limit=3):
+        old = get(path)
+        c0 = _sec(old) if old else None
+        if not c0:
+            return []
+        room = _room(cur, path, c0)
+        good, weak = [], []
+        for txt, how in candidates(old, stock, mode, room=room - c0.h, length=_length(cur, path)):
+            c = _sec(txt)
+            if not c or c.h > room + 1e-6 or c.b > max(2.1 * c0.b, 110.0) + 1e-6:
+                continue
+            fz, fi = c.Zy / (c0.Zy * need_z), c.Iy / (c0.Iy * need_i)
+            if min(fz, fi) >= 1.0:
+                good.append((c.A, txt, how))
+            elif (need_z > 1 and c.Zy > 1.08 * c0.Zy or need_z <= 1) and (need_i > 1 and c.Iy > 1.08 * c0.Iy or need_i <= 1) \
+                    and c.A > c0.A * 0.999:
+                weak.append((-min(fz, fi), txt, how))
+        picks = sorted(good)[:limit] or sorted(weak)[:2]         # ไม่มีขนาดที่พอ: เอาตัวที่ใกล้ที่สุด
+        grp = _group_kg(res, PATH_GROUP[path])
+        out = []
+        for _, txt, how in picks:
+            c = _sec(txt)
+
+            def apply(s, txt=txt):
+                s[path[0]][path[1]] = txt
+            out.append({"key": path, "label": PATH_LABEL.get(path, path[0]), "from": _name(start[path[0]][path[1]]),
+                        "to": _name(txt), "how": HOW[how], "why": why, "apply": apply, "id": (path, txt),
+                        "kg": grp * (c.A / c0.A - 1.0)})
+        return out
+
+    # ---------- ทางแก้ของแผ่นพื้น: หนาขึ้น (จากแผ่นที่มี) และ/หรือ เพิ่มคานขวางให้ช่องแคบลง
+    def floor_moves(us, ud, why):
+        t0_ = float(cur["floor"]["t"])
+        xs = _cross_x(cur)
+        gaps = [b - a for a, b in zip(xs, xs[1:])]
+        gmax = max(gaps, default=0.0)
+        fkg, ckg = _group_kg(res, "floor"), _group_kg(res, "cross")
+        out = []
+        for t in [t0_] + ([] if retro else [v for v in stock["plates"] if v > t0_ + 1e-6]):
+            r = t0_ / t
+            s_, d_ = us * r * r, ud * r ** 3                     # ความเค้น ∝ 1/t² · ระยะยุบ ∝ 1/t³
+            T = tgt()
+            f = min(math.sqrt(T / s_) if s_ > T else 1.0, (T / d_) ** 0.25 if d_ > T else 1.0)
+            if f >= 0.999 and t == t0_:
+                continue
+            new_x = None
+            if f < 0.999:                                        # ช่องระหว่างคานขวาง: ความเค้น ∝ s² · ระยะยุบ ∝ s⁴
+                gap_ok = max(150.0, f * gmax)
+                new_x = [xs[0]]
+                for a, b in zip(xs, xs[1:]):
+                    n = max(1, math.ceil((b - a) / gap_ok - 1e-6))
+                    new_x += [round(a + (b - a) * k / n) for k in range(1, n + 1)]
+                if len(new_x) == len(xs):
+                    new_x = None
+            if new_x is None and t == t0_:
+                continue
+            add = fkg * (t / t0_ - 1.0) + (ckg * (len(new_x) / len(xs) - 1.0) if new_x else 0.0)
+
+            def apply(s, t=t, new_x=new_x):
+                s["floor"]["t"] = t
+                if new_x:
+                    s["cross"]["x"] = list(new_x)
+            out.append({"key": "floor", "t": t, "x": new_x, "why": why, "apply": apply, "kg": add,
+                        "id": ("floor", t, len(new_x) if new_x else 0)})
+            if new_x is None:
+                break                                            # หนากว่านี้ไม่จำเป็น
+        return sorted(out, key=lambda m: m["kg"])[:3]
+
+    def wall_moves(part, us, ud, why):
+        a, b = SHELL_PATH[part]
+        out = []
+        t0_ = float(cur[a][b])
+        if not retro:
+            need = max(math.sqrt(us / tgt()), (ud / tgt()) ** (1 / 3), 1.0)
+            t = next((v for v in stock["plates"] if v >= t0_ * need - 1e-6 and v > t0_), None) or \
+                next_thickness(t0_, stock)
+            if t:
+                def apply(s, t=t):
+                    s[a][b] = t
+                out.append({"key": (a, b), "label": f"{body.GROUP_LABEL.get(part, part)} (ความหนา)", "from": f"{start[a][b]:g} มม.",
+                            "to": f"{t:g} มม.", "how": "เปลี่ยนแผ่นเป็น", "why": why, "apply": apply,
+                            "kg": _group_kg(res, part) * (t / t0_ - 1), "id": ((a, b), t)})
+        if part == "side" and float((cur.get("sides") or {}).get("post_pitch", 0)) > 250:
+            pp = float(cur["sides"]["post_pitch"])
+            new = max(200.0, round(pp * 0.7 / 10) * 10)
+
+            def apply2(s, new=new):
+                s["sides"]["post_pitch"] = new
+            out.append({"key": ("sides", "post_pitch"), "label": "ระยะเสาฝาข้าง", "from": f'ทุก {start["sides"]["post_pitch"]:g} มม.',
+                        "to": f"ทุก {new:g} มม.", "how": "เพิ่มเสา", "why": why, "apply": apply2,
+                        "kg": _group_kg(res, "post") * (pp / new - 1), "id": (("sides", "post_pitch"), new)})
+        return sorted(out, key=lambda m: m["kg"])
+
+    def axle_move(k):
+        """หางลาก: แรงกดลูกบอลแก้ด้วยการย้ายชุดเพลา — ลองย้าย 300 มม. หนึ่งครั้งแล้วคำนวณตำแหน่งที่ต้องการ"""
+        ru = cur.get("rules") or {}
+        if cur["kind"] != "trailer" or not ru.get("ball_max") or retro:
+            return []
+        target = (float(ru.get("ball_min", 4)) + float(ru["ball_max"])) / 2
+        a0 = float(cur["tow"]["axle_x"])
+        ball = lambda r: next(c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] == "uniform")
+        b0 = ball(res)
+        trial = copy.deepcopy(cur)
+        trial["tow"]["axle_x"] = a0 + 300
+        try:
+            b1 = ball(run(trial))
+        except ValueError:
+            return []
+        if abs(b1 - b0) < 1e-6:
+            return []
+        dx = float(cur["tow"].get("hanger_dx", 0))
+        a = round(min(max(a0 + (target - b0) * 300 / (b1 - b0), dx + 100), cur["L"] - dx - 100) / 5) * 5
+        if abs(a - a0) < 5:
+            return []
+
+        def apply(s, a=a):
+            s["tow"]["axle_x"] = a
+        a_start = float(start["tow"]["axle_x"])
+        return [{"key": ("tow", "axle_x"), "label": "ตำแหน่งชุดเพลา", "from": f"x = {a_start:,.0f} มม.", "to": f"x = {a:,.0f} มม.",
+                 "how": f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a > a_start else "มาทางหน้า"} {abs(a - a_start):,.0f} มม.',
+                 "why": f"แรงกดลูกบอล {b0:.1f} % ให้เป็นราว {target:g} %", "apply": apply, "kg": 0.0,
+                 "id": (("tow", "axle_x"), a)}]
+
+    def moves_for(k):
+        part = k["part"]
+        why = f'{k["label"]}: {k["what"]} {k["util"] * 100:.0f} %'
+        if part == "rule":
+            return axle_move(k) if "ลูกบอล" in k["what"] else []
+        us, ud = _part_util(res, part)
+        out = []
+        if part == "floor":
+            out += floor_moves(us, ud, why)
+        elif part in SHELL_PATH:
+            out += wall_moves(part, us, ud, why)
+        else:
+            path = _beam_path(cur, part, k.get("where", ""))
+            if path:
+                out += beam_moves(path, max(us, 1e-3) / tgt(), max(ud, 1e-3) / tgt(), why)
+        # ชิ้นข้างเคียงที่ช่วยรับแทน (ใช้เมื่อแก้ที่ชิ้นนั้นเองแล้วยังไม่พอ)
+        need = k["util"] / tgt()
+        for helper in HELPERS.get(part, []):
+            path = _beam_path(cur, helper, "")
+            if path:
+                hz, hi = (need, 1.0) if k["kind"] == "stress" else (1.0, need)
+                out += beam_moves(path, max(hz, 1.0), max(hi, 1.0), why, limit=1)
+        return [m for m in out if m["id"] not in tried]
+
+    def commit(m):
+        if m["key"] == "floor":
+            if abs(m["t"] - float(start["floor"]["t"])) > 1e-6:
+                record(("floor", "t"), "แผ่นพื้น (ความหนา)", f'{float(start["floor"]["t"]):g} มม.', f'{m["t"]:g} มม.',
+                       m["why"], "เปลี่ยนแผ่นพื้นเป็น")
+            if m["x"]:
+                n0_ = len(_cross_x(start))
+                gap = max(b - a for a, b in zip(m["x"], m["x"][1:]))
+                record(("cross", "x"), "จำนวนคานขวาง", f"{n0_} เส้น", f'{len(m["x"])} เส้น (ช่องกว้างสุด {gap:,.0f} มม.)',
+                       m["why"], f'เพิ่มคานขวาง {len(m["x"]) - n0_} เส้น ขนาดเดิม แทรกในช่องที่กว้าง')
+        else:
+            record(m["key"], m["label"], m["from"], m["to"], m["why"], m["how"])
+
+    # ---------- วนแก้: รายการที่เกินมากสุดก่อน ทุกทางแก้ต้องผ่านการคำนวณยืนยัน
+    def fix_loop(budget):
+        nonlocal res, cur
+        while state["runs"] < budget:
+            fails = [k for k in fails_of(res) if (k["part"], k["what"]) not in blocked]
+            if not fails:
+                return
+            k = fails[0]
+            before = util_of(res, k)
+            done = False
+            for m in moves_for(k)[:4]:
+                if state["runs"] >= budget:
+                    break
+                tried.add(m["id"])
+                trial = copy.deepcopy(cur)
+                m["apply"](trial)
+                say(f'ลอง: {m.get("label", "แผ่นพื้น/คานขวาง")} → {m.get("to", "")}'.strip(" →"), res)
+                try:
+                    r2 = run(trial)
+                except ValueError as e:
+                    log.append({"move": str(m["id"]), "result": f"คำนวณไม่ได้: {e}"})
+                    continue
+                after = util_of(r2, k)
+                worse = max((q["util"] for q in fails_of(r2)), default=0.0) > max((q["util"] for q in fails_of(res)), default=0.0) * 1.05 + 0.02
+                if after < before * 0.97 and not worse:
+                    cur, res = trial, r2
+                    commit(m)
+                    log.append({"move": str(m["id"]), "result": f"{before * 100:.0f} → {after * 100:.0f} %"})
+                    done = True
+                    break
+                log.append({"move": str(m["id"]), "result": f"ไม่ดีขึ้นพอ ({before * 100:.0f} → {after * 100:.0f} %)"})
+            if not done:
+                blocked.add((k["part"], k["what"]))
+
+    # ---------- ลดน้ำหนัก: ใช้เมื่อน้ำหนักเกินเกณฑ์ ลดขนาดชิ้นที่ยังเหลือกำลังมาก
+    def trim_loop(budget):
+        nonlocal res, cur
+        skip: set = set()
+        while state["runs"] < budget and weight_fail(res):
+            best = None
+            for path, grp in PATH_GROUP.items():
+                if path not in (("cross", "sec"), ("spine", "sec"), ("rails", "sec"), ("tow", "drawbar")):
+                    continue                      # ชิ้นขอบและชิ้นฝากำหนดด้วยรูปทรง ไม่ลดขนาด
+                old = get(path)
+                c0 = _sec(old) if old else None
+                if not c0 or path in skip or path in changes and changes[path]["kind"] == "fix":
+                    continue
+                us, ud = _part_util(res, grp)
+                if max(us, ud) > 0.62:
+                    continue
+                nz, ni = max(us, 0.05) / 0.85, max(ud, 0.05) / 0.85
+                for txt, how in candidates(old, stock, "redesign", room=0, length=_length(cur, path)):
+                    c = _sec(txt)
+                    if how != "replace" or not c or c.h > c0.h + 1e-6 or c.A > 0.93 * c0.A or c.h < 0.6 * c0.h \
+                            or len(sx._split(txt.replace("@90", ""))) > len(sx._split(_norm(old).replace("@90", ""))):
+                        continue
+                    if c.Zy >= c0.Zy * nz and c.Iy >= c0.Iy * ni:
+                        save = _group_kg(res, grp) * (1 - c.A / c0.A)
+                        if best is None or save > best[0]:
+                            best = (save, path, txt)
+            tf_ = float(cur["floor"]["t"])
+            us, ud = _part_util(res, "floor")
+            if "floor" not in skip and ("floor", "t") not in changes and max(us, ud) < 0.5:
+                for t in reversed([v for v in stock["plates"] if 2.0 <= v < tf_ - 1e-6]):
+                    if us * (tf_ / t) ** 2 <= 0.85 and ud * (tf_ / t) ** 3 <= 0.85:
+                        save = _group_kg(res, "floor") * (1 - t / tf_)
+                        if best is None or save > best[0]:
+                            best = (save, "floor", t)
+            if best is None or best[0] < 8.0:
+                return
+            _, path, new = best
+            trial = copy.deepcopy(cur)
+            if path == "floor":
+                trial["floor"]["t"] = new
+            else:
+                trial[path[0]][path[1]] = new
+            say(f'ลดน้ำหนัก: {PATH_LABEL.get(path, "แผ่นพื้น")}', res)
+            try:
+                r2 = run(trial)
+            except ValueError:
+                skip.add(path)
+                continue
+            old_f = {(q["part"], q["what"], q["case"]) for q in fails_of(res)}
+            new_f = [q for q in fails_of(r2) if (q["part"], q["what"], q["case"]) not in old_f]
+            if new_f:
+                skip.add(path)
+                continue
+            why = f"ลดน้ำหนัก {best[0]:,.0f} กก. (ชิ้นนี้ยังเหลือกำลังมาก)"
+            if path == "floor":
+                record(("floor", "t"), "แผ่นพื้น (ความหนา)", f"{tf_:g} มม.", f"{new:g} มม.", why, "เปลี่ยนแผ่นพื้นเป็น", "trim")
+            else:
+                record(path, PATH_LABEL.get(path, path[0]), _name(start[path[0]][path[1]]), _name(new), why,
+                       "เปลี่ยนเป็น", "trim")
+            cur, res = trial, r2
+
+    budget = max_runs if max_steps is None else min(max_runs, max_steps + 4)
+    fix_loop(budget - 6)
+    if not retro and weight_fail(res):
+        trim_loop(budget - 3)
+        blocked.clear()
+        fix_loop(budget - 2)
+    # ยืนยันด้วย Mesh จริง และแก้ส่วนที่ Mesh หยาบมองไม่เห็น
+    final = res
+    if state["mesh"] != real_mesh:
+        state["mesh"] = real_mesh
+        say("ยืนยันด้วย Mesh จริง", res)
+        res = run(cur)
+        blocked.clear()
+        fix_loop(state["runs"] + 4)
+        final = res
+    say("สรุปผล", final)
+
+    out_changes = []
+    for key, c in changes.items():
         if c["from"] == c["to"]:
-            del merged[c["part"]]
-    final = run(cur, float(cur["mesh"])) if changes and work_mesh != float(cur["mesh"]) else res
-    runs += 1 if final is not res else 0
-    left = [k for k in _judged(final) if k["status"] == "fail"]
-    notes = []
-    seen = set()
-    for k in sorted(left, key=lambda k: -k["util"]):
+            continue
+        c = dict(c)
+        if isinstance(key, tuple) and key in PATH_LABEL:
+            c["sec"] = cur[key[0]][key[1]]
+        out_changes.append(c)
+    left = fails_of(final)
+    notes, seen = [], set()
+    for k in left:
         if (k["part"], k["what"]) in seen:
             continue
         seen.add((k["part"], k["what"]))
         if k["part"] == "rule":
-            if "เปล่า" in k["what"] or "รวม" in k["what"] or "GVM" in k["what"] or "เพลา" in k["what"]:
-                notes.append(f'{k["what"]} เกินเกณฑ์ {k["value"] - k["limit"]:,.0f} {k["unit"]} — ต้องลดน้ำหนักโครง '
-                             f'(เช่น พื้นอลูมิเนียม หรือเหล็กเกรดสูงเพื่อลดขนาด) หรือลดน้ำหนักบรรทุกพิกัด')
-            elif "กระบอก" in k["what"]:
-                notes.append(f'{k["what"]} เกินพิกัดกระบอก — ต้องใช้กระบอกใหญ่ขึ้นหรือเลื่อนหัวกระบอกไปทางหน้า')
+            if "กระบอก" in k["what"]:
+                notes.append(f'{k["what"]}: เกินพิกัดกระบอก {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกที่พิกัดสูงขึ้น '
+                             f'หรือเลื่อนหัวกระบอกไปทางหน้า (เสริมเหล็กช่วยไม่ได้)')
+            elif "ลูกบอล" in k["what"]:
+                notes.append(f'{k["what"]} {k["value"]:.1f} % ยังไม่อยู่ในช่วง {k["lower"]:g}–{k["limit"]:g} % — '
+                             + ("งานที่ผลิตแล้วต้องย้ายตำแหน่งชุดเพลาหรือจัดตำแหน่งวางของใหม่" if retro
+                                else "ต้องจัดตำแหน่งวางของหรือระยะหัวลากใหม่"))
             else:
-                notes.append(f'{k["what"]} ยังไม่อยู่ในเกณฑ์')
+                notes.append(f'{k["what"]} เกินเกณฑ์ {k["value"] - k["limit"]:,.0f} {k["unit"]} — เหล็กในสต็อกทำให้เบากว่านี้ไม่ได้ '
+                             f'โดยที่โครงยังผ่าน ต้องลดน้ำหนักบรรทุกพิกัด หรือลดอุปกรณ์/ส่วนประกอบอื่นบนโครง')
         else:
-            notes.append(f'{k["label"]}: {k["what"]} ยังเกิน ({k["util"] * 100:.0f} %) — ขนาดในรายการมาตรฐานไม่พอ '
-                         f'ต้องเปลี่ยนวัสดุเป็นเกรดสูงขึ้นหรือเพิ่มชิ้นส่วนเสริม')
-    return {"changes": list(merged.values()), "spec": cur if changes else None,
-            "before": {"status": first["status"], "body_kg": float(first["mass"]["body_kg"])},
-            "after": {"status": final["status"], "body_kg": float(final["mass"]["body_kg"]),
-                      "min_sf": (final.get("min_sf") or {}).get("value")},
-            "notes": notes, "stock": sorted(stock or STOCK_T), "runs": runs, "seconds": round(time.time() - t0, 1)}
+            notes.append(f'{k["label"]}: {k["what"]} ยังเกิน ({k["util"] * 100:.0f} %) — ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว '
+                         f'ยังไม่พอภายในความลึกที่ยอมให้')
+    fallback = None
+    if left:
+        # ยังไม่ผ่าน: บอกน้ำหนักบรรทุกสูงสุดที่แบบที่ดีที่สุดนี้รับได้จริง
+        say("หาน้ำหนักบรรทุกที่ผ่านได้จริง", final)
+        try:
+            cap = capacity({**cur, **({"materials": mats} if mats else {})}, ignore_fixed=True)
+            state["runs"] += cap["runs"]
+            fallback = {"payload_max": cap["payload_max"], "rated": cap["rated"], "governed": cap["governed"],
+                        "fixed": cap["fixed"]}
+        except ValueError:
+            fallback = None
+
+    def brief(r):
+        w = r.get("worst")
+        return {"status": r["status"], "body_kg": float(r["mass"]["body_kg"]),
+                "fails": len({(k["part"], k["what"]) for k in fails_of(r)}),
+                "worst": ({"label": w["label"], "what": w["what"], "util": w["util"]} if w else None),
+                "min_sf": (r.get("min_sf") or {}).get("value")}
+    return {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
+            "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback,
+            "stock": stock, "log": log[-40:], "runs": state["runs"], "seconds": round(time.time() - t0, 1)}

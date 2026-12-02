@@ -39,27 +39,46 @@ def _assemble(m: Model) -> dict:
         bdata.append((R, L, Kl, T, dofs))
 
     # แผ่น — เอลิเมนต์ที่รูปร่าง ทิศ ความหนา และวัสดุเหมือนกันใช้เมทริกซ์ชุดเดียว
-    sgroups: dict[tuple, dict] = {}
-    for i, s in enumerate(m.shells):
-        p = X[list(s.nodes)]
-        R, xy = el.shell_axes(p)
-        key = (tuple(np.round(xy.ravel(), 4)), tuple(np.round(R.ravel(), 6)),
-               s.t, s.mat["E"], s.mat["nu"])
-        g = sgroups.get(key)
-        if g is None:
-            loc = el.shell_k_local(xy, s.mat["E"], s.mat["nu"], s.t)
-            T = el.shell_transform(R)
-            g = sgroups[key] = {"loc": loc, "T": T, "Kg": T.T @ loc["K"] @ T, "R": R,
-                                "t": s.t, "E": s.mat["E"], "nu": s.mat["nu"], "idx": []}
-        g["idx"].append(i)
-    for g in sgroups.values():
-        idx = np.asarray(g["idx"])
-        conn = np.array([m.shells[i].nodes for i in idx])                 # (ne,4)
-        dofs = (6 * conn[:, :, None] + np.arange(6)[None, None, :]).reshape(len(idx), 24)
-        g["idx"], g["dofs"] = idx, dofs
-        rows.append(np.repeat(dofs, 24, axis=1).ravel())
-        cols.append(np.tile(dofs, (1, 24)).ravel())
-        vals.append(np.tile(g["Kg"].ravel(), len(idx)))
+    # คำนวณแกนเฉพาะที่ของทุกแผ่นพร้อมกัน แล้วจัดกลุ่มด้วยค่าที่ปัดแล้ว
+    sgroups: list[dict] = []
+    ns = len(m.shells)
+    s_conn = np.zeros((ns, 4), int)
+    s_ngp = np.zeros((ns, 4))
+    s_rho_t = np.zeros(ns)
+    if ns:
+        s_conn = np.array([s.nodes for s in m.shells])
+        thk = np.array([s.t for s in m.shells])
+        Em = np.array([s.mat["E"] for s in m.shells])
+        num = np.array([s.mat["nu"] for s in m.shells])
+        s_rho_t = np.array([s.mat["rho"] for s in m.shells]) * thk
+        P = X[s_conn]                                              # (ns,4,3)
+        cen = P.mean(axis=1)
+        nrm = np.cross(P[:, 2] - P[:, 0], P[:, 3] - P[:, 1])
+        nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+        e1 = P[:, 1] + P[:, 2] - P[:, 0] - P[:, 3]
+        e1 -= (e1 * nrm).sum(axis=1)[:, None] * nrm
+        e1 /= np.linalg.norm(e1, axis=1)[:, None]
+        e2 = np.cross(nrm, e1)
+        Rall = np.stack([e1, e2, nrm], axis=1)                     # (ns,3,3) แถว = e1, e2, n
+        xy = np.einsum("sij,skj->ski", Rall, P - cen[:, None, :])[:, :, :2]
+        key = np.hstack([np.round(xy.reshape(ns, 8), 4), np.round(Rall.reshape(ns, 9), 6),
+                         thk[:, None], Em[:, None], num[:, None]]) + 0.0
+        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        inv = np.asarray(inv).ravel()
+        order = np.argsort(inv, kind="stable")
+        bounds = np.flatnonzero(np.diff(inv[order])) + 1
+        for idx in np.split(order, bounds):
+            i0 = int(idx[0])
+            loc = el.shell_k_local(xy[i0], float(Em[i0]), float(num[i0]), float(thk[i0]))
+            T = el.shell_transform(Rall[i0])
+            dofs = (6 * s_conn[idx][:, :, None] + np.arange(6)[None, None, :]).reshape(len(idx), 24)
+            g = {"loc": loc, "T": T, "Kg": T.T @ loc["K"] @ T, "R": Rall[i0], "t": float(thk[i0]),
+                 "E": float(Em[i0]), "nu": float(num[i0]), "idx": idx, "dofs": dofs}
+            sgroups.append(g)
+            s_ngp[idx] = loc["ngp"]
+            rows.append(np.repeat(dofs, 24, axis=1).ravel())
+            cols.append(np.tile(dofs, (1, 24)).ravel())
+            vals.append(np.tile(g["Kg"].ravel(), len(idx)))
 
     for node, dof, k in m.springs:
         rows.append(np.array([6 * node + dof]))
@@ -69,7 +88,8 @@ def _assemble(m: Model) -> dict:
     if not rows:
         raise ValueError("โมเดลไม่มีเอลิเมนต์")
     return {"nn": nn, "rows": np.concatenate(rows), "cols": np.concatenate(cols),
-            "vals": np.concatenate(vals), "beams": bdata, "sgroups": list(sgroups.values()),
+            "vals": np.concatenate(vals), "beams": bdata, "sgroups": sgroups,
+            "s_conn": s_conn, "s_ngp": s_ngp, "s_rho_t": s_rho_t,
             "stopo": _shell_topology(m, X)}
 
 
@@ -124,30 +144,27 @@ def _load_vector(m: Model, asm: dict, lc) -> tuple[np.ndarray, list]:
         F[dofs] += T.T @ f_loc
         beam_eq[i] = f_loc if beam_eq[i] is None else beam_eq[i] + f_loc
 
-    def add_shell(i, traction):
-        s = m.shells[i]
-        loc = shell_loc[i]
-        for k, n in enumerate(s.nodes):
-            F[6 * n:6 * n + 3] += np.asarray(traction, float) * loc["ngp"][k]
+    F3 = F.reshape(-1, 6)                      # มุมมองเดียวกับ F: แถว = จุดต่อ
+    conn, ngp = asm["s_conn"], asm["s_ngp"]
 
-    shell_loc = {}
-    for g in asm["sgroups"]:
-        for i in g["idx"]:
-            shell_loc[int(i)] = g["loc"]
+    def add_shells(idx, tractions):
+        """แรงแผ่บนแผ่นหลายแผ่นพร้อมกัน — tractions (n,3) MPa แกนรวม"""
+        np.add.at(F3, (conn[idx], slice(0, 3)), tractions[:, None, :] * ngp[idx][:, :, None])
 
     if lc.gravity is not None:
         a = np.asarray(lc.gravity, float)
         for i, b in enumerate(m.beams):
             if not b.rigid:
                 add_beam(i, b.mat["rho"] * b.sec.A * a)
-        for i, s in enumerate(m.shells):
-            add_shell(i, s.mat["rho"] * s.t * a)
+        if len(conn):
+            add_shells(np.arange(len(conn)), asm["s_rho_t"][:, None] * a[None, :])
         for node, mass in m.extra_mass:
-            F[6 * node:6 * node + 3] += mass * a
+            F3[node, :3] += mass * a
+    if lc.shell_traction:
+        add_shells(np.array([i for i, _ in lc.shell_traction], int),
+                   np.array([p for _, p in lc.shell_traction], float))
     for i, w in lc.beam_udl:
         add_beam(i, w)
-    for i, p in lc.shell_traction:
-        add_shell(i, p)
     for node, f in lc.node_forces:
         F[6 * node:6 * node + 6] += np.asarray(f, float)
     return F, beam_eq
@@ -205,7 +222,8 @@ def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
 
     na, nb = rows // 6, cols // 6
     off = na != nb
-    lv = _best_levels(X, na[off], nb[off], active)
+    pairs = np.unique(na[off].astype(np.int64) * nn + nb[off])      # คู่จุดต่อที่เชื่อมกัน ไม่ซ้ำ
+    lv = _best_levels(X, pairs // nn, pairs % nn, active)
 
     fd = np.flatnonzero(free)
     order = fd[np.argsort(lv[fd // 6], kind="stable")]

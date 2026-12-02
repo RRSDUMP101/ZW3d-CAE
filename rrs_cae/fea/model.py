@@ -116,6 +116,12 @@ class Model:
         return lc
 
     # ---- มวล
+    def _shell_areas(self, X: np.ndarray) -> np.ndarray:
+        if not self.shells:
+            return np.zeros(0)
+        P = X[np.array([s.nodes for s in self.shells])]
+        return 0.5 * np.linalg.norm(np.cross(P[:, 2] - P[:, 0], P[:, 3] - P[:, 1]), axis=1)
+
     def mass_by_group(self) -> dict[str, float]:
         """มวลของโมเดลแยกกลุ่มชิ้นส่วน (กก.)"""
         X = self.coords
@@ -125,10 +131,8 @@ class Model:
                 continue
             L = float(np.linalg.norm(X[b.n2] - X[b.n1]))
             out[b.group] = out.get(b.group, 0.0) + b.sec.A * L * b.mat["rho"] * 1000.0
-        for s in self.shells:
-            p = X[list(s.nodes)]
-            a = 0.5 * float(np.linalg.norm(np.cross(p[2] - p[0], p[3] - p[1])))
-            out[s.group] = out.get(s.group, 0.0) + a * s.t * s.mat["rho"] * 1000.0
+        for s, a in zip(self.shells, self._shell_areas(X)):
+            out[s.group] = out.get(s.group, 0.0) + float(a) * s.t * s.mat["rho"] * 1000.0
         if self.extra_mass:
             out["อุปกรณ์/สี/อื่น ๆ"] = sum(m for _, m in self.extra_mass) * 1000.0
         return out
@@ -144,11 +148,11 @@ class Model:
             kg = b.sec.A * L * b.mat["rho"] * 1000.0
             tot += kg
             mom += kg * ((X[b.n1] + X[b.n2]) / 2 + np.asarray(b.off))
-        for s in self.shells:
-            p = X[list(s.nodes)]
-            kg = 0.5 * float(np.linalg.norm(np.cross(p[2] - p[0], p[3] - p[1]))) * s.t * s.mat["rho"] * 1000.0
-            tot += kg
-            mom += kg * p.mean(axis=0)
+        if self.shells:
+            conn = np.array([s.nodes for s in self.shells])
+            kg = self._shell_areas(X) * np.array([s.t * s.mat["rho"] for s in self.shells]) * 1000.0
+            tot += float(kg.sum())
+            mom += (kg[:, None] * X[conn].mean(axis=1)).sum(axis=0)
         for n, t in self.extra_mass:
             tot += t * 1000.0
             mom += t * 1000.0 * X[n]

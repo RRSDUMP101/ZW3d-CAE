@@ -328,8 +328,48 @@ def api_fea_capacity(_q, body):
     return _fea_error(lambda: service.fea_capacity(CON, body.get("spec") or {}))
 
 
+JOBS: dict = {}              # งานแก้แบบที่รันเบื้องหลัง: id → {done, progress, result, error}
+
+
 def api_fea_advise(_q, body):
-    return _fea_error(lambda: service.fea_advise(CON, body.get("spec") or {}))
+    """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
+    work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
+    if body.get("wait"):
+        return _fea_error(work)
+    jid = f"{int(time.time() * 1000):x}{len(JOBS):x}"
+    job = JOBS[jid] = {"done": False, "progress": {"text": "เริ่มคำนวณ", "runs": 0}, "result": None, "error": None,
+                       "t0": time.time()}
+    for old in [k for k, v in JOBS.items() if v["done"] and time.time() - v["t0"] > 3600]:
+        JOBS.pop(old, None)
+
+    def run():
+        try:
+            job["result"] = work(lambda p: job.__setitem__("progress", p))
+        except (ValueError, KeyError) as e:
+            job["error"] = str(e) if isinstance(e, ValueError) else f"ค่าที่กรอกไม่ครบ: {e}"
+        except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
+            job["error"] = f"คำนวณไม่สำเร็จ: {e}"
+        job["done"] = True
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": jid}
+
+
+def api_fea_job(q, _b):
+    job = JOBS.get(q.get("id", [""])[0])
+    if not job:
+        raise ApiError("ไม่พบงานนี้ (อาจปิดโปรแกรมไปแล้ว) ลองสั่งใหม่", 404)
+    out = {"done": job["done"], "progress": job["progress"], "seconds": round(time.time() - job["t0"], 1)}
+    if job["done"]:
+        out["result"], out["error"] = job["result"], job["error"]
+    return out
+
+
+def api_fea_stock(_q, _b):
+    return _fea_error(lambda: service.fea_stock(CON))
+
+
+def api_fea_stock_save(_q, body):
+    return _fea_error(lambda: service.fea_stock_save(CON, body or {}))
 
 
 def api_fea_inp(_q, body):
@@ -429,6 +469,9 @@ ROUTES = {
     ("POST", "/api/fea/run"): api_fea_run,
     ("POST", "/api/fea/capacity"): api_fea_capacity,
     ("POST", "/api/fea/advise"): api_fea_advise,
+    ("GET", "/api/fea/job"): api_fea_job,
+    ("GET", "/api/fea/stock"): api_fea_stock,
+    ("POST", "/api/fea/stock"): api_fea_stock_save,
     ("POST", "/api/fea/inp"): api_fea_inp,
     ("POST", "/api/fea/ccx"): api_fea_ccx,
     ("GET", "/api/fea/ccx"): api_fea_ccx_status,

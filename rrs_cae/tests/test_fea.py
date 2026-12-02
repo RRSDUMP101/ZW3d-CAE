@@ -273,21 +273,93 @@ ok("ดั้มพ์: น้ำหนักบรรทุกสูงสุ�
 ok("ดั้มพ์: ที่น้ำหนักสูงสุดยังผ่าน และเกินไป 6 % ไม่ผ่าน", chk["status"] != "fail" and over["status"] == "fail",
    f'{chk["status"]} / {over["status"]}')
 weak = {"kind": "dump", "mesh": 80, "payload_kg": 3000, "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}
-adv = assist.advise(weak)
+seen = []
+adv = assist.advise(weak, progress=seen.append)
 ok("ดั้มพ์โครงบาง: ผู้ช่วยแก้จนผ่าน และบอกรายการที่เปลี่ยน",
-   adv["before"]["status"] == "fail" and adv["after"]["status"] != "fail" and len(adv["changes"]) >= 2,
+   adv["before"]["status"] == "fail" and adv["after"]["status"] != "fail" and len(adv["changes"]) >= 1,
    f'{[c["part"] for c in adv["changes"]]}')
 ok("ดั้มพ์โครงบาง: สเปกที่แนะนำวิเคราะห์แล้วผ่านจริง",
    body.analyze(adv["spec"], detail=False)["status"] != "fail")
+ok("ผู้ช่วยรายงานความคืบหน้าระหว่างคำนวณ", len(seen) >= 3 and all("text" in q and "runs" in q for q in seen))
+STOCK = assist.stock_of(None)
+
+
+def from_stock(spec, base) -> bool:
+    """ทุกชิ้นในสเปกที่แก้แล้ว เป็นชิ้นเดิม หรือท่อในสต็อก หรือชิ้นพับ/เหล็กแบนจากความหนาแผ่นในสต็อก"""
+    keep = {pc for path in assist.PATH_LABEL for pc, _, _ in
+            sx._split(assist._norm((base.get(path[0]) or {}).get(path[1]) or "x 1").replace("@90", ""))}
+    for path in assist.PATH_LABEL:
+        txt = (spec.get(path[0]) or {}).get(path[1])
+        for pc, _, _ in (sx._split(assist._norm(txt).replace("@90", "")) if txt else []):
+            if pc in keep or pc in STOCK["tubes"]:
+                continue
+            t = float(pc.replace(" ", "").split("x")[-1])
+            if pc.split()[0] == "box" or t not in STOCK["plates"]:
+                return False
+    return float(spec["floor"]["t"]) in STOCK["plates"] + [float(base["floor"]["t"])]
+
+
+ok("ดั้มพ์โครงบาง: ใช้เฉพาะเหล็กในสต็อก และไม่เปลี่ยนเกรดเหล็ก",
+   from_stock(adv["spec"], body.normalize(weak))
+   and all(adv["spec"][k].get("mat", "SS400") == "SS400" for k in ("floor", "cross", "rails", "edge"))
+   and not any(g in str(adv["changes"]) + str(adv["notes"]) for g in ("S355", "S500", "S700", "SM490")))
+radv = assist.advise(weak, mode="retrofit")
+base_w = body.normalize(weak)
+ok("โหมดเสริมของที่ผลิตแล้ว: ผ่านโดยไม่รื้อชิ้นเดิม (หน้าตัดใหม่ = ชิ้นเดิม + ชิ้นเสริม)",
+   radv["after"]["status"] != "fail" and float(radv["spec"]["floor"]["t"]) == 2.0
+   and all(assist._norm(radv["spec"][a][k]).startswith(assist._norm(base_w[a][k]))
+           for a, k in assist.PATH_LABEL if (base_w.get(a) or {}).get(k)),
+   f'{[(c["part"], c["how"]) for c in radv["changes"]]}')
+ok("เสริมแล้วหนักกว่าการออกแบบใหม่ (เปลี่ยนขนาดได้เบากว่า)",
+   radv["after"]["body_kg"] >= adv["after"]["body_kg"] - 1.0,
+   f'{radv["after"]["body_kg"]:.0f} / {adv["after"]["body_kg"]:.0f} กก.')
+fadv = assist.advise({"kind": "flat"})
+ok("พื้นเรียบ Ford ตามแบบ: แก้ผ่านด้วยการเพิ่มคานขวาง เบากว่าเปลี่ยนพื้นเป็น 3 มม.",
+   fadv["after"]["status"] != "fail" and fadv["after"]["body_kg"] - fadv["before"]["body_kg"] < 60
+   and from_stock(fadv["spec"], body.normalize({"kind": "flat"})),
+   f'+{fadv["after"]["body_kg"] - fadv["before"]["body_kg"]:.0f} กก. {[c["part"] for c in fadv["changes"]]}')
 tadv = assist.advise({"kind": "trailer", "mesh": 120})
-axle = next((c for c in tadv["changes"] if c["part"] == "ชุดเพลา"), None)
+axle = next((c for c in tadv["changes"] if c["part"] == "ตำแหน่งชุดเพลา"), None)
 ok("หางลาก: ผู้ช่วยย้ายเพลาไปทางท้าย", bool(axle) and tadv["spec"]["tow"]["axle_x"] > 2625, str(axle))
 after = body.analyze(tadv["spec"], detail=False)
 ok("หางลาก: หลังแก้ แรงกดลูกบอลอยู่ในเกณฑ์ และโครงไม่มีรายการเกินกำลัง",
    all(k["status"] == "pass" for k in after["rules"] if "ลูกบอล" in k["what"])
    and not any(k["status"] == "fail" for c in after["cases"] if not c.get("advisory") for k in c["checks"]))
-ok("ขนาดถัดไปของหน้าตัดแข็งแรงกว่าเดิม", sx.parse(assist.next_section("box 100x50x2.3")).Zy > b.Zy
-   and assist.next_section("box 200x100x6") is None)
+fb = tadv["fallback"]
+ok("หางลาก: น้ำหนักเปล่าเกินเกณฑ์ บอกตรง ๆ พร้อมน้ำหนักบรรทุกที่ผ่านได้จริง",
+   tadv["after"]["status"] == "fail" and fb and 2000 < fb["payload_max"] < 3200
+   and any("หางเปล่า" in q["what"] for q in fb["fixed"]) and any("หางเปล่า" in n for n in tadv["notes"]),
+   str(fb and fb["payload_max"]))
+ok("หางลาก: คานยาว 5.7 ม. ไม่เสนอชิ้นพับ (ยาวเกินเครื่องพับ) ใช้ท่อในสต็อก",
+   from_stock(tadv["spec"], body.normalize({"kind": "trailer"}))
+   and "channel" not in tadv["spec"]["rails"]["sec"] and "hat" not in tadv["spec"]["rails"]["sec"])
+nxt = assist.next_section("box 100x50x2.3")
+ok("ขนาดถัดไปจากสต็อกแข็งแรงกว่าเดิม", sx.parse(nxt).Zy > sx.parse("box 100x50x2.3").Zy * 1.05, nxt)
+ok("กันผนังบาง: ราง 210×70×3 ไม่ผ่าน · กล่อง 100×50×3 ผ่าน",
+   not assist.compact("channel 210x70x3") and assist.compact("box 100x50x3"))
+ok("รายการสต็อก: รับรูปแบบเก่า (ความหนาแผ่น) และทิ้งขนาดที่อ่านไม่ออก",
+   assist.stock_of([3, 4.5])["plates"] == [3.0, 4.5]
+   and assist.stock_of({"tubes": ["box 60x60x3", "abc"]})["tubes"] == ["box 60x60x3"])
+long_c = [t for t, _ in assist.candidates("box 100x50x3", STOCK, "redesign", length=5700)]
+short_c = [t for t, _ in assist.candidates("box 100x50x3", STOCK, "redesign", length=1800)]
+ok("ชิ้นยาวเกินเครื่องพับ: ไม่มีทางเลือกชิ้นพับ · ชิ้นสั้น: มี",
+   not any(t.startswith("channel") for t in long_c) and any(t.startswith("channel") for t in short_c))
+ok("โหมดเสริม: ทางเลือกทุกตัวคงชิ้นเดิมไว้",
+   all(t.startswith("box 100x50x3 + ") for t, _ in assist.candidates("box 100x50x3", STOCK, "retrofit")))
+u = sx.parse(sx.add_piece("box 100x50x3", "box 100x50x3", "under"))
+ok("ท่อซ้อนสองชั้น: ลึก 200 มม. พื้นที่สองเท่า ความเฉื่อยมากกว่า 4 เท่า",
+   abs(u.h - 200) < 1e-6 and abs(u.A / sx.parse("box 100x50x3").A - 2) < 1e-9
+   and u.Iy > 4 * sx.parse("box 100x50x3").Iy)
+rf = sx.parse(sx.replace_first("box 100x50x3 + box 75x38x3 ^62.5 >44", "box 150x75x4.5"))
+ok("เปลี่ยนชิ้นหลักของหน้าตัดประกอบ: ชิ้นประกบยังชิดผิวบน", abs(rf.h - 200) < 1e-6, f"{rf.h:g}")
+mesh = body.analyze({"kind": "trailer", "mesh": 150})["mesh"]
+ok("ข้อมูลภาพ 3 มิติ: มีรูปหน้าตัดจริงของคานทุกเส้น และชิ้นส่วนประกอบภาพของหางลาก",
+   all(len(b_) == 13 and mesh["secs"][b_[8]]["rects"] for b_ in mesh["beams"])
+   and sum(d["c"] == "tyre" for d in mesh["decor"]) == 4 and len(mesh["patches"]) == 2)
+ok("เหล็กกล่องวาดเป็นก้อนกลวง · ตัวยูวาดทีละแผ่น",
+   sx.draw_rects(sx.parse("box 100x50x3")) == [[50.0, 100.0, 0.0, 0.0, 3.0, 0]]
+   and len(sx.draw_rects(sx.parse("hat 60x60x3"))) == 3
+   and len(sx.draw_rects(sx.parse("box 100x50x3 + box 75x38x3 ^62.5 >44"))) == 2)
 
 print("\n[10] ส่งออก CalculiX (.inp) และตรวจซ้ำด้วย ccx ถ้ามีในเครื่อง")
 import shutil                                       # noqa: E402

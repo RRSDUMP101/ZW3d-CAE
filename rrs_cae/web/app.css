@@ -442,3 +442,15 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .output-head{cursor:ns-resize;touch-action:none;user-select:none;border-top:2px solid transparent}
 .output-head:hover{border-top-color:var(--accent)}
 .output-head button{cursor:pointer}
+
+/* ผู้ช่วยแก้แบบ: ความคืบหน้า และตัวแก้รายการสต็อก */
+.prog{display:inline-flex;gap:8px;align-items:baseline}
+.prog small{color:var(--ink-3);font-size:11.5px}
+.stk{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:4px 0 6px}
+.stk label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink-2)}
+.stk label.wide{grid-column:1 / -1}
+.stk input,.stk textarea{font:inherit;font-size:12.5px;padding:4px 6px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--ink)}
+.stk textarea{font-family:var(--mono, ui-monospace, Consolas, monospace);resize:vertical}
+.panel.adv h3 small{font-weight:400;color:var(--ink-3)}
+.panel.adv code{font-size:11px;color:var(--ink-3)}
+.panel.adv tr.trim td{background:var(--surface-2)}

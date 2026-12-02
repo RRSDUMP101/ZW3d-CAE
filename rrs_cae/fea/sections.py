@@ -152,6 +152,22 @@ def pipe(d: float, t: float, name: str | None = None) -> Section:
                    A / 2, A / 2, d / 2, d / 2, d / 2, {"d": d, "t": t}, eq)
 
 
+def draw_rects(s: Section) -> list:
+    """สี่เหลี่ยมสำหรับวาดหน้าตัดเป็นรูปทรง 3 มิติ: [กว้าง y, สูง z, ศูนย์ y, ศูนย์ z, หนาผนัง (0 = ตัน), กลม 0/1]
+
+    เหล็กกล่องและท่อวาดเป็นก้อนเดียวมีรูกลวง ส่วนเหล็กพับวาดทีละแผ่น (เอว ปีก ขอบ) ตามจริง
+    """
+    if s.dims.get("draw"):
+        return [list(r) for r in s.dims["draw"]]
+    if s.kind == "box":
+        return [[s.b, s.h, 0.0, 0.0, s.t, 0]]
+    if s.kind == "pipe":
+        return [[s.b, s.h, 0.0, 0.0, s.t, 1]]
+    if s.kind == "link":
+        return []
+    return [[w, d, cy, cz, 0.0, 0] for w, d, cy, cz in s.parts]
+
+
 def rotated(s: Section) -> Section:
     """วางหน้าตัดนอน (หมุน 90°) — สลับแกนตั้งกับแกนนอน"""
     return Section(s.name + " (นอน)", s.kind, s.b, s.h, s.t, s.A, s.Iz, s.Iy, s.J, s.Wt,
@@ -172,10 +188,57 @@ def compound(items: list, name: str | None = None) -> Section:
     left = min(dy - s.y_max for s, dy, _ in items)
     right = max(dy + s.y_max for s, dy, _ in items)
     parts = [(w, d, cy + dy - yc, cz + dz - zc) for s, dy, dz in items for w, d, cy, cz in s.parts]
+    shapes = [[w, d, cy + dy - yc, cz + dz - zc, hol, rnd]
+              for s, dy, dz in items for w, d, cy, cz, hol, rnd in draw_rects(s)]
     return Section(name or " + ".join(s.name for s, _, _ in items), "compound", top - bot, right - left,
                    items[0][0].t, A, Iy, Iz, J, J / max(s.J / s.Wt for s, _, _ in items),
                    sum(s.Asy for s, _, _ in items), sum(s.Asz for s, _, _ in items),
-                   top - zc, zc - bot, max(yc - left, right - yc), {"items": len(items)}, parts)
+                   top - zc, zc - bot, max(yc - left, right - yc), {"items": len(items), "yc": yc, "zc": zc, "draw": shapes},
+                   parts)
+
+
+def _split(text: str) -> list[tuple[str, float, float]]:
+    """แยกข้อความหน้าตัดประกอบเป็น [(ชิ้น, dy, dz)]"""
+    out = []
+    for piece in str(text).strip().lower().replace("×", "x").split("+"):
+        m2 = re.match(r"^(.*?)((?:\s*[\^>]\s*-?[0-9.]+)*)\s*$", piece.strip())
+        dz = re.search(r"\^\s*(-?[0-9.]+)", m2.group(2))
+        dy = re.search(r">\s*(-?[0-9.]+)", m2.group(2))
+        out.append((m2.group(1).strip(), float(dy.group(1)) if dy else 0.0, float(dz.group(1)) if dz else 0.0))
+    return out
+
+
+def _join(items) -> str:
+    out = [items[0][0]]
+    for txt, dy, dz in items[1:]:
+        out.append(txt + (f" ^{dz:g}" if abs(dz) > 1e-6 else "") + (f" >{dy:g}" if abs(dy) > 1e-6 else ""))
+    return " + ".join(out)
+
+
+def add_piece(base: str, add: str, where: str = "under") -> str:
+    """ประกบชิ้นใหม่เข้ากับหน้าตัดเดิม: under = เชื่อมใต้ท้อง · beside = เชื่อมด้านข้าง"""
+    cur, new = parse(base), parse(add)
+    zc, yc = float(cur.dims.get("zc", 0.0)), float(cur.dims.get("yc", 0.0))
+    items = _split(base)
+    if where == "under":
+        items.append((add, 0.0, round(zc - cur.z_bot - new.z_top, 2)))
+    else:
+        items.append((add, round(yc + cur.y_max + new.y_max, 2), 0.0))
+    return _join(items)
+
+
+def replace_first(base: str, new_first: str) -> str:
+    """เปลี่ยนชิ้นหลักของหน้าตัดประกอบ โดยชิ้นที่ประกบอยู่ยังชิดผิวเดิม (ผิวบน/ผิวข้าง)"""
+    items = _split(base)
+    if len(items) == 1:
+        return new_first
+    old, new = parse(items[0][0]), parse(new_first)
+    dh, db = (new.h - old.h) / 2, (new.b - old.b) / 2
+    out = [(new_first, 0.0, 0.0)]
+    for txt, dy, dz in items[1:]:
+        out.append((txt, round(dy + (db if dy > 0 else -db if dy < 0 else 0.0), 2),
+                    round(dz + (dh if dz > 0 else -dh if dz < 0 else 0.0), 2)))
+    return _join(out)
 
 
 _KINDS = {
@@ -205,16 +268,10 @@ def parse(spec) -> Section:
         return rotated(s) if spec.get("rot") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
     if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
-        items = []
-        for k, piece in enumerate(txt.split("+")):
-            m2 = re.match(r"^(.*?)((?:\s*[\^>]\s*-?[0-9.]+)*)\s*$", piece.strip())
-            dz = re.search(r"\^\s*(-?[0-9.]+)", m2.group(2))
-            dy = re.search(r">\s*(-?[0-9.]+)", m2.group(2))
-            if k == 0 and (dz or dy):
-                raise ValueError("ชิ้นแรกของหน้าตัดประกอบเป็นจุดอ้างอิง ใส่ระยะเยื้องได้เฉพาะชิ้นถัดไป")
-            items.append((parse(m2.group(1).strip()), float(dy.group(1)) if dy else 0.0,
-                          float(dz.group(1)) if dz else 0.0))
-        return compound(items)
+        pieces = _split(txt)
+        if abs(pieces[0][1]) > 1e-9 or abs(pieces[0][2]) > 1e-9:
+            raise ValueError("ชิ้นแรกของหน้าตัดประกอบเป็นจุดอ้างอิง ใส่ระยะเยื้องได้เฉพาะชิ้นถัดไป")
+        return compound([(parse(t), dy, dz) for t, dy, dz in pieces])
     rot = txt.endswith("@90")
     if rot:
         txt = txt[:-3].strip()

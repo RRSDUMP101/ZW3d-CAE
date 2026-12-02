@@ -193,15 +193,76 @@ def fea_capacity(con, spec: dict) -> dict:
     return assist.capacity(_fea_spec(con, spec))
 
 
-def fea_advise(con, spec: dict) -> dict:
+def fea_stock(con) -> dict:
+    """เหล็กที่มีในสต็อกสำหรับผู้ช่วยแก้แบบ: ค่าที่ผู้ใช้บันทึกไว้ หรือค่าตั้งต้น + ความหนาแผ่นจากทะเบียนใบเซอร์"""
+    import json
     _fea_body()
     from .fea import assist
-    # ความหนาเหล็กแผ่นที่มีจริง = ความหนาในทะเบียนใบเซอร์ (ถ้ามีน้อยกว่า 3 ค่าใช้รายการตั้งต้น)
-    stock = sorted({float(r["thk"]) for r in con.execute("SELECT DISTINCT thk FROM cert WHERE thk > 0")})
-    out = assist.advise(_fea_spec(con, spec), stock=stock if len(stock) >= 3 else None)
-    if out.get("spec"):
-        out["spec"].pop("materials", None)
-    return out
+    cert = sorted({float(r["thk"]) for r in con.execute("SELECT DISTINCT thk FROM cert WHERE thk > 0")})
+    raw = repo.setting_get(con, "fea_stock", "")
+    saved = None
+    if raw:
+        try:
+            saved = json.loads(raw)
+        except ValueError:
+            saved = None
+    if saved:
+        stock = assist.stock_of(saved)
+    else:
+        stock = assist.stock_of({"plates": sorted(set(assist.DEFAULT_STOCK["plates"]) | set(cert))})
+    return {"stock": stock, "saved": bool(saved), "cert_plates": cert, "default": assist.stock_of(None)}
+
+
+def fea_stock_save(con, data: dict) -> dict:
+    """บันทึกรายการสต็อก — ข้อความขนาดท่อที่อ่านไม่ออกจะถูกแจ้งกลับ ไม่บันทึกแบบเงียบ ๆ"""
+    import json
+    _fea_body()
+    from .fea import assist, sections
+    if data.get("reset"):
+        repo.setting_set(con, "fea_stock", "")
+        con.commit()
+        return fea_stock(con)
+    bad = []
+    for t in data.get("tubes") or []:
+        try:
+            sections.parse(str(t))
+        except (ValueError, IndexError, AttributeError):
+            bad.append(str(t))
+    if bad:
+        raise ValueError("อ่านขนาดเหล็กไม่ออก: " + ", ".join(bad) + " — ตัวอย่างที่ถูก: box 100x50x3")
+    plates = []
+    for v in data.get("plates") or []:
+        try:
+            plates.append(float(v))
+        except (TypeError, ValueError):
+            raise ValueError(f"ความหนาแผ่น '{v}' ไม่ใช่ตัวเลข") from None
+    if not plates:
+        raise ValueError("ต้องมีความหนาเหล็กแผ่นอย่างน้อยหนึ่งค่า")
+    stock = assist.stock_of({"plates": plates, "tubes": data.get("tubes") or [], "grades": data.get("grades") or [],
+                             "brake_len": data.get("brake_len")})
+    repo.setting_set(con, "fea_stock", json.dumps(stock, ensure_ascii=False))
+    con.commit()
+    return fea_stock(con)
+
+
+def fea_advise_job(con, spec: dict, mode: str = "redesign"):
+    """เตรียมงานแก้แบบ: คืนฟังก์ชันที่รันได้นอกเธรดฐานข้อมูล (รับ progress callback)"""
+    _fea_body()
+    from .fea import assist
+    full = _fea_spec(con, spec)
+    stock = fea_stock(con)["stock"]
+    mode = "retrofit" if mode == "retrofit" else "redesign"
+
+    def work(progress=None) -> dict:
+        out = assist.advise(full, stock=stock, mode=mode, progress=progress)
+        if out.get("spec"):
+            out["spec"].pop("materials", None)
+        return out
+    return work
+
+
+def fea_advise(con, spec: dict, mode: str = "redesign") -> dict:
+    return fea_advise_job(con, spec, mode)()
 
 
 # ------------------------------------------------- ตรวจผลซ้ำด้วย CalculiX

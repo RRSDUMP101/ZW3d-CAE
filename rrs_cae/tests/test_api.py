@@ -261,10 +261,37 @@ try:
 
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
-    av = long_post("/api/fea/advise", {"spec": {"kind": "dump", "mesh": 100, "payload_kg": 3000,
-                                                "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}})
+    weak = {"kind": "dump", "mesh": 100, "payload_kg": 3000, "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}
+    av = long_post("/api/fea/advise", {"spec": weak, "wait": True})
     ok("ผู้ช่วยแก้แบบคืนรายการเปลี่ยนและสเปกใหม่", av["after"]["status"] != "fail" and av["changes"]
        and "materials" not in av["spec"], str([c["part"] for c in av["changes"]]))
+    jb = long_post("/api/fea/advise", {"spec": weak, "mode": "retrofit"})
+    st = {"done": False}
+    for _ in range(600):
+        st = call(f"/api/fea/job?id={jb['job']}")
+        if st["done"]:
+            break
+        time.sleep(0.25)
+    ok("ผู้ช่วยแก้แบบรันเบื้องหลังและถามความคืบหน้าได้", st["done"] and not st["error"]
+       and st["result"]["mode"] == "retrofit" and st["result"]["after"]["status"] != "fail"
+       and st["progress"]["runs"] >= 2, str(st.get("error")))
+    sk = call("/api/fea/stock")
+    ok("อ่านรายการสต็อกเหล็กได้", 3.0 in sk["stock"]["plates"] and "box 100x50x3" in sk["stock"]["tubes"]
+       and sk["stock"]["grades"] == ["SS400"])
+    sv = long_post("/api/fea/stock", {"plates": ["3", "4.5"], "tubes": ["box 60x60x3"], "brake_len": 2000})
+    ok("บันทึกรายการสต็อกเหล็กได้", sv["saved"] and sv["stock"]["plates"] == [3.0, 4.5]
+       and sv["stock"]["tubes"] == ["box 60x60x3"] and sv["stock"]["brake_len"] == 2000)
+    try:
+        long_post("/api/fea/stock", {"plates": [3], "tubes": ["กล่องอะไรสักอย่าง"]})
+        ok("ขนาดเหล็กที่อ่านไม่ออกต้องถูกปฏิเสธ", False)
+    except urllib.error.HTTPError as e:
+        ok("ขนาดเหล็กที่อ่านไม่ออกต้องถูกปฏิเสธ", e.code == 400)
+    a2 = long_post("/api/fea/advise", {"spec": weak, "wait": True})
+    ok("ผู้ช่วยใช้รายการสต็อกที่บันทึกไว้", a2["stock"]["tubes"] == ["box 60x60x3"]
+       and "100x50" not in str([c.get("sec") for c in a2["changes"]]).replace("100x50x3.2", ""),
+       str([c.get("sec") for c in a2["changes"]]))
+    rs = long_post("/api/fea/stock", {"reset": True})
+    ok("คืนค่ารายการสต็อกเป็นค่าตั้งต้นได้", not rs["saved"] and "box 100x50x3" in rs["stock"]["tubes"])
     ip = long_post("/api/fea/inp", {"spec": {"kind": "dump", "mesh": 100}, "case": "lift"})
     ok("ส่งออกไฟล์ CalculiX .inp", ip["name"].endswith(".inp") and "*BEAM SECTION" in ip["text"])
     cs = call("/api/fea/ccx")

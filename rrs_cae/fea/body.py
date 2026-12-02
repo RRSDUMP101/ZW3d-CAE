@@ -620,10 +620,12 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     t0 = time.time()
     m, meta = build(spec)
     s = meta["spec"]
+    t1 = time.time()
     try:
         res = solve(m)
     except Unstable as e:
         raise ValueError(str(e)) from e
+    t2 = time.time()
     lim = s["limits"]
     X = m.coords
     N, xs, ys = meta["N"], meta["xs"], meta["ys"]
@@ -809,6 +811,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     if detail:
         out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by)
     out["seconds"] = round(time.time() - t0, 2)
+    out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
 
 
@@ -904,21 +907,83 @@ def _rules(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
     return rows
 
 
+def _decor(meta: dict) -> list:
+    """ชิ้นส่วนประกอบภาพ (ไม่อยู่ในการคำนวณ): ล้อ เพลา แหนบ หัวลาก ของหางลาก — ขนาดเป็นค่าประมาณเพื่อให้เห็นภาพ"""
+    s = meta["spec"]
+    out = []
+    if s["kind"] != "trailer" or not s.get("tow"):
+        return out
+    tow, W = s["tow"], s["W"]
+    ry = float(s["rails"]["spacing"]) / 2
+    rail = meta["sec"]["rail"]
+    tf = float(s["floor"]["t"])
+    z_rail = -(tf / 2 + rail.h) if not meta["stacked"] else -(tf / 2 + meta["sec"]["cross"].h + rail.h)
+    r_tyre, w_tyre = 345.0, 215.0
+    z_ax = z_rail - 150.0
+    yw = max(W / 2 + w_tyre / 2 + 40.0, ry + w_tyre / 2 + 60.0)
+    hx = meta["hang_x"]
+    ax = float(tow["axle_x"])
+    axles = [ax - (ax - hx[0]), ax + (hx[-1] - ax)] if len(hx) == 2 else [ax]
+    for x in axles:
+        out.append({"t": "cyl", "p": [x, -yw + w_tyre / 2, z_ax], "q": [x, yw - w_tyre / 2, z_ax], "r": 38.0, "c": "axle"})
+        for sgn in (-1, 1):
+            y0 = sgn * (yw - w_tyre / 2)
+            out.append({"t": "cyl", "p": [x, y0, z_ax], "q": [x, y0 + sgn * w_tyre, z_ax], "r": r_tyre, "c": "tyre"})
+            out.append({"t": "cyl", "p": [x, y0 + sgn * (w_tyre - 30), z_ax], "q": [x, y0 + sgn * (w_tyre + 2), z_ax],
+                        "r": r_tyre * 0.56, "c": "rim"})
+    for sgn in (-1, 1):                       # แหนบ: แท่งแบนใต้คานยาว
+        for x in axles:
+            out.append({"t": "box", "p": [x - 380.0, sgn * ry, z_ax + 60.0], "q": [x + 380.0, sgn * ry, z_ax + 60.0],
+                        "w": 60.0, "h": 36.0, "c": "spring"})
+    c = meta.get("coupling")
+    if c is not None:
+        zc = z_rail - meta_drawbar_h(s) / 2
+        xc = float(tow["coupling_x"])
+        out.append({"t": "box", "p": [xc - 170.0, 0.0, zc], "q": [xc + 40.0, 0.0, zc], "w": 90.0, "h": 70.0, "c": "hitch"})
+        out.append({"t": "cyl", "p": [xc + 420.0, 0.0, zc - 60.0], "q": [xc + 420.0, 0.0, zc - 560.0], "r": 28.0, "c": "axle"})
+    return out
+
+
+def meta_drawbar_h(s: dict) -> float:
+    try:
+        return sx.parse(s["tow"]["drawbar"]).h
+    except (KeyError, ValueError):
+        return 100.0
+
+
 def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict) -> dict:
     """ข้อมูลวาดภาพ 3 มิติ: จุดต่อ แผ่น คาน และผลต่อกรณีโหลด"""
     X = m.coords
     gl = sorted({sh.group for sh in m.shells})
     bl = sorted({b.group for b in m.beams if not b.rigid})
     beams = [(k, b) for k, b in enumerate(m.beams) if not b.rigid]
+    # รูปหน้าตัดจริงของคานแต่ละขนาด ใช้วาดเป็นแท่งเหล็ก 3 มิติ · ปลายที่ไม่มีคานขนาดเดียวกันต่อ = ปลายเปิดให้เห็นรูกลวง
+    secs, sec_of, ends = [], {}, {}
+    for _, b in beams:
+        if id(b.sec) not in sec_of:
+            sec_of[id(b.sec)] = len(secs)
+            secs.append({"name": b.sec.name, "rects": [[round(float(v), 2) for v in r] for r in sx.draw_rects(b.sec)]})
+        for n in (b.n1, b.n2):
+            key = (n, sec_of[id(b.sec)], b.group)
+            ends[key] = ends.get(key, 0) + 1
+    rows = []
+    for _, b in beams:
+        si = sec_of[id(b.sec)]
+        cap = (1 if ends[(b.n1, si, b.group)] == 1 else 0) | (2 if ends[(b.n2, si, b.group)] == 1 else 0)
+        rows.append([int(b.n1), int(b.n2), bl.index(b.group), round(b.sec.h, 1), round(b.sec.b, 1),
+                     *[round(float(v), 1) for v in b.off], si, *[round(float(v), 3) for v in b.up], cap])
     out = {
         "xyz": np.round(X, 2).ravel().tolist(),
         "quads": [list(map(int, sh.nodes)) + [gl.index(sh.group)] for sh in m.shells],
         "quad_groups": gl,
-        "beams": [[int(b.n1), int(b.n2), bl.index(b.group), round(b.sec.h, 1), round(b.sec.b, 1),
-                   *[round(float(v), 1) for v in b.off]] for _, b in beams],
+        "beams": rows,
         "beam_groups": bl,
+        "secs": secs,
         "supports": {name: [[int(n), lab] for n, lab in info["labels"].items()]
                      for name, info in meta["sup"].items()},
+        "patches": [{"name": nm, "kg": kg, "x0": x0, "x1": x1, "y0": y0, "y1": y1}
+                    for nm, kg, x0, x1, y0, y1 in meta["patches"]],
+        "decor": _decor(meta),
         "cases": {},
     }
     kb = np.array([k for k, _ in beams], int)
