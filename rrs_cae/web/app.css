@@ -291,7 +291,7 @@ tbody tr.sel{background:var(--accent-soft)}
 .output-head span{flex:1;font-weight:600}
 .icon-btn{background:none;border:0;cursor:pointer;color:var(--ink-2);font-size:11.5px;padding:1px 6px}
 .icon-btn:hover{color:var(--ink)}
-.output-body{height:92px;overflow:auto;font-family:var(--mono);font-size:11.5px;padding:3px 8px;
+.output-body{height:var(--out-h,92px);overflow:auto;font-family:var(--mono);font-size:11.5px;padding:3px 8px;
   white-space:pre-wrap}
 .output.min .output-body{display:none}
 .output-body .t{color:var(--ink-3)}
@@ -331,7 +331,7 @@ tbody tr.sel{background:var(--accent-soft)}
   .ribbon{min-height:0}
   .rbtn{min-width:52px}
   .rgroup-name{display:none}
-  .output-body{height:64px}
+  .output-body{height:var(--out-h,64px)}
   .legend{top:44px;left:6px;transform:scale(.72);transform-origin:top left}
   .legend .lgf{display:none}
   .result-box{top:auto;bottom:24px;right:6px;min-width:0}
@@ -437,3 +437,8 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .fea-side th:last-child,.fea-side td:last-child{width:104px}
 .fea-grid + .stats{margin-top:12px}
 .fea-side td:first-child{white-space:normal;overflow-wrap:anywhere}
+
+/* ช่องข้อความ: ลากแถบหัวเพื่อปรับความสูง */
+.output-head{cursor:ns-resize;touch-action:none;user-select:none;border-top:2px solid transparent}
+.output-head:hover{border-top-color:var(--accent)}
+.output-head button{cursor:pointer}

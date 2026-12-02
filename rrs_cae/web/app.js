@@ -1248,6 +1248,8 @@ function closeDrawerOnMobile() { if (innerWidth <= 760 && !cmd) $("#main").class
 function toggleOutput() {
   const o = $("#output"); o.classList.toggle("min");
   $("#toggleOut").textContent = o.classList.contains("min") ? "▴" : "▾";
+  store.set("outmin", o.classList.contains("min") ? "1" : "");
+  window.dispatchEvent(new Event("resize"));       // พื้นที่ภาพ 3 มิติเปลี่ยนขนาด ต้องวาดใหม่
 }
 
 async function shutdown() {
@@ -1296,6 +1298,36 @@ function bindChrome() {
   $(".workspace").addEventListener("pointerdown", () => $("#main").classList.remove("mgr-open"));
   $("#clearLog").onclick = () => { $("#log").innerHTML = ""; };
   $("#toggleOut").onclick = toggleOutput;
+
+  // ปรับความสูงช่องข้อความ: ลากแถบหัว "ข้อความ" ขึ้นลง · ลากลงสุดหรือดับเบิลคลิก = ย่อ · จำขนาดไว้ใช้ครั้งหน้า
+  const oh = $(".output-head"), out = $("#output"), logBody = $("#log");
+  const setOutH = h => document.documentElement.style.setProperty("--out-h", h + "px");
+  const savedH = parseInt(store.get("outh", ""), 10);
+  if (savedH >= 20) setOutH(Math.min(savedH, Math.round(innerHeight * 0.6)));
+  if (store.get("outmin", "") === "1") toggleOutput();
+  oh.title = "ลากขึ้นลงเพื่อปรับความสูง · ดับเบิลคลิกเพื่อย่อ/ขยาย";
+  oh.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    oh.setPointerCapture(e.pointerId);
+    const y0 = e.clientY, h0 = out.classList.contains("min") ? 0 : logBody.offsetHeight;
+    let moved = false;
+    const move = ev => {
+      if (Math.abs(ev.clientY - y0) > 3) moved = true;
+      if (!moved) return;
+      const h = Math.max(0, Math.min(innerHeight * 0.6, h0 + (y0 - ev.clientY)));
+      if (h < 20) { if (!out.classList.contains("min")) toggleOutput(); return; }
+      if (out.classList.contains("min")) toggleOutput();
+      setOutH(Math.round(h));
+    };
+    const up = () => {
+      oh.removeEventListener("pointermove", move); oh.removeEventListener("pointerup", up);
+      if (!moved) return;
+      if (!out.classList.contains("min")) store.set("outh", String(logBody.offsetHeight));
+      window.dispatchEvent(new Event("resize"));
+    };
+    oh.addEventListener("pointermove", move); oh.addEventListener("pointerup", up);
+  });
+  oh.addEventListener("dblclick", e => { if (!e.target.closest("button")) toggleOutput(); });
 
   // ปรับความกว้าง Manager
   const sp = $("#splitter");
