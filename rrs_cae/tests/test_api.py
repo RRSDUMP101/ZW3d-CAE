@@ -292,6 +292,45 @@ try:
        str([c.get("sec") for c in a2["changes"]]))
     rs = long_post("/api/fea/stock", {"reset": True})
     ok("คืนค่ารายการสต็อกเป็นค่าตั้งต้นได้", not rs["saved"] and "box 100x50x3" in rs["stock"]["tubes"])
+    # นำเข้าไฟล์แบบ STEP จาก ZW3D
+    from rrs_cae.tests import stepgen
+
+    def cad_upload(name, data):
+        rq = urllib.request.Request(f"{BASE}/api/fea/import?name={urllib.parse.quote(name)}", data=data, method="POST",
+                                    headers={"Content-Type": "application/octet-stream"})
+        with urllib.request.urlopen(rq, timeout=120) as resp:
+            return json.loads(resp.read())
+
+    jb = cad_upload("กระบะทดสอบ.stp", stepgen.flat_tray())
+    st = {"done": False}
+    for _ in range(600):
+        st = call(f"/api/fea/job?id={jb['job']}")
+        if st["done"]:
+            break
+        time.sleep(0.2)
+    im = st.get("result") or {}
+    ok("นำเข้าไฟล์ STEP แล้วได้ค่าโครงสร้างพร้อมใช้", st["done"] and not st["error"] and im["spec"]["kind"] == "flat"
+       and im["spec"]["cross"]["x"] == stepgen.SPEC["cross_x"] and im["spec"]["rails"]["sec"] == "box 100x50x3"
+       and im["spec"]["name"].startswith("กระบะทดสอบ") and im["info"]["solids"] == 18, str(st.get("error")))
+    ok("ผลนำเข้ามีตารางชิ้นส่วนและรายการให้ตรวจ", {g["role"] for g in im["groups"]} >= {"floor", "cross", "rail", "mount"}
+       and im["warnings"] and im["others"])
+    ag = long_post("/api/fea/import/again", {"token": im["token"], "kind": "flat", "flip": True})
+    ok("สลับหน้า-ท้ายได้โดยไม่ต้องส่งไฟล์ซ้ำ", ag["info"]["flip"] and ag["spec"]["cross"]["x"][0] == 450
+       and ag["file"] == "กระบะทดสอบ.stp")
+    fi = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100}})
+    ok("วิเคราะห์ค่าที่นำเข้าได้", fi["status"] in ("pass", "marginal", "fail") and fi["model"]["nodes"] > 300, fi["status"])
+    for nm, word in (("พื้นเรียบ.Z3", "Export"), ("หางลาก.igs", "IGES"), ("notes.stp", "STEP")):
+        try:
+            cad_upload(nm, b"not a cad file")
+            ok(f"ไฟล์ {nm} ต้องถูกปฏิเสธพร้อมคำแนะนำ", False)
+        except urllib.error.HTTPError as e:
+            msg = json.loads(e.read()).get("error", "")
+            ok(f"ไฟล์ {nm} ต้องถูกปฏิเสธพร้อมคำแนะนำ", e.code == 415 and word in msg, msg[:60])
+    try:
+        long_post("/api/fea/import/again", {"token": "ไม่มี"})
+        ok("โทเคนนำเข้าที่ไม่มีต้องแจ้งให้นำเข้าใหม่", False)
+    except urllib.error.HTTPError as e:
+        ok("โทเคนนำเข้าที่ไม่มีต้องแจ้งให้นำเข้าใหม่", e.code == 404)
     ip = long_post("/api/fea/inp", {"spec": {"kind": "dump", "mesh": 100}, "case": "lift"})
     ok("ส่งออกไฟล์ CalculiX .inp", ip["name"].endswith(".inp") and "*BEAM SECTION" in ip["text"])
     cs = call("/api/fea/ccx")

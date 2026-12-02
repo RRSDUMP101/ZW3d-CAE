@@ -106,7 +106,7 @@ def hat(h: float, b: float, t: float, flange: float = 0.0, name: str | None = No
         rects += [(flange, t, flange / 2, h - t / 2), (flange, t, flange + b + flange / 2, h - t / 2)]
         length += 2 * flange
     J = length * t ** 3 / 3
-    nm = name or f"ตัวยู {h:g}×{b:g}×{t:g}"
+    nm = name or (f"ตัวยูมีปีก {h:g}×{b:g}×{t:g} ปีก {flange:g}" if flange > 0 else f"ตัวยู {h:g}×{b:g}×{t:g}")
     return _compose(nm, "hat", h, b + 2 * flange, t, rects, J, J / t,
                     {"h": h, "b": b, "t": t, "flange": flange})
 
@@ -284,6 +284,8 @@ def parse(spec) -> Section:
     fn, keys = _KINDS[kind]
     if kind == "c" and len(nums) == 3:
         kind, (fn, keys) = "channel", _KINDS["channel"]
+    if kind == "hat" and len(nums) == 4:          # ตัวยูมีปีก: hat h×b×t×ปีก
+        keys = keys + " flange"
     if len(nums) != len(keys.split()):
         raise ValueError(f"หน้าตัด '{spec}' ต้องมี {len(keys.split())} ค่า ({keys.replace(' ', ' × ')})")
     if min(nums) <= 0:

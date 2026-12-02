@@ -392,6 +392,76 @@ if ccx:
 else:
     print("  ข้าม  ไม่มี ccx ในเครื่องนี้")
 
+# ------------------------------------------------------------------ นำเข้าไฟล์แบบจาก ZW3D (STEP)
+print("\n[นำเข้า] อ่านไฟล์ STEP แล้วจำแนกเป็นค่าโครงสร้าง")
+from rrs_cae.cadimport import recognize, step   # noqa: E402
+from rrs_cae.tests import stepgen               # noqa: E402
+
+G0 = stepgen.SPEC
+cad = step.read(stepgen.flat_tray())
+ok("อ่านชิ้นงานครบทุกชิ้นพร้อมชื่อภาษาไทย", len(cad["solids"]) == 18 and cad["unit"] == 1.0
+   and cad["solids"][0]["name"] == "พื้น" and cad["solids"][0]["path"].startswith("กระบะพื้นเรียบทดสอบ/"),
+   f'{len(cad["solids"])} ชิ้น')
+fl0 = cad["solids"][0]
+ok("ตำแหน่งวางในชุดประกอบถูก (กรอบของแผ่นพื้น)", np.allclose(fl0["pts"].min(axis=0), [0, -3, -900])
+   and np.allclose(fl0["pts"].max(axis=0), [3000, 0, 900]))
+near("พื้นที่ผิวระนาบของแผ่นพื้น", float(fl0["planes"][:, 4].sum()), 2 * (3000 * 1800 + 3000 * 3 + 1800 * 3), 0.001)
+rc = recognize.recognize(cad)
+sp = rc["spec"]
+ok("หาแกนตั้ง แกนยาว และทิศหน้าจากแบบได้เอง", rc["info"]["up"] == "+Y" and rc["info"]["length_axis"] == "X"
+   and rc["info"]["front_known"] and rc["info"]["kind"] == "flat", str(rc["info"]))
+ok("ขนาดพื้นและความหนาตรงกับแบบ", (sp["L"], sp["W"], sp["floor"]["t"]) == (3000, 1800, 3.0))
+ok("คานขวาง: หน้าตัดตัวยูมีปีกและตำแหน่งจากหน้ากระบะ", sp["cross"]["sec"] == "hat 60x50x2x20"
+   and sp["cross"]["x"] == G0["cross_x"], f'{sp["cross"]["sec"]} {sp["cross"]["x"]}')
+ok("คานยาว: กล่อง ระยะห่าง และซ้อนใต้คานขวาง", sp["rails"]["sec"] == "box 100x50x3" and sp["rails"]["spacing"] == 900
+   and sp["rails"]["stacked"] is True and (sp["rails"]["x0"], sp["rails"]["x1"]) == (50, 2950), str(sp["rails"]))
+ok("คานขอบข้าง หน้า ท้าย เป็นราง", sp["edge"]["sec"] == sp["edge"]["front"] == sp["edge"]["rear"] == "channel 60x40x3",
+   str(sp["edge"]))
+ok("ฝาหน้าและจุดยึดแชสซีอ่านจากแบบ", sp["front"] == {"h": 400, "t": 2.0} and sp["mounts"]["x"] == G0["mount_x"],
+   f'{sp["front"]} {sp["mounts"]}')
+near("ชิ้นส่วนที่ไม่ใช่โครงสร้างคิดเป็นน้ำหนัก (กก.)", sp["extra_kg"],
+     (2 * (300 + 400 - 4) * 2 * 500 * 1.08 + 5 * 250 * 300 + 3 * 4 * 47 * 3 * 1100 * 1.08) * 7.85e-6, 6.0)
+ok("แยกชิ้นส่วนอื่นออกจากโครงสร้าง", {g["names"][0] for g in rc["others"]} == {"กล่องเครื่องมือ", "แผ่นกันโคลน"})
+ri = body.analyze({**sp, "mesh": 100}, detail=False)
+ok("ค่าที่นำเข้าวิเคราะห์ได้ทันที", ri["status"] in ("pass", "marginal", "fail") and ri["mass"]["body_kg"] > 250,
+   f'{ri["status"]} โครง {ri["mass"]["body_kg"]:.0f} กก.')
+cad2 = step.read(stepgen.flat_tray(names=False))
+r2 = recognize.recognize(cad2)
+ok("ไม่มีชื่อบอกหน้า-ท้าย ก็หาทิศหน้าจากฝาหน้าได้", r2["info"]["front_known"] and r2["spec"]["cross"]["x"] == G0["cross_x"])
+r3 = recognize.recognize(cad2, "flat", flip=True)
+ok("สลับหน้า-ท้าย: ตำแหน่งคานขวางกลับด้าน", r3["spec"]["cross"]["x"] == sorted(3000 - x for x in G0["cross_x"])
+   and "front" not in r3["spec"], str(r3["spec"]["cross"]["x"]))
+r4 = recognize.recognize(cad, "trailer")
+ok("เลือกชนิดงานเองได้ และเตือนค่าที่อ่านจากแบบไม่ได้", r4["spec"]["kind"] == "trailer" and r4["spec"]["tow"]["axle_x"] == 1560
+   and any("เพลา" in w for w in r4["warnings"]))
+zs = sx.parse("hat 77x52.5x1.5x28.5")
+ok("หน้าตัดตัวยูมีปีกจากแบบจริงอ่านเป็นค่าหน้าตัดได้", abs(zs.b - 109.5) < 1e-9 and zs.Iy > sx.parse("hat 77x52.5x1.5").Iy)
+# หน้าตัดไม่สมมาตร (ตัว Z ปีกไม่เท่า) แทนด้วยรางปีกเท่าที่โมดูลัสหน้าตัดเท่าของจริง
+zw = stepgen.Writer()
+zsec = [[(0, 0), (56, 0), (56, 2), (2, 2), (2, 100), (-36, 100), (-36, 98), (0, 98)]]
+zb = zw.solid("z", zsec, 2600)
+zpd, zrep = zw.product("z", [zb, zw.axis()], brep=True)
+zm = step.read(zw.text())["solids"][0]
+zsol = {"lo": zm["pts"].min(axis=0), "hi": zm["pts"].max(axis=0), "planes": zm["planes"],
+        "t": recognize._thickness(zm["planes"])}
+zr = recognize._section(zsol, 2, 0, 1)
+za = 2 * 100 + 54 * 2 + 36 * 2
+zc = (54 * 2 * 1 + 36 * 2 * 99 + 200 * 50) / za
+ziy = 2 * 100 ** 3 / 12 + 200 * (50 - zc) ** 2 + 108 * (1 - zc) ** 2 + 72 * (99 - zc) ** 2
+ok("ตัว Z: อ่านความหนาและบอกว่าแทนด้วยรางเทียบเท่า", zsol["t"] == 2.0 and zr["sec"].startswith("channel 100x")
+   and "ตัว Z" in zr["note"], f'{zr["sec"]} — {zr["note"]}')
+near("ตัว Z: โมดูลัสหน้าตัดของรางเทียบเท่า เท่าของจริง", sx.parse(zr["sec"]).Zy, ziy / max(zc, 100 - zc), 4.0)
+try:
+    step.read(b"this is not a step file")
+    ok("ไฟล์ที่ไม่ใช่ STEP ต้องถูกปฏิเสธ", False)
+except step.StepError:
+    ok("ไฟล์ที่ไม่ใช่ STEP ต้องถูกปฏิเสธ", True)
+try:
+    recognize.recognize({"solids": [s for s in cad["solids"] if s["name"] != "พื้น"]})
+    ok("แบบที่ไม่มีแผ่นพื้นต้องแจ้งให้ผู้ใช้ทราบ", False)
+except recognize.RecognizeError as e:
+    ok("แบบที่ไม่มีแผ่นพื้นต้องแจ้งให้ผู้ใช้ทราบ", "แผ่นพื้น" in str(e))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

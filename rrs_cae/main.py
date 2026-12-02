@@ -364,6 +364,73 @@ def api_fea_job(q, _b):
     return out
 
 
+# ---- นำเข้าไฟล์แบบจาก ZW3D (STEP)
+MAX_CAD = 400 * 1024 * 1024
+IMPORTS: dict = {}           # แบบที่อ่านแล้ว เก็บไว้ให้เปลี่ยนชนิดงาน/สลับหน้า-ท้ายได้โดยไม่ต้องส่งไฟล์ซ้ำ
+Z3_EXT = (".z3", ".z3prt", ".z3asm", ".z3drw", ".z3sht", ".vx")
+CAD_HELP = {
+    "z3": "ไฟล์ {name} เป็นรูปแบบเฉพาะของ ZW3D โปรแกรมอื่นเปิดอ่านไม่ได้ — เปิดแบบใน ZW3D แล้วเลือก "
+          "File › Export เลือกชนิด STEP (*.stp) กด Save แล้วนำไฟล์ .stp มาใส่แทน",
+    "igs": "ยังไม่รองรับไฟล์ IGES ({name}) — ใน ZW3D ให้ส่งออกเป็น STEP (*.stp) แทน เพราะ STEP เก็บชิ้นงานเป็นก้อนทึบ"
+           "พร้อมชื่อชิ้นส่วน จึงอ่านหน้าตัดและความหนาได้แม่นกว่า",
+    "other": "ไฟล์ {name} ไม่ใช่ไฟล์ STEP — ใช้ไฟล์ .stp หรือ .step ที่ส่งออกจาก ZW3D (File › Export › STEP)",
+}
+
+
+def cad_reject(name: str, head: bytes) -> str | None:
+    """ข้อความแนะนำถ้าไฟล์นี้อ่านไม่ได้ · None = เป็น STEP"""
+    ext = Path(name).suffix.lower()
+    if ext in Z3_EXT:
+        return CAD_HELP["z3"].format(name=name)
+    if ext in (".igs", ".iges"):
+        return CAD_HELP["igs"].format(name=name)
+    if b"ISO-10303-21" not in head[:2000]:
+        return CAD_HELP["other"].format(name=name)
+    return None
+
+
+def api_fea_import(name: str, data: bytes):
+    """รับไฟล์ STEP จากเบราว์เซอร์ อ่านชิ้นงานและจำแนกเป็นค่าโครงสร้างในงานเบื้องหลัง (ไฟล์หลายสิบ MB ใช้เวลาราว 10 วินาที)"""
+    msg = cad_reject(name, data[:2000])
+    if msg:
+        raise ApiError(msg, 415)
+    jid = f"{int(time.time() * 1000):x}i{len(JOBS):x}"
+    job = JOBS[jid] = {"done": False, "progress": {"text": f"กำลังอ่านชิ้นงานจากไฟล์ {len(data) / 1e6:,.1f} MB"},
+                       "result": None, "error": None, "t0": time.time()}
+
+    def run():
+        try:
+            from .cadimport import recognize, step
+            model = step.read(data)
+            model["title"] = Path(name).stem
+            IMPORTS[jid] = {"model": model, "name": name, "t0": time.time()}
+            for old in sorted(IMPORTS, key=lambda k: IMPORTS[k]["t0"])[:-4]:
+                IMPORTS.pop(old, None)
+            job["progress"] = {"text": f"พบ {len(model['solids']):,} ชิ้น กำลังจำแนกพื้น คาน และหน้าตัด"}
+            job["result"] = {**recognize.recognize(model), "token": jid, "file": name}
+        except ImportError:
+            job["error"] = "การนำเข้าไฟล์แบบต้องใช้ numpy — ติดตั้งด้วยคำสั่ง pip install numpy"
+        except ValueError as e:
+            job["error"] = str(e)
+        except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
+            job["error"] = f"อ่านไฟล์ไม่สำเร็จ: {e}"
+        job["done"] = True
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": jid}
+
+
+def api_fea_import_again(_q, body):
+    """จำแนกแบบที่นำเข้าไว้แล้วใหม่ ด้วยชนิดงานหรือทิศหน้า-ท้ายที่ผู้ใช้เลือก"""
+    imp = IMPORTS.get(body.get("token") or "")
+    if not imp:
+        raise ApiError("ไฟล์ที่นำเข้าไม่อยู่ในหน่วยความจำแล้ว (ปิดโปรแกรมไป หรือนำเข้าไฟล์อื่นต่อหลายไฟล์) — "
+                       "นำไฟล์ .stp เข้ามาใหม่", 404)
+    kind = body.get("kind") if body.get("kind") in ("dump", "flat", "trailer") else None
+    from .cadimport import recognize
+    out = _fea_error(lambda: recognize.recognize(imp["model"], kind, bool(body.get("flip"))))
+    return {**out, "token": body["token"], "file": imp["name"]}
+
+
 def api_fea_stock(_q, _b):
     return _fea_error(lambda: service.fea_stock(CON))
 
@@ -470,6 +537,7 @@ ROUTES = {
     ("POST", "/api/fea/capacity"): api_fea_capacity,
     ("POST", "/api/fea/advise"): api_fea_advise,
     ("GET", "/api/fea/job"): api_fea_job,
+    ("POST", "/api/fea/import/again"): api_fea_import_again,
     ("GET", "/api/fea/stock"): api_fea_stock,
     ("POST", "/api/fea/stock"): api_fea_stock_save,
     ("POST", "/api/fea/inp"): api_fea_inp,
@@ -571,6 +639,14 @@ class Handler(BaseHTTPRequestHandler):
             data = self.rfile.read(n)
             with LOCK:
                 self._json(api_upload_pdf(q.get("name", ["upload.pdf"])[0], data))
+            return
+
+        if self.command == "POST" and u.path == "/api/fea/import":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_CAD:
+                raise ApiError("ไฟล์ใหญ่เกิน 400 MB — ส่งออกเฉพาะชุดประกอบของกระบะ ไม่รวมตัวรถ", 413)
+            data = self.rfile.read(n)                # อ่านและแปลงนอก LOCK หน้าจออื่นยังใช้งานได้ระหว่างรอ
+            self._json(api_fea_import(q.get("name", ["model.stp"])[0], data))
             return
 
         fn = ROUTES.get((self.command, u.path))

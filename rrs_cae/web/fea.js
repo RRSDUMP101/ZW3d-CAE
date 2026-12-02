@@ -7,7 +7,7 @@
 const FEA = (() => {
   const st = {
     spec: null, res: null, id: null, models: [], mats: {}, vehicles: [], busy: false, dirty: false,
-    cap: null, adv: null, ccx: null, ccxInfo: null, work: "",
+    cap: null, adv: null, ccx: null, ccxInfo: null, work: "", imp: null,
     view: { case: "__env", mode: "util", amp: 1, yaw: -0.65, el: 0.55, zf: 1, pan: [0, 0], xray: false, mesh: false,
             hide: {}, anim: false },
   };
@@ -164,6 +164,119 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="stockreset">คืนค่าตั้งต้น</button>
       <button class="btn ghost" data-fea="stockclose">ปิด</button></div>`;
   }
+  /* ---------------- นำเข้าไฟล์แบบจาก ZW3D (STEP) ---------------- */
+  const STEP_EXT = /\.(stp|step)$/i, Z3_EXT = /\.(z3\w*|vx)$/i, IGS_EXT = /\.(igs|iges)$/i;
+  const isCad = name => STEP_EXT.test(name) || Z3_EXT.test(name) || IGS_EXT.test(name);
+  function importPick() {
+    // ช่องเลือกไฟล์ต้องอยู่ในหน้าเอกสาร ไม่อย่างนั้นบางเบราว์เซอร์ไม่แจ้งเมื่อเลือกไฟล์เสร็จ
+    let inp = $("#feaCadFile");
+    if (!inp) {
+      inp = document.createElement("input");
+      inp.type = "file"; inp.id = "feaCadFile"; inp.hidden = true;
+      inp.accept = ".stp,.step,.z3,.z3prt,.z3asm,.igs,.iges";
+      document.body.appendChild(inp);
+    }
+    inp.value = "";
+    inp.onchange = () => { if (inp.files[0]) importFile(inp.files[0]); };
+    inp.click();
+  }
+  async function importFile(file) {
+    openDoc("fea");
+    if (!STEP_EXT.test(file.name)) {              // .Z3 / IGES: บอกวิธีส่งออกเป็น STEP โดยไม่ต้องส่งไฟล์
+      st.imp = { help: Z3_EXT.test(file.name) ? "z3" : IGS_EXT.test(file.name) ? "igs" : "other", file: file.name };
+      renderDocs(); return;
+    }
+    const mb = f(file.size / 1e6, 1), t0 = Date.now();
+    const show = text => {
+      st.imp = { loading: true, file: file.name, text, seconds: (Date.now() - t0) / 1000 };
+      const el = $("#feaImpProg");
+      if (el) el.innerHTML = impProg(); else renderDocs();
+    };
+    show(`กำลังส่งไฟล์ ${mb} MB เข้าโปรแกรม`);
+    try {
+      const r = await fetch(`/api/fea/import?name=${encodeURIComponent(file.name)}`,
+        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `ส่งไฟล์ไม่สำเร็จ (${r.status})`);
+      for (;;) {
+        await sleep(500);
+        const q = await get(`/api/fea/job?id=${j.job}`);
+        if (!q.done) { show(q.progress.text); continue; }
+        if (q.error) throw new Error(q.error);
+        st.imp = q.result;
+        break;
+      }
+      const i = st.imp.info;
+      log(`นำเข้า ${file.name}: ${n0(i.solids)} ชิ้น · พื้น ${n0(i.L)} × ${n0(i.W)} มม. หนา ${i.floor_t} มม. · ชิ้นโครงสร้าง ${i.structure_n} ชิ้น — ตรวจแล้วกด "ใช้ค่านี้และวิเคราะห์"`, "o");
+    } catch (e) {
+      st.imp = { error: e.message, file: file.name };
+      log(`นำเข้า ${file.name} ไม่สำเร็จ: ${e.message}`, "w");
+    }
+    renderDocs();
+  }
+  async function importAgain(change) {
+    const i = st.imp;
+    if (!i || !i.token) return;
+    try { st.imp = await post("/api/fea/import/again", { token: i.token, kind: i.info.kind, flip: i.info.flip, ...change }); }
+    catch (e) { toast(e.message, 7000); }
+    renderDocs();
+  }
+  function importApply(edit) {
+    if (!st.imp || !st.imp.spec) return;
+    const file = st.imp.file;
+    st.spec = st.imp.spec; st.id = null; st.res = null; st.dirty = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
+    log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
+    if (edit) { renderDocs(); openCmd("feaspec"); } else run(false);
+  }
+  const impProg = () => `<span class="working">${esc(st.imp.text || "")}</span> <small>${f(st.imp.seconds || 0, 0)} วินาที</small>`;
+  const IMP_HELP = {
+    z3: ["ไฟล์ .Z3 ต้องส่งออกเป็น STEP ก่อน", "เป็นรูปแบบเฉพาะของ ZW3D โปรแกรมอื่นเปิดอ่านไม่ได้ ทำครั้งเดียวต่อแบบ ใช้เวลาไม่ถึงนาที"],
+    igs: ["ยังไม่รองรับไฟล์ IGES", "ให้ส่งออกเป็น STEP แทน เพราะ STEP เก็บชิ้นงานเป็นก้อนทึบพร้อมชื่อชิ้นส่วน จึงอ่านหน้าตัดและความหนาได้แม่นกว่า"],
+    other: ["ไฟล์นี้ไม่ใช่ไฟล์แบบที่อ่านได้", "โปรแกรมอ่านไฟล์ STEP (.stp หรือ .step) ที่ส่งออกจาก ZW3D"],
+  };
+  function impHtml() {
+    const i = st.imp;
+    if (!i) return "";
+    const pick = `<button class="btn" data-fea="imppick">${icon("import")}เลือกไฟล์ .stp</button> <button class="btn ghost" data-fea="impclose">ปิด</button>`;
+    if (i.loading) return `<div class="panel imp"><h3>กำลังนำเข้า ${esc(i.file)}</h3><p id="feaImpProg" class="prog">${impProg()}</p></div>`;
+    if (i.error) return `<div class="panel imp"><h3>นำเข้า ${esc(i.file)} ไม่สำเร็จ</h3><div class="failbar">${esc(i.error)}</div>${pick}</div>`;
+    if (i.help) {
+      const [head, why] = IMP_HELP[i.help];
+      return `<div class="panel imp"><h3>${head}</h3><p><b>${esc(i.file)}</b> — ${why}</p>
+        <ol><li>เปิดแบบใน ZW3D (ถ้าเป็นชุดประกอบ ให้เปิดไฟล์ชุดประกอบตัวบนสุดของกระบะ)</li>
+        <li>เมนู <b>File › Export</b> (ไฟล์ › ส่งออก)</li>
+        <li>ช่องชนิดไฟล์เลือก <b>STEP (*.stp)</b> แล้วกด Save โดยไม่ต้องเปลี่ยนตัวเลือกอื่น</li>
+        <li>ลากไฟล์ .stp ที่ได้มาวางในหน้านี้ หรือกดปุ่มด้านล่าง</li></ol>${pick}</div>`;
+    }
+    const n = i.info, s = i.spec, kv = [];
+    const sc = v => `<b>${esc((i.sec_names || {})[v] || v)}</b> <code>${esc(v)}</code>`;
+    const row = (k, v) => kv.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
+    row("พื้น", `${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม.`);
+    if (s.cross && s.cross.x) row("คานขวาง", `${sc(s.cross.sec)} · ${s.cross.x.length} ตัว ที่ระยะจากหน้า ${s.cross.x.map(n0).join(" · ")} มม.`);
+    if (s.rails) row("คานยาว", `${sc(s.rails.sec)} · ห่างกัน ${n0(s.rails.spacing)} มม. · ${s.rails.stacked ? "ซ้อนใต้คานขวาง" : "เสมอคานขวาง"}`);
+    if (s.spine) row("คานกลาง", sc(s.spine.sec));
+    if (s.edge) row("คานขอบ", [["sec", "ข้าง"], ["front", "หน้า"], ["rear", "ท้าย"]].filter(([k]) => s.edge[k]).map(([k, t]) => `${t} ${sc(s.edge[k])}`).join(" · "));
+    if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
+    if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.`);
+    if (s.mounts) row("จุดยึดแชสซี", `ที่ระยะจากหน้า ${s.mounts.x.map(n0).join(" · ")} มม.`);
+    row("น้ำหนักชิ้นส่วนอื่น", `${n0(s.extra_kg)} กก. จาก ${n0(n.other_n)} ชิ้น (ฝาเปิดได้ บังโคลน ราว ขายึด ฯลฯ) คิดเป็นน้ำหนักบนพื้น`);
+    const grp = i.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.n}</td><td>${g.sec ? sc(g.sec) : "—"}</td>
+      <td>${esc(g.size)}</td><td>${esc(g.names.join(", "))}</td><td class="num">${f(g.kg, 1)}</td></tr>`).join("");
+    const oth = i.others.slice(0, 12).map(g => `${esc(g.names[0] || "ไม่มีชื่อ")}${g.n > 1 ? ` ×${g.n}` : ""} ${f(g.kg, 1)} กก.`).join(" · ");
+    return `<div class="panel imp"><h3>นำเข้าจาก ZW3D: ${esc(i.file)} <small>อ่านได้ ${n0(n.solids)} ชิ้น · ใช้เป็นโครงสร้าง ${n.structure_n} ชิ้น</small></h3>
+      <div class="imp-opts"><span>ชนิดงาน</span><span class="seg">${Object.keys(KIND).map(k => `<button data-fea-impkind="${k}" class="${n.kind === k ? "on" : ""}">${KIND[k]}</button>`).join("")}</span>
+        <button class="btn sm ghost" data-fea="impflip" title="ใช้เมื่อตำแหน่งคานขวางหรือฝาหน้ากลับด้าน">⇄ สลับหน้า-ท้าย${n.flip ? " (สลับแล้ว)" : ""}</button></div>
+      <table class="imp-kv"><tbody>${kv.join("")}</tbody></table>
+      ${i.warnings.length ? `<div class="warnbar">ตรวจก่อนใช้ผล:<ul>${i.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+      <details><summary>ชิ้นส่วนที่อ่านได้จากแบบ</summary>
+        <div class="scroll"><table class="fea-tbl"><thead><tr><th>โปรแกรมจัดเป็น</th><th class="num">จำนวน</th><th>หน้าตัดที่อ่านได้</th><th>ขนาดกรอบ (มม.)</th><th>ชื่อในแบบ</th><th class="num">กก.</th></tr></thead><tbody>${grp}</tbody></table></div>
+        ${oth ? `<p class="note">ชิ้นส่วนอื่นที่หนักที่สุด: ${oth}</p>` : ""}</details>
+      <button class="btn" data-fea="impapply">${icon("study")}ใช้ค่านี้และวิเคราะห์</button>
+      <button class="btn ghost" data-fea="impedit">${icon("mesh")}ใช้ค่านี้ แล้วแก้ในฟอร์มก่อน</button>
+      <button class="btn ghost" data-fea="impclose">ยกเลิก</button>
+      <p class="note">ตัวเลขหน้าตัดคือ สูง × กว้าง × หนา (มม.) รหัสในกรอบเทาคือค่าที่ใส่ในฟอร์ม · น้ำหนักบรรทุก ค่าเผื่อ และข้อมูลรถใช้ค่าตั้งต้นของชนิดงาน แก้ได้ในฟอร์ม</p></div>`;
+  }
+
   function applyAdvice() {
     if (!st.adv || !st.adv.spec) return;
     st.spec = st.adv.spec; st.dirty = true; st.adv = null; keep();
@@ -204,6 +317,7 @@ const FEA = (() => {
   const ribbon = {
     label: "โครงสร้าง FEA", groups: [
       { name: "แบบใหม่", btns: [
+        { label: "นำเข้าจาก ZW3D", icon: "import", ic: "green", tip: "นำเข้าไฟล์แบบ .stp ที่ส่งออกจาก ZW3D — โปรแกรมอ่านขนาดพื้น ตำแหน่งคาน หน้าตัด และความหนาให้เอง (ลากไฟล์มาวางในหน้านี้ก็ได้)", run: importPick },
         { label: "กระบะดั้มพ์", icon: "body", ic: "blue", tip: "กระบะดั้มพ์: ตรวจตอนวิ่งและตอนเริ่มยก", run: () => newModel("dump") },
         { label: "พื้นเรียบ", icon: "shell", ic: "steel", tip: "กระบะพื้นเรียบ: นั่งบนจุดยึดกับแชสซี", run: () => newModel("flat") },
         { label: "หางลาก", icon: "link", ic: "amber", tip: "หางลาก: หัวลาก ชุดเพลา แรงกดลูกบอล", run: () => newModel("trailer") }] },
@@ -215,7 +329,7 @@ const FEA = (() => {
       { name: "ผู้ช่วย", btns: [
         { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
         { label: "แก้แบบให้ผ่าน", icon: "help", ic: "violet", tip: "ให้โปรแกรมหาทางแก้ให้ผ่านทุกข้อ ด้วยเหล็กที่มีในสต็อกเท่านั้น โดยเพิ่มน้ำหนักน้อยที่สุด (แบบที่ยังไม่ผลิต)", run: () => advise("redesign") },
-        { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "งานที่ผลิตเสร็จแล้ว: หาวิธีเสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม", run: () => advise("retrofit") },
+        { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "ใช้กับกระบะที่สร้างเสร็จแล้วและตรวจไม่ผ่าน: โปรแกรมหาวิธีเชื่อมเหล็กจากสต็อกเสริมเข้าไป (ประกบใต้คาน เชื่อมคานคู่ แทรกคานขวาง) โดยไม่รื้อชิ้นเดิมและไม่ย้ายเพลา", run: () => advise("retrofit") },
         { label: "สต็อกเหล็ก", icon: "material", ic: "steel", tip: "รายการเหล็กที่มีในสต็อก ซึ่งผู้ช่วยแก้แบบเลือกใช้ได้", run: stockOpen },
         { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
@@ -775,6 +889,7 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม">${icon("link")}เสริมของที่ผลิตแล้ว</button>
       <button class="btn ghost" data-fea="stock" ${dis}>${icon("material")}สต็อกเหล็ก</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
+      <small class="assist-note"><b>แก้แบบให้ผ่าน</b> = แบบที่ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · <b>เสริมของที่ผลิตแล้ว</b> = งานที่สร้างเสร็จแล้ว เชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · ทั้งสองใช้เฉพาะเหล็กใน "สต็อกเหล็ก"</small>
       ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
     h += stockHtml();
     const c = st.cap;
@@ -827,6 +942,7 @@ const FEA = (() => {
     if (!s) return `<div class="empty">กำลังโหลด…</div>`;
     const r = st.res;
     const btns = `<div class="fea-btns">
+      <button class="btn ghost" data-fea="imppick" title="นำเข้าไฟล์แบบ .stp ที่ส่งออกจาก ZW3D">${icon("import")}นำเข้าจาก ZW3D</button>
       <button class="btn ghost" data-fea="edit">${icon("mesh")}แก้ค่า</button>
       <button class="btn" data-fea="run" ${st.busy ? "disabled" : ""}>${icon("study")}${st.busy ? "กำลังคำนวณ…" : "วิเคราะห์"}</button>
       <button class="btn ghost" data-fea="save" ${st.busy ? "disabled" : ""}>${icon("export")}บันทึกผล</button>
@@ -834,10 +950,11 @@ const FEA = (() => {
     if (!r) {
       return `<div class="pg-head"><div><h2>${esc(s.name || KIND[s.kind])}</h2>
         <p>${KIND[s.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก.</p></div>${btns}</div>
-        <div class="empty">${st.busy ? "กำลังสร้าง Mesh และแก้สมการ…" : "ยังไม่ได้วิเคราะห์ — กด <b>วิเคราะห์</b> หรือ <b>แก้ค่า</b> ตามแบบจริงก่อน"}</div>
+        ${impHtml()}<div class="empty">${st.busy ? "กำลังสร้าง Mesh และแก้สมการ…" : "ยังไม่ได้วิเคราะห์ — กด <b>วิเคราะห์</b> หรือ <b>แก้ค่า</b> ตามแบบจริงก่อน"}</div>
         <div class="infobar">ใช้งาน 3 ขั้น: <b>1</b> เลือกชนิดงานบนแถบด้านบน · <b>2</b> กรอกขนาด หน้าตัด และน้ำหนักบรรทุกตามแบบ แล้วกด ✓
         · <b>3</b> อ่านคำตอบ สีเขียว = ผ่าน เหลือง = ใกล้เกณฑ์ แดง = ต้องแก้ — ไม่ต้องตั้ง Mesh จุดรองรับ หรือโหลดเอง
-        ค่าตั้งต้นเป็นตัวอย่าง ต้องแก้ให้ตรงแบบจริงก่อนใช้ผล</div>`;
+        ค่าตั้งต้นเป็นตัวอย่าง ต้องแก้ให้ตรงแบบจริงก่อนใช้ผล
+        · มีแบบใน ZW3D อยู่แล้ว: ส่งออกเป็น <b>.stp</b> แล้วลากไฟล์มาวางในหน้านี้ โปรแกรมกรอกค่าให้เอง</div>`;
     }
     const v = st.view, isEnv = v.case === ENV, c = isEnv ? null : (r.cases.find(x => x.key === v.case) || r.cases[0]);
     const mode = isEnv ? "util" : v.mode;
@@ -897,7 +1014,7 @@ const FEA = (() => {
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
-    return head + answersHtml(r) + assistHtml(r) + view + stats + over;
+    return head + impHtml() + answersHtml(r) + assistHtml(r) + view + stats + over;
   }
 
   function docModels() {
@@ -918,8 +1035,14 @@ const FEA = (() => {
     const acts = { edit: () => openCmd("feaspec"), run: () => run(false), save: () => run(true), report, cap: capacity, adv: () => advise("redesign"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
+                   imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
+                   impedit: () => importApply(true), impflip: () => importAgain({ flip: !st.imp.info.flip }),
                    ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
+    $$("[data-fea-impkind]", pg).forEach(b => b.onclick = () => importAgain({ kind: b.dataset.feaImpkind, flip: false }));
+    // ลากไฟล์แบบมาวางที่ใดก็ได้ในหน้านี้
+    pg.ondragover = e => { if ([...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); };
+    pg.ondrop = e => { const fl = e.dataTransfer.files[0]; if (fl && isCad(fl.name)) { e.preventDefault(); importFile(fl); } };
     $$("[data-fea-open]", pg).forEach(b => b.onclick = () => openModel(+b.dataset.feaOpen));
     $$("[data-fea-del]", pg).forEach(b => b.onclick = () => removeModel(+b.dataset.feaDel));
     $$("[data-fea-pick]", pg).forEach(tr => tr.onclick = () => { st.view.case = tr.dataset.feaPick; renderDocs(); });
