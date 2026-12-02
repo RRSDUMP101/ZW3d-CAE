@@ -114,7 +114,7 @@ let MATRIX = null;
 let STUDIES = [];
 let ZW = null;         // /api/zw3d/package
 let ZWREPORTS = [];    // /api/zw3d/reports
-let ribbonTab = store.get("ribbon", "fea");
+let ribbonTab = "fea";   // เปิดที่หน้าวิเคราะห์โครงสร้างทุกครั้ง ไม่จำแท็บเดิม (เคยทำให้เข้าใจว่าเป็นรุ่นเก่า)
 let mgrTab = "study";
 let cmd = null;        // คำสั่งที่เปิดอยู่ใน Manager
 let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none", fixed: true }];
@@ -1216,7 +1216,7 @@ function renderStatus() {
   $("#docTitle").innerHTML = fs
     ? `<b>${esc(fs.name || "RRS FEA")}</b> <span>· วิเคราะห์โครงสร้าง · RRS CAE</span>`
     : `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
-  $("#dbState").textContent = `ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
+  $("#dbState").textContent = `รุ่น ${S.version || "?"} · ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
   document.title = `${studyName(ev.thk, ev.span)} — RRS CAE`;
 }
 
@@ -1330,7 +1330,8 @@ function bindChrome() {
   renderHud();
   prompt_(IDLE_PROMPT);
   refresh().then(() => FEA.init()).then(() => {
-    if (ribbonTab === "fea") openDoc("fea");
+    openDoc("fea");
+    if (!S.heat_count) log("ทะเบียนใบเซอร์ว่าง — ถ้าใช้แบบพกพา ให้แตกไฟล์ zip ทั้งโฟลเดอร์ก่อนเปิด ไฟล์ RRS_CAE.exe ต้องอยู่คู่กับโฟลเดอร์ data (การวิเคราะห์ FEA ใช้ได้ตามปกติ)", "w");
     log(`เชื่อมต่อฐานข้อมูลแล้ว · ${S.heat_count} Heat · ${STUDIES.length} Study`, "o");
     const bad = HEATS.filter(h => h.ce_check.ok === false || h.spec_check.ok === false);
     if (bad.length) log(`มี ${bad.length} Heat ที่ต้องตรวจ: ${bad.map(h => h.heat_no).join(", ")}`, "w");

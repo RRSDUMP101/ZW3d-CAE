@@ -50,6 +50,7 @@ try:
     print("\n[1] สถานะและทะเบียน")
     st = call("/api/state")
     ok("โหลดสถานะได้", "body" in st and "eval" in st)
+    ok("บอกเลขรุ่นของโปรแกรม", bool(st.get("version")), str(st.get("version")))
     ok(f"มี {st['heat_count']} Heat ในทะเบียน", st["heat_count"] >= 11)
     ok("รู้ว่า YS ต่ำสุดคือ Heat 909940",
        st["lowest"] and st["lowest"]["heat_no"] == "909940",

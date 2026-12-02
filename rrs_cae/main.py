@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import __version__
 from .calc import chemistry
 from .db import repo
 from .export import files as ex
@@ -63,6 +64,7 @@ def api_state(_q, _b):
         "lowest": {"heat_no": lo["heat_no"], "ys": lo["ys"]} if lo else None,
         "grades": [g["name"] for g in repo.grades_all(CON)],
         "zw3d_last": _zw3d_last(),
+        "version": __version__,
     }
 
 
