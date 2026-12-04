@@ -1474,6 +1474,188 @@ ok("แบบพื้นเรียบรุ่นก่อน 2.12: คงแ
    and any(a["p"] == ["extra_at"] for a in _mf["assumed"]) and "extra_at" not in _old_flat and _mf["v"] == specver.SPEC_VERSION)
 ok("แบบดั้มพ์รุ่นเก่าไม่ถูกแตะเรื่องที่วาง", "extra_at" not in specver.migrate_saved({"kind": "dump", "v": 1}))
 
+print("\n[2.12-6] สมมติฐานที่ปรับเทียบได้: จุดยึดยุบได้/แชสซี (ช่วง) · การเชื่อมแผ่นพื้น · พาเลทพื้นเรียบ · ฐานรองดั้มพ์")
+from rrs_cae.fea import report as _rep   # noqa: E402
+# --- สปริงในตัวแก้: คานยื่นปลายมีสปริงต่อพื้นดิน w = P / (3EI/L³ + k) · แรงที่สปริง = k·w (นับเป็นแรงปฏิกิริยา)
+_sb = sx.box(50, 50, 3)
+_m6 = Model()
+_a6, _c6 = _m6.node(0, 0, 0), _m6.node(1000, 0, 0)
+_m6.beam(_a6, _m6.node(500, 0, 0), _sb, ST, "g")
+_m6.beam(_m6.node(500, 0, 0), _c6, _sb, ST, "g")
+_m6.fix(_a6, "x y z rx ry rz", "s")
+_m6.spring(_c6, "z", 200.0, support="s")
+_lc6 = _m6.case("c", "s")
+_lc6.force(_c6, fz=-1000.0)
+_r6 = solver.solve(_m6)["c"]
+_kb = 3 * E * _sb.Iy / 1000.0 ** 3
+_ws = 1000.0 / (_kb + 200.0)
+near("สปริงต่อพื้นดินที่ปลายคานยื่น: ระยะยุบ = P/(3EI/L³ + k)", -_r6["u"][_c6, 2], _ws, 0.5)
+near("แรงที่สปริง (แรงปฏิกิริยา) = k × ระยะยุบ", float(_r6["reactions"][_c6][2]), 200.0 * _ws, 0.5)
+near("แรงที่ฐาน + แรงที่สปริง = แรงที่กด", float(_r6["reactions"][_a6][2] + _r6["reactions"][_c6][2]), 1000.0, 0.01)
+_inp6 = calculix.to_inp(_m6, "c", "spr")
+ok("ส่งออก CalculiX: สปริงเป็น SPRING1 ค่าคงที่มีจุดทศนิยม (ccx 2.21 อ่านค่าไม่มีจุดไม่ได้)",
+   "TYPE=SPRING1" in _inp6 and "*SPRING, ELSET=" in _inp6 and "\n200.000000" in _inp6)
+
+# --- A12 จุดยึดพื้นเรียบ: แข็ง (เดิม) · ยุบได้ k · ช่วงถึงแชสซีอ่อนตัว
+_f0 = res["flat"]                               # ตั้งต้น (จุดยึดแข็ง) จาก [6]
+_fb = {c["key"]: c for c in _f0["cases"]}
+
+
+def _row(r_, case, part, key="beam"):
+    c_ = next(c for c in r_["cases"] if c["key"] == case)
+    return next(k for k in c_["checks"] if k["part"] == part and k["key"] == key)
+
+
+_rr = _row(_f0, "road", "rail")
+ok("พื้นเรียบ: คานยาวแสดงช่วง [จุดยึดแข็ง, แชสซีอ่อนตัว] ค่าล่าง = ค่าที่ตัดสิน (102 → 160 MPa)",
+   _rr.get("range") and abs(_rr["range"][0] - _rr["value"]) < 1e-9 and _rr["range"][1] > 1.3 * _rr["value"]
+   and "ค่าที่คาดว่าจะวัดได้จริง" in _rr.get("sub", ""), f'{_rr.get("range")}')
+_f0n = body.analyze({"kind": "flat"}, detail=False, bounds=False)
+ok("ช่วงแชสซีไม่เปลี่ยนผลตัดสิน (ทุกรายการ util และสถานะเท่าเดิม)",
+   [(k["util"], k["status"]) for c in _f0n["cases"] for k in c["checks"]]
+   == [(k["util"], k["status"]) for c in _f0["cases"] for k in c["checks"]] and _f0n["status"] == _f0["status"])
+ok("ค่าบนเกินเกณฑ์ = ขึ้น \"ต้องมีข้อมูลแชสซี\" (พาเลท × 1.5: ค่าบน 102 %)",
+   "ต้องมีข้อมูลแชสซี" in (_f0.get("chassis_note") or "") and _row(_f0, "pallet_road", "rail").get("needs") == "chassis",
+   (_f0.get("chassis_note") or "")[:90])
+_chb = body.chassis_bound(body.normalize({"kind": "flat"}))
+ok("แชสซีสมมติ: ราง channel 150x60x4 ฐานล้อ 3,220 เพลาหลังที่ 0.55 L", _chb["sec"] == "channel 150x60x4"
+   and _chb["wheelbase"] == 3220 and _chb["rear_axle_x"] == round(0.55 * 2670) and _chb["assumed"])
+_chv = body.chassis_bound(body.normalize({"kind": "flat", "vehicle": {"wheelbase": 3270, "body_x0": 1900}}))
+ok("มีข้อมูลรถ (ฐานล้อ ระยะเพลาหน้าถึงหน้ากระบะ): แชสซีใช้ตำแหน่งเพลาหลังจากข้อมูลรถ", _chv["rear_axle_x"] == 1370
+   and _chv.get("src") == "vehicle")
+_fc = body.analyze({"kind": "flat", "chassis": {k: _chb[k] for k in ("sec", "wheelbase", "rear_axle_x")}}, detail=False)
+near("กรอกข้อมูลแชสซี = ตัดสินบนแชสซี: ค่าคานยาว = ค่าบนของช่วงเดิม", _row(_fc, "road", "rail")["value"], _rr["range"][1], 0.01)
+ok("กรอกข้อมูลแชสซีแล้ว ไม่ขึ้น \"ต้องมีข้อมูลแชสซี\" และไม่มีช่วง", not _fc.get("chassis_note")
+   and not _row(_fc, "road", "rail").get("range"))
+near("แชสซีไม่มีน้ำหนักในโมเดล (น้ำหนักกระบะเท่าเดิม)", _fc["mass"]["body_kg"], _f0["mass"]["body_kg"], 1e-6)
+_fcr = {c["key"]: c for c in _fc["cases"]}
+near("บนแชสซี: ผลรวมแรงที่จุดยึด (แรงในสปริงจุดยึด) = น้ำหนักบนโครง",
+     sum(x["kg"] for x in _fcr["road"]["reactions"]), _fcr["road"]["total_kg"], 0.01)
+_fk = body.analyze({"kind": "flat", "mounts": {"k": 5000}}, detail=False, bounds=False)
+_fkr = {c["key"]: c for c in _fk["cases"]}
+near("จุดยึดยุบได้ k = 5,000 นิวตัน/มม.: ผลรวมแรงที่จุดยึด = น้ำหนักบนโครง",
+     sum(x["kg"] for x in _fkr["road"]["reactions"]), _fkr["road"]["total_kg"], 0.01)
+ok("จุดยึดยุบได้: คานยาวรับมากขึ้น (102 → 120 MPa) และแรงจุดยึดกระจายใหม่", _row(_fk, "road", "rail")["value"] > 1.1 * _rr["value"],
+   f'{_rr["value"]:.1f} → {_row(_fk, "road", "rail")["value"]:.1f} MPa')
+_f9 = body.analyze({"kind": "flat", "mounts": {"k": 1e9}}, detail=False, bounds=False)
+near("จุดยึดแข็งมาก (k = 10⁹) = จุดยึดแข็งเดิม (คานยาว)", _row(_f9, "road", "rail")["value"], _rr["value"], 0.05)
+ok("แรงที่จุดยึดเรียงจากหน้าไปท้ายเหมือนเดิม", [x["label"] for x in _fkr["road"]["reactions"]]
+   == [x["label"] for x in _fb["road"]["reactions"]])
+for _bad, _w in (({"mounts": {"k": -5}}, "ความแข็งจุดยึด"),
+                 ({"chassis": {"sec": "channel 150x60x4", "wheelbase": 1500, "rear_axle_x": 3000}}, "เพลาหน้า"),
+                 ({"chassis": {"sec": "channel 150x60x4", "wheelbase": 3220}}, "ตำแหน่งเพลาหลัง")):
+    try:
+        body.normalize({"kind": "flat", **_bad})
+        ok(f"ค่าจุดยึด/แชสซีผิด {_bad}: ต้องแจ้ง", False)
+    except ValueError as _e:
+        ok(f"ค่าจุดยึด/แชสซีผิด: แจ้งเป็นภาษาไทย ({_w})", _w in str(_e), str(_e)[:80])
+try:
+    body.normalize({"kind": "trailer", "chassis": {"sec": "channel 150x60x4", "wheelbase": 3220, "rear_axle_x": 1500}})
+    ok("ข้อมูลแชสซีบนหางลาก: ต้องแจ้ง", False)
+except ValueError as _e:
+    ok("ข้อมูลแชสซีใช้กับพื้นเรียบเท่านั้น: หางลากแจ้งเป็นภาษาไทย", "พื้นเรียบเท่านั้น" in str(_e))
+ok("หางลาก/ดั้มพ์ไม่มีข้อมูลแชสซี: ค่าที่ใช้ไม่มีช่อง chassis (แบบที่บันทึกไว้เดิมเท่าเดิม)",
+   "chassis" not in body.normalize({"kind": "trailer"}) and "chassis" not in body.normalize({"kind": "dump"}))
+_sm, _smeta = body.build({"kind": "flat", "mesh": 100, "mounts": {"k": 5000}})
+_si = calculix.to_inp(_sm, "static", "flatk")
+ok("พื้นเรียบจุดยึดยุบได้: ไฟล์ .inp มีสปริง SPRING1 ที่จุดยึด 8 จุด", _si.count("TYPE=SPRING1") == 1
+   and len(_smeta["sup"]["rest"]["labels"]) == 8)
+if ccx:
+    _rs = solver.solve(_sm)["static"]
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(_si, encoding="ascii")
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600,
+                       env=dict(__import__("os").environ, OMP_NUM_THREADS="1"))
+        _dk = calculix.read_dat(Path(tmp, "j.dat").read_text())
+    _lab = _smeta["sup"]["rest"]["labels"]
+    _nr = body._node_reac(_rs, _lab)
+    for _x in (27, 2180):
+        _ns = [n for n, l in _lab.items() if l == f"จุดยึด x={_x}"]
+        near(f"CalculiX: แรงในสปริงจุดยึด x={_x} (−k·w ของ ccx) ตรงกับ RRS", sum(-5000 * _dk["u"][n][2] for n in _ns),
+             sum(_nr[n] for n in _ns), 3.0)
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้")
+
+# --- A13 การเชื่อมแผ่นพื้นกับคาน
+_W6 = {"continuous": "continuous", "p10": {"pitch": 10}, "p200": {"pitch": 200}, "none": "none"}
+_fw = {k: body.analyze({"kind": "flat", "floor": {"weld": w}}, detail=False, bounds=False) for k, w in _W6.items()}
+_vals = lambda r_: [(c["key"], k["key"], k["part"], k["value"]) for c in r_["cases"] for k in c["checks"]]
+ok("เชื่อมตลอดแนว (ระบุเอง) = ค่าตั้งต้น ทุกตัวเลขเท่าเดิม", _vals(_fw["continuous"]) == _vals(_f0n))
+ok("เชื่อมทุก 10 มม. (ถี่กว่า Mesh = ทุกจุด) = เชื่อมตลอดแนว ทุกตัวเลขเท่าเดิม", _vals(_fw["p10"]) == _vals(_f0n))
+_cw = [_row(_fw[w], "road", "cross")["value"] for w in _fw]
+ok("คานขวาง: เชื่อมห่างขึ้น/ไม่เชื่อม รับแรงมากขึ้น (ตลอดแนว ≤ ทุก 200 ≤ ไม่เชื่อม) 43 → 60 → 113 MPa",
+   _cw[0] <= _cw[2] <= _cw[3] and _cw[3] > 2 * _cw[0], " → ".join(f"{v:.1f}" for v in _cw))
+near("คานยาว (ใต้คานขวาง ยึดที่จุดต่อคาน) แทบไม่เปลี่ยนเมื่อไม่เชื่อม", _row(_fw["none"], "road", "rail")["value"],
+     _row(_f0n, "road", "rail")["value"], 3.0)
+_wm, _wmeta = body.build({"kind": "flat", "mesh": 100, "floor": {"weld": "none"}})
+_J0 = list(_wmeta["ys"]).index(0.0)
+_wn = set(_wmeta["weld_nodes"]) | set(_wmeta["link_nodes"])
+ok("ไม่เชื่อม: จุดที่คานขวางตัดคานกลาง และจุดต่อคานขวาง-คานยาว ยังเชื่อมเสมอ",
+   all(int(_wmeta["N"][i, _J0]) in _wn for i in _wmeta["cm_i"])
+   and all(int(_wmeta["N"][i, j]) in _wn for i in _wmeta["cm_i"] for j in _wmeta["jr"]), f'{_wmeta["shadow"]} จุดวางบนคาน')
+ok("ไม่เชื่อม: คานมีจุดต่อของตัวเองใต้แผ่น ต่อด้วยสปริงแนวดิ่ง (SPRING2 ในไฟล์ CalculiX)", _wmeta["shadow"] > 0
+   and "TYPE=SPRING2" in calculix.to_inp(_wm, "road", "weld"))
+_twn = body.analyze({"kind": "trailer", "mesh": 100, "floor": {"weld": "none"}}, detail=False)
+_tw0 = body.analyze({"kind": "trailer", "mesh": 100}, detail=False)
+ok("หางลาก: ไม่เชื่อม (ยึดเฉพาะจุดคานตัดกันทุก 600 มม.) คานยาวขึ้นไม่เกิน 10 % ท้ายตกเพิ่มเล็กน้อย",
+   1.0 <= _row(_twn, "road", "rail")["value"] / _row(_tw0, "road", "rail")["value"] < 1.10
+   and _row(_twn, "uniform", "rail", "tail_drop")["value"] >= _row(_tw0, "uniform", "rail", "tail_drop")["value"],
+   f'{_row(_tw0, "road", "rail")["value"]:.0f} → {_row(_twn, "road", "rail")["value"]:.0f} MPa')
+ok("สมมติฐานการเชื่อมแผ่นพื้นอยู่ในผลทุกครั้ง", _f0["assumptions"][0]["k"] == "weld"
+   and "เชื่อมติดคานใต้พื้นตลอดแนว" in _f0["assumptions"][0]["t"])
+_h6 = _rep.html(_fw["p200"])
+ok("รายงานพิมพ์การเชื่อมแผ่นพื้นกับคาน และรายการสมมติฐาน", "แผ่นพื้นกับคานใต้พื้น" in _h6 and "ทุก 200 มม." in _h6
+   and "สมมติฐานในการคำนวณ" in _h6)
+ok("เชื่อมเป็นช่วงที่ Mesh 50: เตือนให้คำนวณซ้ำด้วย Mesh ไม่เกิน 35", "Mesh ไม่เกิน 35" in (_fw["p200"].get("weld_mesh_note") or ""))
+for _bad in ("spot", {"pitch": 0}):
+    try:
+        body.normalize({"kind": "flat", "floor": {"weld": _bad}})
+        ok(f"การเชื่อมผิด {_bad}: ต้องแจ้ง", False)
+    except ValueError as _e:
+        ok(f"การเชื่อมผิด {_bad}: แจ้งเป็นภาษาไทย", "เชื่อม" in str(_e), str(_e)[:70])
+
+# --- A15 พาเลทบนพื้นเรียบ (ตัดสิน) · วางผิดครึ่งท้าย/ข้างเดียว (ข้อมูล) · จุดยึดถูกดึงขึ้น
+ok("พื้นเรียบ: มีกรณีพาเลทวิ่งบนถนน (ตัดสิน) · วางผิดครึ่งท้าย และข้างเดียว (ข้อมูล)",
+   "pallet_road" in _fb and not _fb["pallet_road"]["advisory"] and _fb["rear"]["advisory"] and _fb["oneside"]["advisory"])
+_pp = [p for p in body.build({"kind": "flat"})[1]["patches"] if p[0].startswith("pallet")]
+ok("พาเลทตั้งต้น: ยาว 2,670 → 2 ใบ ขนาด 1.2 × 1.0 ม. ใบละ 1,000 กก.", len(_pp) == 2
+   and all(abs(p[1] - 1000) < 1e-9 and abs(p[3] - p[2] - 1200) < 1e-6 and abs(p[5] - p[4] - 1000) < 1e-6 for p in _pp))
+near("กรณีพาเลท: น้ำหนักบรรทุกครบ 2,000 กก.", _fb["pallet_road"]["payload_kg"], 2000, 1e-6)
+ok("พาเลท: คานขวางรับมากกว่าแผ่เต็มพื้นเกิน 1.6 เท่า (43 → 82 MPa)",
+   _row(_f0, "pallet_road", "cross")["value"] > 1.6 * _row(_f0, "road", "cross")["value"],
+   f'{_row(_f0, "road", "cross")["value"]:.1f} → {_row(_f0, "pallet_road", "cross")["value"]:.1f} MPa')
+_f3 = body.analyze({"kind": "flat", "floor": {"t": 3.0}}, detail=False, bounds=False)
+near("พื้น 3.0 มม.: แผ่นพื้นใต้พาเลท (ตัดสิน) 164 MPa ≈ 100 % ของเกณฑ์ (แผ่เต็มพื้น 125 MPa 77 %)",
+     _row(_f3, "pallet_road", "floor", "vm")["value"], 163.9, 2.0)
+ok("พื้น 3.0 มม. ที่ 2,000 กก.: ผลรวมเปลี่ยนเป็นไม่ผ่านเพราะกรณีพาเลท (เดิมผ่าน)", _f3["status"] == "fail"
+   and _row(_f3, "road", "floor", "vm")["status"] == "pass" and _row(_f3, "pallet_road", "floor", "vm")["status"] == "fail")
+_fp = body.analyze({"kind": "flat", "pallets": [{"kg": 2000, "x": 1335, "a": 1200, "b": 1000}]}, detail=False, bounds=False)
+ok("กรอกพาเลทเอง: ใช้ตามที่กรอก (1 ใบ 2,000 กก.)", any(c["key"] == "pallet_road" and "ตามที่กำหนด 1 ใบ" in c["title"]
+                                                    for c in _fp["cases"]) and not any(a["k"] == "pallets" for a in _fp["assumptions"]))
+ok("วางผิด: ผลรวมแรงที่จุดยึด = น้ำหนักบนโครง (ครึ่งท้าย/ข้างเดียว)", all(
+    abs(sum(x["kg"] for x in _fb[k]["reactions"]) - _fb[k]["total_kg"]) < 0.01 for k in ("rear", "oneside")))
+_fu = body.analyze({"kind": "flat", "mesh": 100, "mounts": {"x": [27, 783, 1675]}}, detail=False, bounds=False)
+_up = [k for c in _fu["cases"] for k in c["checks"] if k["key"] == "mount_uplift"]
+ok("จุดยึดหน้าถูกดึงขึ้นเมื่อของอยู่ครึ่งท้ายและท้ายยื่นยาว: บอกเป็นข้อมูล (น็อตรับแรงดึง)",
+   any(k["case"] == "rear" and "x=27" in k["what"] and k["status"] == "info" and k["value"] > 50 for k in _up),
+   str([(k["case"], round(k["value"])) for k in _up]))
+
+# --- A16 ฐานรองดั้มพ์เป็นจุด (ไม่บังคับ)
+_dp = body.analyze({"kind": "dump", "mounts": {"x": [300, 1200, 2100]}}, detail=False)
+_d0 = res["dump"]
+ok("ดั้มพ์บนฐานรองเป็นจุด: คานยาวตอนวิ่งรับมากขึ้น (10 → 19 MPa)",
+   _row(_dp, "road", "rail")["value"] > 1.5 * _row(_d0, "road", "rail")["value"],
+   f'{_row(_d0, "road", "rail")["value"]:.1f} → {_row(_dp, "road", "rail")["value"]:.1f} MPa')
+ok("ฐานรอง: แรงที่จุดรองรับชื่อ \"ฐานรอง x=…\" และรวมเท่าน้ำหนักบนโครง",
+   abs(sum(x["kg"] for c in _dp["cases"] if c["key"] == "road" for x in c["reactions"]) -
+       next(c["total_kg"] for c in _dp["cases"] if c["key"] == "road")) < 0.01
+   and all(x["label"].startswith("ฐานรอง x=") for c in _dp["cases"] if c["key"] == "road" for x in c["reactions"]))
+_dk6 = body.analyze({"kind": "dump", "mesh": 100, "mounts": {"x": [300, 1200, 2100], "k": 3000}}, detail=False)
+_dk0 = body.analyze({"kind": "dump", "mesh": 100, "mounts": {"x": [300, 1200, 2100]}}, detail=False)
+ok("สปริงฐานรองทำงานเฉพาะตอนนั่งบนเฟรม: กรณียกดั้มพ์ได้ผลเท่ากันทุกตัวเลข",
+   [k["value"] for c in _dk6["cases"] if c["key"] == "lift" for k in c["checks"]]
+   == [k["value"] for c in _dk0["cases"] if c["key"] == "lift" for k in c["checks"]])
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

@@ -44,6 +44,7 @@ GROUP_LABEL = {
     "spine": "คานกลางใต้พื้น", "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
+    "chassis": "แชสซีรถ (ไม่ตัดสิน)", "mount": "จุดยึด",
 }
 LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่มน้ำหนักที่กรอกเพิ่ม (ไม่ได้คิดกำลัง) ใน Model.mass_by_group
 
@@ -51,6 +52,50 @@ LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่
 EXTRA_AT = {"ring": "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", "sides": "ขอบพื้นซ้าย-ขวา",
             "front": "ขอบหน้า", "rear": "ขอบท้าย (ประตู ฝาท้าย)", "rails": "ตามแนวคานยาว",
             "floor": "แผ่ทั่วพื้น", "point": "จุดเดียว (ที่ x, y)"}
+
+
+# ---- สมมติฐานที่ปรับเทียบกับของจริงได้ภายหลัง (2.12 ขั้น 6) — แสดงเป็นช่วง/ข้อมูล ไม่ใช่คำตัดสิน
+K_BEAR = 1.0e6          # นิวตัน/มม. — แผ่นพื้นวางบนคาน (ส่งแรงกดลงอย่างเดียว) ที่จุดที่ไม่ได้เชื่อม
+K_TIGHT = 1.0e6         # นิวตัน/มม. — จุดยึดกับแชสซีแบบแน่น (ไม่ได้กรอกความแข็งจุดยึด)
+# แชสซีรถกระบะทั่วไปที่ใช้หาค่าบนของคานยาว เมื่อยังไม่มีข้อมูลแชสซีจริง (สมมติ — ไม่ใช่ข้อมูลผู้ผลิต)
+# รางตัวซี 150×60×4 (อ่อนกว่ากล่อง 160×60×4) ฐานล้อ 3,220 มม. · เพลาหลังที่ 0.55 ของความยาวกระบะ ถ้าไม่มีข้อมูลรถ
+CHASSIS_ASSUMED = {"sec": "channel 150x60x4", "wheelbase": 3220.0, "rear_frac": 0.55}
+PALLET_A, PALLET_B = 1200.0, 1000.0     # พาเลทมาตรฐาน 1.2 × 1.0 ม. (ยาวตามรถ × กว้าง)
+WELD_LABEL = {"continuous": "แผ่นพื้นเชื่อมติดคานใต้พื้นตลอดแนว",
+              "none": "แผ่นพื้นวางบนคานเฉย ๆ ไม่ได้เชื่อม (ยึดเฉพาะจุดที่คานตัดกันและจุดต่อคาน)"}
+
+
+def weld_label(w) -> str:
+    """ข้อความสมมติฐานการเชื่อมแผ่นพื้นกับคาน (พิมพ์ในรายงานและฟอร์มทุกครั้ง)"""
+    if isinstance(w, dict):
+        return (f"แผ่นพื้นเชื่อมเป็นช่วง ๆ ทุก {float(w['pitch']):,.0f} มม. ตามแนวคาน (และทุกจุดที่คานตัดกัน/จุดต่อคาน)"
+                " — ระหว่างจุดเชื่อม แผ่นวางบนคาน ส่งแรงกดลงอย่างเดียว")
+    return WELD_LABEL.get(w or "continuous", WELD_LABEL["continuous"])
+
+
+def default_pallets(s: dict) -> list:
+    """พาเลทตั้งต้นของกระบะพื้นเรียบ: n = ปัดลง(ยาว ÷ 1,200) ใบ ขนาด 1.2 × 1.0 ม. วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน"""
+    L, W, pay = float(s["L"]), float(s["W"]), float(s["payload_kg"])
+    n = int(L // PALLET_A)
+    if n < 1 or pay <= 0:
+        return []
+    return [{"kg": pay / n, "x": float(round(L * (k + 0.5) / n)), "a": PALLET_A, "b": min(PALLET_B, W)}
+            for k in range(n)]
+
+
+def chassis_bound(s: dict) -> dict:
+    """แชสซีที่ใช้หาค่าบนของคานยาวกระบะพื้นเรียบ: ข้อมูลรถ (ฐานล้อ + เพลาหน้าถึงหน้ากระบะ) ถ้ามี ไม่อย่างนั้นแชสซีสมมติ"""
+    v = s.get("vehicle") or {}
+    c = {"sec": CHASSIS_ASSUMED["sec"], "assumed": True}
+    try:
+        wb, x0 = float(v.get("wheelbase") or 0), float(v.get("body_x0") or 0)
+    except (TypeError, ValueError):
+        wb = x0 = 0.0
+    if wb > 0 and v.get("body_x0") not in (None, ""):
+        c.update(wheelbase=wb, rear_axle_x=wb - x0, src="vehicle")
+    else:
+        c.update(wheelbase=CHASSIS_ASSUMED["wheelbase"], rear_axle_x=round(CHASSIS_ASSUMED["rear_frac"] * float(s["L"])))
+    return c
 
 
 # ------------------------------------------------------------------ ค่าตั้งต้น
@@ -144,6 +189,7 @@ COARSE_MESH = 75.0      # Mesh หยาบกว่านี้ ความเ
 # Mesh หยาบกว่านี้ ความเค้นแผ่นพื้นต่ำกว่าค่าที่ลู่เข้าแล้วเกิน 10 % (หางลาก Mesh 75 เทียบ 40: ต่ำกว่า 12–16 % · 50 เทียบ 40: 7 %)
 # ไม่ปรับ Mesh ให้เอง (หางลากใช้ 75 เพื่อให้คำนวณเร็ว) — บอกเมื่อแผ่นพื้นใกล้เกณฑ์ (ใช้ไป 70 % ขึ้นไป)
 FLOOR_MESH = 50.0
+WELD_MESH = 35.0        # แผ่นพื้นเชื่อมเป็นจุด/เป็นช่วง: ความเค้นแผ่นพื้นที่ 50 ต่ำกว่าที่ 25 ราว 15 % (ตรวจกับพื้นเรียบ หนา 1.2 และ 3 มม.)
 
 
 def is_example(spec: dict) -> bool:
@@ -227,6 +273,7 @@ def normalize(spec: dict) -> dict:
         raise ValueError("ขอบแผ่นพื้น (ผลวัดจริง) ต้องเป็น held (ยึดแน่น) หรือ free (เลื่อนเข้าได้) หรือเว้นว่าง")
     if inp == "":
         s["floor"]["inplane"] = None
+    s["floor"]["weld"] = _weld(s)
     if s["payload_kg"] < 0 or s["df"] < 1:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
@@ -277,14 +324,15 @@ def normalize(spec: dict) -> dict:
         if bad:
             raise ValueError(f"{label} {bad[0]:,.0f} มม. อยู่นอกพื้นยาว {s['L']:,.0f} มม. — แก้รายการตำแหน่งให้อยู่ในช่วง 0–{s['L']:,.0f}"
                              + (" หรือลบให้ว่างเพื่อใช้ระยะห่างเท่ากัน" if key == "cross" else ""))
-        if key == "mounts" and kind == "flat":
+        if key == "mounts" and kind in ("flat", "dump"):
             off = [v for v in xs if v < rx0 - 0.5 or v > rx1 + 0.5]
             if off:
-                raise ValueError(f"จุดยึด x={off[0]:,.0f} มม. {on_rail}")
+                raise ValueError(f"{'ฐานรอง' if kind == 'dump' else 'จุดยึด'} x={off[0]:,.0f} มม. {on_rail}")
     _num(s, "rails.x0", "จุดเริ่มคานยาว", lo=0, hi=L)
     _num(s, "rails.x1", "จุดสิ้นสุดคานยาว", lo=0, hi=L)
     if rx1 - rx0 < 1:
         raise ValueError(f"คานยาวต้องเริ่มก่อนจุดสิ้นสุด (กรอกไว้ {rx0:,.0f}–{rx1:,.0f} มม.)")
+    _mount_check(s, kind)
     # ฝา: ความสูงติดลบเคยทำให้ฝาหายไปเงียบ ๆ
     for g, lab in (("sides", "ฝาข้าง"), ("front", "หน้าโปร"), ("tail", "ฝาท้าย")):
         if not isinstance(s.get(g), dict):
@@ -345,6 +393,51 @@ def normalize(spec: dict) -> dict:
                 raise ValueError(f"{tag}วางเกินพื้น (ช่วง x {x - a / 2:,.0f}–{x + a / 2:,.0f} มม. บนพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม.)"
                                  f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง ย้ายพาเลทให้อยู่บนพื้นทั้งใบ")
     return s
+
+
+def _weld(s: dict):
+    """การเชื่อมแผ่นพื้นกับคานใต้พื้น: 'continuous' (ตั้งต้น) · {'pitch': มม.} · 'none'"""
+    w = (s.get("floor") or {}).get("weld")
+    if w in (None, "", "continuous"):
+        return "continuous"
+    if w == "none":
+        return "none"
+    if isinstance(w, dict) and "pitch" in w:
+        p = _num(w, "pitch", "ระยะห่างจุดเชื่อมแผ่นพื้น", lo=10, hi=float(s["L"]), need=True,
+                 hint="วัดระยะศูนย์ถึงศูนย์ของรอยเชื่อมเป็นช่วง ๆ ตามแนวคาน")
+        return {"pitch": p}
+    raise ValueError("การเชื่อมแผ่นพื้นกับคานต้องเป็น continuous (เชื่อมตลอดแนว) · {'pitch': มม.} (เชื่อมเป็นช่วง) · none (วางเฉย ๆ)")
+
+
+def _mount_check(s: dict, kind: str) -> None:
+    """จุดยึดกับแชสซี (พื้นเรียบ) / ฐานรองกระบะ (ดั้มพ์): ความแข็งต่อจุด และข้อมูลแชสซี (ถ้ากรอก)"""
+    mt = s.get("mounts")
+    if isinstance(mt, dict):
+        if mt.get("k") in ("", 0):
+            mt["k"] = None
+        what = "ฐานรอง" if kind == "dump" else "จุดยึด"
+        _num(s, "mounts.k", f"ความแข็ง{what} (ต่อจุด ข้างละจุด)", lo=1, unit="นิวตัน/มม.",
+             hint="เว้นว่าง = แข็ง (ไม่ยุบ)")
+        if mt.get("k") is not None and not mt.get("x"):
+            raise ValueError(f"กรอกความแข็ง{what}แล้ว แต่ยังไม่มีตำแหน่ง{what} — ใส่ตำแหน่ง หรือเว้นความแข็งให้ว่าง")
+    else:
+        mt = {}
+    ch = s.get("chassis")
+    if ch in (None, "", {}):
+        if kind == "flat" or "chassis" in s:
+            s["chassis"] = None
+        return
+    if kind != "flat":
+        raise ValueError("ข้อมูลแชสซีใช้กับกระบะพื้นเรียบเท่านั้น")
+    if not isinstance(ch, dict) or not ch.get("sec"):
+        raise ValueError("ข้อมูลแชสซีต้องมีหน้าตัดรางแชสซี ฐานล้อ และตำแหน่งเพลาหลัง")
+    if not mt.get("x"):
+        raise ValueError("กรอกข้อมูลแชสซีแล้ว ต้องมีตำแหน่งจุดยึดกับแชสซีด้วย")
+    sx.parse(ch["sec"])
+    wb = _num(s, "chassis.wheelbase", "ฐานล้อรถ", lo=1500, hi=6500, need=True)
+    xr = _num(s, "chassis.rear_axle_x", "ตำแหน่งเพลาหลัง (จากหน้ากระบะ)", lo=-500, hi=float(s["L"]) + 500, need=True)
+    if xr - wb > min(float(v) for v in mt["x"]):
+        raise ValueError(f"เพลาหน้า (x={xr - wb:,.0f}) ต้องอยู่หน้าจุดยึดตัวแรก — ตรวจฐานล้อและตำแหน่งเพลาหลัง")
 
 
 def vehicle_ready(v: dict | None) -> bool:
@@ -487,6 +580,96 @@ def _place_extra(m: Model, s: dict, N, xs, ys, area_n, RN, jr) -> list[dict]:
     return out
 
 
+def _weld_nodes(s: dict, g: dict) -> set:
+    """จุดกริด (i, j) ที่แผ่นพื้นเชื่อมกับคาน เมื่อไม่ได้เชื่อมตลอดแนว
+    = จุดที่คานใต้พื้นสองแนวตัดกัน + จุดต่อคาน (ตัวต่อแข็งเกร็งลงแผ่น) + จุดเชื่อมตามระยะ pitch ของแต่ละแนวคาน (ถ้ามี)"""
+    xs, ys, I, J = g["xs"], g["ys"], g["I"], g["J"]
+    nx, ny = len(xs), len(ys)
+    cm_i, jr, (ir0, ir1), ry, stacked = g["cm_i"], g["jr"], g["ir"], g["ry"], g["stacked"]
+    lines: list[list] = []
+    j0, j1 = (J(-ry), J(ry)) if s["cross"].get("between_rails") else (0, ny - 1)
+    for i in cm_i:
+        lines.append([(i, j) for j in range(j0, j1 + 1)])
+    edge = s.get("edge")
+    if edge and (edge.get("sec") or edge.get("front") or edge.get("rear")):
+        if edge.get("sec"):
+            for j in (0, ny - 1):
+                if not (abs(abs(ys[j]) - ry) < 1 and not stacked):
+                    lines.append([(i, j) for i in range(nx)])
+        for i, key in ((0, "front"), (nx - 1, "rear")):
+            if i not in cm_i and (edge.get(key) or edge.get("sec")):
+                lines.append([(i, j) for j in range(ny)])
+    if (s.get("spine") or {}).get("sec"):
+        lines.append([(i, J(0)) for i in range(nx)])
+    yi = g["inner_y"]
+    if yi:
+        for y in (-yi, yi):
+            lines.append([(i, J(y)) for i in range(nx)])
+    if not stacked:
+        for j in jr:
+            lines.append([(i, j) for i in range(ir0, ir1 + 1)])
+        lift = g["lift"]
+        if lift and lift.get("cyl_sec"):
+            lines.append([(I(lift["cyl_x"]), j) for j in range(jr[0], jr[1] + 1)])
+    seen: dict = {}
+    for k, ln in enumerate(lines):
+        for c in ln:
+            seen.setdefault(c, set()).add(k)
+    out = {c for c, ks in seen.items() if len(ks) > 1}               # คานตัดกัน
+    if stacked:                                                      # คานขวางนั่งบนคานยาว
+        out |= {(i, j) for i in cm_i if ir0 <= i <= ir1 for j in jr}
+    if yi and g["low"] and stacked:                                  # คานยาวคู่ในนั่งบนคานขวางล่าง
+        out |= {(I(x), J(y)) for x in g["low"] for y in (-yi, yi)}
+    tow = g["tow"]
+    if tow:                                                          # ปลายคันลาก คานกลางคันลาก
+        xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
+        pts = [(xa, -ry), (xa, ry)]
+        if xa > 1:
+            pts += [(0.0, ry * (0 - xc) / (xa - xc)), (0.0, -ry * (0 - xc) / (xa - xc))]
+            if tow.get("tongue"):
+                pts += [(0.0, 0.0)] + ([] if tow.get("cross") else [(xa, 0.0)])
+        for x, y in pts:
+            try:
+                out.add((I(x), J(y)))
+            except KeyError:
+                pass
+    w = s["floor"]["weld"]
+    if isinstance(w, dict):                                          # เชื่อมเป็นช่วง: จุดที่ใกล้ระยะ 0, p, 2p, ... ที่สุด และปลายแนว
+        p = float(w["pitch"])
+        for ln in lines:
+            along = np.array([xs[i] if ln[0][1] == ln[-1][1] else ys[j] for i, j in ln], float)
+            st = np.arange(along[0], along[-1] + 1e-6, p)
+            for v in list(st) + [along[-1]]:
+                out.add(ln[int(np.abs(along - v).argmin())])
+    return out
+
+
+def _chassis(m: Model, s: dict, ch: dict, nodes: list, RN: dict, jr: list, xs, ys, zr: float, rail_sec, mats: dict,
+             h: float, k_mount: float | None) -> None:
+    """รางแชสซีรถใต้คานยาวทั้งสองข้าง (คานไม่มีน้ำหนัก) รับที่เพลาหน้า (x, y, z) และเพลาหลัง (y, z) · บิดรอบแนวรางยึดที่เพลา
+    จุดยึดแต่ละจุด: สปริงแนวดิ่งระหว่างคานยาวกับรางแชสซี (ความแข็งจุดยึด หรือแน่น K_TIGHT)"""
+    cs = sx.parse(ch["sec"])
+    cmat = dict(mats.get(ch.get("mat") or "SS400", mats["SS400"]), rho=0.0)
+    xr = float(ch["rear_axle_x"])
+    xf = xr - float(ch["wheelbase"])
+    xm = sorted({round(float(m.xyz[n][0]), 3) for n in nodes})
+    x_end = max(xm[-1], xr)
+    zc = zr - rail_sec.z_bot - cs.z_top
+    k = k_mount or K_TIGHT
+    pts = _lines([xf, xr, x_end, *xm], 2 * h)
+    for j in jr:
+        y = float(ys[j])
+        line = {round(float(x), 3): m.node_new(float(x), y, zc) for x in pts}
+        ids = [line[round(float(x), 3)] for x in pts]
+        for a, b in zip(ids, ids[1:]):
+            m.beam(a, b, cs, cmat, "chassis")
+        m.fix(line[round(xf, 3)], "x y z rx", "rest")
+        m.fix(line[round(xr, 3)], "y z rx", "rest")
+        for x in xm:
+            rn = next(n for n in nodes if abs(m.xyz[n][0] - x) < 1e-3 and abs(m.xyz[n][1] - y) < 1e-3)
+            m.spring(rn, "z", k, support="rest", other=line[round(x, 3)])
+
+
 # ------------------------------------------------------------------ สร้างโมเดล
 def build(spec: dict):
     s = normalize(spec)
@@ -534,7 +717,9 @@ def build(spec: dict):
         patches.append((name, float(kg), x0, x1, y0, y1))
 
     lift = s.get("lift") if kind == "dump" else None
-    mounts = s.get("mounts") if kind == "flat" else None
+    # จุดยึดกับแชสซี (พื้นเรียบ) · ฐานรองเป็นจุด (ดั้มพ์ ไม่บังคับ — ว่าง = นั่งบนเฟรมล่างตลอดแนว) (2.12 A16)
+    mounts = s.get("mounts") if kind in ("flat", "dump") and (s.get("mounts") or {}).get("x") else None
+    chassis = s.get("chassis") if kind == "flat" and mounts and s.get("chassis") else None
     tow = s.get("tow") if kind == "trailer" else None
     if lift:
         xpts += [float(lift["hinge_x"]), float(lift["cyl_x"])]
@@ -558,7 +743,9 @@ def build(spec: dict):
         px = float(pt.get("x", bay))
         py = float(pt.get("y", 0.0))
         patch("point", pt["kg"], px, py, float(pt.get("a", 200)), float(pt.get("b", 200)))
-    for i, p in enumerate(s.get("pallets") or []):
+    # พื้นเรียบ: ไม่ได้กรอกพาเลท = พาเลทมาตรฐาน 1.2 × 1.0 ม. วางเต็มความยาว (กรณีตัดสิน "พาเลท" 2.12 A15)
+    pals = s.get("pallets") or (default_pallets(s) if kind == "flat" else [])
+    for i, p in enumerate(pals):
         patch(f"pallet{i}", p["kg"], float(p["x"]), float(p.get("y", 0)), float(p["a"]), float(p["b"]))
     sides = s.get("sides") if s.get("sides") and float(s["sides"].get("h", 0)) > 0 else None
     post_x = []
@@ -587,14 +774,36 @@ def build(spec: dict):
         for j in range(ny - 1):
             floor_ids[i, j] = m.shell(N[i, j], N[i + 1, j], N[i + 1, j + 1], N[i, j + 1], tf, fm, "floor")
 
+    # แผ่นพื้นกับคานใต้พื้น (2.12 A13): เชื่อมตลอดแนว = คานใช้จุดต่อเดียวกับแผ่น (เหมือนเดิมทุกตัวเลข)
+    # เชื่อมเป็นช่วง/ไม่เชื่อม = คานมีจุดต่อของตัวเองใต้แผ่น ต่อกับแผ่นด้วยสปริงแนวดิ่ง (แผ่นวางบนคาน) ยกเว้นจุดที่เชื่อม
+    # จุดที่คานตัดกันและจุดต่อคาน (ตัวต่อแข็งเกร็ง) เชื่อมเสมอ — แผ่นจึงไม่ลอยไถลในระนาบ
+    cm_i = [I(x) for x in cm_x]
+    jr = [J(-ry), J(ry)]
+    ir0, ir1 = I(rx0), I(rx1)
+    weld = s["floor"]["weld"]
+    welded = None if weld == "continuous" else _weld_nodes(s, {
+        "xs": xs, "ys": ys, "I": I, "J": J, "cm_i": cm_i, "jr": jr, "ir": (ir0, ir1), "ry": ry, "stacked": stacked,
+        "inner_y": (float(inner["spacing"]) / 2 if inner else None), "low": list(low), "lift": lift,
+        "tow": s.get("tow") if kind == "trailer" else None})
+    shadow: dict = {}
+
+    def B(i, j) -> int:
+        """จุดต่อของคานใต้แผ่นที่ตำแหน่งกริด (i, j): จุดเดียวกับแผ่นถ้าเชื่อม · จุดใต้แผ่นที่วางบนคานถ้าไม่เชื่อม"""
+        if welded is None or (i, j) in welded:
+            return int(N[i, j])
+        n = shadow.get((i, j))
+        if n is None:
+            n = shadow[(i, j)] = m.node_new(*m.xyz[int(N[i, j])])
+            m.spring(int(N[i, j]), "z", K_BEAR, other=n)
+        return n
+
     # คานขวางใต้พื้น (เชื่อมติดพื้นตลอดแนว)
     cmat = mats[s["cross"].get("mat", "SS400")]
     cm_off = (0.0, 0.0, -(tf / 2 + cm_sec.z_top))
-    cm_i = [I(x) for x in cm_x]
     j0, j1 = (J(-ry), J(ry)) if s["cross"].get("between_rails") else (0, ny - 1)
     for i in cm_i:
         for j in range(j0, j1):
-            m.beam(N[i, j], N[i, j + 1], cm_sec, cmat, "cross", off=cm_off)
+            m.beam(B(i, j), B(i, j + 1), cm_sec, cmat, "cross", off=cm_off)
 
     # คานขอบพื้น
     edge = s.get("edge")
@@ -605,13 +814,13 @@ def build(spec: dict):
             if es is None or (abs(abs(ys[j]) - ry) < 1 and not stacked):
                 continue                      # ไม่มีคานขอบข้าง หรือคานยาวอยู่ที่ขอบอยู่แล้ว
             for i in range(nx - 1):
-                m.beam(N[i, j], N[i + 1, j], es, em, "edge", off=(0.0, 0.0, -(tf / 2 + es.z_top)))
+                m.beam(B(i, j), B(i + 1, j), es, em, "edge", off=(0.0, 0.0, -(tf / 2 + es.z_top)))
         for i, key in ((0, "front"), (nx - 1, "rear")):
             if i in cm_i or not (edge.get(key) or es):
                 continue
             ends = sx.parse(edge[key]) if edge.get(key) else es       # คานปิดหัว/ท้ายคนละหน้าตัดได้
             for j in range(ny - 1):
-                m.beam(N[i, j], N[i, j + 1], ends, em, "edge", off=(0.0, 0.0, -(tf / 2 + ends.z_top)))
+                m.beam(B(i, j), B(i, j + 1), ends, em, "edge", off=(0.0, 0.0, -(tf / 2 + ends.z_top)))
 
     # คานกลางใต้พื้น (ตามยาว กึ่งกลางความกว้าง) เชื่อมติดพื้นและคานขวาง
     spine = s.get("spine")
@@ -619,7 +828,7 @@ def build(spec: dict):
         ss, sm = sx.parse(spine["sec"]), mats[spine.get("mat", "SS400")]
         jc = J(0)
         for i in range(nx - 1):
-            m.beam(N[i, jc], N[i + 1, jc], ss, sm, "spine", off=(0.0, 0.0, -(tf / 2 + ss.z_top)))
+            m.beam(B(i, jc), B(i + 1, jc), ss, sm, "spine", off=(0.0, 0.0, -(tf / 2 + ss.z_top)))
 
     # คานยาวคู่ในใต้พื้น (ซ้าย-ขวาของคานกลาง) เชื่อมติดพื้นและคานขวางเหมือนคานกลาง
     if inner:
@@ -627,12 +836,10 @@ def build(spec: dict):
         for y in (-yi, yi):
             jc = J(y)
             for i in range(nx - 1):
-                m.beam(N[i, jc], N[i + 1, jc], ns, nm, "inner", off=(0.0, 0.0, -(tf / 2 + ns.z_top)))
+                m.beam(B(i, jc), B(i + 1, jc), ns, nm, "inner", off=(0.0, 0.0, -(tf / 2 + ns.z_top)))
 
     # คานยาว
     rmat = mats[rl.get("mat", "SS400")]
-    ir0, ir1 = I(rx0), I(rx1)
-    jr = [J(-ry), J(ry)]
     if stacked:
         zr = -(tf / 2 + cm_sec.h + rail_sec.z_top)
         RN = {j: {i: m.node(xs[i], ys[j], zr) for i in range(ir0, ir1 + 1)} for j in jr}
@@ -645,11 +852,11 @@ def build(spec: dict):
         rail_off = (0.0, 0.0, 0.0)
     else:
         zr = -(tf / 2 + rail_sec.z_top)
-        RN = {j: {i: int(N[i, j]) for i in range(ir0, ir1 + 1)} for j in jr}
+        RN = {j: {i: B(i, j) for i in range(ir0, ir1 + 1)} for j in jr}
         rail_off = (0.0, 0.0, zr)
         for j in jr:
             for i in range(ir0, ir1):
-                m.beam(N[i, j], N[i + 1, j], rail_sec, rmat, "rail", off=rail_off)
+                m.beam(RN[j][i], RN[j][i + 1], rail_sec, rmat, "rail", off=rail_off)
     rail_beams = [k for k, b in enumerate(m.beams) if b.group == "rail"]
     if lower:
         lm = mats[lower.get("mat", "SS400")]
@@ -794,17 +1001,28 @@ def build(spec: dict):
             side = max(nodes, key=lambda n: abs(m.xyz[n][1] - m.xyz[a][1]))
             m.fix(side, "x", name)
 
+    mount_k = None
     if kind in ("dump", "flat"):
-        if mounts and mounts.get("x"):
+        if mounts:
+            word = "ฐานรอง" if kind == "dump" else "จุดยึด"
             nodes = [RN[j][I(x)] for x in mounts["x"] for j in jr]
-            labels = {RN[j][I(x)]: f"จุดยึด x={float(x):.0f}" for x in mounts["x"] for j in jr}
+            labels = {RN[j][I(x)]: f"{word} x={float(x):.0f}" for x in mounts["x"] for j in jr}
+            mount_k = float(mounts["k"]) if mounts.get("k") else None
         else:
             nodes = [RN[j][i] for j in jr for i in range(ir0, ir1 + 1)]
             labels = {n: "นั่งบนเฟรมล่าง" for n in nodes}
-        for n in nodes:
-            m.fix(n, "z", "rest")
+        if chassis:
+            # วางบนแชสซีรถ (2.12 A12): รางแชสซีใต้คานยาว รับที่เพลาหน้า-หลัง · จุดยึดต่อคานยาวกับรางแชสซีด้วยสปริงแนวดิ่ง
+            # แชสซีไม่มีน้ำหนัก (รับน้ำหนักตัวเองก่อนติดกระบะแล้ว) และไม่นำมาตัดสิน
+            _chassis(m, s, chassis, nodes, RN, jr, xs, ys, zr, rail_sec, mats, h, mount_k)
+        else:
+            for n in nodes:
+                if mount_k:                                  # จุดยึดยุบได้ (ยาง/แผ่นรอง/น็อต): สปริงแนวดิ่งต่อพื้นดิน
+                    m.spring(n, "z", mount_k, support="rest")
+                else:
+                    m.fix(n, "z", "rest")
         pin_plane("rest", nodes)
-        sup_info["rest"] = {"labels": labels, "discrete": bool(mounts and mounts.get("x"))}
+        sup_info["rest"] = {"labels": labels, "discrete": bool(mounts)}
     if lift:
         ih = I(lift["hinge_x"])
         ic = I(lift["cyl_x"])
@@ -828,8 +1046,8 @@ def build(spec: dict):
                 cyl_nodes = [line[J(y) - jr[0]] for y in cyl_y]
             else:
                 for j in range(jr[0], jr[1]):
-                    m.beam(N[ic, j], N[ic, j + 1], cs, rmat, "cyl", off=(0.0, 0.0, -(tf / 2 + cs.z_top)))
-                cyl_nodes = [int(N[ic, J(y)]) for y in cyl_y]
+                    m.beam(B(ic, j), B(ic, j + 1), cs, rmat, "cyl", off=(0.0, 0.0, -(tf / 2 + cs.z_top)))
+                cyl_nodes = [B(ic, J(y)) for y in cyl_y]
         else:
             cyl_nodes = [RN[J(y)][ic] if J(y) in jr else int(N[ic, J(y)]) for y in cyl_y]
         for n in cyl_nodes:
@@ -888,6 +1106,10 @@ def build(spec: dict):
     on_floor = set(int(n) for n in N.ravel())
     link_nodes = sorted({int(n) for b in m.beams if b.rigid and b.sec.name == "link"
                          for n in (b.n1, b.n2) if int(n) in on_floor})
+    # เชื่อมเป็นจุด/เป็นช่วง: แผ่นต่อกับคานที่จุดเดียว ความเค้นแผ่นที่จุดเชื่อมโตไม่หยุดเมื่อ Mesh ละเอียดขึ้น
+    # — ไม่นำมาตัดสินในรัศมี WELD_R (เล็กกว่า LINK_R: แผ่นที่วางบนคานระหว่างจุดเชื่อมยังรับโมเมนต์ข้ามคานจริง ต้องตัดสิน)
+    # ไม่มีจุดใดที่แผ่นวางเฉย ๆ บนคาน (ระยะเชื่อมถี่กว่า Mesh) = เท่ากับเชื่อมตลอดแนว ไม่มีจุดเชื่อมเดี่ยวให้ซ่อนยอด
+    weld_nodes = sorted({int(N[i, j]) for i, j in welded} - set(link_nodes)) if welded is not None and shadow else []
     # แนวที่รองรับแผ่นพื้นตามยาว (ขอบพื้น คานกลาง คานยาวคู่ใน คานยาวที่เชื่อมใต้พื้น): ขอบของช่องแผ่นตามขวาง
     ylines = {0, ny - 1}
     if spine and spine.get("sec"):
@@ -900,8 +1122,9 @@ def build(spec: dict):
             "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
             "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
-            "hot": hot_nodes, "link_nodes": link_nodes, "ylines": sorted(ylines), "tf": tf,
-            "floor_structural": floor_structural,
+            "hot": hot_nodes, "link_nodes": link_nodes, "weld_nodes": weld_nodes, "ylines": sorted(ylines), "tf": tf,
+            "floor_structural": floor_structural, "weld": weld, "shadow": len(shadow),
+            "mount_k": mount_k, "chassis": chassis, "pallets_default": bool(pals) and not s.get("pallets"),
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
             "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats}
     _cases(m, meta)
@@ -971,6 +1194,26 @@ def _cases(m: Model, meta: dict):
             lc = case("point0", "rest", "น้ำหนักโครงอย่างเดียว (ใช้คำนวณของหนักชิ้นเดียว)", df)
             lc.info["advisory"] = True
             lc.info["hidden"] = True         # ไม่แสดงเป็นกรณีโหลด ใช้ภายในเท่านั้น
+    if kind == "flat":
+        # ของบนพื้นเรียบจริงเป็นพาเลท ไม่ได้แผ่เต็มพื้น (2.12 A15): คานขวางใต้พาเลทรับมากกว่าแผ่เต็มพื้นเกือบเท่าตัว — ใช้ตัดสิน
+        pal = [p for p in meta["patches"] if p[0].startswith("pallet")]
+        if pal:
+            n = len(pal)
+            what = (f"พาเลท 1.2 × 1.0 ม. {n} ใบ ใบละ {pal[0][1]:,.0f} กก. (ตั้งต้น)" if meta.get("pallets_default")
+                    else f"พาเลทตามที่กำหนด {n} ใบ")
+            lc = case("pallet_road", "rest", f"วิ่งบนถนน {what} (× {df:g})", df,
+                      "น้ำหนักบรรทุกลงเป็นรอยพาเลท ใช้ตัดสินความเค้น")
+            patch_load(lc, "pallet", df)
+        # วางผิด (ไม่ใช้ตัดสินแบบ เหมือนหางลาก): ให้เห็นแรงที่จุดยึด (น็อตถูกดึงขึ้นหรือไม่) และคานยาว
+        xm = float(xs[int(np.abs(xs - L / 2).argmin())])
+        lc = case("rear", "rest", "วางผิด: ของทั้งหมดอยู่ครึ่งท้าย (จอดนิ่ง)", 1.0,
+                  f"น้ำหนักบรรทุกทั้งหมดอยู่หลัง x={xm:,.0f} มม. ไม่ใช้ตัดสินแบบ")
+        uniform(lc, pay, 1.0, x0=xm)
+        lc.info["advisory"] = True
+        lc = case("oneside", "rest", "วางผิด: ของทั้งหมดอยู่ข้างเดียว (จอดนิ่ง)", 1.0,
+                  "น้ำหนักบรรทุกทั้งหมดอยู่ครึ่งซ้าย (y ติดลบ) ไม่ใช้ตัดสินแบบ")
+        uniform(lc, pay, 1.0, y1=0.0)
+        lc.info["advisory"] = True
     if kind == "dump":
         dl = float(s.get("df_lift", 1.2))
         lc = case("lift", "lift", f"เริ่มยกดั้มพ์ บรรทุกเต็มพิกัด (× {dl:g})", dl,
@@ -1048,18 +1291,19 @@ def _floor_sag(wz, xs, cm_i):
 
 
 LINK_R = 100.0      # มม. — รอบจุดต่อแข็งเกร็งที่ลงแผ่นพื้นจุดเดียว: ความเค้นแผ่นไม่นำมาตัดสิน (รัศมีคงที่ ไม่ขึ้นกับ Mesh)
+WELD_R = 50.0       # มม. — รอบจุดเชื่อมเป็นจุด/เป็นช่วงของแผ่นพื้น (ยาวรอยเชื่อมราว 25–50 มม.) (2.12 A13)
 
 
 def _link_zone(meta: dict, X: np.ndarray) -> np.ndarray:
     """จุดต่อที่อยู่ห่างจุดต่อแข็งเกร็งบนแผ่นพื้นไม่เกิน LINK_R (ยอดความเค้นเฉพาะจุด โตไม่หยุดเมื่อ Mesh ละเอียดขึ้น)"""
     zone = np.zeros(len(X), bool)
-    ln = meta.get("link_nodes") or []
-    if not ln:
-        return zone
-    H = X[ln]
-    r2 = (LINK_R + 0.5) ** 2
-    for a in range(0, len(H), 16):                       # ทีละชุด ไม่จองเมทริกซ์ระยะทั้งก้อน
-        zone |= (((X[:, None, :] - H[None, a:a + 16, :]) ** 2).sum(axis=2) <= r2).any(axis=1)
+    for ln, rad in ((meta.get("link_nodes") or [], LINK_R), (meta.get("weld_nodes") or [], WELD_R)):
+        if not ln:
+            continue
+        H = X[ln]
+        r2 = (rad + 0.5) ** 2
+        for a in range(0, len(H), 16):                   # ทีละชุด ไม่จองเมทริกซ์ระยะทั้งก้อน
+            zone |= (((X[:, None, :] - H[None, a:a + 16, :]) ** 2).sum(axis=2) <= r2).any(axis=1)
     return zone
 
 
@@ -1222,8 +1466,55 @@ def _point_allow(meta: dict, m: Model, r: dict, r0: dict, hot, lim: dict, gf: fl
     return out
 
 
-def analyze(spec: dict, detail: bool = True) -> dict:
-    """สร้างโมเดล แก้ทุกกรณีโหลด และสรุปผลตรวจ — คืนค่าที่แปลงเป็น JSON ได้"""
+def _node_reac(r: dict, labels: dict) -> dict:
+    """แรงที่จุดรองรับแต่ละจุด (นิวตัน แนวดิ่ง บวก = ดันขึ้น): จุดตรึง + สปริงต่อพื้นดิน (ใน reactions) + สปริงต่อแชสซี"""
+    out: dict[int, float] = {}
+    for node, f in r["reactions"].items():
+        if node in labels:
+            out[node] = out.get(node, 0.0) + float(f[2])
+    for sp in r.get("springs") or []:
+        if sp["other"] is not None and sp["dof"] == 2 and sp["node"] in labels:
+            out[sp["node"]] = out.get(sp["node"], 0.0) + sp["force"]
+    return out
+
+
+BOUND_PARTS = ("rail",)      # ชิ้นที่แสดงช่วง จุดยึดแข็ง – แชสซีอ่อนตัว (คานยาวรับผลการแอ่นของแชสซีมากที่สุด)
+
+
+def _flex_bound(s: dict) -> dict | None:
+    """ค่าบนของความเค้นคานยาวกระบะพื้นเรียบ เมื่อยังไม่มีข้อมูลแชสซี: วางบนแชสซี (ข้อมูลรถ หรือแชสซีสมมติ) แทนจุดยึดแข็ง
+    คืน {"chassis": ..., "cases": {ชื่อกรณี: {ชิ้น: (MPa, x, y)}}} — ใช้แสดงเป็นช่วง ไม่ใช้ตัดสิน"""
+    if s["kind"] != "flat" or s.get("chassis") or not (s.get("mounts") or {}).get("x"):
+        return None
+    ch = chassis_bound(s)
+    m, meta = build({**s, "chassis": {k: v for k, v in ch.items() if k in ("sec", "wheelbase", "rear_axle_x")}})
+    m.cases = [lc for lc in m.cases if not lc.info.get("advisory")]
+    res = solve(m)
+    X = m.coords
+    out = {}
+    for lc in m.cases:
+        r = res[lc.name]
+        row = {}
+        for g in BOUND_PARTS:
+            sel = [k for k, b in enumerate(m.beams) if b.group == g and not b.rigid]
+            if sel:
+                k = max(sel, key=lambda i: r["beam_stress"][i])
+                c = (X[m.beams[k].n1] + X[m.beams[k].n2]) / 2
+                row[g] = (float(r["beam_stress"][k]), float(c[0]), float(c[1]))
+        out[lc.name] = row
+    return {"chassis": ch, "cases": out}
+
+
+def chassis_text(ch: dict) -> str:
+    src = ("ฐานล้อและระยะเพลาหน้าถึงหน้ากระบะจากข้อมูลรถ" if ch.get("src") == "vehicle"
+           else "ฐานล้อและตำแหน่งเพลาหลังสมมติ")
+    return (f"แชสซีรถกระบะทั่วไป (สมมติ ไม่ใช่ข้อมูลผู้ผลิต): ราง {ch['sec']} ฐานล้อ {float(ch['wheelbase']):,.0f} มม. "
+            f"เพลาหลังที่ x={float(ch['rear_axle_x']):,.0f} มม. ({src})")
+
+
+def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
+    """สร้างโมเดล แก้ทุกกรณีโหลด และสรุปผลตรวจ — คืนค่าที่แปลงเป็น JSON ได้
+    bounds=False: ไม่คำนวณช่วงค่าที่ยังไม่รู้ (แชสซี) — ผู้ช่วยหาน้ำหนักบรรทุกสูงสุดใช้ เพราะช่วงไม่ใช้ตัดสิน"""
     t0 = time.time()
     m, meta = build(spec)
     s = meta["spec"]
@@ -1237,11 +1528,19 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     X = m.coords
     N, xs, ys = meta["N"], meta["xs"], meta["ys"]
     cm_i, jr = meta["cm_i"], meta["jr"]
-    groups = sorted({b.group for b in m.beams if not b.rigid} | {sh.group for sh in m.shells})
+    groups = sorted(({b.group for b in m.beams if not b.rigid} | {sh.group for sh in m.shells}) - {"chassis"})
     bgroup = np.array([("" if b.rigid else b.group) for b in m.beams])
     bfy = np.array([b.mat["fy"] for b in m.beams])
     mass = m.mass_by_group()
+    mass.pop("chassis", None)                        # แชสซีรถ ไม่ใช่ส่วนของกระบะ (ไม่มีน้ำหนักในโมเดล)
     body_kg = sum(mass.values())
+    bound = None
+    if bounds:
+        try:
+            bound = _flex_bound(s)
+        except (ValueError, Unstable):                # ช่วงเป็นข้อมูลเสริม: คำนวณไม่ได้ = ไม่แสดงช่วง ไม่ทำให้ผลหลักล้ม
+            bound = None
+    needs_chassis = []
 
     cases_out, checks = [], []
     hot_by: dict[str, np.ndarray] = {}
@@ -1327,6 +1626,30 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                 add(g, "ความเค้นรวม (ดัด+แรงตามแนว+เฉือน)", r["beam_stress"][k], bfy[k] / lim["sf"],
                     "MPa", f"x={c[0]:.0f} y={c[1]:.0f}", key="beam", fy=bfy[k])
 
+        # ช่วงค่าที่คาดว่าจะวัดได้จริง: จุดยึดแข็ง – วางบนแชสซีที่อ่อนตัว (2.12 A12) · ไม่เปลี่ยนผลตัดสิน
+        bc = (bound or {}).get("cases", {}).get(lc.name) if not advisory else None
+        if bc:
+            for row in rows:
+                hb = bc.get(row["part"]) if row["key"] == "beam" else None
+                if not hb:
+                    continue
+                lo_, hi_ = sorted((row["value"], hb[0]))
+                row["range"] = [lo_, hi_]
+                row["bound"] = {"kind": "chassis", "value": hb[0], "util": hb[0] / row["limit"] if row["limit"] else 0.0,
+                                "where": f"x={hb[1]:.0f} y={hb[2]:.0f}"}
+                need = row["limit"] and hb[0] / row["limit"] > FAIL_AT
+                lo_lab = f"จุดยึดยุบได้ {meta['mount_k']:,.0f} นิวตัน/มม." if meta.get("mount_k") else "จุดยึดแข็ง"
+                row["sub"] = (f"ค่าที่คาดว่าจะวัดได้จริง {lo_:,.0f}–{hi_:,.0f} MPa ({lo_lab} – แชสซีรถอ่อนตัว)"
+                              f" · ตัดสินที่{lo_lab}"
+                              + (f" · ค่าบนเกินเกณฑ์ ({pct(hb[0] / row['limit'])} %) — ต้องมีข้อมูลแชสซี" if need else ""))
+                if need:
+                    row["needs"] = "chassis"
+                    needs_chassis.append(row)
+        elif meta.get("chassis") and not advisory:
+            for row in rows:
+                if row["part"] in BOUND_PARTS and row["key"] == "beam":
+                    row["sub"] = "วางบนแชสซีตามข้อมูลที่กรอก (ฐานล้อ ตำแหน่งเพลา หน้าตัดราง)"
+
         # ระยะยุบ
         if fnl and fnl["sag"]:                         # พื้นยุบระหว่างคานขวาง (ช่องที่ใกล้เกณฑ์มากสุด)
             bs = fnl["sag"]
@@ -1393,12 +1716,20 @@ def analyze(spec: dict, detail: bool = True) -> dict:
             add("side", f"ขอบบนฝาข้างเบ่งออก (ฝาสูง {H:.0f} มม.)", d[k], H / lim["cantilever_ratio"] * 2,
                 "มม.", f"x={X[topn[k], 0]:.0f}", "defl", "side_bulge")
 
-        # แรงที่จุดรองรับ
+        # แรงที่จุดรองรับ (จุดตรึง + สปริงของจุดยึด/แชสซี)
         reac: dict[str, float] = {}
-        for node, f in r["reactions"].items():
-            lab = sup["labels"].get(node)
-            if lab:
-                reac[lab] = reac.get(lab, 0.0) + float(f[2])
+        nreac = _node_reac(r, sup["labels"])
+        for node, lab in sup["labels"].items():          # เรียงตามจุดรองรับ (หน้าไปท้าย) ไม่ใช่ตามชนิดการยึด
+            if node in nreac:
+                reac[lab] = reac.get(lab, 0.0) + nreac[node]
+        if sup["discrete"] and lc.support == "rest" and nreac:
+            # จุดยึดถูกดึงขึ้น (น็อตยึดรับแรงดึง) — บอกเป็นข้อมูล ไม่ใช้ตัดสิน (2.12 A15)
+            n_up = min(nreac, key=nreac.get)
+            kg_up = -nreac[n_up] / G * 1000 / gf
+            if kg_up > 0.5:
+                ur = add("mount", f"{sup['labels'][n_up]} ถูกดึงขึ้น (น็อตยึดรับแรงดึง)", kg_up, 0.0, "กก.",
+                         f"x={X[n_up, 0]:.0f} y={X[n_up, 1]:.0f}", "reac", "mount_uplift", info=True)
+                ur["sub"] = "จุดยึดนี้ไม่ได้กดลงบนแชสซี แต่ถูกดึงขึ้น — ตรวจขนาดน็อต/ขายึดให้รับแรงดึงได้"
         total_kg = float(-r["applied"][2]) / G * 1000
         ud = u[:, :3] / gf                             # น้ำหนักใช้งาน · แผ่นพื้นยุบมาก: ใช้ค่าที่คาดว่าจะวัดได้จริง (ค่าที่ใช้ตัดสิน)
         if fnl:
@@ -1469,8 +1800,45 @@ def analyze(spec: dict, detail: bool = True) -> dict:
     if s["mesh"] > FLOOR_MESH and fu >= 0.7:
         out["floor_mesh_note"] = (f"Mesh {s['mesh']:g} มม.: ความเค้นแผ่นพื้นอาจต่ำกว่าค่าจริงราว 10–20 % "
                                   f"(แผ่นพื้นใช้ไป {fu * 100:.0f} % ของเกณฑ์) — ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh 40–{FLOOR_MESH:g} มม.")
+    if meta["weld"] != "continuous" and meta["shadow"] and s["mesh"] > WELD_MESH:
+        out["weld_mesh_note"] = (f"แผ่นพื้นไม่ได้เชื่อมตลอดแนว: ที่ Mesh {s['mesh']:g} มม. ความเค้นแผ่นพื้นอาจต่ำกว่าค่าที่ Mesh 25 มม. ราว 10–20 % "
+                                 f"— ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh ไม่เกิน {WELD_MESH:g} มม.")
+    out["assumptions"] = _assumptions(s, meta, bound)
+    if needs_chassis:
+        w = max(needs_chassis, key=lambda c: c["bound"]["util"])
+        out["chassis_note"] = (f"ต้องมีข้อมูลแชสซี: {w['label']} ตัดสินที่จุดยึดแข็งได้ {pct(w['util'])} % ของเกณฑ์ "
+                               f"แต่ถ้าแชสซีรถอ่อนตัว อาจถึง {pct(w['bound']['util'])} % — กรอกข้อมูลแชสซี (หน้าตัดราง ฐานล้อ ตำแหน่งเพลาหลัง)"
+                               " หรือวัดคานยาวเทียบแชสซีตอนทดสอบบรรทุก ก่อนใช้ผลคานยาวนี้")
+    if bound:
+        out["bound"] = {"chassis": bound["chassis"], "text": chassis_text(bound["chassis"])}
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
+    return out
+
+
+def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
+    """สมมติฐานที่ปรับเทียบกับของจริงได้ (พิมพ์ในรายงานและแสดงในหน้าผลทุกครั้ง)"""
+    out = [{"k": "weld", "t": weld_label(meta["weld"])}]
+    kind = s["kind"]
+    if kind in ("flat", "dump"):
+        mt = s.get("mounts") if (s.get("mounts") or {}).get("x") else None
+        word = "ฐานรองกระบะ" if kind == "dump" else "จุดยึดกับแชสซี"
+        if not mt:
+            out.append({"k": "mounts", "t": "กระบะนั่งบนเฟรมล่างตลอดแนวคานยาว" if kind == "dump"
+                        else "คานยาวนั่งบนแชสซีตลอดแนว"})
+        else:
+            k = meta.get("mount_k")
+            t = f"{word} {len(mt['x'])} ตำแหน่ง ข้างละจุด " + (f"ยุบได้ {k:,.0f} นิวตัน/มม. ต่อจุด" if k else "แข็ง (ไม่ยุบ)")
+            ch = meta.get("chassis")
+            if ch:
+                t += (f" · วางบนแชสซีตามข้อมูลที่กรอก: ราง {ch['sec']} ฐานล้อ {float(ch['wheelbase']):,.0f} มม. "
+                      f"เพลาหลังที่ x={float(ch['rear_axle_x']):,.0f} มม.")
+            elif kind == "flat":
+                t += " · ยังไม่มีข้อมูลแชสซี: คานยาวแสดงเป็นช่วง จุดยึดแข็ง – " + (chassis_text(bound["chassis"]) if bound else "แชสซีอ่อนตัว")
+            out.append({"k": "mounts", "t": t})
+    if kind == "flat" and meta.get("pallets_default"):
+        n = sum(1 for p in meta["patches"] if p[0].startswith("pallet"))
+        out.append({"k": "pallets", "t": f"น้ำหนักบรรทุกเป็นพาเลท 1.2 × 1.0 ม. {n} ใบ วางเรียงกลางพื้น (ตั้งต้น) — ถ้าของจริงวางต่างจากนี้ ให้กรอกพาเลทตามจริง"})
     return out
 
 

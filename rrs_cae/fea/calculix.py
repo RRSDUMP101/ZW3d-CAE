@@ -4,6 +4,7 @@
 * คาน → B31 หนึ่งตัวต่อสี่เหลี่ยมหนึ่งชิ้นของหน้าตัด (*BEAM SECTION, SECTION=RECT พร้อม OFFSET)
   CalculiX มีหน้าตัดสำเร็จแค่สี่เหลี่ยมกับวงรี หน้าตัดกล่อง ราง ตัวยู จึงประกอบจากแผ่นสี่เหลี่ยมหลายชิ้น
 * ตัวต่อแข็งเกร็ง → B31 หน้าตัดตัน · ก้านปลายหมุน → T3D2
+* สปริงแกนเดียวของชุดจุดรองรับที่ส่งออก → SPRING1 (ต่อพื้นดิน เช่น จุดยึดแชสซียืดหยุ่น) / SPRING2 (ระหว่างสองจุด เช่น แผ่นพื้นวางบนคาน)
 * โหลดของกรณีที่เลือกส่งออกเป็นแรงที่จุดต่อ (*CLOAD) ชุดเดียวกับที่ตัวแก้ RRS ใช้ ผลจึงเทียบกันได้ตรง ๆ
 
 หน่วย มม. · นิวตัน · MPa · ตัน
@@ -151,6 +152,19 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
                 f"*BEAM SECTION, ELSET={name}, MATERIAL={matname}, SECTION=RECT, ORIENTATION={ori}, "
                 f"OFFSET1={-(oz + cz) / d:.6g}, OFFSET2={(oy + cy) / w:.6g}\n"
                 f"{d:.6g}, {w:.6g}\n{z[0]:.6g}, {z[1]:.6g}, {z[2]:.6g}")
+
+    # สปริงที่ทำงานในชุดจุดรองรับของกรณีนี้ (2.12): แยกชุดตามชนิด องศาอิสระ และค่า k
+    spr: dict[tuple, list] = {}
+    for node, dof, k, _sup, other in m.springs_for(lc.support):
+        spr.setdefault((other is None, dof, k), []).append((node, other))
+    for (ground, dof, k), items in spr.items():
+        count += 1
+        name = _name(f"K_{count}")
+        out.append(f"*ELEMENT, TYPE={'SPRING1' if ground else 'SPRING2'}, ELSET={name}")
+        for node, other in items:
+            eid += 1
+            out.append(f"{eid}, {node + 1}" + ("" if ground else f", {other + 1}"))
+        sections.append(f"*SPRING, ELSET={name}\n{dof + 1}" + ("" if ground else f", {dof + 1}") + f"\n{k:.6f}")      # ccx 2.21 อ่านค่าที่ไม่มีจุดทศนิยมหรือมี e+ ไม่ได้
 
     out[node_at:node_at] = mid_lines
     out.append("*NSET, NSET=Ncorner, GENERATE")

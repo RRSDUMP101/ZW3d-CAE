@@ -614,9 +614,15 @@ const FEA = (() => {
       + fld("ตัวคูณแรงกระแทกขณะวิ่ง", N("df", "", 0.1))
       + (k === "dump" ? fld("ตัวคูณตอนเริ่มยก", N("df_lift", "", 0.1)) : "")
       + fld("ขนาด Mesh (ใช้ตัดสินแบบ: ไม่เกิน 75)", N("mesh", "mm", 5)));
+    const wv = gp(s, "floor.weld") || "continuous", wmode = typeof wv === "object" ? "pitch" : wv;
+    const WELD = `<div class="unit"><select data-weld>${[["continuous", "เชื่อมตลอดแนวคาน"], ["pitch", "เชื่อมเป็นช่วง ๆ ทุก …"], ["none", "วางเฉย ๆ ไม่ได้เชื่อม"]].map(([k_, t_]) =>
+      `<option value="${k_}" ${k_ === wmode ? "selected" : ""}>${t_}</option>`).join("")}</select>
+      <input type="text" inputmode="decimal" class="mono" data-weld-pitch value="${typeof wv === "object" ? wv.pitch : ""}" placeholder="ระยะ" ${wmode === "pitch" ? "" : "hidden"}><span>${wmode === "pitch" ? "mm" : ""}</span></div>`;
     h += sec("แผ่นพื้น",
       fld("ความหนา", N("floor.t", "mm", 0.1)) + fld("วัสดุ", M("floor.mat"))
-      + fld("", B("floor.structural", "เชื่อมติดโครง (ช่วยรับแรงดัด)"), "full"));
+      + fld("แผ่นพื้นกับคานใต้พื้น", WELD)
+      + fld("", B("floor.structural", "เชื่อมติดโครง (ช่วยรับแรงดัด)"), "full")
+      + `<p class="cmd-note">ดูจากแบบหรือของจริงว่าแผ่นพื้นเชื่อมกับคานอย่างไร — เชื่อมเป็นช่วง/ไม่เชื่อม คานขวางรับแรงมากขึ้น (ทุกจุดที่คานตัดกันนับว่าเชื่อมเสมอ) · ไม่ติ๊ก "เชื่อมติดโครง" = แผ่นพื้นไม่ช่วยรับแรงดัดเลย</p>`);
     h += sec("คานขวาง / กระดูกรองพื้น",
       fld("หน้าตัด", X("cross.sec", "hat 60x60x3")) + fld("วัสดุ", M("cross.mat"))
       + fld("ตำแหน่งคานขวางแต่ละตัว (ห่างจากหน้า)", Ls("cross.x"), "full")
@@ -657,6 +663,10 @@ const FEA = (() => {
         + fld("คานรับหัวกระบอก", X("lift.cyl_sec"))
         + fld("มุมกระบอกตอนเริ่มยก", N("lift.cyl_angle", "° จากแนวนอน", 1))
         + fld("กระบอกรับได้", N("lift.cyl_cap_kg", "kg", 100)));
+      h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
+        fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
+        + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
+        + `<p class="cmd-note">เว้นว่าง = กระบะนั่งบนเฟรมล่างตลอดแนวคานยาว (ตั้งต้น) · ถ้ากระบะวางบนแผ่นรอง/ยางเป็นจุด ๆ ให้ใส่ตำแหน่ง — คานยาวรับแรงมากขึ้นหลายเท่า · ความแข็งเว้นว่าง = ฐานรองแข็ง</p>`, !!(s.mounts && s.mounts.x));
       h += sec("ของหนักกดเป็นจุด และวัสดุเต็มขอบ",
         fld("น้ำหนักของชิ้นเดียว", N("point.kg", "kg", 50))
         + fld("พื้นที่กด ยาว × กว้าง", `<div class="unit">${N("point.a")}${N("point.b", "mm")}</div>`)
@@ -665,7 +675,16 @@ const FEA = (() => {
     if (k === "flat") {
       h += sec("จุดยึดกับแชสซี",
         fld("ตำแหน่งจุดยึด (ห่างจากหน้า)", Ls("mounts.x"), "full")
-        + `<p class="cmd-note">เว้นว่าง = นั่งบนคานยาวตลอดแนว</p>`);
+        + fld("ความแข็งจุดยึด ต่อจุด (ไม่บังคับ)", N("mounts.k", "N/mm", 500))
+        + `<p class="cmd-note">เว้นว่าง = นั่งบนคานยาวตลอดแนว · ความแข็งเว้นว่าง = จุดยึดแข็ง ไม่ยุบ (ใส่เมื่อวัดได้จากการทดสอบบรรทุก: แรงที่จุดยึด ÷ ระยะยุบระหว่างคานยาวกับแชสซี)</p>`
+        + fld("", opt("chassis", "มีข้อมูลแชสซีรถ (หน้าตัดราง ฐานล้อ ตำแหน่งเพลาหลัง)"), "full")
+        + fld("หน้าตัดรางแชสซี", X("chassis.sec", "channel 150x60x4"))
+        + fld("ฐานล้อ", N("chassis.wheelbase", "mm", 5))
+        + fld("เพลาหลัง ห่างจากหน้ากระบะ", N("chassis.rear_axle_x", "mm", 5))
+        + `<p class="cmd-note">ไม่มีข้อมูลแชสซี = ตัดสินที่จุดยึดแข็ง และแสดงความเค้นคานยาวเป็นช่วง ถึงค่าที่แชสซีรถอ่อนตัว (แชสซีสมมติ) ถ้าค่าบนเกินเกณฑ์ จะขึ้นว่า "ต้องมีข้อมูลแชสซี"</p>`);
+      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้า, ยาว, กว้าง)",
+        `<div class="fld full"><textarea rows="3" data-pallets placeholder="เว้นว่าง = พาเลท 1.2 × 1.0 ม. วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน">${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea>
+        <small>เว้นว่าง = พาเลท 1.2 × 1.0 ม. จำนวน ${Math.max(0, Math.floor((s.L || 0) / 1200))} ใบ วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน — กรณี "พาเลท" ใช้ตัดสินแบบ</small></div>`, false);
       h += sec("พาเลท/ของหนักชิ้นเดียว",
         fld("น้ำหนัก", N("point.kg", "kg", 50))
         + fld("ขนาดรอย ยาว × กว้าง", `<div class="unit">${N("point.a")}${N("point.b", "mm")}</div>`), false);
@@ -734,7 +753,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (root === "vehicle") setp(s, p, null);
+          if (root === "vehicle" || p === "mounts.k" || root === "chassis") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (gp(st.spec, p) != null && p !== "cross.first") errs.push([el, "ช่องนี้ว่าง — ใส่ตัวเลข"]);
           return;
@@ -748,6 +767,7 @@ const FEA = (() => {
       } else if (t === "sec") {
         if (el.value.trim() === "") {
           if (p === "spine.sec") s.spine = null;
+          else if (p === "chassis.sec") setp(s, p, null);
           else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
           return;
@@ -783,6 +803,17 @@ const FEA = (() => {
       if (bad.length) errs.push([pal, `${bad.join(" · ")} — บรรทัดละ 4 ค่า: กก. · ศูนย์ห่างจากหน้าตู้ · ยาว · กว้าง (คั่นด้วยเว้นวรรค)`]);
       else s.pallets = rows;
     }
+    const wsel = $("[data-weld]", body);
+    if (wsel) {
+      s.floor = s.floor || {};
+      if (wsel.value === "pitch") {
+        const pe = $("[data-weld-pitch]", body), r = pnum(pe.value);
+        if (r.err || r.empty || !(r.v > 0)) errs.push([pe, r.err || "ใส่ระยะห่างจุดเชื่อม (มม. ศูนย์ถึงศูนย์)"]);
+        else s.floor.weld = { pitch: r.v };
+      } else s.floor.weld = wsel.value;
+    }
+    if (s.mounts && !(s.mounts.x || []).length) s.mounts = s.kind === "flat" ? s.mounts : null;
+    if (s.chassis && !s.chassis.sec && !s.chassis.wheelbase && !s.chassis.rear_axle_x) s.chassis = null;
     if (s.edge && !s.edge.sec && !s.edge.front && !s.edge.rear) s.edge = null;
     if (s.inner && !s.inner.sec) s.inner = null;
     if (s.inner && !(s.inner.spacing > 0)) errs.push([$('[data-p="inner.spacing"]', body), "ใส่ระยะห่างระหว่างคานยาวคู่ใน (วัดกึ่งกลางถึงกึ่งกลาง)"]);
@@ -946,6 +977,12 @@ const FEA = (() => {
         // เลือกเหล็กนอกสต็อก: เตือนที่ช่องทันที
         const matWarn = el => fldMsg(el, st.grades.includes(el.value) ? "" : `${el.value} ไม่มีในสต็อก — ผลจะใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น`);
         $$("[data-mat]", body).forEach(el => { matWarn(el); el.classList.remove("bad"); el.addEventListener("change", () => { matWarn(el); el.classList.remove("bad"); }); });
+        const ws = $("[data-weld]", body);                // เชื่อมเป็นช่วง: เปิดช่องระยะห่างจุดเชื่อม
+        if (ws) ws.onchange = () => {
+          const pe = $("[data-weld-pitch]", body), on = ws.value === "pitch";
+          pe.hidden = !on; pe.nextElementSibling.textContent = on ? "mm" : "";
+          if (on) pe.focus();
+        };
         const v = $("[data-veh]", body);
         if (v) v.onchange = () => {
           const row = st.vehicles.find(x => String(x.id) === v.value);
@@ -1738,6 +1775,10 @@ const FEA = (() => {
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
+      + (r.weld_mesh_note ? `<div class="warnbar">${esc(r.weld_mesh_note)}</div>` : "")
+      + (r.chassis_note ? `<div class="warnbar"><b>${esc(r.chassis_note)}</b></div>` : "")
+      + ((r.assumptions || []).length ? `<div class="cmd-note asm-list" data-fea-asm><b>สมมติฐานในการคำนวณ (ปรับให้ตรงของจริงได้เมื่อวัดหรือตรวจแบบแล้ว):</b>
+        <ul>${r.assumptions.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : "")
       + (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
         ถ้าจะผลิตด้วยเหล็กในสต็อก (${esc(st.grades.join(", "))}) ให้กด <b>แก้ค่า</b> เปลี่ยนวัสดุแล้ววิเคราะห์ใหม่ · ซื้อเกรดนี้เป็นประจำ: เพิ่มใน "สต็อกเหล็ก"</div>` : "")
       + (pend.length ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>

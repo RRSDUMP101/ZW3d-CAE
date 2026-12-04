@@ -382,7 +382,7 @@ def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
 
     def run(p):
         state["runs"] += 1
-        r = body.analyze(_scaled(spec, p, p1), detail=False)
+        r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False)     # ช่วงแชสซีไม่ใช้ตัดสิน
         return {(*check_key(k), k["kind"]): k for k in _judged(r)}, r
 
     rows1, r1 = run(p1)
@@ -752,7 +752,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     def run(s, mesh=None):
         state["runs"] += 1
         return body.analyze({**s, "mesh": mesh or state["mesh"], **({"materials": mats} if mats else {})},
-                            detail=False)
+                            detail=False, bounds=False)
 
     say("คำนวณแบบตั้งต้น")
     first = run(cur, real_mesh)

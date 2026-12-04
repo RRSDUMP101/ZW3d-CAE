@@ -59,7 +59,9 @@ class Model:
         self.beams: list[Beam] = []
         self.shells: list[Shell] = []
         self.supports: dict[str, dict[int, set]] = {"default": {}}
-        self.springs: list[tuple] = []            # (node, dof, k)
+        # สปริงแกนเดียว (node, dof, k, support, other): other=None ต่อพื้นดิน · other=จุดต่อ = ต่อระหว่างสองจุด
+        # support=None ทำงานทุกชุดจุดรองรับ · ชื่อชุด = ทำงานเฉพาะกรณีโหลดที่ใช้ชุดนั้น (เช่น จุดยึดตอนวิ่ง ไม่ใช่ตอนยกดั้มพ์)
+        self.springs: list[tuple] = []
         self.cases: list[LoadCase] = []
         self.extra_mass: list[tuple] = []         # (node, ตัน) มวลที่ไม่ใช่โครงสร้าง
 
@@ -72,6 +74,11 @@ class Model:
             self._index[key] = i
             self.xyz.append((float(x), float(y), float(z)))
         return i
+
+    def node_new(self, x: float, y: float, z: float) -> int:
+        """จุดต่อใหม่ที่ตำแหน่งซ้ำกับจุดเดิมได้ (ไม่ลงทะเบียนให้ find/node หาเจอ) เช่น จุดบนคานใต้แผ่นพื้นที่ไม่ได้เชื่อม"""
+        self.xyz.append((float(x), float(y), float(z)))
+        return len(self.xyz) - 1
 
     def find(self, x: float, y: float, z: float) -> int | None:
         return self._index.get((round(x / self.tol), round(y / self.tol), round(z / self.tol)))
@@ -109,6 +116,16 @@ class Model:
     def fix(self, node: int, dofs="x y z", support: str = "default"):
         s = self.supports.setdefault(support, {})
         s.setdefault(node, set()).update(DOF[d] for d in dofs.split())
+
+    def spring(self, node: int, dof: str, k: float, support: str | None = None, other: int | None = None):
+        """สปริงแกนเดียว k (นิวตัน/มม.) ที่องศาอิสระ dof — ต่อพื้นดิน หรือต่อกับจุด other (แรงเท่ากันตรงข้าม)"""
+        if not k > 0:
+            raise ValueError("ค่าความแข็งสปริงต้องมากกว่า 0")
+        self.springs.append((int(node), DOF[dof], float(k), support, None if other is None else int(other)))
+
+    def springs_for(self, support: str) -> list[tuple]:
+        """สปริงที่ทำงานในชุดจุดรองรับนี้"""
+        return [s for s in self.springs if s[3] is None or s[3] == support]
 
     def case(self, name: str, support: str = "default", title: str = "") -> LoadCase:
         lc = LoadCase(name, support, title or name)

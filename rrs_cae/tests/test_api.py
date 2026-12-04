@@ -318,6 +318,14 @@ try:
     long_post("/api/fea/stock", {"reset": True})
     code, msg = bad_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100, "L": 2000}, "detail": False})
     ok("ย่อพื้นแล้วตำแหน่งคานขวางเกินพื้น ต้องแจ้ง ไม่คำนวณเงียบ ๆ", code == 400 and "อยู่นอกพื้น" in msg, msg)
+    # 2.12 ขั้น 6: สมมติฐานที่ปรับได้ ส่งกลับในผลและในค่าที่บันทึก
+    fw = long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100, "floor": {"weld": {"pitch": 300}},
+                                             "mounts": {"k": 5000}}, "detail": False})
+    ok("พื้นเรียบ: การเชื่อมแผ่นพื้นและความแข็งจุดยึดกลับมาในค่าที่ใช้ และมีรายการสมมติฐาน",
+       fw["spec"]["floor"]["weld"] == {"pitch": 300} and fw["spec"]["mounts"]["k"] == 5000
+       and any("ทุก 300 มม." in a_["t"] for a_ in fw["assumptions"]) and any(c["key"] == "pallet_road" for c in fw["cases"]))
+    code, msg = bad_post("/api/fea/run", {"spec": {"kind": "trailer", "mesh": 120, "chassis": {"sec": "channel 150x60x4"}}, "detail": False})
+    ok("ข้อมูลแชสซีใช้กับพื้นเรียบเท่านั้น: หางลากต้องแจ้ง", code == 400 and "แชสซี" in msg, msg)
     vok = long_post("/api/fea/run", {"spec": {"kind": "dump", "mesh": 100, "vehicle": {
         "name": "ทดสอบ", "wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000, "gvm": 4500}}, "detail": False})
     ok("กรอกข้อมูลรถครบแล้วไม่ค้างเรื่องน้ำหนักลงเพลา", not any(q["key"] == "vehicle" for q in vok["pending"]))

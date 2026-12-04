@@ -476,10 +476,16 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
     gf = lc.info["gf"]
     labels = meta["sup"][lc.support]["labels"]
     rows = []
+    nr = body._node_reac(r, labels)                  # จุดตรึง + สปริงของจุดยึด/แชสซี (2.12)
+    # CalculiX: แรงที่จุดตรึงจาก RF · จุดที่ยึดด้วยสปริง = -k × (ระยะเคลื่อนของจุดนี้ - ปลายอีกข้าง) จากผลของ ccx เอง
+    cz = {n: d["rf"].get(n, [0, 0, 0])[2] for n in labels if 2 in m.supports.get(lc.support, {}).get(n, ())}
+    for node, dof, k, _sup, other in m.springs_for(lc.support):
+        if dof == 2 and node in labels and node in d["u"] and (other is None or other in d["u"]):
+            cz[node] = cz.get(node, 0.0) - k * (d["u"][node][2] - (d["u"][other][2] if other is not None else 0.0))
     for lab in sorted(set(labels.values())):
         ns = [n for n, l in labels.items() if l == lab]
-        a = sum(float(r["reactions"][n][2]) for n in ns if n in r["reactions"]) / body.G * 1000 / gf
-        b = sum(d["rf"].get(n, [0, 0, 0])[2] for n in ns) / body.G * 1000 / gf
+        a = sum(nr.get(n, 0.0) for n in ns) / body.G * 1000 / gf
+        b = sum(cz.get(n, 0.0) for n in ns) / body.G * 1000 / gf
         rows.append({"what": f"น้ำหนักลง{lab}", "unit": "กก.", "rrs": a, "ccx": b})
     ids = np.array(sorted(d["u"]))
     uc = np.array([d["u"][i] for i in ids])
@@ -514,7 +520,7 @@ def _ccx_floor_rows(m, meta, lc, r, S: dict, sids: dict, gf: float) -> list:
     if not floor:
         return []
     hot = set(m.supports.get(lc.support, {})) | set(meta.get("hot") or [])
-    hot |= {n for b in m.beams if b.rigid for n in (b.n1, b.n2)}
+    hot |= {n for b in m.beams if b.rigid for n in (b.n1, b.n2)} | set(meta.get("weld_nodes") or [])
     hot |= {n for n, _f in lc.node_forces}
     H = X[sorted(hot)] if hot else np.zeros((0, 3))
     conn = np.array([m.shells[k].nodes for _e, k in floor])

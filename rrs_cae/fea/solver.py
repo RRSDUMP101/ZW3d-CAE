@@ -82,10 +82,12 @@ def _assemble(m: Model) -> dict:
             cols.append(np.tile(dofs, (1, 24)).ravel())
             vals.append(np.tile(g["Kg"].ravel(), len(idx)))
 
-    for node, dof, k in m.springs:
-        rows.append(np.array([6 * node + dof]))
-        cols.append(np.array([6 * node + dof]))
-        vals.append(np.array([float(k)]))
+    for sp in m.springs:
+        if sp[3] is None:                          # สปริงที่ทำงานทุกชุดจุดรองรับ · ที่ทำงานเฉพาะชุดเติมตอนแก้ (solve)
+            r_, c_, v_ = _spring_rcv(sp)
+            rows.append(r_)
+            cols.append(c_)
+            vals.append(v_)
 
     if not rows:
         raise ValueError("โมเดลไม่มีเอลิเมนต์")
@@ -93,6 +95,27 @@ def _assemble(m: Model) -> dict:
             "vals": np.concatenate(vals), "beams": bdata, "sgroups": sgroups,
             "s_conn": s_conn, "s_ngp": s_ngp, "s_rho_t": s_rho_t,
             "stopo": _shell_topology(m, X)}
+
+
+def _spring_rcv(sp) -> tuple:
+    """แถว คอลัมน์ ค่า ของสปริงแกนเดียว: ต่อพื้นดิน = k ที่แนวทแยง · ต่อสองจุด = [[k, -k], [-k, k]]"""
+    node, dof, k, _sup, other = sp
+    a = 6 * node + dof
+    if other is None:
+        return np.array([a]), np.array([a]), np.array([k])
+    b = 6 * other + dof
+    return np.array([a, a, b, b]), np.array([a, b, a, b]), np.array([k, -k, -k, k])
+
+
+def _with_springs(asm: dict, springs: list) -> dict:
+    """เมทริกซ์ความแข็งของชุดจุดรองรับหนึ่ง: ของทั้งโมเดล + สปริงที่ทำงานเฉพาะชุดนี้"""
+    own = [sp for sp in springs if sp[3] is not None]
+    if not own:
+        return asm
+    parts = [_spring_rcv(sp) for sp in own]
+    return dict(asm, rows=np.concatenate([asm["rows"]] + [p[0] for p in parts]),
+                cols=np.concatenate([asm["cols"]] + [p[1] for p in parts]),
+                vals=np.concatenate([asm["vals"]] + [p[2] for p in parts]))
 
 
 def _shell_topology(m: Model, X: np.ndarray) -> dict:
@@ -360,10 +383,11 @@ def solve(m: Model) -> dict:
                 fixed[6 * node + d] = True
         loads = [_load_vector(m, asm, lc) for lc in cases]
         F = np.column_stack([f for f, _ in loads])
-        U = _solve_block(asm, X, fixed, F)
+        asm_s = _with_springs(asm, m.springs_for(sup))
+        U = _solve_block(asm_s, X, fixed, F)
         Rf = np.zeros_like(U)                      # K·u ทั้งระบบ ใช้หาแรงปฏิกิริยา
         for k in range(U.shape[1]):
-            Rf[:, k] = np.bincount(asm["rows"], weights=asm["vals"] * U[asm["cols"], k],
+            Rf[:, k] = np.bincount(asm_s["rows"], weights=asm_s["vals"] * U[asm_s["cols"], k],
                                    minlength=ndof)
         for k, lc in enumerate(cases):
             out[lc.name] = _post(m, asm, lc, U[:, k], Rf[:, k] - F[:, k], fixed, F[:, k], loads[k][1])
@@ -446,6 +470,14 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
     for node in m.supports.get(lc.support, {}):
         r = np.where(fixed[6 * node:6 * node + 6], resid[6 * node:6 * node + 6], 0.0)
         reactions[node] = r
+    # สปริง: แรงที่สปริงกระทำต่อโครง = -k·(u ของจุดนี้ - u ของปลายอีกข้าง) · สปริงต่อพื้นดินนับเป็นแรงปฏิกิริยา (2.12)
+    springs = []
+    for node, dof, k, _sup, other in m.springs_for(lc.support):
+        du = u[6 * node + dof] - (u[6 * other + dof] if other is not None else 0.0)
+        springs.append({"node": node, "other": other, "dof": dof, "k": k, "force": float(-k * du)})
+        if other is None:
+            r = reactions.setdefault(node, np.zeros(6))
+            r[dof] += -k * du
     free = ~fixed
     unbalance = float(np.abs(resid[free]).max()) if free.any() else 0.0
 
@@ -499,7 +531,7 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
         node_vm = np.maximum(node_vm, peak)
         gvm[gname] = peak
 
-    return {"case": lc, "u": u.reshape(nn, 6), "reactions": reactions,
+    return {"case": lc, "u": u.reshape(nn, 6), "reactions": reactions, "springs": springs,
             "applied": F.reshape(nn, 6)[:, :3].sum(axis=0),
             "unbalance": unbalance, "beam_force": bforce, "beam_stress": bstress,
             "beam_util": butil, "shell_vm": svm, "node_vm": node_vm, "group_node_vm": gvm,

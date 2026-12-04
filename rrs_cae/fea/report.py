@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from html import escape as e
 
-from .body import EXAMPLE_STAMP, is_example, pct
+from .body import EXAMPLE_STAMP, is_example, pct, weld_label
 
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
@@ -50,6 +50,8 @@ def html(res: dict, meta: dict | None = None) -> str:
             ("ขนาดพื้น ยาว × กว้าง", f'{_n(s["L"])} × {_n(s["W"])} มม.'),
             ("แผ่นพื้น", f'หนา {s["floor"]["t"]:g} มม. {s["floor"]["mat"]}'
                          + ("" if s["floor"].get("structural", True) else " (ไม่คิดเป็นโครงสร้าง)")),
+            # สมมติฐานการเชื่อมแผ่นพื้นกับคาน พิมพ์ทุกครั้ง (2.12 A13) — ยืนยันจากแบบ/ของจริง
+            ("แผ่นพื้นกับคานใต้พื้น", weld_label(s["floor"].get("weld"))),
             ("คานขวาง/กระดูกรองพื้น", f'{s["cross"]["sec"]} {s["cross"].get("mat", "SS400")} '
                                       + (f'ทุก {s["cross"]["pitch"]:g} มม.' if not s["cross"].get("x") else
                                          f'{len(s["cross"]["x"])} ตัว ที่ {" · ".join(_n(v) for v in s["cross"]["x"])} มม. จากหน้า')),
@@ -95,6 +97,13 @@ def html(res: dict, meta: dict | None = None) -> str:
         notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
+    if res.get("weld_mesh_note"):
+        notes += f'<div class="verdict marginal">{e(res["weld_mesh_note"])}</div>'
+    if res.get("chassis_note"):
+        notes += f'<div class="verdict marginal"><b>{e(res["chassis_note"])}</b></div>'
+    if res.get("assumptions"):
+        notes += ('<div class="note"><b>สมมติฐานในการคำนวณ</b> (ปรับให้ตรงของจริงได้เมื่อวัดหรือตรวจแบบแล้ว)<ul style="margin:4px 0 0 18px;padding:0">'
+                  + "".join(f"<li>{e(a['t'])}</li>" for a in res["assumptions"]) + "</ul></div>")
     if res.get("offstock"):
         notes += (f'<div class="verdict marginal"><b>คำนวณด้วยเหล็ก {e(", ".join(res["offstock"]))} ซึ่งไม่มีในสต็อก</b><br>'
                   f'ผลนี้ใช้ไม่ได้ถ้าผลิตด้วยเหล็กเกรดอื่น</div>')
