@@ -316,10 +316,12 @@ def _fea_error(fn):
 def api_fea_defaults(q, _b):
     from .fea import sections as fs
     kind = q.get("kind", ["dump"])[0]
+    stock = _fea_error(lambda: service.fea_stock(CON)["stock"])
     return {"spec": _fea_error(lambda: service._fea_body().normalize({"kind": kind})),
             "materials": _fea_error(lambda: service.fea_materials(CON)),
             "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON),
-            "stock_grades": _fea_error(lambda: service.fea_stock(CON)["stock"]["grades"])}
+            "stock_grades": stock["grades"],
+            "stock": {"plates": stock["plates"], "tubes": [{"sec": t, "label": fs.describe(t)["label"]} for t in stock["tubes"]]}}
 
 
 def api_fea_run(_q, body):
@@ -522,7 +524,7 @@ def api_fea_model_delete(q, _b):
 
 
 def api_fea_section(q, _b):
-    return _fea_error(lambda: service.fea_section(q.get("spec", [""])[0]))
+    return _fea_error(lambda: service.fea_section(q.get("spec", [""])[0], CON))
 
 
 def fea_report_html(mid: int) -> str:

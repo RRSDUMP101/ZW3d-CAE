@@ -226,6 +226,21 @@ try:
     sec = call("/api/fea/section?spec=" + urllib.parse.quote("c 180x70x20x3"))
     ok("คุณสมบัติหน้าตัด C 180×70×20×3", abs(sec["A"] - 1044) < 1 and abs(sec["Zy"] - 58200) < 100,
        f"A {sec['A']:.0f} Zy {sec['Zy']:.0f}")
+    ok("หน้าตัดมีคำเรียกภาษาไทยและค่าแยกช่อง (ฟอร์มเลือกหน้าตัด)",
+       sec["label"] == "C พับมีขอบ 180×70 ขอบ 20 หนา 3 มม." and sec["pieces"][0]["kind"] == "c"
+       and sec["pieces"][0]["dims"] == {"h": 180.0, "b": 70.0, "t": 3.0, "lip": 20.0} and sec["stock"] is True, sec.get("label"))
+    q = lambda t: call("/api/fea/section?spec=" + urllib.parse.quote(t))
+    ok("เหล็กกล่องที่มีในสต็อก = มี · ขนาดที่ไม่มี = บอกว่าไม่มีและบอกเหตุผล",
+       q("box 100x50x3")["stock"] is True and q("box 50x100x3@90")["stock"] is True
+       and q("box 120x60x3")["stock"] is False and "ไม่มีขนาดนี้" in q("box 120x60x3")["stock_note"])
+    ok("ชิ้นพับ: ดูจากความหนาแผ่นที่มี · หน้าตัดประกอบ: ทุกชิ้นต้องมี",
+       q("hat 60x80x3")["stock"] is True and q("hat 60x80x2.7")["stock"] is False
+       and "2.7" in q("hat 60x80x2.7")["stock_note"]
+       and q("box 100x50x3 + box 75x38x3 ^62.5 >44")["stock"] is True
+       and q("box 100x50x3 + box 80x40x3 ^62.5")["stock"] is False
+       and q("box 100x50x3 + box 75x38x3 ^62.5 >44")["label"].startswith("หน้าตัดประกอบ 2 ชิ้น"))
+    ok("ค่าตั้งต้นส่งรายการสต็อกพร้อมคำเรียกภาษาไทย ให้ฟอร์มเลือกได้โดยไม่ต้องพิมพ์รหัส",
+       {"sec": "box 100x50x3", "label": "เหล็กกล่อง 100×50 หนา 3 มม."} in d["stock"]["tubes"] and 3.0 in d["stock"]["plates"])
     spec = dict(d["spec"], name="ทดสอบ API ดั้มพ์", mesh=80)
     req = urllib.request.Request(BASE + "/api/fea/run", data=json.dumps({"spec": spec, "save": True}).encode(),
                                  method="POST", headers={"Content-Type": "application/json"})

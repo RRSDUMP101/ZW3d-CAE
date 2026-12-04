@@ -254,6 +254,48 @@ KIND_LABEL = {
 }
 
 
+_TH = {"box": "เหล็กกล่อง", "channel": "เหล็กราง", "c": "C พับมีขอบ", "hat": "กระดูกพับตัวยู",
+       "flat": "เหล็กแบน", "angle": "เหล็กฉาก", "pipe": "ท่อกลม", "ibeam": "เหล็กไอ/เอช"}
+
+
+def _piece(text: str) -> dict:
+    """ชิ้นเดียว → ชนิด ค่าแยกช่อง และคำเรียกภาษาไทย (ใช้กับฟอร์มเลือกหน้าตัด)"""
+    txt = " ".join(str(text).strip().lower().replace("×", "x").replace("*", "x").split())
+    rot = txt.endswith("@90")
+    sec = parse(txt)
+    kind = re.match(r"[a-z]+", txt).group(0)
+    d = {k: v for k, v in sec.dims.items() if k != "rot"}
+    if kind == "c" and not d.get("lip"):
+        kind = "channel"
+    elif kind in ("channel", "c"):
+        kind = "c" if d.get("lip", 0) > d["t"] else "channel"
+    g = lambda v: f"{v:g}"
+    if kind == "c":
+        size = f"{g(d['h'])}×{g(d['b'])} ขอบ {g(d['lip'])} หนา {g(d['t'])} มม."
+    elif kind == "flat":
+        size = f"{g(d['h'])} หนา {g(d['t'])} มม."
+    elif kind == "pipe":
+        size = f"Ø{g(d['d'])} หนา {g(d['t'])} มม."
+    elif kind == "ibeam":
+        size = f"{g(d['h'])}×{g(d['b'])} เอว {g(d['tw'])} ปีก {g(d['tf'])} มม."
+    else:
+        size = f"{g(d['h'])}×{g(d['b'])} หนา {g(d['t'])} มม." + (f" ปีก {g(d['flange'])}" if d.get("flange") else "")
+    if kind != "c":
+        d.pop("lip", None)
+    if not d.get("flange"):
+        d.pop("flange", None)
+    return {"kind": kind, "dims": d, "rot": rot, "label": f"{_TH[kind]} {size}" + (" วางนอน" if rot else "")}
+
+
+def describe(spec) -> dict:
+    """คำเรียกภาษาไทยของหน้าตัด และรายการชิ้นที่ประกอบกัน — 'box 100x50x3' → 'เหล็กกล่อง 100×50 หนา 3 มม.'"""
+    txt = str(spec).strip()
+    pieces = [dict(_piece(t), dy=dy, dz=dz) for t, dy, dz in (_split(txt) if "+" in txt else [(txt, 0.0, 0.0)])]
+    label = pieces[0]["label"] if len(pieces) == 1 else \
+        f"หน้าตัดประกอบ {len(pieces)} ชิ้นเชื่อมติดกัน: " + " + ".join(q["label"] for q in pieces)
+    return {"label": label, "pieces": pieces}
+
+
 def parse(spec) -> Section:
     """สร้างหน้าตัดจากข้อความ เช่น 'box 100x50x2.3' · 'c 180x70x20x3' · 'hat 60x80x3' · 'flat 50x6'
 

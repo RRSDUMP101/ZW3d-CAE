@@ -121,7 +121,11 @@ let cmd = null;        // คำสั่งที่เปิดอยู่ใ
 let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none", fixed: true }];
 let activeDoc = "3d";
 let selNode = null;
-const collapsed = new Set(["studies"]);
+const collapsed = new Set(["studies", "fea:g:saved"]);
+// หน้าโครงสร้าง FEA เปิดอยู่: แผงซ้ายและแถบสถานะต้องเป็นของแบบ FEA — ผลคำนวณมือของส่วน Simulation เดิมห้ามขึ้นคู่กัน
+// หน้าคู่มือเป็นกลาง: คงแผงซ้ายของงานที่ทำอยู่ก่อนเปิดคู่มือ
+let feaLast = true;
+const feaCtx = () => { if (activeDoc !== "help") feaLast = activeDoc === "fea" || activeDoc === "feamodels"; return feaLast; };
 
 async function refresh(what = "all") {
   const jobs = [];
@@ -230,7 +234,7 @@ const RIBBON = {
         { label: "ผนังกระบะ", icon: "walls", ic: "steel", run: () => setVp({ walls: !Viewport.opts.walls }), on: () => Viewport.opts.walls }] },
       { name: "หน้าต่าง", btns: [
         { label: "Manager", icon: "panel", ic: "steel", run: toggleManager, on: () => !$("#main").classList.contains("no-mgr") },
-        { label: "ข้อความ", icon: "output", ic: "steel", run: toggleOutput, on: () => !$("#output").classList.contains("min") }] },
+        { label: "ข้อความ", icon: "output", ic: "steel", run: () => toggleOutput(), on: () => !$("#output").classList.contains("min") }] },
       { name: "ธีม", btns: [
         { label: "ตามระบบ", icon: "auto", ic: "steel", run: () => setTheme("auto"), on: () => theme() === "auto" },
         { label: "สว่าง", icon: "sun", ic: "amber", run: () => setTheme("light"), on: () => theme() === "light" },
@@ -245,6 +249,9 @@ function renderRibbon() {
     `<button role="tab" aria-selected="${k === ribbonTab}" data-rt="${k}">${t.label}</button>`).join("");
   $$("#ribbonTabs button").forEach(b => b.onclick = () => {
     ribbonTab = b.dataset.rt; store.set("ribbon", ribbonTab); renderRibbon();
+    // แท็บบนแถบคำสั่งพาหน้างานไปด้วย: โครงสร้าง FEA ↔ ส่วน Simulation เดิม (ภาพพื้นกระบะ)
+    if (ribbonTab === "fea" && !feaCtx()) openDoc("fea");
+    else if (ribbonTab === "sim" && feaCtx()) openDoc("3d");
   });
   const T = RIBBON[ribbonTab];
   $("#ribbon").innerHTML = T.groups.map((g, gi) => `<div class="rgroup">
@@ -262,15 +269,18 @@ function renderRibbon() {
 }
 
 /* ========================= Manager (ต้นไม้) ========================= */
-const IDLE_PROMPT = "เลือกคำสั่งจาก Ribbon หรือคลิกรายการในต้นไม้ Study เพื่อแก้ไข";
+const IDLE_PROMPT = "เลือกคำสั่งจากแถบด้านบน หรือคลิกรายการในแผงซ้ายเพื่อแก้ไข · กด F1 เพื่อเปิดคู่มือ";
 
 function renderManager() {
   const m = $("#manager");
   if (cmd) { renderCmd(); return; }
+  const fea = feaCtx(), keepTop = ($(".mgr-body", m) || {}).scrollTop || 0;
   m.innerHTML = `<div class="mgr-tabs" role="tablist">
-      <button role="tab" aria-selected="${mgrTab === "study"}" data-mt="study">Study Manager</button>
+      <button role="tab" aria-selected="${mgrTab === "study"}" data-mt="study">${fea ? "แบบที่วิเคราะห์" : "Study Manager"}</button>
       <button role="tab" aria-selected="${mgrTab === "certs"}" data-mt="certs">ใบเซอร์ (${HEATS.length})</button>
-    </div><div class="mgr-body"><ul class="tree">${mgrTab === "study" ? studyTree() : certTree()}</ul></div>`;
+    </div><div class="mgr-body"><ul class="tree">${mgrTab === "study" ? (fea ? FEA.tree() : studyTree()) : certTree()}</ul>
+    ${mgrTab === "study" && !fea ? `<p class="mgr-note">ส่วน Simulation นี้เป็น<b>ค่าประมาณจากสูตรคำนวณมือ</b>ของแผ่นพื้นอย่างเดียว ใช้เตรียมค่าไปตั้ง Study ใน ZW3D — ผลตัดสินว่าแบบผ่านหรือไม่ให้ดูที่แท็บ <b>โครงสร้าง FEA</b></p>` : ""}</div>`;
+  $(".mgr-body", m).scrollTop = keepTop;
   $$(".mgr-tabs button", m).forEach(b => b.onclick = () => { mgrTab = b.dataset.mt; renderManager(); });
   $$(".tnode", m).forEach(el => {
     el.onclick = e => {
@@ -282,7 +292,8 @@ function renderManager() {
       selNode = id;
       const act = TREE_ACT[id] || (id.startsWith("heat:") && (() => openCmd("cert", HEATS.find(h => h.id === +id.slice(5)))))
         || (id.startsWith("mat:") && (() => openCmd("material", { pick: +id.slice(4) })))
-        || (id.startsWith("st:") && (() => openDoc("studies")));
+        || (id.startsWith("st:") && (() => openDoc("studies")))
+        || (id.startsWith("fea:") && !id.startsWith("fea:g:") && (() => FEA.treeAct(id)));
       if (act) act(); else if (el.dataset.kids) { collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); }
       closeDrawerOnMobile();
       renderManager();
@@ -817,10 +828,18 @@ const DOCS = {
   zw3d: { title: "ZW3D 2027", icon: "link", view: docZw3d },
   fea: { title: "โครงสร้าง FEA", icon: "stress", view: FEA.doc },
   feamodels: { title: "ทะเบียนแบบ FEA", icon: "list", view: FEA.docModels },
+  help: { title: "คู่มือการใช้งาน", icon: "help", view: docHelp },
 };
+// เปิดคู่มือ แล้วเลื่อนไปหัวข้อที่ต้องการ (เช่น "about" = เกี่ยวกับโปรแกรม)
+function openHelp(sec) {
+  openDoc("help");
+  const el = sec && $(`#docPage [data-help="${sec}"]`);
+  if (el) el.scrollIntoView({ block: "start" }); else $("#docPage").scrollTop = 0;
+}
 function openDoc(id) {
   if (id !== "3d" && !docs.find(d => d.id === id)) docs.push({ id, ...DOCS[id] });
   activeDoc = id;
+  if (id === "fea" && ribbonTab !== "fea" && ribbonTab !== "view") { ribbonTab = "fea"; renderRibbon(); }
   renderDocs();
   if (id === "zw3d" && !ZW) loadZw3d().then(() => { if (activeDoc === "zw3d") renderDocs(); });
 }
@@ -847,6 +866,117 @@ function renderDocs() {
     pg.scrollTop = top;
     wireDoc(pg);
   }
+  // แผงซ้ายตามหน้างานที่เปิดอยู่ (ต้นไม้ FEA หรือ Study เดิม) — ฟอร์มคำสั่งที่เปิดค้างไม่ถูกแตะ
+  if (S && !cmd) renderManager();
+}
+
+/* คู่มือในโปรแกรม: เขียนสำหรับคนที่ไม่ได้เรียนวิศวะหรือเขียนแบบ — บอกว่ากดอะไร อ่านผลอย่างไร และอะไรที่โปรแกรมไม่ได้ตรวจ */
+function docHelp() {
+  const h = (id, t) => `<h3 data-help="${id}">${t}</h3>`;
+  const toc = [["start", "เริ่มใช้ใน 4 ขั้น"], ["read", "อ่านผล"], ["sec", "กรอกหน้าตัดเหล็ก"], ["import", "นำแบบเข้าจาก ZW3D"],
+    ["assist", "ผู้ช่วย"], ["save", "บันทึกและรายงาน"], ["data", "ข้อมูล สำรอง อัปเดต"], ["limits", "สิ่งที่โปรแกรมไม่ได้ตรวจ"],
+    ["sim", "แท็บ Simulation และ ZW3D"], ["faq", "ปัญหาที่พบบ่อย"], ["about", "เกี่ยวกับโปรแกรม"]];
+  return `<div class="help"><div class="pg-head"><div><h2>คู่มือการใช้งาน RRS CAE</h2>
+    <p>รุ่น ${esc(S.version || "")} · เปิดหน้านี้ได้ทุกเมื่อด้วยปุ่ม <b>?</b> มุมซ้ายบน เมนู <b>ไฟล์ › คู่มือการใช้งาน</b> หรือกด <b>F1</b></p></div></div>
+    <p class="help-toc">${toc.map(([k, t]) => `<a href="#" data-help-go="${k}">${t}</a>`).join("")}</p>
+
+    ${h("start", "เริ่มใช้ใน 4 ขั้น")}
+    <ol>
+      <li><b>เลือกงาน</b> — แถบด้านบนแท็บ <b>โครงสร้าง FEA</b> กด <b>กระบะดั้มพ์</b> <b>พื้นเรียบ</b> หรือ <b>หางลาก</b> เพื่อเริ่มจากค่าตัวอย่าง
+        หรือกด <b>นำเข้าจาก ZW3D</b> ถ้ามีแบบอยู่แล้ว</li>
+      <li><b>กรอกค่าตามแบบจริง</b> — ฟอร์มเปิดในแผงซ้าย กรอกขนาดพื้น ความหนา หน้าตัดคาน และน้ำหนักบรรทุก
+        ค่าตัวอย่างไม่ใช่ค่าของงานจริง ต้องแก้ให้ตรงแบบก่อนใช้ผล</li>
+      <li><b>กด ✓ หรือปุ่มวิเคราะห์</b> — โปรแกรมสร้าง Mesh ใส่จุดรองรับและน้ำหนัก แล้วคำนวณทุกกรณีให้เอง ใช้เวลาไม่กี่วินาที</li>
+      <li><b>อ่านคำตอบ</b> — การ์ดคำตอบอยู่ด้านซ้าย ภาพ 3 มิติอยู่ด้านขวา คลิกการ์ดเพื่อดูกรณีนั้นบนภาพ</li>
+    </ol>
+
+    ${h("read", "อ่านผล")}
+    <ul>
+      <li><span class="tag pass">ผ่าน</span> ใช้กำลังไม่เกิน 90 % ของเกณฑ์ · <span class="tag warn">ก้ำกึ่ง</span> ใช้ 90–100 % ผลิตได้แต่เหลือเผื่อน้อย ควรยืนยันด้วยการทดสอบบรรทุกจริง
+        · <span class="tag fail">ไม่ผ่าน</span> เกินเกณฑ์ ต้องแก้แบบ</li>
+      <li><b>ยังตรวจไม่ครบ</b> (ป้ายสีเหลืองข้างชื่อแบบ) = ยังมีค่าที่โปรแกรมใส่ให้เองหรือข้อมูลรถที่ยังไม่ได้กรอก ผล "ผ่าน" ยังไม่ใช่คำตอบสุดท้าย
+        ให้กดปุ่ม <b>แก้ค่า</b> ในรายการนั้น</li>
+      <li><b>ใช้กำลัง %</b> = ความเค้นหรือระยะยุบที่เกิดขึ้น เทียบกับค่าที่ยอมได้ · <b>ค่าความปลอดภัย</b> = กำลังครากของเหล็ก ÷ ความเค้นที่เกิด (เกณฑ์ตั้งต้น 1.5)</li>
+      <li><b>สีบนภาพ</b> เขียว = ใช้น้อย เหลือง = ใกล้เกณฑ์ แดง = เกิน · หมุดบนภาพชี้จุดที่ใช้กำลังมากที่สุด · สามเหลี่ยมเขียว = จุดรองรับ</li>
+      <li>หมุนภาพ = ลากเมาส์ · เลื่อน = กด Shift แล้วลาก · ซูม = ล้อเมาส์ · ชี้ที่ชิ้นงานเพื่อดูค่า</li>
+      <li>ตารางใต้ภาพบอกทุกรายการตรวจของกรณีที่เลือก และสรุปทุกกรณีโหลด</li>
+    </ul>
+
+    ${h("sec", "กรอกหน้าตัดเหล็ก")}
+    <p>ช่องหน้าตัดทุกช่องมีปุ่ม <b>เลือก…</b> — เลือกขนาดเหล็กกล่องที่มีในสต็อก หรือเลือกชนิดเหล็กแล้วกรอก สูง กว้าง หนา ทีละช่อง
+      โปรแกรมเขียนรหัสลงช่องให้ ใต้ช่องจะบอกเป็นภาษาไทยว่าเป็นเหล็กอะไร หนักเมตรละเท่าไร และ <b>มีในสต็อกหรือไม่</b></p>
+    <table class="fea-tbl" style="max-width:640px"><thead><tr><th>รหัส</th><th>ความหมาย</th></tr></thead><tbody>
+      <tr><td><code>box 100x50x3</code></td><td>เหล็กกล่อง สูง 100 กว้าง 50 หนา 3 มม.</td></tr>
+      <tr><td><code>hat 60x80x3</code></td><td>กระดูกพับตัวยู (พับจากแผ่น) สูง 60 กว้าง 80 หนา 3</td></tr>
+      <tr><td><code>channel 100x50x5</code></td><td>เหล็กราง / C ไม่มีขอบ</td></tr>
+      <tr><td><code>c 180x70x20x3</code></td><td>C พับมีขอบ สูง 180 ปีก 70 ขอบพับ 20 หนา 3</td></tr>
+      <tr><td><code>flat 50x6</code> · <code>angle 50x50x4</code> · <code>pipe 60x3</code></td><td>เหล็กแบน · เหล็กฉาก · ท่อกลม</td></tr>
+      <tr><td>เติม <code>@90</code></td><td>วางนอน (หมุน 90°)</td></tr>
+      <tr><td><code>box 100x50x3 + box 75x38x3 ^62.5 >44</code></td><td>สองชิ้นเชื่อมติดกันตลอดแนว (^ = ชิ้นที่สองสูงกว่า, > = เยื้องข้าง มม.)</td></tr></tbody></table>
+    <p>ตัวเลขทศนิยมใช้จุด (2.5 ไม่ใช่ 2,5) · ค่าที่อ่านไม่ออกโปรแกรมจะขึ้นขอบแดงที่ช่องและไม่คำนวณจนกว่าจะแก้</p>
+
+    ${h("import", "นำแบบเข้าจาก ZW3D")}
+    <ol>
+      <li>ใน ZW3D เปิดไฟล์ชุดประกอบตัวบนสุดของกระบะ แล้วไปที่ <b>File › Export</b> เลือกชนิดไฟล์ <b>STEP (*.stp)</b></li>
+      <li>ลากไฟล์ .stp มาวางในหน้าโครงสร้าง FEA หรือกดปุ่ม <b>นำเข้าจาก ZW3D</b></li>
+      <li>โปรแกรมอ่านขนาดพื้น ตำแหน่งคาน และหน้าตัดให้ ตรวจรายการที่อ่านได้ แล้วกด <b>ใช้ค่านี้และวิเคราะห์</b></li>
+    </ol>
+    <p>ไฟล์ .Z3 เปิดตรง ๆ ไม่ได้ ต้องส่งออกเป็น STEP ก่อน · ค่าที่อ่านจากแบบไม่ได้ (เช่น น้ำหนักบรรทุก ข้อมูลรถ) โปรแกรมจะใส่ค่าตั้งต้นและทำพื้นเหลืองไว้ให้ตรวจ</p>
+
+    ${h("assist", "ผู้ช่วย")}
+    <ul>
+      <li><b>บรรทุกได้สูงสุด</b> — หาน้ำหนักบรรทุกมากที่สุดที่ทุกรายการตรวจยังผ่าน</li>
+      <li><b>แก้แบบให้ผ่าน</b> — สำหรับแบบที่<u>ยังไม่ผลิต</u> โปรแกรมเปลี่ยนขนาดชิ้นส่วนโดยใช้เฉพาะเหล็กในสต็อก และเลือกทางที่เพิ่มน้ำหนักน้อยที่สุด</li>
+      <li><b>เสริมของที่ผลิตแล้ว</b> — สำหรับงานที่<u>สร้างเสร็จแล้ว</u> เสนอการเชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม</li>
+      <li><b>สต็อกเหล็ก</b> — รายการความหนาแผ่น ขนาดเหล็กกล่อง เกรดเหล็ก และความยาวเครื่องพับ ที่โรงงานมีจริง ผู้ช่วยและรายการเลือกหน้าตัดใช้รายการนี้</li>
+      <li><b>ตรวจซ้ำ CalculiX</b> — ให้ตัวแก้อีกตัวหนึ่ง (ตัวเดียวกับ PrePoMax) คำนวณโมเดลเดียวกันเพื่อเทียบ ต้องมี PrePoMax ในเครื่อง</li>
+    </ul>
+
+    ${h("save", "บันทึกและรายงาน")}
+    <ul>
+      <li><b>บันทึกผล</b> — เก็บแบบลงทะเบียนแบบและออกเลขรายงาน · ถ้ายังไม่กดบันทึก จะมีข้อความสีเหลือง "ยังไม่ได้บันทึก" ใต้ชื่อแบบ</li>
+      <li><b>รายงานคำนวณ</b> — เปิดรายงานพิมพ์ได้ของผลที่อยู่บนจอ (โปรแกรมบันทึกให้ก่อนถ้ายังไม่ได้บันทึก)</li>
+      <li><b>ทะเบียนแบบ</b> — แบบทั้งหมดที่บันทึกไว้ เปิดกลับมาดูหรือแก้ต่อได้</li>
+      <li>ถ้ามีค่าที่แก้ไว้แล้วกดเริ่มแบบใหม่ เปิดแบบอื่น หรือนำเข้าไฟล์ โปรแกรมจะถามก่อนว่าจะบันทึกหรือไม่</li>
+    </ul>
+
+    ${h("data", "ข้อมูล สำรอง อัปเดต")}
+    <ul>
+      <li>ข้อมูลเก็บในเครื่องนี้ แยกจากไฟล์โปรแกรม ติดตั้งรุ่นใหม่ทับแล้วข้อมูลยังอยู่ · ดูที่เก็บได้จากเมนู <b>ไฟล์ › รุ่นโปรแกรมและอัปเดต</b></li>
+      <li><b>ไฟล์ › สำรองข้อมูล</b> ได้ไฟล์ .zip หนึ่งไฟล์ เก็บไว้นอกเครื่อง (แฟลชไดรฟ์หรือไดรฟ์กลาง) อย่างน้อยเดือนละครั้ง</li>
+      <li><b>ไฟล์ › กู้คืนหรือย้ายข้อมูล</b> ใช้ไฟล์สำรองนั้นย้ายข้อมูลไปเครื่องอื่น หรือดึงข้อมูลจากโฟลเดอร์รุ่นเก่า</li>
+      <li>ปิดโปรแกรมที่ <b>ไฟล์ › ปิดโปรแกรม</b> — ปิดแท็บเบราว์เซอร์อย่างเดียวโปรแกรมยังทำงานอยู่เบื้องหลัง</li>
+    </ul>
+
+    ${h("limits", "สิ่งที่โปรแกรมไม่ได้ตรวจ")}
+    <div class="warnbar">ผล "ผ่าน" หมายถึงผ่านรายการที่โปรแกรมตรวจเท่านั้น รายการต่อไปนี้ <b>ไม่ได้ตรวจ</b> และต้องอาศัยวิศวกรหรือการทดสอบจริง:
+      <ul><li>รอยเชื่อม สลัก น็อต และหูยึด</li><li>ความล้าจากการใช้งานซ้ำ ๆ เป็นเวลานาน</li><li>การโก่งเดาะของแผ่นบางและชิ้นรับแรงอัด</li>
+      <li>แรงกระแทกจริง การบรรทุกเกินพิกัด และการใช้งานผิดวิธี</li><li>รูปทรงที่ต่างจากโมเดลของโปรแกรมมาก (งานพิเศษ)</li></ul></div>
+    <p>โปรแกรมคำนวณแบบสถิตเชิงเส้น (แผ่น Shell และคาน 3 มิติ) ตามค่าที่กรอก — กรอกผิด ผลก็ผิด · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริงก่อนส่งมอบ</p>
+
+    ${h("sim", "แท็บ Simulation และ ZW3D")}
+    <p>แท็บ <b>Simulation</b> <b>ZW3D 2027</b> <b>ใบเซอร์ / วัสดุ</b> และ <b>ส่งออก</b> เป็นส่วนทะเบียนใบเซอร์เหล็กและการเตรียมค่าไปตั้ง Study ใน ZW3D Simulation
+      ตัวเลขและสีในส่วนนั้นเป็น<b>ค่าประมาณจากสูตรคำนวณมือของแผ่นพื้นอย่างเดียว</b> ไม่ใช่ผลไฟไนต์เอลิเมนต์
+      การตัดสินว่าแบบผ่านหรือไม่ให้ใช้ผลจากแท็บ <b>โครงสร้าง FEA</b> เสมอ</p>
+
+    ${h("faq", "ปัญหาที่พบบ่อย")}
+    <ul>
+      <li><b>แผงซ้ายหาย</b> — กดปุ่ม ☰ มุมซ้ายบน (ข้างปุ่มไฟล์) เพื่อเปิด/ซ่อนแผงซ้าย</li>
+      <li><b>จอเล็ก มองไม่เห็นภาพ</b> — ซ่อนแผงซ้ายด้วยปุ่ม ☰ และย่อช่องข้อความด้านล่างด้วยปุ่ม ▾ หรือกด F11 ให้เบราว์เซอร์เต็มจอ</li>
+      <li><b>กดวิเคราะห์แล้วไม่คำนวณ</b> — มีช่องขอบแดงในฟอร์ม อ่านข้อความใต้ช่องนั้นแล้วแก้</li>
+      <li><b>ขึ้นว่าเหล็กไม่มีในสต็อก</b> — เปลี่ยนเป็นขนาดที่มี หรือถ้าโรงงานมีจริง เพิ่มในปุ่ม <b>สต็อกเหล็ก</b></li>
+      <li><b>ตัวหนังสืออ่านยาก</b> — แท็บ <b>มุมมอง</b> เลือกธีม สว่าง หรือ มืด</li>
+      <li><b>หน้าจอค้างหรือขึ้นว่าเป็นรุ่นเก่า</b> — กด Ctrl+F5 เพื่อโหลดหน้าใหม่</li>
+    </ul>
+
+    ${h("about", "เกี่ยวกับโปรแกรม")}
+    <p><b>RRS CAE รุ่น ${esc(S.version || "")}</b>${S.build ? ` <small>(build ${esc(String(S.build))})</small>` : ""} — โปรแกรมวิเคราะห์โครงสร้างกระบะดั้มพ์ กระบะพื้นเรียบ และหางลาก ของ RRS</p>
+    <ul>
+      <li><b>โครงสร้าง FEA</b> — ตัวแก้ไฟไนต์เอลิเมนต์ที่ RRS สร้างเอง คำนวณในเครื่องนี้ ไม่ส่งข้อมูลออกนอกเครื่อง
+        สร้าง Mesh ใส่จุดรองรับและน้ำหนัก แล้วสรุปผ่าน/ไม่ผ่านพร้อมรายงาน</li>
+      <li><b>ทะเบียนใบเซอร์และค่าตั้งต้นสำหรับ ZW3D</b> — บันทึกใบเซอร์เหล็กราย Heat และออกชุดไฟล์สำหรับตั้ง Study ใน ZW3D Simulation ส่วนนี้ไม่แก้ไฟล์ .Z3</li>
+    </ul>
+    <p><button class="btn ghost" data-help-sys>รุ่นโปรแกรม ที่เก็บข้อมูล และตรวจรุ่นใหม่</button></p></div>`;
 }
 
 function docCerts() {
@@ -1121,6 +1251,9 @@ function docZw3d() {
 
 function wireDoc(pg) {
   FEA.wire(pg);
+  $$("[data-help-go]", pg).forEach(a => a.onclick = e => { e.preventDefault(); openHelp(a.dataset.helpGo); });
+  $$("[data-help-open]", pg).forEach(a => a.onclick = e => { e.preventDefault(); openHelp(a.dataset.helpOpen); });
+  $$("[data-help-sys]", pg).forEach(b => b.onclick = () => Sys.open("version"));
   $$("[data-copy]", pg).forEach(b => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`คัดลอก ${b.dataset.copy} แล้ว`); }
     catch (e) { toast(`คัดลอกไม่ได้ · ค่า: ${b.dataset.copy}`, 5000); }
@@ -1206,21 +1339,29 @@ function renderViewport() {
 function renderStatus() {
   const ev = S.eval;
   const short = { pass: "ผ่านเกณฑ์", marginal: "ก้ำกึ่ง", fail: "เกินเกณฑ์" }[ev.verdict];
-  $("#statusbar").innerHTML = `<span class="prompt">${esc(cmd ? cmdPrompt() : IDLE_PROMPT)}</span>
+  const q = feaCtx() ? FEA.status() : null;
+  // หน้า FEA: แถบสถานะเป็นของแบบ FEA บนจอ · ส่วน Simulation เดิม: ผลคำนวณมือ (บอกชัดว่าเป็นคำนวณมือ)
+  if (q) $("#statusbar").innerHTML = `<span class="prompt">${esc(cmd ? cmdPrompt() : IDLE_PROMPT)}</span>
+    <span class="cell hide-sm">${esc(q.kind)}</span>
+    <span class="cell hide-sm">บรรทุก ${esc(q.payload)} กก.</span>
+    ${q.sf ? `<span class="cell hide-sm">ค่าความปลอดภัยต่ำสุด ${esc(q.sf)}</span>` : ""}
+    <span class="cell ${q.cls === "marginal" ? "marginal" : q.cls}">FEA: ${esc(q.label)}${q.pending ? ` · ยังตรวจไม่ครบ ${q.pending} ข้อ` : ""}</span>
+    <span class="cell">mm-N-MPa</span>`;
+  else $("#statusbar").innerHTML = `<span class="prompt">${esc(cmd ? cmdPrompt() : IDLE_PROMPT)}</span>
     <span class="cell hide-sm">Heat ${S.heat_count}${S.lowest ? ` · YS ต่ำสุด ${S.lowest.ys}` : ""}</span>
     <span class="cell hide-sm">P ${f(S.load.selected.p_design, 5)} MPa</span>
     <span class="cell hide-sm">t ${ev.thk} / @${ev.span}</span>
-    <span class="cell ${ev.verdict}">${short}</span>
+    <span class="cell ${ev.verdict}" title="ค่าประมาณจากสูตรคำนวณมือของแผ่นพื้น ไม่ใช่ผล FEA">คำนวณมือ: ${short}</span>
     <span class="cell hide-sm zw ${zwState().tag}" title="${esc(zwState().text)}">ZW3D ${esc(zwState().short)}</span>
     <span class="cell">mm-N-MPa</span>`;
-  const fs = activeDoc === "fea" && FEA.st.spec;       // แท็บ FEA เปิดอยู่: แสดงชื่อแบบที่กำลังวิเคราะห์
+  const fs = feaCtx() && FEA.st.spec;       // งาน FEA เปิดอยู่: แสดงชื่อแบบที่กำลังวิเคราะห์
   $("#docTitle").innerHTML = fs
     ? `<b>${esc(fs.name || "RRS FEA")}</b> <span>· วิเคราะห์โครงสร้าง · RRS CAE</span>`
     : `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
   $("#dbState").textContent = `รุ่น ${S.version || "?"} · ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
   $("#dbState").title = "คลิกเพื่อดูรุ่นโปรแกรม ที่เก็บข้อมูล และสำรองข้อมูล";
   $("#dbState").onclick = () => Sys.open("version");
-  document.title = `${studyName(ev.thk, ev.span)} — RRS CAE`;
+  document.title = `${fs ? fs.name || "โครงสร้าง FEA" : studyName(ev.thk, ev.span)} — RRS CAE`;
 }
 
 function renderAll() {
@@ -1248,11 +1389,26 @@ function toggleManager() {
 }
 function openDrawerOnMobile() { if (innerWidth <= 760) $("#main").classList.add("mgr-open"); }
 function closeDrawerOnMobile() { if (innerWidth <= 760 && !cmd) $("#main").classList.remove("mgr-open"); }
-function toggleOutput() {
+function toggleOutput(remember = true) {
   const o = $("#output"); o.classList.toggle("min");
   $("#toggleOut").textContent = o.classList.contains("min") ? "▴" : "▾";
-  store.set("outmin", o.classList.contains("min") ? "1" : "");
+  if (remember !== false) store.set("outmin", o.classList.contains("min") ? "1" : "0");
   window.dispatchEvent(new Event("resize"));       // พื้นที่ภาพ 3 มิติเปลี่ยนขนาด ต้องวาดใหม่
+}
+
+/* กล่องถามแบบมีหลายคำตอบ: คืนค่าของปุ่มที่กด ("" = ยกเลิก / กด Esc) */
+function ask({ title, text, buttons }) {
+  return new Promise(res => {
+    const d = document.createElement("dialog");
+    d.className = "ask";
+    d.innerHTML = `<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="ask-btns">${buttons.map(([v, l, c]) =>
+      `<button class="btn ${c === "primary" ? "" : "ghost"}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+    document.body.appendChild(d);
+    const done = v => { d.close(); d.remove(); res(v); };
+    $$("button", d).forEach(b => b.onclick = () => done(b.dataset.v));
+    d.addEventListener("cancel", e => { e.preventDefault(); done(""); });
+    d.showModal();
+  });
 }
 
 async function shutdown() {
@@ -1283,6 +1439,9 @@ function fileMenu() {
     ["import", "กู้คืนหรือย้ายข้อมูล", () => Sys.open("restore")],
     ["help", "รุ่นโปรแกรมและอัปเดต", () => Sys.open("version")],
     null,
+    ["help", "คู่มือการใช้งาน", () => openHelp()],
+    ["help", "เกี่ยวกับโปรแกรม", () => openHelp("about")],
+    null,
     ["power", "ปิดโปรแกรม", shutdown],
   ];
   m.innerHTML = items.map((it, i) => it ? `<button data-i="${i}">${icon(it[0])}${esc(it[1])}</button>` : "<hr>").join("");
@@ -1298,19 +1457,23 @@ function bindChrome() {
     ["study", "Study ใหม่", () => openCmd("study")],
     ["export", "ส่งออกทั้งชุด", () => openCmd("export")],
     ["refresh", "โหลดข้อมูลใหม่", () => refresh()],
+    ["help", "คู่มือการใช้งาน (F1)", () => openHelp()],
   ].map(([ic, t], i) => `<button title="${t}" data-q="${i}">${icon(ic)}</button>`).join("");
-  const qa = [toggleManager, () => openCmd("study"), () => openCmd("export"), () => refresh()];
+  $("#qat button").title = "เปิด/ซ่อนแผงซ้าย";
+  const qa = [toggleManager, () => openCmd("study"), () => openCmd("export"), () => refresh(), () => openHelp()];
   $$("#qat button").forEach(b => b.onclick = () => qa[+b.dataset.q]());
   $(".workspace").addEventListener("pointerdown", () => $("#main").classList.remove("mgr-open"));
   $("#clearLog").onclick = () => { $("#log").innerHTML = ""; };
-  $("#toggleOut").onclick = toggleOutput;
+  $("#toggleOut").onclick = () => toggleOutput();
 
   // ปรับความสูงช่องข้อความ: ลากแถบหัว "ข้อความ" ขึ้นลง · ลากลงสุดหรือดับเบิลคลิก = ย่อ · จำขนาดไว้ใช้ครั้งหน้า
   const oh = $(".output-head"), out = $("#output"), logBody = $("#log");
   const setOutH = h => document.documentElement.style.setProperty("--out-h", h + "px");
   const savedH = parseInt(store.get("outh", ""), 10);
   if (savedH >= 20) setOutH(Math.min(savedH, Math.round(innerHeight * 0.6)));
-  if (store.get("outmin", "") === "1") toggleOutput();
+  // ผู้ใช้ยังไม่เคยเลือกเอง: จอเตี้ย (โน้ตบุ๊ก 1366×768) ย่อช่องข้อความไว้ก่อน ให้เห็นผลกับภาพ 3 มิติพร้อมกัน
+  const om = store.get("outmin", "");
+  if (om === "1" || (om === "" && innerHeight < 800)) toggleOutput(false);
   oh.title = "ลากขึ้นลงเพื่อปรับความสูง · ดับเบิลคลิกเพื่อย่อ/ขยาย";
   oh.addEventListener("pointerdown", e => {
     if (e.target.closest("button")) return;
@@ -1334,6 +1497,7 @@ function bindChrome() {
     oh.addEventListener("pointermove", move); oh.addEventListener("pointerup", up);
   });
   oh.addEventListener("dblclick", e => { if (!e.target.closest("button")) toggleOutput(); });
+  $("#toggleOut").title = "ย่อ/ขยายช่องข้อความ";
 
   // ปรับความกว้าง Manager
   const sp = $("#splitter");
@@ -1348,6 +1512,7 @@ function bindChrome() {
   });
 
   document.addEventListener("keydown", e => {
+    if (e.key === "F1") { e.preventDefault(); openHelp(); return; }
     if (e.key === "Escape") {
       if (!$("#fileMenu").hidden) { $("#fileMenu").hidden = true; return; }
       if (cmd) closeCmd();

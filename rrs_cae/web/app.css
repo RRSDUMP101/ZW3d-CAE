@@ -55,7 +55,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* ------------------------------------------------------------ title bar */
 .titlebar{display:flex;align-items:center;gap:8px;background:var(--title);
   color:var(--title-ink);height:34px;padding:0 8px 0 0;min-width:0}
-.filebtn{height:100%;background:var(--accent);color:#fff;border:0;
+.filebtn{height:100%;background:var(--accent);color:var(--accent-ink);border:0;
   padding:0 16px;font-weight:600;cursor:pointer}
 :root[data-theme="dark"] .filebtn{color:var(--accent-ink)}
 .qat{display:flex;gap:2px}
@@ -108,8 +108,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 /* ----------------------------------------------------------------- main */
 .main{display:grid;grid-template-columns:var(--mgr-w) 4px 1fr;min-height:0;min-width:0}
-.main.no-mgr{grid-template-columns:0 0 1fr}
-.main.no-mgr .manager{display:none}
+.main.no-mgr{grid-template-columns:minmax(0,1fr)}
+.main.no-mgr .manager,.main.no-mgr .splitter{display:none}
 .splitter{background:var(--line-2);cursor:col-resize}
 .splitter:hover{background:var(--accent)}
 
@@ -229,7 +229,8 @@ input[type=radio],input[type=checkbox]{width:auto}
   max-width:60%;text-align:right}
 
 /* doc pages (ตาราง) */
-.doc-page{position:absolute;inset:0;overflow:auto;padding:12px 14px 40px;background:var(--surface)}
+.doc-page{position:absolute;inset:0;overflow:auto;padding:12px 14px 40px;background:var(--surface);
+  container-type:size;container-name:page}
 .pg-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .pg-head h2{font-size:15px}
 .pg-head p{margin:2px 0 0;font-size:12px;color:var(--ink-2)}
@@ -363,7 +364,6 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .fea-btns{display:flex;gap:6px;flex-wrap:wrap}
 .fea-btns .btn{display:inline-flex;align-items:center;gap:5px}
 .fea-btns .btn svg{width:15px;height:15px}
-.fea-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(250px,1fr);gap:12px;margin-top:10px}
 .fea-view{position:relative;border:1px solid var(--line);border-radius:3px;overflow:hidden;
   background:linear-gradient(var(--vp-top),var(--vp-bot));min-height:470px;display:flex;flex-direction:column}
 .fea-view canvas{flex:1;width:100%;min-height:400px;cursor:grab;touch-action:none}
@@ -399,9 +399,72 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .ubar span{position:absolute;inset:0;text-align:center;font:600 10.5px/15px var(--mono);color:var(--ink);
   text-shadow:0 0 2px var(--surface)}
 .sec-hint{display:block;font-size:10.5px;color:var(--ink-3);font-family:var(--mono);min-height:13px}
+.sec-hint b{display:block;font-family:var(--sans);font-size:11.5px;font-weight:600;color:var(--ink-2)}
+.sec-hint .in,.sec-hint .off{display:block;font-family:var(--sans);font-size:11px}
+.sec-hint .in{color:var(--pass)}
+.sec-hint .off{color:var(--amber);font-weight:600}
+/* ช่องหน้าตัด: ปุ่ม "เลือก…" และแผงเลือกจากสต็อก/กรอกทีละช่อง */
+.secf{min-width:0}
+.sec-row{display:flex;gap:4px;align-items:stretch}
+.sec-row input{flex:1;min-width:0}
+.sec-row .btn{flex:none;white-space:nowrap}
+.sec-pick{margin-top:4px;padding:7px 8px;border:1px solid var(--accent);border-radius:3px;background:var(--surface-2);
+  display:grid;gap:6px;font-size:12px}
+.sec-pick[hidden]{display:none}
+.sec-pick label{display:grid;gap:2px;font-size:11.5px;color:var(--ink-2)}
+.sec-pick label.chk{display:flex;align-items:center;gap:5px}
+.sec-pick select,.sec-pick input[type=text]{width:100%;min-width:0}
+.sec-pick .unit{display:flex;align-items:center;gap:4px}
+.sec-pick .unit span{font-size:11px;color:var(--ink-3)}
+.sec-dims{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px}
+.sec-or{font-size:11px;color:var(--ink-3);text-align:center;border-top:1px dashed var(--line);padding-top:5px}
+.sec-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.sec-chips span{flex-basis:100%;font-size:11.5px;color:var(--ink-2)}
+.sec-chips button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:0 9px;
+  font-family:var(--mono);font-size:11.5px;cursor:pointer;line-height:1.7}
+.sec-chips button:hover{border-color:var(--accent)}
+.sec-chips button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.sec-btns{display:flex;gap:6px;flex-wrap:wrap}
+.sec-note{margin:0;color:var(--amber);font-size:11.5px}
+/* แผงซ้าย: ต้นไม้ของแบบ FEA และหมายเหตุของส่วนคำนวณมือ */
+.tnode.here{background:var(--accent-soft)}
+.tnode .tv{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58%}
+.tnode .tl{white-space:nowrap}
+.mgr-note{margin:10px 8px;padding:6px 8px;font-size:11.5px;line-height:1.5;color:var(--ink-2);
+  background:var(--amber-soft);border-left:3px solid var(--amber)}
+/* กล่องถาม */
+dialog.ask{border:1px solid var(--line);border-radius:4px;padding:16px 18px;max-width:min(460px,calc(100vw - 32px));
+  background:var(--surface);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,.3)}
+dialog.ask::backdrop{background:rgba(0,0,0,.4)}
+dialog.ask h3{margin:0 0 6px;font-size:15px}
+dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
+.ask-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+/* คู่มือ */
+.help{max-width:860px;font-size:13px;line-height:1.7}
+.help h3{margin:18px 0 4px;font-size:14px;padding-top:6px;border-top:1px solid var(--line-2)}
+.help ol,.help ul{margin:4px 0;padding-left:22px}
+.help li{margin:3px 0}
+.help-toc{display:flex;flex-wrap:wrap;gap:4px 6px;margin:6px 0 0}
+.help-toc a{border:1px solid var(--line);border-radius:10px;padding:0 9px;font-size:12px;text-decoration:none;color:var(--accent)}
+.help-toc a:hover{background:var(--accent-soft)}
+.help .warnbar ul{margin:4px 0 0}
 .sec-hint.bad{color:var(--fail)}
 .fld textarea,.cmd-sec textarea{font-family:var(--mono);font-size:12px}
-@media (max-width:900px){.fea-grid{grid-template-columns:1fr}}
+/* หน้าผล FEA: คำตอบซ้าย ภาพ 3 มิติขวา — ภาพสูงเท่าที่จอมีและค้างอยู่ขณะเลื่อนอ่าน · พื้นที่แคบ: เรียงเป็นแถวเดียว */
+.fea-top{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:8px}
+.fea-top > *{min-width:0}
+.fea-ans > :first-child{margin-top:0}
+.fea-ans .qa{margin-bottom:0}
+@container page (min-width:860px){
+  .fea-top{grid-template-columns:minmax(290px,36%) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:12px;align-items:start}
+  .fea-top .fea-ans{grid-column:1;grid-row:1}
+  .fea-top .fea-side{grid-column:1;grid-row:2}
+  .fea-top .fea-view{grid-column:2;grid-row:1 / span 2;position:sticky;top:0;
+    min-height:0;height:var(--view-h,clamp(330px,calc(100cqh - 40px),760px))}
+  .fea-top .fea-view canvas{min-height:150px;height:0}
+  .fea-top .qa{grid-template-columns:1fr}
+  .fea-top .fea-bar select{flex-basis:100%}
+}
 
 /* ---- RRS FEA: คำตอบภาษาคน ผู้ช่วย และตัวเลือกภาพ ---- */
 .qa{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;margin:8px 0 4px}
@@ -409,10 +472,13 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
   border-radius:3px;background:var(--surface-2)}
 .qa-item[data-fea-pick]{cursor:pointer}
 .qa-item[data-fea-pick]:hover{background:var(--surface-3)}
+.qa-item.here{outline:2px solid var(--accent);outline-offset:-2px}
+.qa-see{display:block;margin-top:3px;font-style:normal;font-size:10.5px;color:var(--accent)}
+.qa-item.here .qa-see{font-weight:600}
 .qa-item b{display:block;font-size:12.5px}
 .qa-item p{margin:1px 0 0;font-size:13px;font-weight:600}
 .qa-item small{display:block;margin-top:2px;color:var(--ink-2);font-size:11px;line-height:1.35}
-.qa-ic{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;font-size:13px}
+.qa-ic{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:var(--accent-ink);font-size:13px}
 .qa-item.pass{border-left-color:var(--pass)} .qa-item.pass .qa-ic{background:var(--pass)} .qa-item.pass p{color:var(--pass)}
 .qa-item.warn{border-left-color:var(--amber)} .qa-item.warn .qa-ic{background:var(--amber)} .qa-item.warn p{color:var(--amber)}
 .qa-item.fail{border-left-color:var(--fail);background:var(--fail-soft)} .qa-item.fail .qa-ic{background:var(--fail)} .qa-item.fail p{color:var(--fail)}
@@ -452,7 +518,7 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .fea-side{min-width:0}
 .fea-side table{table-layout:fixed;width:100%}
 .fea-side th:last-child,.fea-side td:last-child{width:104px}
-.fea-grid + .stats{margin-top:12px}
+.assist + .stats{margin-top:10px}
 .fea-side td:first-child{white-space:normal;overflow-wrap:anywhere}
 
 /* ช่องข้อความ: ลากแถบหัวเพื่อปรับความสูง */
@@ -489,8 +555,8 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 /* ===================== โปรแกรมและข้อมูล (รุ่น สำรอง กู้คืน) ===================== */
 .db-state{cursor:pointer}
 .db-state:hover{text-decoration:underline}
-.sys-bars{position:fixed;top:36px;right:10px;z-index:55;display:flex;flex-direction:column;gap:8px;
-  width:min(440px,calc(100vw - 20px));max-height:calc(100vh - 80px);overflow-y:auto}
+.sys-bars{position:fixed;bottom:34px;right:10px;z-index:55;display:flex;flex-direction:column-reverse;gap:8px;
+  width:min(440px,calc(100vw - 20px));max-height:calc(100vh - 220px);overflow-y:auto}
 .sys-bar{display:flex;gap:8px;align-items:flex-start;background:var(--surface);border:1px solid var(--line);
   border-left:4px solid var(--accent);box-shadow:0 4px 16px rgba(0,0,0,.18);padding:9px 10px;font-size:12.5px;line-height:1.55;border-radius:2px}
 .sys-bar.warn{border-left-color:var(--amber)}
@@ -533,3 +599,5 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .sys-stale>div{background:var(--surface);color:var(--ink);border-radius:4px;padding:20px 24px;max-width:460px;text-align:center}
 .sys-stale h2{font-size:17px;margin:0 0 8px}
 @media (max-width:560px){.sys-cmp{grid-template-columns:1fr}}
+.fld:has(.sec-pick:not([hidden])){grid-template-columns:1fr}
+a{color:var(--accent)}

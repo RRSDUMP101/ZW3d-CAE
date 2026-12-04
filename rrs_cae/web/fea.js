@@ -27,30 +27,47 @@ const FEA = (() => {
     ks.slice(0, -1).forEach(k => { if (typeof a[k] !== "object" || a[k] === null) a[k] = {}; a = a[k]; });
     a[ks[ks.length - 1]] = v;
   }
-  const keep = () => store.set("fea.cur", JSON.stringify({ id: st.id, spec: st.spec }));
+  // touched = มีค่าที่ผู้ใช้กรอก/นำเข้า/แก้ไว้ ซึ่งยังไม่ได้บันทึกลงทะเบียนแบบ (ใช้ถามก่อนเปิดแบบอื่นทับ)
+  const keep = () => store.set("fea.cur", JSON.stringify({ id: st.id, spec: st.spec, touched: !!st.touched }));
 
   /* ---------------------------- โหลดข้อมูล ---------------------------- */
   async function loadDefaults(kind, replace = true) {
     const r = await get(`/api/fea/defaults?kind=${kind}`);
     st.mats = r.materials; st.vehicles = r.vehicles; st.grades = r.stock_grades || st.grades;
-    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.cap = st.adv = st.ccx = null; keep(); }
+    st.stockList = r.stock || st.stockList;
+    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.cap = st.adv = st.ccx = null; keep(); }
   }
   async function loadModels() { st.models = (await get("/api/fea/models")).models; }
   async function init() {
     let cur = null;
     try { cur = JSON.parse(store.get("fea.cur", "null")); } catch (e) { /* ค่าเสีย */ }
     await loadDefaults((cur && cur.spec && cur.spec.kind) || "dump", !(cur && cur.spec));
-    if (cur && cur.spec) { st.spec = cur.spec; st.id = cur.id || null; st.dirty = true; }
+    if (cur && cur.spec) { st.spec = cur.spec; st.id = cur.id || null; st.dirty = true; st.touched = cur.touched !== false; }
     await loadModels();
   }
+  /* ก่อนเปิดแบบอื่นทับแบบบนจอ: ถ้ามีค่าที่ยังไม่ได้บันทึก ต้องถามก่อน — คืน true = ไปต่อได้ */
+  async function leaveOk(what) {
+    if (!st.spec || !st.touched || st.busy) return !st.busy;
+    const a = await ask({
+      title: "แบบที่ทำอยู่ยังไม่ได้บันทึก",
+      text: `"${st.spec.name || KIND[st.spec.kind]}" มีค่าที่กรอกหรือแก้ไว้ ซึ่งยังไม่ได้บันทึกลงทะเบียนแบบ — ถ้า${what} ค่าเหล่านี้จะหายไป`,
+      buttons: [["save", "บันทึกก่อน แล้วไปต่อ", "primary"], ["drop", "ไม่บันทึก ไปต่อเลย"], ["", "ยกเลิก"]],
+    });
+    if (a === "save") return await go(true);
+    return a === "drop";
+  }
   async function newModel(kind) {
+    if (!(await leaveOk(`เริ่ม${KIND[kind]}แบบใหม่`))) return;
+    if (formBody()) closeCmd();
     await loadDefaults(kind);
     openDoc("fea"); openCmd("feaspec");
     log(`แบบใหม่: ${KIND[kind]} — แก้ค่าตามแบบจริงแล้วกด ✓ เพื่อวิเคราะห์`, "o");
   }
   async function openModel(id) {
+    if (id !== st.id && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
+    if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.cap = st.adv = st.ccx = null; keep();
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = false; st.cap = st.adv = st.ccx = null; keep();
     openDoc("fea");
     await run(false);
   }
@@ -96,6 +113,7 @@ const FEA = (() => {
     try {
       const r = await post("/api/fea/run", { id: st.id, spec: st.spec, save: !!save });
       st.res = r; st.spec = r.spec; st.dirty = false;
+      if (save && r.saved) st.touched = false;
       st.id = r.id || null;                 // เลขที่เก็บจริงในทะเบียน (แบบถูกลบไปแล้ว = ไม่มี)
       if (save) await loadModels();
       keep();
@@ -124,7 +142,7 @@ const FEA = (() => {
     if (!(await fresh())) return;
     st.work = label; openDoc("fea"); prompt_(label);
     try { await fn(); } catch (e) { toast(e.message, 7000); log(`${label} ${e.message}`, "e"); }
-    finally { st.work = ""; st.prog = null; prompt_(IDLE_PROMPT); renderDocs(); }
+    finally { st.work = ""; st.prog = null; prompt_(IDLE_PROMPT); renderDocs(); showView(".assist"); }
   }
   const capacity = () => assist("กำลังหาน้ำหนักบรรทุกสูงสุด…", async () => {
     st.cap = await post("/api/fea/capacity", { spec: st.spec });
@@ -174,6 +192,7 @@ const FEA = (() => {
     };
     try {
       st.stock = await post("/api/fea/stock", body); st.stockEdit = !!reset; st.adv = null;
+      loadDefaults(st.spec.kind, false).catch(() => {});      // รายการเลือกหน้าตัดในฟอร์มต้องตรงกับสต็อกที่เพิ่งบันทึก
       const g0 = st.grades.join(); st.grades = st.stock.stock.grades;
       if (g0 !== st.grades.join() && st.res) st.dirty = true;      // รายการเกรดเปลี่ยน คำเตือนเหล็กนอกสต็อกต้องตรวจใหม่
       renderDocs();
@@ -254,10 +273,13 @@ const FEA = (() => {
     catch (e) { toast(e.message, 7000); }
     renderDocs();
   }
-  function importApply(edit) {
+  async function importApply(edit) {
     if (!st.imp || !st.imp.spec) return;
+    if (!(await leaveOk("ใช้ค่าจากไฟล์ที่นำเข้า"))) return;
+    if (!st.imp || !st.imp.spec) return;
+    if (formBody()) closeCmd();
     const file = st.imp.file;
-    st.spec = st.imp.spec; st.id = null; st.res = null; st.dirty = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
+    st.spec = st.imp.spec; st.id = null; st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
     st.cad = null; cadWant = ""; st.view.cad = true;
     log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
     if (edit) { renderDocs(); openCmd("feaspec"); } else run(false);
@@ -335,12 +357,12 @@ const FEA = (() => {
     r.pending.splice(i, 1);
     st.spec.assumed = (st.spec.assumed || []).filter(a => a.t !== q.text);
     if (!st.spec.assumed.length) delete st.spec.assumed;
-    r.saved = false; keep(); renderDocs();
+    r.saved = false; st.touched = true; keep(); renderDocs();
     log(`ยืนยันค่าตั้งต้นแล้ว: ${q.text}`, "o");
   }
   function applyAdvice() {
     if (!st.adv || !st.adv.spec) return;
-    st.spec = st.adv.spec; st.dirty = true; st.adv = null; keep();
+    st.spec = st.adv.spec; st.dirty = true; st.touched = true; st.adv = null; keep();
     log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่", "o");
     run(false);
   }
@@ -410,7 +432,8 @@ const FEA = (() => {
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "รูปทรงอย่างเดียว", run: mode("none"), on: () => st.view.mode === "none" }] },
       { name: "เอกสาร", btns: [
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
-        { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } }] },
+        { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
+        { label: "คู่มือ", icon: "help", ic: "blue", tip: "วิธีใช้ วิธีอ่านผล และสิ่งที่โปรแกรมไม่ได้ตรวจ (F1)", run: () => openHelp() }] },
     ],
   };
 
@@ -468,7 +491,7 @@ const FEA = (() => {
     // ช่องตัวเลขเป็นช่องข้อความ: ช่องชนิด number ทิ้งค่าที่พิมพ์ผิด (เช่น 2,5) เป็นช่องว่างโดยไม่บอก จึงตรวจเองแล้วแจ้งที่ช่อง
     const N = (p, unit = "") => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="${p}" data-t="num" value="${gp(s, p) ?? ""}">${unit ? `<span>${unit}</span>` : ""}</div>`;
     const T = (p, ph = "") => `<input type="text" data-p="${p}" data-t="txt" value="${esc(gp(s, p) ?? "")}" placeholder="${esc(ph)}">`;
-    const X = (p, ph = "box 100x50x3.2") => `<div><input type="text" data-p="${p}" data-t="sec" value="${esc(gp(s, p) ?? "")}" placeholder="${esc(ph)}"><small class="sec-hint" data-hint="${p}"></small></div>`;
+    const X = (p, ph = "box 100x50x3.2") => `<div class="secf"><div class="sec-row"><input type="text" data-p="${p}" data-t="sec" value="${esc(gp(s, p) ?? "")}" placeholder="${esc(ph)}"><button type="button" class="btn sm ghost" data-secpick title="เลือกจากเหล็กในสต็อก หรือกรอกขนาดทีละช่อง">เลือก…</button></div><small class="sec-hint" data-hint="${p}"></small><div class="sec-pick" hidden></div></div>`;
     const Ls = (p, unit = "mm") => `<div><div class="unit"><input type="text" autocomplete="off" class="mono" data-p="${p}" data-t="list" value="${esc((gp(s, p) || []).join("  "))}"><span>${unit}</span></div><small class="sec-hint" data-echo="${p}"></small></div>`;
     // วัสดุ: เหล็กที่โรงงานมีอยู่ขึ้นก่อน เกรดอื่นแยกกลุ่มและบอกชัดว่าต้องสั่งพิเศษ (เลือกเกรดสูงแล้ว "ผ่าน" ใช้ไม่ได้ถ้าผลิตด้วยเหล็กในสต็อก)
     const M = p => {
@@ -589,7 +612,8 @@ const FEA = (() => {
       + fld("แผ่นพื้นยุบ ช่วง /", N("limits.floor_ratio", "", 10))
       + fld("คานแอ่น ช่วง /", N("limits.beam_ratio", "", 10))
       + fld("ปลายยื่นตก ระยะยื่น /", N("limits.cantilever_ratio", "", 5)), false);
-    return h + `<p class="cmd-note" style="padding:0 10px 10px">หน้าตัดพิมพ์เป็น <code>ชนิด ขนาด</code> เช่น
+    return h + `<p class="cmd-note" style="padding:0 10px 10px"><b>ช่องหน้าตัดเหล็ก:</b> กด <b>เลือก…</b> ข้างช่อง เพื่อเลือกขนาดที่มีในสต็อก หรือเลือกชนิดเหล็กแล้วกรอกขนาดทีละช่อง
+      โปรแกรมเขียนรหัสให้เอง และบอกใต้ช่องว่าเป็นเหล็กอะไร มีในสต็อกหรือไม่ · พิมพ์รหัสเองก็ได้ รูปแบบ <code>ชนิด ขนาด</code> เช่น
       <code>box 100x50x3.2</code> · <code>c 180x70x20x3</code> · <code>channel 100x50x5</code> ·
       <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน
       · สองชิ้นเชื่อมคู่กัน: <code>box 100x50x3 + box 75x38x3 ^62.5 >44</code> (^ = ชิ้นที่สองสูงกว่า, > = เยื้องข้าง มม.)</p>`;
@@ -671,7 +695,7 @@ const FEA = (() => {
       first.scrollIntoView({ block: "center" }); first.focus();
       throw new Error(errs.length === 1 ? `ยังวิเคราะห์ไม่ได้: ${errs[0][1]}` : `ยังวิเคราะห์ไม่ได้ — มี ${errs.length} ช่องที่ต้องแก้ (ช่องขอบแดงในฟอร์ม)`);
     }
-    if (specSig(s) !== specSig(st.spec)) { st.spec = s; st.dirty = true; keep(); }
+    if (specSig(s) !== specSig(st.spec)) { st.spec = s; st.dirty = true; st.touched = true; keep(); }
     return s;
   }
   async function commit(body) {
@@ -687,17 +711,73 @@ const FEA = (() => {
 
   const hintT = {};
   function hint(el) {
-    const out = el.parentElement.querySelector(".sec-hint");
+    const out = el.closest(".secf").querySelector(".sec-hint");
     if (!out) return;
     clearTimeout(hintT[el.dataset.p]);
-    if (!el.value.trim()) { out.textContent = ""; return; }
+    if (!el.value.trim()) { out.textContent = ""; el._sec = null; return; }
     hintT[el.dataset.p] = setTimeout(async () => {
+      const asked = el.value;
       try {
-        const r = await get(`/api/fea/section?spec=${encodeURIComponent(el.value)}`);
+        const r = await get(`/api/fea/section?spec=${encodeURIComponent(asked)}`);
+        if (el.value !== asked) return;
+        el._sec = r;
         out.className = "sec-hint";
-        out.textContent = `${f(r.kg_m, 2)} กก./ม. · I ${f(r.Iy / 1e4, 1)} ซม.⁴ · Z ${f(r.Zy / 1e3, 1)} ซม.³`;
-      } catch (e) { out.className = "sec-hint bad"; out.textContent = "อ่านหน้าตัดไม่ได้"; }
+        out.innerHTML = `<b>${esc(r.label)}</b>${f(r.kg_m, 2)} กก./ม. · I ${f(r.Iy / 1e4, 1)} ซม.⁴ · Z ${f(r.Zy / 1e3, 1)} ซม.³`
+          + (r.stock === false ? `<span class="off">ไม่มีในสต็อก: ${esc(r.stock_note)}</span>` : r.stock ? `<span class="in">มีในสต็อก</span>` : "");
+      } catch (e) {
+        if (el.value !== asked) return;
+        el._sec = null; out.className = "sec-hint bad"; out.textContent = "อ่านหน้าตัดไม่ได้ — กด เลือก… เพื่อกรอกขนาดทีละช่อง";
+      }
     }, 250);
+  }
+  /* แผงเลือกหน้าตัด: เลือกขนาดที่มีในสต็อก หรือเลือกชนิดเหล็กแล้วกรอกขนาดทีละช่อง — โปรแกรมเขียนรหัสลงช่องให้ */
+  const SECK = {            // ชนิด: [ชื่อ, [[ค่า, ป้าย, ไม่บังคับ]…] เรียงตามลำดับในรหัส]
+    box: ["เหล็กกล่อง", [["h", "สูง"], ["b", "กว้าง"], ["t", "หนา"]]],
+    hat: ["กระดูกพับตัวยู (พับจากแผ่น)", [["h", "สูง"], ["b", "กว้าง"], ["t", "หนา"], ["flange", "ปีกยื่นข้างละ (ไม่มี = เว้นว่าง)", true]]],
+    channel: ["เหล็กราง / C ไม่มีขอบ", [["h", "สูง"], ["b", "ปีกกว้าง"], ["t", "หนา"]]],
+    c: ["C พับมีขอบ", [["h", "สูง"], ["b", "ปีกกว้าง"], ["lip", "ขอบพับ"], ["t", "หนา"]]],
+    angle: ["เหล็กฉาก", [["h", "ขาตั้ง"], ["b", "ขานอน"], ["t", "หนา"]]],
+    flat: ["เหล็กแบน", [["h", "สูง"], ["t", "หนา"]]],
+    pipe: ["ท่อกลม", [["d", "เส้นผ่านศูนย์กลางนอก"], ["t", "หนา"]]],
+    ibeam: ["เหล็กไอ / เอช", [["h", "สูง"], ["b", "ปีกกว้าง"], ["tw", "เอวหนา"], ["tf", "ปีกหนา"]]],
+  };
+  const FROM_PLATE = ["hat", "channel", "c", "angle", "flat"];
+  function secPanel(el) {
+    const box = $(".sec-pick", el.closest(".secf"));
+    if (!box.hidden) { box.hidden = true; return; }
+    const cur = (el._sec && el._sec.pieces) || [], one = cur.length === 1 ? cur[0] : null;
+    const v = { kind: one ? one.kind : "box", d: one ? { ...one.dims } : {}, rot: !!(one && one.rot) };
+    const stk = st.stockList || { plates: [], tubes: [] };
+    const put = () => {
+      const vals = [];
+      for (const [k, , optional] of SECK[v.kind][1]) {
+        const r = pnum(String(v.d[k] ?? ""));
+        if (r.empty && optional) continue;
+        if (r.err || r.empty || !(r.v > 0)) return;
+        vals.push(r.v);
+      }
+      el.value = `${v.kind} ${vals.join("x")}${v.rot ? "@90" : ""}`;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const draw = () => {
+      box.innerHTML = `${cur.length > 1 ? `<p class="sec-note">ช่องนี้เป็นหน้าตัดประกอบ ${cur.length} ชิ้น — เลือกจากแผงนี้จะแทนด้วยชิ้นเดียว ถ้าต้องการคงหลายชิ้นให้แก้ที่ช่องรหัสด้านบน</p>` : ""}
+        <label>เหล็กกล่อง/ท่อที่มีในสต็อก<select data-sk-stock><option value="">— เลือกขนาด —</option>${stk.tubes.map(t => `<option value="${esc(t.sec)}">${esc(t.label)}</option>`).join("")}</select></label>
+        <div class="sec-or">หรือกรอกขนาดเอง</div>
+        <label>ชนิดเหล็ก<select data-sk-kind>${Object.entries(SECK).map(([k, q]) => `<option value="${k}" ${k === v.kind ? "selected" : ""}>${q[0]}</option>`).join("")}</select></label>
+        <div class="sec-dims">${SECK[v.kind][1].map(([k, lab]) => `<label>${lab}<span class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-sk-d="${k}" value="${esc(v.d[k] ?? "")}"><span>mm</span></span></label>`).join("")}</div>
+        ${FROM_PLATE.includes(v.kind) ? `<div class="sec-chips"><span>ความหนาแผ่นที่มีในสต็อก (กดเพื่อใช้)</span>${stk.plates.map(t => `<button type="button" class="${+v.d.t === t ? "on" : ""}" data-sk-t="${t}">${t}</button>`).join("")}</div>` : ""}
+        <label class="chk"><input type="checkbox" data-sk-rot ${v.rot ? "checked" : ""}> วางนอน (หมุน 90°)</label>
+        <div class="sec-btns"><button type="button" class="btn sm" data-sk-close>เสร็จ</button>
+          <button type="button" class="btn sm ghost" data-sk-clear title="ใช้กับช่องที่เขียนว่า ว่าง = ไม่มี">ล้างช่อง (ไม่มีชิ้นนี้)</button></div>`;
+      $("[data-sk-stock]", box).onchange = e => { if (e.target.value) { el.value = e.target.value; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; } };
+      $("[data-sk-kind]", box).onchange = e => { v.kind = e.target.value; draw(); put(); };
+      $$("[data-sk-d]", box).forEach(i => i.oninput = () => { v.d[i.dataset.skD] = i.value; put(); });
+      $$("[data-sk-t]", box).forEach(b => b.onclick = () => { v.d.t = +b.dataset.skT; draw(); put(); });
+      $("[data-sk-rot]", box).onchange = e => { v.rot = e.target.checked; put(); };
+      $("[data-sk-close]", box).onclick = () => { box.hidden = true; el.focus(); };
+      $("[data-sk-clear]", box).onclick = () => { el.value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; };
+    };
+    draw(); box.hidden = false;
   }
 
   const cmds = {
@@ -707,6 +787,7 @@ const FEA = (() => {
       html() { this.title = `${KIND[st.spec.kind]} — ขนาดและโครงสร้าง`; return form(); },
       wire(body) {
         $$("[data-t=sec]", body).forEach(el => { hint(el); el.addEventListener("input", () => { fldMsg(el, ""); hint(el); }); });
+        $$("[data-secpick]", body).forEach(b => b.onclick = () => secPanel($("[data-t=sec]", b.closest(".secf"))));
         $$("[data-t=num]", body).forEach(el => {
           el.addEventListener("input", () => fldMsg(el, ""));
           el.addEventListener("change", () => { const r = pnum(el.value); fldMsg(el, r.err || ""); });
@@ -947,7 +1028,7 @@ const FEA = (() => {
     // โหมดรูปทรง = รูปจริงก่อนรับน้ำหนัก (ไม่ขยายการเสียรูป) เว้นแต่กำลังเล่นภาพเคลื่อนไหว
     const amp = CM ? 0 : full * (playing ? 0.5 - 0.5 * Math.cos(performance.now() / 1400 * 2 * Math.PI) : mode === "none" ? 0 : 1);
     const cyw = Math.cos(v.yaw), syw = Math.sin(v.yaw), ce = Math.cos(v.el), se = Math.sin(v.el);
-    const zoom = v.zf * 0.46 * Math.min(w, h * 1.5) / BB.r;
+    const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / BB.r;      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
     const ox = w / 2 + v.pan[0], oy = h / 2 + v.pan[1];
     // เวกเตอร์ → จอ [x, y, ความลึก] (ความลึกมาก = ไกลจากผู้มอง)
     const SV = (x, y, z) => { const xr = x * cyw - y * syw, yr = x * syw + y * cyw; return [xr * zoom, -(yr * se + z * ce) * zoom, yr * ce - z * se]; };
@@ -1267,8 +1348,9 @@ const FEA = (() => {
   const QIC = { pass: "✓", marginal: "!", fail: "✕", info: "i" };
   function answersHtml(r) {
     if (!r.answers || !r.answers.length) return "";
-    return `<div class="qa">${r.answers.map(a => `<div class="qa-item ${tagc(a.status)}" ${a.case ? `data-fea-pick="${a.case}" title="คลิกเพื่อดูกรณีนี้บนภาพ"` : ""}>
-      <span class="qa-ic">${QIC[a.status] || "i"}</span><div><b>${esc(a.q)}</b><p>${esc(a.a)}</p>${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</div></div>`).join("")}</div>`;
+    return `<div class="qa">${r.answers.map(a => `<div class="qa-item ${tagc(a.status)} ${a.case && a.case === st.view.case ? "here" : ""}" ${a.case ? `data-fea-pick="${a.case}" title="คลิกเพื่อดูกรณีนี้บนภาพ"` : ""}>
+      <span class="qa-ic">${QIC[a.status] || "i"}</span><div><b>${esc(a.q)}</b><p>${esc(a.a)}</p>${a.detail ? `<small>${esc(a.detail)}</small>` : ""}
+      ${a.case ? `<em class="qa-see">${a.case === st.view.case ? "กำลังแสดงบนภาพ" : "คลิกเพื่อดูบนภาพ"}</em>` : ""}</div></div>`).join("")}</div>`;
   }
 
   function assistHtml(r) {
@@ -1345,7 +1427,8 @@ const FEA = (() => {
         <div class="infobar">ใช้งาน 3 ขั้น: <b>1</b> เลือกชนิดงานบนแถบด้านบน · <b>2</b> กรอกขนาด หน้าตัด และน้ำหนักบรรทุกตามแบบ แล้วกด ✓
         · <b>3</b> อ่านคำตอบ สีเขียว = ผ่าน เหลือง = ใกล้เกณฑ์ แดง = ต้องแก้ — ไม่ต้องตั้ง Mesh จุดรองรับ หรือโหลดเอง
         ค่าตั้งต้นเป็นตัวอย่าง ต้องแก้ให้ตรงแบบจริงก่อนใช้ผล
-        · มีแบบใน ZW3D อยู่แล้ว: ส่งออกเป็น <b>.stp</b> แล้วลากไฟล์มาวางในหน้านี้ โปรแกรมกรอกค่าให้เอง</div>`;
+        · มีแบบใน ZW3D อยู่แล้ว: ส่งออกเป็น <b>.stp</b> แล้วลากไฟล์มาวางในหน้านี้ โปรแกรมกรอกค่าให้เอง
+        · <a href="#" data-help-open="start">เปิดคู่มือการใช้งาน</a></div>`;
     }
     const v = st.view, isEnv = v.case === ENV, c = isEnv ? null : (r.cases.find(x => x.key === v.case) || r.cases[0]);
     const mode = isEnv ? "util" : v.mode;
@@ -1384,7 +1467,7 @@ const FEA = (() => {
         ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
         ${c.point ? `<div class="infobar">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. เมื่อคิดแรงกระแทก)</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
-    const view = `<div class="fea-grid"><div class="fea-view">
+    const view = `<div class="fea-view">
         <div class="fea-bar">
           <select data-fea-case title="กรณีโหลด"><option value="${ENV}" ${isEnv ? "selected" : ""}>ภาพรวมทุกกรณี — จุดที่ใช้กำลังมากสุด</option>
             ${r.cases.map(x => `<option value="${x.key}" ${!isEnv && x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
@@ -1401,8 +1484,7 @@ const FEA = (() => {
           : s.cad && st.cadMiss === s.cad.id ? `<div class="warnbar cadnote">ไม่พบภาพแบบจาก ZW3D ในเครื่องนี้ จึงแสดงโมเดลคำนวณ — นำไฟล์ .stp เข้ามาใหม่ถ้าต้องการดูรูปทรงจริง</div>` : ""}
         <canvas id="feaCanvas"></canvas><div class="fea-legend" id="feaLegend"></div><div class="probe" id="feaProbe" hidden></div>
         <div class="fea-hint">ลากเพื่อหมุน · Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม · ชี้เพื่อดูค่า · สามเหลี่ยมเขียว = จุดรองรับ</div>
-      </div>
-      <div class="fea-side">${side}</div></div>`;
+      </div>`;
     const over = `${c ? `<div class="pg-sec"><h3>ผลตรวจกรณี: ${esc(c.title)}</h3>${checksTable(c.checks)}</div>` : ""}
       ${r.rules.length ? `<div class="pg-sec"><h3>ข้อกำหนดน้ำหนัก</h3>${checksTable(r.rules)}</div>` : ""}
       <div class="pg-sec"><h3>สรุปทุกกรณีโหลด</h3><div class="scroll"><table class="fea-tbl"><thead><tr><th>กรณี</th><th>จุดรองรับ</th>
@@ -1416,7 +1498,54 @@ const FEA = (() => {
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
-    return head + impHtml() + pendHtml + answersHtml(r) + assistHtml(r) + view + stats + over;
+    // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
+    return head + impHtml() + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
+      + assistHtml(r) + stats + over;
+  }
+
+  // ภาพ 3 มิติอยู่นอกจอ (จอแคบ ภาพเรียงอยู่ใต้คำตอบ): เลื่อนให้เห็น
+  function showView(sel = ".fea-view") {
+    const pg = $("#docPage"), v = pg && $(sel, pg);
+    if (!v) return;
+    const a = v.getBoundingClientRect(), b = pg.getBoundingClientRect();
+    if (a.top < b.top - 2 || a.bottom > b.bottom + 2) v.scrollIntoView({ block: a.height > b.height ? "start" : "nearest", behavior: "smooth" });
+  }
+
+  /* ต้นไม้ในแผงซ้ายเมื่ออยู่หน้า FEA: ขนาด ชิ้นส่วน ผลแต่ละกรณี และแบบที่บันทึก — คลิกเพื่อแก้ค่าหรือดูบนภาพ */
+  const TREE_PARTS = [["cross.sec", "คานขวาง"], ["rails.sec", "คานยาว"], ["spine.sec", "คานกลาง"], ["edge.sec", "คานขอบข้าง"], ["inner.sec", "คานยาวคู่ใน"],
+    ["lower.sec", "คานขวางล่าง"], ["sides.top", "ขอบบนฝา"], ["sides.post", "เสาฝา"], ["front.top", "ขอบบนหน้าโปร"], ["lift.cyl_sec", "คานรับหัวกระบอก"],
+    ["tow.drawbar", "คันลาก"], ["tow.cross", "คานรับคันลาก"]];
+  function tree() {
+    const s = st.spec, r = st.res;
+    if (!s) return "";
+    const tg = x => `<span class="badge tag ${tagc(x)}">${STL[x] || "—"}</span>`;
+    const size = node("fea:e:L", "body", "พื้น ยาว × กว้าง", `${n0(s.L)}×${n0(s.W)}`, null, "", "ic-steel")
+      + node("fea:e:floor.t", "shell", "แผ่นพื้น", `${esc(s.floor.t)} mm · ${esc(s.floor.mat || "SS400")}`, null, "", "ic-blue")
+      + node("fea:e:payload_kg", "cargo", "น้ำหนักบรรทุกพิกัด", `${n0(s.payload_kg)} kg`, null, "", "ic-amber");
+    const parts = TREE_PARTS.filter(([p]) => gp(s, p)).map(([p, lab]) => node("fea:e:" + p, "mesh", lab, esc(gp(s, p)), null, "", "ic-steel")).join("");
+    const cases = r ? node("fea:c:" + ENV, "matrix", "ภาพรวมทุกกรณี", tg(r.status), null, st.view.case === ENV ? "here" : "", "ic-green")
+      + r.cases.map(c => node("fea:c:" + c.key, "stress", esc(c.title), c.advisory ? "ข้อมูล" : tg(c.status), null, st.view.case === c.key ? "here" : "")).join("") : "";
+    const saved = st.models.map(m => node("fea:m:" + m.id, "study", esc(m.name), tg(m.status), null, m.id === st.id ? "here" : "", "ic-blue")).join("");
+    return node("fea:root", "study", `<b>${esc(s.name || KIND[s.kind])}</b>`, st.dirty && r ? "แก้ค่าแล้ว" : r ? tg(r.status) : "ยังไม่วิเคราะห์",
+      node("fea:g:size", "folder", "ขนาดและน้ำหนัก (คลิกเพื่อแก้)", "", size, "", "ic-amber")
+      + node("fea:g:parts", "folder", "ชิ้นส่วนโครง (คลิกเพื่อแก้)", "", parts, "", "ic-amber")
+      + (r ? node("fea:g:cases", "folder", "ผลแต่ละกรณี (คลิกเพื่อดูบนภาพ)", "", cases, "", "ic-amber") : ""))
+      + node("fea:g:saved", "list", "แบบที่บันทึกไว้", String(st.models.length), saved, "", "ic-steel");
+  }
+  function treeAct(id) {
+    const m = /^fea:(\w):(.*)$/.exec(id);
+    if (!m) { openDoc("fea"); return; }
+    if (m[1] === "e") setTimeout(() => editAt(m[2]), 0);       // รอให้แผงซ้ายวาดเสร็จก่อน ไม่อย่างนั้นช่องที่เลือกจะหลุดโฟกัส
+    else if (m[1] === "c" && st.res) { st.view.case = m[2]; openDoc("fea"); showView(); }
+    else if (m[1] === "m") openModel(+m[2]);
+  }
+  // สรุปสั้นของแบบบนจอ สำหรับแถบสถานะด้านล่าง
+  function status() {
+    const s = st.spec, r = st.res;
+    if (!s) return null;
+    return { name: s.name || KIND[s.kind], kind: KIND[s.kind], payload: n0(s.payload_kg), sf: r && r.min_sf ? f(r.min_sf.value, 2) : "",
+      cls: st.dirty || !r ? "warn" : r.status, label: !r ? "ยังไม่วิเคราะห์" : st.dirty ? "แก้ค่าแล้ว ยังไม่วิเคราะห์ใหม่" : STL[r.status],
+      pending: r && !st.dirty ? (r.pending || []).length : 0 };
   }
 
   function docModels() {
@@ -1451,7 +1580,7 @@ const FEA = (() => {
     pg.ondrop = e => { const fl = e.dataTransfer.files[0]; if (fl && isCad(fl.name)) { e.preventDefault(); importFile(fl); } };
     $$("[data-fea-open]", pg).forEach(b => b.onclick = () => openModel(+b.dataset.feaOpen));
     $$("[data-fea-del]", pg).forEach(b => b.onclick = () => removeModel(+b.dataset.feaDel));
-    $$("[data-fea-pick]", pg).forEach(tr => tr.onclick = () => { st.view.case = tr.dataset.feaPick; renderDocs(); });
+    $$("[data-fea-pick]", pg).forEach(tr => tr.onclick = () => { st.view.case = tr.dataset.feaPick; renderDocs(); showView(); });
     const cs = $("[data-fea-case]", pg);
     if (cs) cs.onchange = () => { st.view.case = cs.value; renderDocs(); };
     $$("[data-fea-mode]", pg).forEach(b => b.onclick = () => { setMode(b.dataset.feaMode); renderDocs(); renderRibbon(); });
@@ -1468,9 +1597,14 @@ const FEA = (() => {
     const am = $("[data-fea-amp]", pg);
     if (am) am.oninput = () => { st.view.amp = +am.value; redraw(); };
     const cv = $("#feaCanvas", pg);
-    if (cv) { wireCanvas(cv); redraw(); }
+    if (cv) { fitView(); wireCanvas(cv); redraw(); }
   }
-  window.addEventListener("resize", redraw);
+  // ความสูงภาพ 3 มิติ = ที่ว่างใต้หัวหน้าเอกสารพอดี ให้เห็นทั้งภาพโดยไม่ต้องเลื่อน (จอกว้าง: ภาพอยู่ข้างคำตอบ)
+  function fitView() {
+    const pg = $("#docPage"), ft = pg && $(".fea-top", pg);
+    if (ft) ft.style.setProperty("--view-h", Math.max(330, Math.min(760, pg.clientHeight - ft.offsetTop - 14)) + "px");
+  }
+  window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, _draw: draw };
+  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw };
 })();

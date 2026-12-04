@@ -256,9 +256,37 @@ def fea_models(con) -> list[dict]:
     return out
 
 
-def fea_section(text: str) -> dict:
+def fea_section(text: str, con=None) -> dict:
+    """คุณสมบัติหน้าตัด + คำเรียกภาษาไทย · ส่ง con มาด้วย = บอกว่าเป็นเหล็กที่มีในสต็อกหรือไม่"""
     from .fea import sections
-    return sections.parse(text).to_dict()
+    out = {**sections.parse(text).to_dict(), **sections.describe(text)}
+    if con is not None:
+        out.update(_section_stock(out["pieces"], fea_stock(con)["stock"]))
+    return out
+
+
+def _section_stock(pieces: list, stock: dict) -> dict:
+    """หน้าตัดนี้ทำจากเหล็กในสต็อกได้หรือไม่: เหล็กกล่อง/ท่อ = ต้องมีขนาดนั้น · ชิ้นพับและเหล็กแบน = ต้องมีแผ่นหนาเท่านั้น"""
+    from .fea import assist, sections
+    tubes = []
+    for t in stock["tubes"]:
+        q = sections.describe(t)["pieces"][0]
+        tubes.append((q["kind"], tuple(sorted(v for k, v in q["dims"].items() if k != "t")), q["dims"]["t"]))
+    missing = []
+    for q in pieces:
+        d, kind = q["dims"], q["kind"]
+        if kind in ("box", "pipe"):
+            key = (kind, tuple(sorted(v for k, v in d.items() if k != "t")), d["t"])
+            ok = any(k == key[0] and s == key[1] and abs(t - key[2]) < 0.011 for k, s, t in tubes)
+            why = "ไม่มีขนาดนี้ในรายการท่อ/เหล็กกล่อง"
+        elif kind in assist.BENT or kind == "flat":
+            ok = any(abs(float(p) - d["t"]) < 0.011 for p in stock["plates"])
+            why = f"ไม่มีเหล็กแผ่นหนา {d['t']:g} มม."
+        else:
+            ok, why = False, "ไม่อยู่ในรายการสต็อก"
+        if not ok:
+            missing.append(f"{q['label']} — {why}")
+    return {"stock": not missing, "stock_note": " · ".join(missing)}
 
 
 def _fea_spec(con, spec: dict) -> dict:
