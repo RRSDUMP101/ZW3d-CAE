@@ -9,6 +9,11 @@ cd /d "%~dp0"
 python -m pip install --upgrade pyinstaller pdfplumber numpy
 if errorlevel 1 goto fail
 
+REM ไฟล์ค้างจากการรันจากซอร์สต้องไม่ติดไปเป็นข้อมูลตั้งต้น
+del /q "data\*.db-wal" "data\*.db-shm" "data\*.log" "data\install.json" 2>nul
+if exist "data\backups" rmdir /s /q "data\backups"
+if exist "data\ccx" rmdir /s /q "data\ccx"
+
 python stamp_build.py
 if errorlevel 1 goto fail
 

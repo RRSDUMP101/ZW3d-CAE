@@ -13,6 +13,9 @@ python3 -m pip install --upgrade pyinstaller pdfplumber numpy
 # บังคับใช้ wheel สำเร็จรูปซึ่งมี OpenSSL ในตัว — pip เลือกรุ่นล่าสุดที่มี wheel สำหรับเครื่องนี้
 python3 -m pip install --force-reinstall --no-deps --only-binary=:all: cryptography
 
+# ไฟล์ค้างจากการรันจากซอร์สต้องไม่ติดไปเป็นข้อมูลตั้งต้น
+rm -rf data/*.db-wal data/*.db-shm data/*.log data/install.json data/backups data/ccx
+
 python3 stamp_build.py
 
 python3 -m PyInstaller --noconfirm --clean --windowed --name "RRS CAE" \

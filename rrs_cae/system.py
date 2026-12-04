@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -70,6 +71,11 @@ def meta_save(m: dict) -> None:
 
 # ------------------------------------------------------------------ สรุปข้อมูล
 def summary_con(con) -> dict:
+    """จำนวนรายการไว้แสดงให้ผู้ใช้ และ sig ไว้เทียบว่าข้อมูลสองชุดเหมือนกันหรือไม่
+
+    sig รวมเนื้อหาของตารางเล็กที่แก้ได้โดยจำนวนแถวไม่เปลี่ยน (ขนาดกระบะ วัสดุ ค่าตั้ง รุ่นรถ)
+    ไม่อย่างนั้นโฟลเดอร์รุ่นเก่าที่แก้แค่ค่าพวกนี้จะดูเหมือนโฟลเดอร์ที่ยังไม่เคยใช้งาน
+    """
     def q(sql):
         try:
             return con.execute(sql).fetchone()[0]
@@ -78,9 +84,18 @@ def summary_con(con) -> dict:
     latest = max((q(f"SELECT MAX({c}) FROM {t}") or "" for t, c in (
         ("fea_model", "updated_at"), ("study", "created_at"), ("heat", "created_at"),
         ("vehicle", "created_at"), ("zw3d_report", "created_at"))), default="")
-    return {"heats": q("SELECT COUNT(*) FROM heat") or 0, "studies": q("SELECT COUNT(*) FROM study") or 0,
-            "models": q("SELECT COUNT(*) FROM fea_model") or 0, "vehicles": q("SELECT COUNT(*) FROM vehicle") or 0,
-            "latest": latest}
+    out = {"heats": q("SELECT COUNT(*) FROM heat") or 0, "studies": q("SELECT COUNT(*) FROM study") or 0,
+           "models": q("SELECT COUNT(*) FROM fea_model") or 0, "vehicles": q("SELECT COUNT(*) FROM vehicle") or 0,
+           "latest": latest}
+    h = hashlib.sha1(json.dumps(out, sort_keys=True).encode())
+    for t in ("body_spec", "material_card", "setting", "vehicle"):
+        try:
+            rows = con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall()
+        except sqlite3.Error:
+            rows = []
+        h.update(repr([tuple(r) for r in rows]).encode("utf-8", "replace"))
+    out["sig"] = h.hexdigest()[:16]
+    return out
 
 
 def _open_ro(db: Path):
