@@ -45,6 +45,12 @@ GROUP_LABEL = {
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
 }
+LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่มน้ำหนักที่กรอกเพิ่ม (ไม่ได้คิดกำลัง) ใน Model.mass_by_group
+
+# ตำแหน่งที่วางน้ำหนักส่วนที่ไม่อยู่ในโมเดล (extra_kg · extra_items) — 2.12
+EXTRA_AT = {"ring": "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", "sides": "ขอบพื้นซ้าย-ขวา",
+            "front": "ขอบหน้า", "rear": "ขอบท้าย (ประตู ฝาท้าย)", "rails": "ตามแนวคานยาว",
+            "floor": "แผ่ทั่วพื้น", "point": "จุดเดียว (ที่ x, y)"}
 
 
 # ------------------------------------------------------------------ ค่าตั้งต้น
@@ -64,7 +70,7 @@ def defaults(kind: str = "dump") -> dict:
                       "post": "box 50x25x2.3", "post_pitch": 800, "structural": True},
             "front": {"h": 400, "t": 2.0, "top": "box 50x50x2.3"},
             "tail": {"h": 400, "t": 2.0},
-            "extra_kg": 40,
+            "extra_kg": 40, "extra_at": "floor",
             "payload_kg": 1800, "df": 1.5, "df_lift": 1.2,
             "lift": {"hinge_x": 2250, "cyl_x": 900, "cyl_y": [0], "cyl_sec": "box 100x50x3.2",
                      "cyl_angle": 50, "cyl_cap_kg": 5000},
@@ -86,7 +92,8 @@ def defaults(kind: str = "dump") -> dict:
             "edge": {"sec": "channel 99x68x2", "front": "channel 77x62x2", "rear": "channel 77x35x2",
                      "mat": "SS400"},
             "front": {"h": 310, "t": 2.0},
-            "extra_kg": 250,
+            # ฝาข้าง ฝาท้าย บังโคลน บานพับ ยึดอยู่ที่ขอบพื้น จึงวางน้ำหนักรอบขอบ (2.12 — เดิมแผ่ทั่วพื้น ทำให้แผ่นพื้นและคานขวางรับมากเกินจริง)
+            "extra_kg": 250, "extra_at": "ring",
             "payload_kg": 2000, "df": 1.5,
             "mounts": {"x": [27, 783, 1675, 2180]},
             "point": {"kg": 1000, "a": 1200, "b": 1000},
@@ -106,7 +113,7 @@ def defaults(kind: str = "dump") -> dict:
             "rails": {"sec": "box 100x50x3 + box 75x38x3 ^62.5 >44", "spacing": 1712, "stacked": False,
                       "mat": "SS400"},
             "edge": {"front": "box 75x38x3", "rear": "box 75x38x3", "mat": "SS400"},
-            "extra_kg": 511, "unsprung_kg": 250,
+            "extra_kg": 511, "extra_at": "ring", "unsprung_kg": 250,
             "payload_kg": 3200, "df": 2.0,
             "tow": {"coupling_x": -1556, "axle_x": 2540, "hanger_dx": 870, "equalizer": True,
                     "drawbar": "box 100x50x3", "attach_x": 700, "tongue": True, "cross": "box 100x50x3"},
@@ -231,6 +238,7 @@ def normalize(spec: dict) -> dict:
         _num(s, f"limits.{k}", lab, lo=0, lo_open=True, unit="")
     _num(s, "extra_kg", "น้ำหนักส่วนที่ไม่ได้อยู่ในโมเดล", lo=0, unit="กก.")
     _num(s, "unsprung_kg", "น้ำหนักล้อ เพลา แหนบ", lo=0, unit="กก.")
+    _extra_check(s)
     if kind == "dump":
         _num(s, "df_lift", "ตัวคูณแรงตอนเริ่มยก", lo=1, unit="")
     # วัสดุ: ชื่อที่ไม่มีในตาราง (พิมพ์ผิด เช่น SS-400) ต้องบอกว่าช่องไหน ไม่ใช่ "ค่าที่กรอกไม่ครบ: 'SS-400'"
@@ -371,6 +379,112 @@ def _cross_positions(s: dict) -> list[float]:
     span = s["L"] - 2 * first
     n = max(1, round(span / float(c["pitch"])))
     return [first + span * k / n for k in range(n + 1)]
+
+
+def extra_items(s: dict) -> list[dict]:
+    """รายการน้ำหนักส่วนที่ไม่อยู่ในโมเดล: extra_kg (วางตาม extra_at) + extra_items ที่ผู้ใช้ระบุตำแหน่งเอง"""
+    out = []
+    kg = float(s.get("extra_kg") or 0)
+    if kg > 0:
+        out.append({"kg": kg, "at": s.get("extra_at") or "floor", "label": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล"})
+    for it in s.get("extra_items") or []:
+        if float(it.get("kg") or 0) > 0:
+            out.append({**it, "kg": float(it["kg"]), "at": it.get("at") or "floor"})
+    return out
+
+
+def _extra_check(s: dict) -> None:
+    """ตรวจตำแหน่งน้ำหนักส่วนเพิ่ม — คำผิดต้องบอกเป็นภาษาไทย ไม่ใช่วางทั่วพื้นเงียบ ๆ"""
+    L, W = float(s["L"]), float(s["W"])
+    names = " · ".join(f"{k} = {v}" for k, v in EXTRA_AT.items())
+    if s.get("extra_at") not in (None, "") and s["extra_at"] not in EXTRA_AT:
+        raise ValueError(f"ตำแหน่งวางน้ำหนักส่วนที่ไม่อยู่ในโมเดล '{s['extra_at']}' ไม่รู้จัก — ใช้ {names}")
+    if s.get("extra_at") == "point":
+        raise ValueError("น้ำหนักส่วนที่ไม่อยู่ในโมเดลวางเป็นจุดเดียวไม่ได้ — ใช้รายการน้ำหนักเพิ่มเฉพาะจุด (ระบุ x, y)")
+    items = s.get("extra_items")
+    if items in (None, ""):
+        s["extra_items"] = []
+        return
+    if not isinstance(items, list):
+        raise ValueError("รายการน้ำหนักเพิ่มเฉพาะจุดต้องเป็นรายการ กก. · ตำแหน่ง · ช่วง x")
+    for i, it in enumerate(items):
+        tag = f"น้ำหนักเพิ่มรายการที่ {i + 1}: "
+        if not isinstance(it, dict):
+            raise ValueError(tag + "ต้องมี กก. และตำแหน่งวาง")
+        _num(it, "kg", tag + "น้ำหนัก", lo=0, unit="กก.", need=True)
+        if (it.get("at") or "floor") not in EXTRA_AT:
+            raise ValueError(f"{tag}ตำแหน่งวาง '{it.get('at')}' ไม่รู้จัก — ใช้ {names}")
+        x0 = _num(it, "x0", tag + "ระยะเริ่ม (x0)", lo=0, hi=L)
+        x1 = _num(it, "x1", tag + "ระยะสิ้นสุด (x1)", lo=0, hi=L)
+        if x0 is not None and x1 is not None and x1 < x0:
+            raise ValueError(f"{tag}ระยะสิ้นสุด x1 ({x1:,.0f}) ต้องไม่น้อยกว่าระยะเริ่ม x0 ({x0:,.0f} มม.)")
+        if it.get("at") == "point":
+            _num(it, "x", tag + "ตำแหน่ง (x)", lo=0, hi=L, need=True)
+            _num(it, "y", tag + "ตำแหน่ง (y)", lo=-W / 2, hi=W / 2)
+
+
+def _place_extra(m: Model, s: dict, N, xs, ys, area_n, RN, jr) -> list[dict]:
+    """วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลลงจุดต่อตามตำแหน่งจริง (ring · sides · front · rear · rails · floor · point)
+
+    ผนังตู้ ฝาข้าง บานพับ ยึดที่ขอบพื้น — แผ่ทั่วพื้นทำให้แผ่นพื้นและคานขวางรับมากเกินจริง 9–12 % (2.12)
+    คืนรายการที่วางแล้ว [{kg, at, x0, x1, n จุด}] ใช้แสดงในตารางน้ำหนัก
+    """
+    nx, ny = len(xs), len(ys)
+    L = float(xs[-1])
+    tx = np.zeros(nx)                                         # ระยะรับน้ำหนักตามยาวของแต่ละแนว
+    tx[:-1] += np.diff(xs) / 2
+    tx[1:] += np.diff(xs) / 2
+    ty = np.zeros(ny)
+    ty[:-1] += np.diff(ys) / 2
+    ty[1:] += np.diff(ys) / 2
+    out = []
+    for it in extra_items(s):
+        kg, at = float(it["kg"]), it["at"]
+        x0 = float(it["x0"]) if it.get("x0") not in (None, "") else 0.0
+        x1 = float(it["x1"]) if it.get("x1") not in (None, "") else L
+        inx = [i for i in range(nx) if x0 - 1e-6 <= xs[i] <= x1 + 1e-6]
+        if not inx:                                           # ช่วงแคบกว่าช่อง Mesh: ใช้แนวที่ใกล้กลางช่วงที่สุด
+            inx = [int(np.argmin(np.abs(np.asarray(xs) - (x0 + x1) / 2)))]
+        w: dict[int, float] = {}
+
+        def add(n, v):
+            if v > 0:
+                w[int(n)] = w.get(int(n), 0.0) + float(v)
+        if at == "point":
+            px = float(it.get("x", (x0 + x1) / 2))
+            py = float(it.get("y") or 0.0)
+            add(N[int(np.argmin(np.abs(np.asarray(xs) - px))), int(np.argmin(np.abs(np.asarray(ys) - py)))], 1.0)
+        elif at == "floor":
+            for i in inx:
+                for j in range(ny):
+                    add(N[i, j], area_n[N[i, j]])
+        elif at == "rails":
+            for j in jr:
+                for i in inx:
+                    if i in RN[j]:
+                        add(RN[j][i], tx[i])
+            if not w:
+                for j in jr:
+                    for i in inx:
+                        add(N[i, j], tx[i])
+        else:
+            if at in ("ring", "sides"):
+                for j in (0, ny - 1):
+                    for i in inx:
+                        add(N[i, j], tx[i])
+            if at in ("ring", "front") and (at == "front" or 0 in inx):
+                for j in range(ny):
+                    add(N[0, j], ty[j])
+            if at in ("ring", "rear") and (at == "rear" or nx - 1 in inx):
+                for j in range(ny):
+                    add(N[nx - 1, j], ty[j])
+        tot = sum(w.values())
+        if tot <= 0:
+            continue
+        for n, v in w.items():
+            m.extra_mass.append((n, kg / 1000 * v / tot))
+        out.append({"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w)})
+    return out
 
 
 # ------------------------------------------------------------------ สร้างโมเดล
@@ -636,6 +750,9 @@ def build(spec: dict):
             for a, b in zip(line, line[1:]):
                 m.beam(a, b, cs2, dm, "drawbar")
         if tow.get("tongue") and xa > 1:     # คานกลางคันลาก จากหัวลากตรงเข้าใต้ตู้
+            # หน้าตัดคานกลางแยกจากแขนได้ (tongue_sec เช่น เหล็กกล่องวางนอน) · ผิวบนเสมอผิวบนแขนคันลาก (2.12)
+            ts = sx.parse(tow.get("tongue_sec") or tow["drawbar"])
+            t_off = (0.0, 0.0, ds.z_top - ts.z_top)
             stations = [xc, 0.0, xa]
             ids = []
             for a, b in zip(stations, stations[1:]):
@@ -643,7 +760,7 @@ def build(spec: dict):
                 ids += [m.node(a + (b - a) * k / n, 0.0, zd) for k in range(n)]
             ids.append(m.node(xa, 0.0, zd))
             for a, b in zip(ids, ids[1:]):
-                m.beam(a, b, ds, dm, "drawbar")
+                m.beam(a, b, ts, dm, "drawbar", off=t_off)
             top = m.find(0.0, 0.0, 0.0)
             if top is not None:
                 m.link(m.node(0.0, 0.0, zd), top, dm)
@@ -662,10 +779,7 @@ def build(spec: dict):
         for dj in (0, 1):
             np.add.at(area_n, N[di:nx - 1 + di, dj:ny - 1 + dj].ravel(), cell.ravel())
     extra = float(s.get("extra_kg", 0))
-    if extra > 0:
-        fl = N.ravel()
-        for n in fl:
-            m.extra_mass.append((int(n), extra / 1000 * area_n[n] / (L * W)))
+    placed = _place_extra(m, s, N, xs, ys, area_n, RN, jr)
 
     # จุดรองรับ
     sup_info = {}
@@ -788,7 +902,7 @@ def build(spec: dict):
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
             "hot": hot_nodes, "link_nodes": link_nodes, "ylines": sorted(ylines), "tf": tf,
             "floor_structural": floor_structural,
-            "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n,
+            "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
             "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats}
     _cases(m, meta)
     return m, meta
@@ -1318,10 +1432,15 @@ def analyze(spec: dict, detail: bool = True) -> dict:
         checks.extend(rows)
 
     _, cg = m.mass_cg()
+    unsprung = float(s.get("unsprung_kg") or 0) if s["kind"] == "trailer" else 0.0
     out = {"spec": s, "name": s.get("name", ""), "kind": s["kind"],
            "mass": {"groups": [{"group": g, "label": GROUP_LABEL.get(g, g), "kg": kg}
                                for g, kg in sorted(mass.items(), key=lambda kv: -kv[1])],
-                    "body_kg": body_kg, "cg_x": float(cg[0]), "cg_z": float(cg[2])},
+                    "body_kg": body_kg, "cg_x": float(cg[0]), "cg_z": float(cg[2]),
+                    # แยกให้เทียบกับใบชั่งได้ (2.12): เหล็กที่อยู่ในโมเดล · น้ำหนักที่กรอกเพิ่ม (ไม่ได้คิดกำลัง) · ล้อ เพลา แหนบ
+                    "steel_kg": body_kg - mass.get(LUMP, 0.0), "lump_kg": mass.get(LUMP, 0.0),
+                    "unsprung_kg": unsprung, "expected_scale_kg": body_kg + unsprung,
+                    "extra": meta.get("extra_placed") or []},
            "cases": cases_out, "rules": _rules(s, cases_out, body_kg, float(cg[0])),
            "sections": {k: v.to_dict() for k, v in meta["sec"].items()},
            "model": {"nodes": len(X), "shells": len(m.shells), "beams": len(m.beams),

@@ -30,6 +30,21 @@ def hat(h, b, t, fl):
              (fl + b - t, t), (fl + t, t), (fl + t, h), (0, h), (0, h - t), (fl, h - t)]]
 
 
+def flip(loops, h):
+    """กลับรูปหน้าตัดบนลง (ตัวยูคว่ำ) — สะท้อนแล้วเรียงจุดย้อนกลับให้ขอบนอกยังเวียนทวนเข็ม"""
+    return [[(x, h - y) for x, y in lp][::-1] for lp in loops]
+
+
+def _turn(v, yaw: float, tilt: float):
+    """หมุนเวกเตอร์รอบแกน Y (ตั้ง) yaw องศา แล้วรอบแกน X (ตามยาว) tilt องศา — ทดสอบแบบที่วางไม่ตรงแกน"""
+    import math
+    a, b = math.radians(yaw), math.radians(tilt)
+    x, y, z = v
+    x, z = x * math.cos(a) + z * math.sin(a), -x * math.sin(a) + z * math.cos(a)
+    y, z = y * math.cos(b) - z * math.sin(b), y * math.sin(b) + z * math.cos(b)
+    return (x, y, z)
+
+
 class Writer:
     def __init__(self):
         self.rows: list[str] = []
@@ -103,7 +118,7 @@ class Writer:
                 a, b = lp[i], lp[(i + 1) % n]
                 dx, dy = b[0] - a[0], b[1] - a[1]
                 ln = (dx * dx + dy * dy) ** 0.5
-                sgn = 1 if k == 0 else -1                      # ขอบนอกเวียนทวนเข็ม: ด้านนอกอยู่ทางขวาของทิศเดิน
+                sgn = 1                                        # ขอบนอกเวียนทวนเข็ม รูเวียนตามเข็ม: ด้านนอกเนื้อเหล็กอยู่ทางขวาของทิศเดินเสมอ
                 faces.append(face([[lo[k][i], lo[k][(i + 1) % n], hi[k][(i + 1) % n], hi[k][i]]],
                                   lo[k][i], (sgn * dy / ln, -sgn * dx / ln, 0), (dx / ln, dy / ln, 0)))
         shell = self.add("CLOSED_SHELL('',(%s))" % ",".join(f"#{f}" for f in faces))
@@ -148,8 +163,10 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
     rh, rb, rt = s["rail"]
     xf = lambda x: L - x                         # ระยะจากหน้ากระบะ → พิกัด X ของแบบ
     parts.append(("พื้น", rect(L, tf), W, (0, -tf, -W / 2), *ACROSS))
-    for x in s["cross_x"]:
-        parts.append(("คานขวางพื้น", hat(h, b, t, fl), W - 2 * eb, (xf(x) - b / 2 - fl, -tf - h, -W / 2 + eb), *ACROSS))
+    for k, x in enumerate(s["cross_x"]):
+        ch, cb, ct, cf = (s.get("cross_list") or {}).get(k, (h, b, t, fl))     # ขนาดรายตัว (ทดสอบคานขวางหลายขนาด)
+        loops = flip(hat(ch, cb, ct, cf), ch) if s.get("cross_down") else hat(ch, cb, ct, cf)
+        parts.append(("คานขวางพื้น", loops, W - 2 * eb, (xf(x) - cb / 2 - cf, -tf - ch, -W / 2 + eb), *ACROSS))
     parts.append(("คานขอบหน้า", channel(eh, eb, et), W, (L - eb, -tf - eh, -W / 2), *ACROSS))
     parts.append(("คานขอบท้าย", channel(eh, eb, et), W, (0, -tf - eh, -W / 2), *ACROSS))
     # คานขอบข้าง: เอวอยู่ริมนอก (แกน x ของชิ้นชี้ −Z ของแบบ จึงวางที่ z = +W/2 สำหรับข้างหนึ่ง และกลับด้านอีกข้าง)
@@ -157,13 +174,20 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
     parts.append(("คานขอบข้าง ขวา", channel(eh, eb, et), L - 2 * eb, (L - eb, -tf - eh, -W / 2), (-1, 0, 0), (0, 0, 1)))
     for side in (-1, 1):
         z = side * s["rail_spacing"] / 2 + rb / 2
-        parts.append(("โครงล่าง คานยาว", box(rh, rb, rt), L - 100, (50, -tf - h - rh, z), *ALONG))
+        n_p, gp = s.get("rail_pieces", 1), 2.0                 # คานยาวที่วาดเป็นหลายท่อนต่อกัน (ห่างกัน 2 มม.) · 0 = ไม่มีคานยาว
+        seg = (L - 100 - gp * (n_p - 1)) / max(n_p, 1)
+        for k in range(n_p):
+            parts.append(("โครงล่าง คานยาว", box(rh, rb, rt), seg, (50 + k * (seg + gp), -tf - h - rh, z), *ALONG))
     for x in s["mount_x"]:
         parts.append(("ฐานรองแชสซี", box(50, 50, 3), 1100, (xf(x) - 25, -tf - h - rh - 50, -550), *ACROSS))
     parts.append(("ฝาหน้า", rect(s["front_t"], s["front_h"]), W, (L - s["front_t"], 0, -W / 2), *ACROSS))
     parts.append(("กล่องเครื่องมือ", box(300, 400, 2), 500, (900, -tf - h - rh - 380, W / 2 - 520), *ACROSS))
     parts.append(("แผ่นกันโคลน", rect(5, 250), 300, (400, -350, -W / 2 + 20), *ACROSS))
     parts.extend(s.get("extra", []))             # ชิ้นเพิ่มของชุดทดสอบ: (ชื่อ, หน้าตัด, ยาว, จุดวาง, แกน z, แกน x)
+    if s.get("turn"):                            # ทั้งแบบหมุนในแปลน/เอียง: (องศารอบแกนตั้ง, องศารอบแกนยาว)
+        yaw, tilt = s["turn"]
+        parts = [(nm, lp, ln, _turn(o, yaw, tilt), _turn(zd, yaw, tilt), _turn(xd, yaw, tilt))
+                 for nm, lp, ln, o, zd, xd in parts]
 
     root_axes, kids = [w.axis()], []
     for i, (name, loops, length, origin, zdir, xdir) in enumerate(parts):

@@ -171,10 +171,11 @@ def read(data: bytes | str, faces: bool = False) -> dict:
     FACE = {int(k): (_ids(b), int(s)) for k, b, s in
             find("ADVANCED_FACE|FACE_SURFACE", _S + r"\s*,\s*\(([^)]*)\)" + _R)}
     num = r"\s*,\s*([-+0-9.Ee]+)"
+    # ผิวที่แนวตั้งฉากของผิวสวนกับระนาบอ้างอิง (same_sense = .F.) — ใช้คิดปริมาตรด้วยทฤษฎีไดเวอร์เจนซ์ (2.12)
+    FREV = {int(k) for k, _b, _s in find("ADVANCED_FACE|FACE_SURFACE", _S + r"\s*,\s*\(([^)]*)\)" + _R + r"\s*,\s*\.F\.")}
     if faces:                                   # ข้อมูลเพิ่มสำหรับวาดภาพ: ทิศของผิวและขอบ เส้นโค้ง ทรงกระบอก สี
         BREV = {int(k) for k, _v in find("FACE_OUTER_BOUND|FACE_BOUND", _S + _R + r"\s*,\s*\.F\.")}
         OUTER = {int(k) for k, _v in find("FACE_OUTER_BOUND", _S + _R)}
-        FREV = {int(k) for k, _b, _s in find("ADVANCED_FACE|FACE_SURFACE", _S + r"\s*,\s*\(([^)]*)\)" + _R + r"\s*,\s*\.F\.")}
         CIRC = {int(k): (int(a), float(r)) for k, a, r in find("CIRCLE", _S + _R + num)}
         CYL = {int(k): (int(a), float(r)) for k, a, r in find("CYLINDRICAL_SURFACE", _S + _R + num)}
         BSP = {int(k): _ids(v) for k, v in find("B_SPLINE_CURVE_WITH_KNOTS", _S + r"\s*,\s*\d+\s*,\s*\(([^)]*)\)")}
@@ -283,7 +284,8 @@ def read(data: bytes | str, faces: bool = False) -> dict:
             return geo_cache[bid]
         shells, surf = BREP[bid]
         pts: dict[int, np.ndarray] = {}
-        planes, ncurved = [], 0
+        planes, ncurved, vol = [], 0, 0.0
+        rings_out: list = []                        # ขอบนอกของผิวระนาบแต่ละผิว (ใช้หากรอบใหม่หลังหมุนแบบให้ตรงแกน)
         for sh in shells:
             for fid in SHELL.get(sh, []):
                 f = FACE.get(fid)
@@ -314,6 +316,7 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                     n = fr[:3, 2]
                     area, cen = 0.0, fr[:3, 3]
                     lo = hi = fr[:3, 3]
+                    outer_ring = np.asarray([fr[:3, 3]], float)
                     for k, ring in enumerate(polys):         # พื้นที่ = ขอบนอก − รูเจาะ (เส้นโค้งคิดเป็นคอร์ด)
                         if len(ring) >= 3:
                             q = np.asarray(ring)
@@ -322,11 +325,15 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                             if k == 0:
                                 lo, hi = q.min(axis=0), q.max(axis=0)
                                 cen = (lo + hi) / 2
+                                outer_ring = q
                     planes.append((*n, float(n @ fr[:3, 3]), max(area, 0.0), *cen, *lo, *hi))
+                    rings_out.append(outer_ring)
+                    # ปริมาตร = Σ (n·p) A / 3 ของผิวปิด (n ชี้ออก) — ถูกต้องพอดีเมื่อทุกผิวเป็นระนาบ
+                    vol += (1.0 if fid not in FREV else -1.0) * float(n @ fr[:3, 3]) * max(area, 0.0) / 3
                 else:
                     ncurved += 1
         out = (np.array(list(pts.values()), float).reshape(-1, 3), np.array(planes, float).reshape(-1, 14),
-               ncurved, surf)
+               ncurved, surf, abs(vol) if not ncurved and not surf else None, rings_out)
         geo_cache[bid] = out
         return out
 
@@ -385,6 +392,7 @@ def read(data: bytes | str, faces: bool = False) -> dict:
         RL: list[int] = []
         PQ: list = []                               # [จำนวนวง, แนวตั้งฉาก, ธง, สี]
         vol = 0.0
+        vx, vok = 0.0, not surf                     # ปริมาตรเนื้อเหล็ก (รูเจาะหักออก ผนังรูคิดด้วย) · ผิวโค้งชนิดอื่น = ไม่รู้ปริมาตร
 
         def add(rings, n, flag, col):
             for q in rings:
@@ -442,10 +450,10 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                         if gaps[k] >= math.radians(50):
                             a0, span = float(th[(k + 1) % len(th)]), float(2 * math.pi - gaps[k])
                     elif not full:
+                        vok = False
                         continue
                     whole = span > 2 * math.pi - 1e-6
-                    if whole and not sense and rr < 20:      # ผนังรูเจาะ — แผ่นวาดทับรูเล็กอยู่แล้ว
-                        continue
+                    hole = whole and not sense and rr < 20   # ผนังรูเจาะ — แผ่นวาดทับรูเล็กอยู่แล้ว (ปริมาตรยังต้องคิด)
                     step = math.pi / 2 if rr < 3.5 else math.pi / 4 if rr < 8 else math.pi / 8 if rr < 80 else math.pi / 12
                     n = max(1 if not whole else 4, int(math.ceil(span / step - 1e-6)))
                     for k in range(n):
@@ -459,8 +467,11 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                             q.reverse()
                             nr = -nr
                         qa = np.asarray(q)
-                        vol += float(qa.mean(axis=0) @ nr) * float(np.linalg.norm(newell(qa))) / 3
-                        add([qa], nr, 1, col)
+                        dv = float(qa.mean(axis=0) @ nr) * float(np.linalg.norm(newell(qa))) / 3
+                        vx += dv
+                        if not hole:
+                            vol += dv
+                            add([qa], nr, 1, col)
                     continue
                 if not rings:
                     continue
@@ -475,8 +486,11 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                     n = frame(PLANE[sid])[:3, 2] * (1.0 if sense else -1.0)
                     holes = [q for i, q in enumerate(rings) if i != outer_i and float(np.linalg.norm(np.ptp(q, axis=0))) * unit >= 40.0]
                     vol += float(outer.mean(axis=0) @ n) * area / 3
+                    net = area - sum(float(np.linalg.norm(newell(q))) for i, q in enumerate(rings) if i != outer_i)
+                    vx += float(outer.mean(axis=0) @ n) * net / 3
                     add([outer] + holes, n, 0, col)
                 else:
+                    vok = False
                     add([outer], nv / area, 3, col)
         if surf:
             for q in PQ:
@@ -484,15 +498,16 @@ def read(data: bytes | str, faces: bool = False) -> dict:
         elif vol < 0:                              # ชิ้นที่เขียนทิศผิวกลับด้าน: กลับทั้งชิ้นให้ชี้ออก
             for q in PQ:
                 q[1] = -q[1]
-        out = (np.asarray(P3, float).reshape(-1, 3), RL, PQ)
+        out = (np.asarray(P3, float).reshape(-1, 3), RL, PQ, abs(vx) if vok else None)
         disp_cache[bid] = out
         return out
 
     def faces_of(bid: int, r=None, t=None) -> dict:
-        fp, rl, pq = display(bid)
+        fp, rl, pq, vx = display(bid)
+        v3 = vx * unit ** 3 if vx is not None else None
         if r is None:
-            return {"pts": fp * unit, "rings": rl, "polys": [(a, n, fl, c) for a, n, fl, c in pq]}
-        return {"pts": (fp @ r.T + t) * unit, "rings": rl, "polys": [(a, r @ n, fl, c) for a, n, fl, c in pq]}
+            return {"pts": fp * unit, "rings": rl, "polys": [(a, n, fl, c) for a, n, fl, c in pq], "vol": v3}
+        return {"pts": (fp @ r.T + t) * unit, "rings": rl, "polys": [(a, r @ n, fl, c) for a, n, fl, c in pq], "vol": v3}
 
     solids = []
 
@@ -502,7 +517,7 @@ def read(data: bytes | str, faces: bool = False) -> dict:
         nm = pd_name.get(pd, "")
         here = path + ([nm] if nm else [])
         for bid in breps_of(pd_rep.get(pd, -1)):
-            pts, planes, ncurved, surf = geometry(bid)
+            pts, planes, ncurved, surf, vol, prings = geometry(bid)
             if not len(pts):
                 continue
             r, t = m[:3, :3], m[:3, 3]
@@ -518,8 +533,12 @@ def read(data: bytes | str, faces: bool = False) -> dict:
                 c8 = np.array([[pl[:, 8 + 3 * ((i >> a) & 1) + a] for a in range(3)] for i in range(8)])
                 c8 = (np.einsum("kam,ba->kbm", c8, r) + t[None, :, None]) * unit
                 pl[:, 8:11], pl[:, 11:14] = c8.min(axis=0).T, c8.max(axis=0).T
+            prw = [(q @ r.T + t) * unit for q in prings]
+            for k, q in enumerate(prw):             # ชิ้นที่วางเอียงในชุดประกอบ: กรอบของผิวจากขอบจริง (พอดี ไม่หลวม) — 2.12
+                if len(q) >= 3:
+                    pl[k, 8:11], pl[k, 11:14] = q.min(axis=0), q.max(axis=0)
             solids.append({"name": nm, "path": "/".join(here), "pts": g, "planes": pl, "ncurved": ncurved,
-                           "surface": surf})
+                           "surface": surf, "vol": vol * unit ** 3 if vol is not None else None, "prings": prw})
             if faces:
                 _try_faces(solids[-1], faces_of, bid, r, t)
         for child, t in kids.get(pd, []):
@@ -530,12 +549,13 @@ def read(data: bytes | str, faces: bool = False) -> dict:
         emit(pd, np.eye(4), [])
     if not solids:                               # ไม่มีโครงสร้างผลิตภัณฑ์: เอาทุก brep ตามที่มี
         for bid in BREP:
-            pts, planes, ncurved, surf = geometry(bid)
+            pts, planes, ncurved, surf, vol, prings = geometry(bid)
             if len(pts):
                 solids.append({"name": "", "path": "", "pts": pts * unit,
                                "planes": planes * np.array([1, 1, 1, unit, unit * unit] + [unit] * 9)
                                if len(planes) else planes,
-                               "ncurved": ncurved, "surface": surf})
+                               "ncurved": ncurved, "surface": surf, "vol": vol * unit ** 3 if vol is not None else None,
+                               "prings": [q * unit for q in prings]})
                 if faces:
                     _try_faces(solids[-1], faces_of, bid)
     if not solids:

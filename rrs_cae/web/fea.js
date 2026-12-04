@@ -399,7 +399,10 @@ const FEA = (() => {
     if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
     if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.`);
     if (s.mounts) row("จุดยึดแชสซี", `ที่ระยะจากหน้า ${s.mounts.x.map(n0).join(" · ")} มม.`);
-    row("น้ำหนักชิ้นส่วนอื่น", `${n0(s.extra_kg)} กก. จาก ${n0(n.other_n)} ชิ้น (ฝาเปิดได้ บังโคลน ราว ขายึด ฯลฯ) คิดเป็นน้ำหนักบนพื้น`);
+    const ms = n.mass;
+    row("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", `${n0(s.extra_kg)} กก. วาง${EXTRA_AT[s.extra_at] || EXTRA_AT.floor}`
+      + (ms ? ` · ชั่งจากแบบ: ทุกชิ้น ${f(ms.cad_kg, 1)} กก. · เหล็กที่โมเดลคิดกำลัง ${f(ms.model_kg, 1)} กก. · ส่วนที่ไม่อยู่ในโมเดล = ชิ้นอื่น ${n0(n.other_n)} ชิ้น ${f(ms.loose_kg, 1)} + ชิ้นโครงสร้างที่โมเดลคิดขาด ${f(ms.add_kg, 1)} กก.`
+        + (ms.wheel_kg ? ` · ล้อ เพลา ${f(ms.wheel_kg, 1)} กก. แยกไว้ ไม่นับซ้ำ` : "") : ` จาก ${n0(n.other_n)} ชิ้น (ฝาเปิดได้ บังโคลน ราว ขายึด ฯลฯ)`));
     const grp = i.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.n}</td><td>${g.sec ? sc(g.sec) : "—"}</td>
       <td>${esc(g.size)}</td><td>${esc(g.names.join(", "))}</td><td class="num">${f(g.kg, 1)}</td></tr>`).join("");
     const oth = i.others.slice(0, 12).map(g => `${esc(g.names[0] || "ไม่มีชื่อ")}${g.n > 1 ? ` ×${g.n}` : ""} ${f(g.kg, 1)} กก.`).join(" · ");
@@ -588,6 +591,12 @@ const FEA = (() => {
     };
     const B = (p, lab, dflt = true) => `<label class="chk"><input type="checkbox" data-p="${p}" data-t="bool" ${(gp(s, p) ?? dflt) ? "checked" : ""}> ${lab}</label>`;
     const has = p => { const v = gp(s, p); return v != null && typeof v === "object"; };
+    // วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลที่ไหน (2.12): ผนัง/ตู้/ฝา อยู่รอบขอบ ไม่ได้แผ่ทั่วพื้น
+    const XA = (p, dflt) => { const cur = gp(s, p) || dflt;
+      return `<select data-p="${p}" data-t="txt">${Object.entries(EXTRA_AT).map(([k, t]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`; };
+    const XI = () => `<div class="fld full"><textarea rows="2" data-extras placeholder="เช่น 80  4800  6000  ท้าย">${(s.extra_items || []).map(it =>
+      [it.kg, it.x0 ?? "", it.x1 ?? "", EXTRA_WORD[it.at || "floor"] || it.at].join("  ").replace(/\s+/g, "  ")).join("\n")}</textarea>
+      <small>บรรทัดละรายการ: กก. · ระยะเริ่ม · ระยะสิ้นสุด (ห่างจากหน้า มม.) · วางที่ ${Object.values(EXTRA_WORD).join("/")} — เช่น ประตูท้าย 80 กก. ที่ 4800–6000 ขอบท้าย</small></div>`;
     const opt = (p, lab) => `<label class="chk"><input type="checkbox" data-opt="${p}" ${has(p) ? "checked" : ""}> ${lab}</label>`;
 
     const asm = (s.assumed || []).filter(a => a && a.t);
@@ -600,6 +609,8 @@ const FEA = (() => {
       + fld("ผู้คำนวณ", T("by", "ชื่อผู้กรอกและตรวจค่า"))
       + fld("ความยาวพื้น", N("L", "mm", 10)) + fld("ความกว้างพื้น", N("W", "mm", 10))
       + fld("น้ำหนักบรรทุกพิกัด", N("payload_kg", "kg", 50))
+      + (k !== "trailer" ? fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10)) + fld("วางน้ำหนักนี้ที่", XA("extra_at", k === "dump" ? "floor" : "ring"))
+        + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full") : "")
       + fld("ตัวคูณแรงกระแทกขณะวิ่ง", N("df", "", 0.1))
       + (k === "dump" ? fld("ตัวคูณตอนเริ่มยก", N("df_lift", "", 0.1)) : "")
       + fld("ขนาด Mesh (ใช้ตัดสินแบบ: ไม่เกิน 75)", N("mesh", "mm", 5)));
@@ -668,9 +679,10 @@ const FEA = (() => {
         + fld("คันลาก", X("tow.drawbar")) + fld("คันลากยึดคานยาวที่", N("tow.attach_x", "mm", 50))
         + fld("คานขวางใต้คานยาว รับปลายคันลาก", X("tow.cross", "ว่าง = ไม่มี"))
         + fld("", B("tow.tongue", "มีคานกลางคันลาก (จากหัวลากตรงเข้าใต้ตู้)", false), "full")
-        + fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10))
+        + fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10)) + fld("วางน้ำหนักนี้ที่", XA("extra_at", "ring"))
         + fld("ล้อ เพลา แหนบ", N("unsprung_kg", "kg", 10))
-        + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ คิดเป็นน้ำหนักแผ่บนพื้น</p>`);
+        + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full")
+        + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ ใส่ตามที่วางจริง (ตั้งต้น: รอบขอบพื้น) · ล้อ เพลา แหนบ ไม่ลงบนโครง แต่นับในน้ำหนักชั่ง</p>`);
       h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้าตู้, ยาว, กว้าง)",
         `<div class="fld full"><textarea rows="3" data-pallets>${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea></div>`);
       h += sec("ข้อกำหนดน้ำหนัก",
@@ -701,7 +713,7 @@ const FEA = (() => {
     return h + `<p class="cmd-note" style="padding:0 10px 10px"><b>ช่องหน้าตัดเหล็ก:</b> กด <b>เลือก…</b> ข้างช่อง เพื่อเลือกขนาดที่มีในสต็อก หรือเลือกชนิดเหล็กแล้วกรอกขนาดทีละช่อง
       โปรแกรมเขียนรหัสให้เอง และบอกใต้ช่องว่าเป็นเหล็กอะไร มีในสต็อกหรือไม่ · พิมพ์รหัสเองก็ได้ รูปแบบ <code>ชนิด ขนาด</code> เช่น
       <code>box 100x50x3.2</code> · <code>c 180x70x20x3</code> · <code>channel 100x50x5</code> ·
-      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน
+      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน · <code>@180</code> = คว่ำ (ตัวยูปากลง)
       · เหล็กกล่องคิดมุมโค้งรัศมีนอก 2 เท่าความหนาให้เอง ถ้าวัดได้ต่างให้เติม <code>r6</code> (มุมนอก 6 มม.) หรือ <code>r0</code> = มุมฉาก
       · สองชิ้นเชื่อมคู่กัน: <code>box 100x50x3 + box 75x38x3 ^62.5 >44</code> (^ = ชิ้นที่สองสูงกว่า, > = เยื้องข้าง มม.)</p>`;
   }
@@ -745,6 +757,20 @@ const FEA = (() => {
       else setp(s, p, el.value);
     });
     if (pitchEmpty && !(s.cross.x && s.cross.x.length)) errs.push([pitchEmpty, "ใส่ระยะห่างคานขวาง หรือกรอกรายการตำแหน่งด้านบน"]);
+    const xi = $("[data-extras]", body);
+    if (xi) {
+      const rows = [], bad = [], W2K = Object.fromEntries(Object.entries(EXTRA_WORD).map(([k, w]) => [w, k]));
+      xi.value.split("\n").forEach((line, i) => {
+        const w = line.trim().split(/\s+/).filter(Boolean);
+        if (!w.length) return;
+        const at = w.length > 3 ? (W2K[w[3]] || (EXTRA_AT[w[3]] ? w[3] : null)) : "floor";
+        const r = plist(w.slice(0, 3).join(" "));
+        if (r.err || r.v.length !== 3 || !at || w.length > 4) bad.push(`บรรทัด ${i + 1}: ${r.err || (!at ? `ไม่รู้จักตำแหน่ง "${w[3]}"` : `อ่านได้ ${w.length} ค่า`)}`);
+        else rows.push({ kg: r.v[0], x0: r.v[1], x1: r.v[2], at });
+      });
+      if (bad.length) errs.push([xi, `${bad.join(" · ")} — บรรทัดละ: กก. · ระยะเริ่ม · ระยะสิ้นสุด · วางที่ (${Object.values(EXTRA_WORD).join("/")})`]);
+      else s.extra_items = rows;
+    }
     const pal = $("[data-pallets]", body);
     if (pal) {
       const rows = [], bad = [];
@@ -830,11 +856,16 @@ const FEA = (() => {
     ibeam: ["เหล็กไอ / เอช", [["h", "สูง"], ["b", "ปีกกว้าง"], ["tw", "เอวหนา"], ["tf", "ปีกหนา"]]],
   };
   const FROM_PLATE = ["hat", "channel", "c", "angle", "flat"];
+  // ตำแหน่งวางน้ำหนักส่วนที่ไม่อยู่ในโมเดล — ตรงกับ body.EXTRA_AT (ไม่มี "จุดเดียว": ใช้กับรายการเฉพาะจุดผ่าน API)
+  const EXTRA_AT = { ring: "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", sides: "ขอบพื้นซ้าย-ขวา", front: "ขอบหน้า",
+    rear: "ขอบท้าย (ประตู ฝาท้าย)", rails: "ตามแนวคานยาว", floor: "แผ่ทั่วพื้น" };
+  const EXTRA_WORD = { ring: "รอบขอบ", sides: "ข้าง", front: "หน้า", rear: "ท้าย", rails: "คานยาว", floor: "พื้น" };
+  const FLIPS = ["hat", "channel", "c", "angle"];                 // หน้าตัดที่คว่ำแล้วต่างจากเดิม (2.12: '@180')
   function secPanel(el) {
     const box = $(".sec-pick", el.closest(".secf"));
     if (!box.hidden) { box.hidden = true; return; }
     const cur = (el._sec && el._sec.pieces) || [], one = cur.length === 1 ? cur[0] : null;
-    const v = { kind: one ? one.kind : "box", d: one ? { ...one.dims } : {}, rot: !!(one && one.rot) };
+    const v = { kind: one ? one.kind : "box", d: one ? { ...one.dims } : {}, rot: !!(one && one.rot), flip: !!(one && one.flip) };
     const stk = st.stockList || { plates: [], tubes: [] };
     const put = () => {
       const vals = [];
@@ -846,7 +877,7 @@ const FEA = (() => {
         if (r.err || r.empty || !(r.v > 0)) return;
         vals.push(r.v);
       }
-      el.value = `${v.kind} ${vals.join("x")}${rad}${v.rot ? "@90" : ""}`;
+      el.value = `${v.kind} ${vals.join("x")}${rad}${v.rot ? "@90" : ""}${v.flip && FLIPS.includes(v.kind) ? "@180" : ""}`;
       el.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const draw = () => {
@@ -857,6 +888,7 @@ const FEA = (() => {
         <div class="sec-dims">${SECK[v.kind][1].map(([k, lab]) => `<label>${lab}<span class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-sk-d="${k}" value="${esc(v.d[k] ?? "")}"><span>mm</span></span></label>`).join("")}</div>
         ${FROM_PLATE.includes(v.kind) ? `<div class="sec-chips"><span>ความหนาแผ่นที่มีในสต็อก (กดเพื่อใช้)</span>${stk.plates.map(t => `<button type="button" class="${+v.d.t === t ? "on" : ""}" data-sk-t="${t}">${t}</button>`).join("")}</div>` : ""}
         <label class="chk"><input type="checkbox" data-sk-rot ${v.rot ? "checked" : ""}> วางนอน (หมุน 90°)</label>
+        ${FLIPS.includes(v.kind) ? `<label class="chk" title="ตัวยูที่ปากคว่ำลง (ท้องแนบใต้พื้น) · ฉากหรือรางที่ขานอนอยู่บน"><input type="checkbox" data-sk-flip ${v.flip ? "checked" : ""}> คว่ำ (ปากลง)</label>` : ""}
         <div class="sec-btns"><button type="button" class="btn sm" data-sk-close>เสร็จ</button>
           <button type="button" class="btn sm ghost" data-sk-clear title="ใช้กับช่องที่เขียนว่า ว่าง = ไม่มี">ล้างช่อง (ไม่มีชิ้นนี้)</button></div>`;
       $("[data-sk-stock]", box).onchange = e => { if (e.target.value) { el.value = e.target.value; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; } };
@@ -864,6 +896,8 @@ const FEA = (() => {
       $$("[data-sk-d]", box).forEach(i => i.oninput = () => { v.d[i.dataset.skD] = i.value; put(); });
       $$("[data-sk-t]", box).forEach(b => b.onclick = () => { v.d.t = +b.dataset.skT; draw(); put(); });
       $("[data-sk-rot]", box).onchange = e => { v.rot = e.target.checked; put(); };
+      const fl = $("[data-sk-flip]", box);
+      if (fl) fl.onchange = e => { v.flip = e.target.checked; put(); };
       $("[data-sk-close]", box).onclick = () => { box.hidden = true; el.focus(); };
       $("[data-sk-clear]", box).onclick = () => { el.value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; };
     };
@@ -890,6 +924,8 @@ const FEA = (() => {
         $$("[data-t=list]", body).forEach(el => { echo(el); el.addEventListener("input", () => echo(el)); });
         const pal = $("[data-pallets]", body);
         if (pal) pal.addEventListener("input", () => fldMsg(pal, ""));
+        const xi = $("[data-extras]", body);
+        if (xi) xi.addEventListener("input", () => fldMsg(xi, ""));
         // แก้ระยะห่างเท่ากัน = ผู้ใช้ต้องการวางคานห่างเท่ากัน รายการตำแหน่งเดิมต้องไม่ทับค่านี้
         const cx = $('[data-p="cross.x"]', body), cn = $("[data-crossnote]", body);
         ["cross.pitch", "cross.first"].forEach(p => {
@@ -1759,7 +1795,11 @@ const FEA = (() => {
         </tbody></table></div></div>
       <div class="pg-sec"><h3>น้ำหนักโครงสร้างในโมเดล</h3><div class="scroll"><table class="fea-tbl" style="max-width:420px"><tbody>
         ${r.mass.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${f(g.kg, 1)} กก.</td></tr>`).join("")}
-        <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
+        <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr>
+        ${r.mass.steel_kg != null ? `<tr><td class="muted">— เหล็กที่คิดกำลัง</td><td class="num">${f(r.mass.steel_kg, 1)} กก.</td></tr>
+        <tr><td class="muted">— ส่วนที่ไม่อยู่ในโมเดล (${esc((r.mass.extra || []).map(e => `${n0(e.kg)} กก. ${e.label}${e.x0 != null ? ` ${n0(e.x0)}–${n0(e.x1)} มม.` : ""}`).join(" · ") || "ไม่มี")})</td><td class="num">${f(r.mass.lump_kg, 1)} กก.</td></tr>` : ""}
+        ${r.mass.unsprung_kg ? `<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="num">${f(r.mass.unsprung_kg, 1)} กก.</td></tr>
+        <tr><td><b>น้ำหนักเปล่าที่ควรชั่งได้</b></td><td class="num"><b>${f(r.mass.expected_scale_kg, 1)} กก.</b></td></tr>` : ""}</tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · "เทียบเกณฑ์" 100 % = ถึงความเค้นที่ยอมให้ (จุดคราก ÷ ${esc(s.limits.sf)}) ยังไม่ถึงจุดคราก · ระยะยุบเป็นค่าที่น้ำหนักใช้งาน ความเค้นคูณตัวคูณแรงกระแทกแล้ว · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (สีเทาบนภาพ ค่านี้ขึ้นกับ Mesh ถ้าสงสัยให้วัดด้วย Strain gauge)
         · แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา มีแรงดึงในแผ่นช่วยรับ: แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น (ปลอดภัยไว้ก่อน)

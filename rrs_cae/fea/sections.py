@@ -298,6 +298,30 @@ def rotated(s: Section) -> Section:
                    [[d, w, cz, cy, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
 
 
+def flipped(s: Section) -> Section:
+    """คว่ำหน้าตัด (กลับบนลง 180°) — ตัวยูปากลง รางหรือฉากที่ขานอนอยู่บน (2.12: '@180')
+
+    สะท้อนชิ้นสี่เหลี่ยมแกน z (cz → −cz) และสลับระยะผิวบน/ล่าง จึงได้ A, Iy, Iz เท่าเดิม แต่ศูนย์ถ่วงอยู่อีกฝั่ง
+    ห้ามแทนด้วยหน้าตัดประกอบจากเหล็กแบน: พื้นที่รับแรงเฉือน Asy เปลี่ยนและความเค้นต่างไปราว 45 %
+    """
+    return Section(s.name + " (คว่ำ)", s.kind, s.h, s.b, s.t, s.A, s.Iy, s.Iz, s.J, s.Wt,
+                   s.Asy, s.Asz, s.z_bot, s.z_top, s.y_max, dict(s.dims, flip=1),
+                   [(w, d, cy, -cz) for w, d, cy, cz in s.parts], -s.Iyz,
+                   [[w, d, cy, -cz, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
+
+
+def _orient(txt: str) -> tuple[str, bool, bool]:
+    """ตัดคำวางท้ายข้อความหน้าตัด: '@90' วางนอน · '@180' คว่ำ → (ข้อความ, นอน, คว่ำ)"""
+    rot = flip = False
+    while True:
+        if txt.endswith("@180"):
+            txt, flip = txt[:-4].strip(), True
+        elif txt.endswith("@90"):
+            txt, rot = txt[:-3].strip(), True
+        else:
+            return txt, rot, flip
+
+
 def compound(items: list, name: str | None = None) -> Section:
     """หน้าตัดประกอบจากหลายชิ้นที่เชื่อมติดกันตลอดแนว — items = [(Section, dy, dz)] วัดจากศูนย์ถ่วงชิ้นแรก"""
     A = sum(s.A for s, _, _ in items)
@@ -387,10 +411,10 @@ _TH = {"box": "เหล็กกล่อง", "channel": "เหล็กร�
 def _piece(text: str) -> dict:
     """ชิ้นเดียว → ชนิด ค่าแยกช่อง และคำเรียกภาษาไทย (ใช้กับฟอร์มเลือกหน้าตัด)"""
     txt = " ".join(str(text).strip().lower().replace("×", "x").replace("*", "x").split())
-    rot = txt.endswith("@90")
+    rot, flip = _orient(txt)[1:]
     sec = parse(txt)
     kind = re.match(r"[a-z]+", txt).group(0)
-    d = {k: v for k, v in sec.dims.items() if k != "rot"}
+    d = {k: v for k, v in sec.dims.items() if k not in ("rot", "flip")}
     if kind == "c" and not d.get("lip"):
         kind = "channel"
     elif kind in ("channel", "c"):
@@ -412,7 +436,8 @@ def _piece(text: str) -> dict:
         d.pop("lip", None)
     if not d.get("flange"):
         d.pop("flange", None)
-    return {"kind": kind, "dims": d, "rot": rot, "label": f"{_TH[kind]} {size}" + (" วางนอน" if rot else "")}
+    return {"kind": kind, "dims": d, "rot": rot, "flip": flip,
+            "label": f"{_TH[kind]} {size}" + (" วางนอน" if rot else "") + (" คว่ำ (ปากลง)" if flip else "")}
 
 
 def describe(spec) -> dict:
@@ -456,7 +481,7 @@ def _sane(kind: str, d: dict, spec) -> None:
 def parse(spec) -> Section:
     """สร้างหน้าตัดจากข้อความ เช่น 'box 100x50x2.3' · 'c 180x70x20x3' · 'hat 60x80x3' · 'flat 50x6'
 
-    เติม '@90' ต่อท้ายเพื่อวางนอน หรือส่ง dict {"kind": "box", "h": 100, "b": 50, "t": 2.3}
+    เติม '@90' ต่อท้ายเพื่อวางนอน · '@180' เพื่อคว่ำ (ตัวยูปากลง) หรือส่ง dict {"kind": "box", "h": 100, "b": 50, "t": 2.3}
     """
     if isinstance(spec, Section):
         return spec
@@ -471,16 +496,15 @@ def parse(spec) -> Section:
             d["r"] = float(spec["r"])
         _sane(kind, d, spec)
         s = fn(*vals, r=d["r"]) if "r" in d else fn(*vals)
-        return rotated(s) if spec.get("rot") else s
+        s = rotated(s) if spec.get("rot") else s
+        return flipped(s) if spec.get("flip") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
     if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
         pieces = _split(txt)
         if abs(pieces[0][1]) > 1e-9 or abs(pieces[0][2]) > 1e-9:
             raise ValueError("ชิ้นแรกของหน้าตัดประกอบเป็นจุดอ้างอิง ใส่ระยะเยื้องได้เฉพาะชิ้นถัดไป")
         return compound([(parse(t), dy, dz) for t, dy, dz in pieces])
-    rot = txt.endswith("@90")
-    if rot:
-        txt = txt[:-3].strip()
+    txt, rot, flip = _orient(txt)
     rr = re.match(r"^(.*?)\s+r\s*([0-9.]+)$", txt)        # รัศมีมุมนอกของเหล็กกล่อง: 'box 100x50x3 r6'
     radius = None
     if rr:
@@ -512,4 +536,5 @@ def parse(spec) -> Section:
         d["r"] = radius
     _sane(kind, d, spec)
     s = fn(*nums, r=radius) if radius is not None else fn(*nums)
-    return rotated(s) if rot else s
+    s = rotated(s) if rot else s
+    return flipped(s) if flip else s

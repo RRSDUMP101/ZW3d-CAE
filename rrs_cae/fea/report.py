@@ -108,6 +108,16 @@ def html(res: dict, meta: dict | None = None) -> str:
                    for n, v in (res.get("materials") or {}).items())
     mass = "".join(f'<tr><td>{e(g["label"])}</td><td class="r">{_n(g["kg"], 1)}</td></tr>'
                    for g in res["mass"]["groups"])
+    ms = res["mass"]
+    mass_tail = ""                     # 2.12: แยกเหล็กที่คิดกำลัง · ส่วนที่ไม่อยู่ในโมเดล (วางที่ไหน) · ล้อเพลา · น้ำหนักที่ควรชั่งได้
+    if ms.get("steel_kg") is not None:
+        where = " · ".join(f'{_n(x["kg"])} กก. {x["label"]}' + (f' {_n(x["x0"])}–{_n(x["x1"])} มม.' if x.get("x0") is not None else "")
+                           for x in ms.get("extra") or [])
+        mass_tail += (f'<tr><td>— เหล็กที่คิดกำลัง</td><td class="r">{_n(ms["steel_kg"], 1)}</td></tr>'
+                      f'<tr><td>— ส่วนที่ไม่อยู่ในโมเดล ({e(where or "ไม่มี")})</td><td class="r">{_n(ms["lump_kg"], 1)}</td></tr>')
+    if ms.get("unsprung_kg"):
+        mass_tail += (f'<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="r">{_n(ms["unsprung_kg"], 1)}</td></tr>'
+                      f'<tr><th>น้ำหนักเปล่าที่ควรชั่งได้</th><th class="r">{_n(ms["expected_scale_kg"], 1)}</th></tr>')
 
     cases = []
     for i, c in enumerate(res["cases"], 1):
@@ -213,7 +223,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 คานเป็นคาน 3 มิติแบบ Timoshenko ยึดกับแผ่นด้วยระยะเยื้องศูนย์จริง · ขนาด Mesh {mdl["mesh"]:g} มม. ·
 {_n(mdl["nodes"])} จุดต่อ · {_n(mdl["shells"])} แผ่น · {_n(mdl["beams"])} คาน · {_n(mdl["dof"])} องศาอิสระ</p>
 <table style="width:60%"><tr><th>กลุ่มชิ้นส่วน</th><th class="r">กก.</th></tr>{mass}
-<tr><th>รวม</th><th class="r">{_n(res["mass"]["body_kg"], 1)}</th></tr></table>
+<tr><th>รวม</th><th class="r">{_n(res["mass"]["body_kg"], 1)}</th></tr>{mass_tail}</table>
 <h2>4. กรณีโหลดและผลตรวจ</h2>{"".join(cases)}
 {rules}
 <h2>{"6" if res["rules"] else "5"}. ข้อจำกัดของการวิเคราะห์</h2>

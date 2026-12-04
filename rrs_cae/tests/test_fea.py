@@ -325,9 +325,13 @@ tadv = assist.advise({"kind": "trailer", "mesh": 120})
 axle = next((c for c in tadv["changes"] if c["part"] == "ตำแหน่งชุดเพลา"), None)
 ok("หางลาก: ผู้ช่วยย้ายเพลาไปทางท้าย", bool(axle) and tadv["spec"]["tow"]["axle_x"] > 2625, str(axle))
 after = body.analyze(tadv["spec"], detail=False)
-ok("หางลาก: หลังแก้ แรงกดลูกบอลอยู่ในเกณฑ์ และโครงไม่มีรายการเกินกำลัง",
+# 2.12 ขั้น 5: น้ำหนักตู้วางรอบขอบ (ประตูท้าย ผนังหน้าอยู่ที่ปลาย) คานยาวหลังแก้ ไม่เกิน 100 % → 102.5 % ที่ Mesh 120
+#   เหล็กในสต็อกภายในความลึกที่ยอมให้ไม่พอ — ผู้ช่วยต้องบอกตรง ๆ ว่ายังเกิน ไม่ใช่บอกว่าผ่าน
+_left = [k for c in after["cases"] if not c.get("advisory") for k in c["checks"] if k["status"] == "fail"]
+ok("หางลาก: หลังแก้ แรงกดลูกบอลอยู่ในเกณฑ์ · รายการโครงที่ยังเกินบอกตรง ๆ ในบันทึกของผู้ช่วย",
    all(k["status"] == "pass" for k in after["rules"] if "ลูกบอล" in k["what"])
-   and not any(k["status"] == "fail" for c in after["cases"] if not c.get("advisory") for k in c["checks"]))
+   and all(any(n.startswith(k["label"]) and "ยังเกิน" in n for n in tadv["notes"]) for k in _left)
+   and len({k["label"] for k in _left}) <= 1, str([(k["label"], round(k["util"] * 100, 1)) for k in _left]))
 fb = tadv["fallback"]
 ok("หางลาก: น้ำหนักเปล่าเกินเกณฑ์ บอกตรง ๆ พร้อมน้ำหนักบรรทุกที่ผ่านได้จริง",
    tadv["after"]["status"] == "fail" and fb and 2000 < fb["payload_max"] < 3200
@@ -474,8 +478,13 @@ ok("คานขอบข้าง หน้า ท้าย เป็นรา�
    str(sp["edge"]))
 ok("ฝาหน้าและจุดยึดแชสซีอ่านจากแบบ", sp["front"] == {"h": 400, "t": 2.0} and sp["mounts"]["x"] == G0["mount_x"],
    f'{sp["front"]} {sp["mounts"]}')
-near("ชิ้นส่วนที่ไม่ใช่โครงสร้างคิดเป็นน้ำหนัก (กก.)", sp["extra_kg"],
-     (2 * (300 + 400 - 4) * 2 * 500 * 1.08 + 5 * 250 * 300 + 3 * 4 * 47 * 3 * 1100 * 1.08) * 7.85e-6, 6.0)
+# 2.12 ขั้น 5: ปริมาตรจริงจากผิว (Divergence) แทนเส้นรอบรูป × 1.08 — เดิม 30.5 กก. (ค่าประมาณ) → ชิ้นอื่น 28.48 กก. พอดี
+# + ส่วนที่โมเดลคิดขาดรายกลุ่ม (คานขอบ/คานยาวในแบบหนักกว่าในโมเดลเล็กน้อย) = 30 กก.
+_loose = ((300 * 400 - 296 * 396) * 500 + 5 * 250 * 300 + 3 * (50 * 50 - 44 * 44) * 1100) * 7.85e-6
+near("ชิ้นส่วนที่ไม่ใช่โครงสร้าง: น้ำหนักจากปริมาตรจริง (กก.)", rc["info"]["mass"]["loose_kg"], _loose, 0.3)
+ok("น้ำหนักส่วนที่ไม่อยู่ในโมเดล = ชิ้นอื่น + ส่วนที่โมเดลคิดขาดรายกลุ่ม (ไม่ติดลบ)",
+   sp["extra_kg"] == round(rc["info"]["mass"]["loose_kg"] + rc["info"]["mass"]["add_kg"]) == 30
+   and all(g["add_kg"] >= 0 for g in rc["info"]["mass"]["groups"]), f'{sp["extra_kg"]} {rc["info"]["mass"]}')
 ok("แยกชิ้นส่วนอื่นออกจากโครงสร้าง", {g["names"][0] for g in rc["others"]} == {"กล่องเครื่องมือ", "แผ่นกันโคลน"})
 ri = body.analyze({**sp, "mesh": 100}, detail=False)
 ok("ค่าที่นำเข้าวิเคราะห์ได้ทันที", ri["status"] in ("pass", "marginal", "fail") and ri["mass"]["body_kg"] > 250,
@@ -691,8 +700,10 @@ fpt = next(c for c in res["flat"]["cases"] if c["key"] == "point")["point"]
 # 2.12 ขั้น 4: แผ่น 1.2 มม. ยุบหลายเท่าความหนา คิดแรงดึงในแผ่นแล้ว (ตัดสินที่ค่าบน ขอบเลื่อนเข้าได้)
 #   เดิม (เชิงเส้น): ยุบเกินเกณฑ์ 1.89 เท่าแม้ไม่มีของ (dead_over) · รับของชิ้นเดียว 101/94 กก.
 #   ใหม่: ไม่มีของ 0.87 เท่าเกณฑ์ · รับของชิ้นเดียวราว 50–60 กก.
+#   2.12 ขั้น 5: น้ำหนักส่วนที่ไม่อยู่ในโมเดลของพื้นเรียบ (ฝาข้าง บังโคลน ตะแกรงหน้า 250 กก.) วางรอบขอบพื้น ไม่ได้กดแผ่นพื้น
+#   ไม่มีของ 0.87 → 0.26 เท่าเกณฑ์ · รับของชิ้นเดียว 60 → 137 กก. (แผ่ทั่วพื้นแบบเดิมยังได้ 0.873 / 59.9 กก. เท่าเดิม)
 ok("ของหนักชิ้นเดียว (พื้นเรียบ 1.2 มม.): คิดแรงดึงในแผ่นแล้ว ไม่มีของยังไม่เกินเกณฑ์ (เดิมเชิงเส้น 1.89 เท่า)",
-   not fpt["dead_over"] and 0.75 < fpt["dead_util"]["defl"] < 1 and 30 <= fpt["allow_static_kg"] <= 90,
+   not fpt["dead_over"] and 0.2 < fpt["dead_util"]["defl"] < 0.35 and 110 <= fpt["allow_static_kg"] <= 160,
    f'{fpt["dead_util"]} · {fpt["allow_static_kg"]:.0f} กก.')
 fa = {a["key"]: a for a in assist.answers(res["flat"])}
 ok("คำตอบของหนักชิ้นเดียว: บอกทั้งจอดนิ่งและขณะวิ่ง",
@@ -761,7 +772,7 @@ ok("แบบเก่า (ไม่มีเลขรุ่น): เติม�
    _mg["tow"]["equalizer"] is False and _mg["v"] == specver.SPEC_VERSION
    and any(a["p"] == ["tow.equalizer"] for a in _mg["assumed"]) and "equalizer" not in _old26["tow"])
 ok("แปลงซ้ำไม่เพิ่มรายการซ้ำ และแบบรุ่นปัจจุบันไม่ถูกแตะ", specver.migrate_saved(_mg) is _mg
-   and len(specver.migrate_saved({**_old26, "assumed": _mg["assumed"]})["assumed"]) == 1)
+   and len(specver.migrate_saved({**_old26, "assumed": _mg["assumed"]})["assumed"]) == len(_mg["assumed"]) == 2)
 ok("ค่าแบบที่ไม่มีเลขรุ่นในการคำนวณปกติ = แบบรุ่นนี้ (ยังมีโตงเตงตามแบบจริง)",
    body.normalize({"kind": "trailer"})["tow"]["equalizer"] is True and body.normalize({"kind": "dump"})["v"] == specver.SPEC_VERSION)
 _rail = lambda r: max(k["value"] for c in r["cases"] for k in c["checks"] if k["part"] == "rail" and k["kind"] == "stress")
@@ -770,7 +781,7 @@ _r_as = body.analyze(_old26, detail=False)
 _r_mg = body.analyze(_mg, detail=False)
 # ค่าตอนบันทึกใน 2.6 = 376.4 MPa · 48.57 มม. (มุมฉาก สูตรไม่มีเครื่องหมาย) — 2.12 ขั้น 3 คิดมุมโค้งและ Iyz
 # ค่าจึงสูงขึ้นราว 5 % / 3 % ตามหน้าตัดจริง แต่ต้องเท่ากับการคำนวณแบบเดิม "ไม่มีโตงเตง" ในรุ่นนี้พอดี
-_r_ne = body.analyze({**_old26, "tow": {**_old26["tow"], "equalizer": False}}, detail=False)
+_r_ne = body.analyze({**_old26, "extra_at": "floor", "tow": {**_old26["tow"], "equalizer": False}}, detail=False)
 near("แบบหางลาก 2.6 เปิดใน 2.12: ความเค้นคานยาว = แบบเดิมไม่มีโตงเตง", _rail(_r_mg), _rail(_r_ne), 0.01)
 near("แบบหางลาก 2.6 เปิดใน 2.12: ท้ายตก = แบบเดิมไม่มีโตงเตง", _tdrop(_r_mg), _tdrop(_r_ne), 0.01)
 ok("แบบหางลาก 2.6: ต่างจากค่าที่บันทึก (376.4 MPa · 48.57 มม.) เฉพาะผลของมุมโค้งและ Iyz (ไม่เกิน +8 % / +4 %)",
@@ -1133,16 +1144,22 @@ near("A3 ความเค้นมีเครื่องหมาย: N/A �
 ok("A3 ค่าเดิม |N|/A+|M|/Zy สูงกว่าค่ามีเครื่องหมายสำหรับกรณีนี้", 12000 / _h.A + 3.0e5 / _h.Zy > _want + 5)
 
 # ค่าเริ่มต้นสามแบบ (ตรึงค่าใหม่ — ดูตารางก่อน/หลังในรายงาน 2.12 ขั้น 3)
+# 2.12 ขั้น 5: พื้นเรียบและหางลากวางน้ำหนักส่วนที่ไม่อยู่ในโมเดลรอบขอบพื้น (เดิมแผ่ทั่วพื้น) — ก่อน → หลัง:
+#   พื้นเรียบ ขณะวิ่ง คานขวาง 45.1 → 43.4 · คานยาว 91.4 → 102.4 · คานกลาง 24.3 → 23.3 MPa
+#   หางลาก บรรทุกเต็ม คานแม่ 211.7 → 217.4 MPa · ท้ายตก 55.4 → 57.3 มม. (ประตูท้าย/ผนังหน้าอยู่ที่ปลายจริง)
+#   แผ่ทั่วพื้นแบบเดิมยังได้ค่าเดิม (ตรวจด้านล่าง)
 _fl = body.analyze({"kind": "flat"}, detail=False)
 _flc = {c["key"]: c for c in _fl["cases"]}
-near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 45.1, 3.0)
-near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 91.4, 3.0)
-near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 24.3, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 43.4, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 102.4, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 23.3, 3.0)
+_flf = body.analyze({"kind": "flat", "extra_at": "floor"}, detail=False)
+near("กระบะแบน แผ่ทั่วพื้นแบบเดิม: คานยาวขณะวิ่งเท่าค่าเดิม", val({c["key"]: c for c in _flf["cases"]}["road"], "rail", "stress"), 91.4, 3.0)
 _tr = body.analyze({"kind": "trailer"}, detail=False)
 _trc = {c["key"]: c for c in _tr["cases"]}
-near("หางลาก บรรทุกเต็ม: คานแม่ (มุมโค้ง + Iyz) ความเค้นรวม", val(_trc["uniform"], "rail", "stress"), 211.7, 2.0)
+near("หางลาก บรรทุกเต็ม: คานแม่ (มุมโค้ง + Iyz) ความเค้นรวม", val(_trc["uniform"], "rail", "stress"), 217.4, 2.0)
 near("หางลาก บรรทุกเต็ม: ท้ายตก", max(k["value"] for k in _trc["uniform"]["checks"] if k.get("key") == "tail_drop"),
-     55.4, 2.0)
+     57.3, 2.0)
 _du = body.analyze({"kind": "dump"}, detail=False)
 _duc = {c["key"]: c for c in _du["cases"]}
 near("ดั้มพ์ ขณะวิ่ง: คานขวาง (ตัวยู 60×60×3) ความเค้นรวม", val(_duc["road"], "cross", "stress"), 25.8, 3.0)
@@ -1280,8 +1297,9 @@ ok("หางลาก Mesh 75: บอกว่าความเค้นแผ
    "floor_mesh_note" in res["trailer"] and "floor_mesh_note" not in res["flat"])
 
 # A4 แผ่นยุบมาก: ช่องแผ่น 719 × 937 มม. หนา 1.2 มม. พื้นเรียบ (เชิงเส้น 70 มม.) — CalculiX แบบยุบมาก: ราว 5.3 (ขอบยึด) และ 11.5 (ขอบเลื่อน)
+# ค่าเทียบ CalculiX คิดที่ภาระเดิม (น้ำหนักส่วนที่ไม่อยู่ในโมเดลแผ่ทั่วพื้น) — 2.12 ขั้น 5 ค่าตั้งต้นวางรอบขอบ: ช่องนี้ 62.5 → 5.14–11.31 มม.
 _fst = _fl(res["flat"], "static", "floor_sag")
-_b719 = next(q for q in _fst["nl"]["bays"] if abs(q["span"] - 719) < 1)
+_b719 = next(q for q in _fl(_flf, "static", "floor_sag")["nl"]["bays"] if abs(q["span"] - 719) < 1)
 _t = _fst["nl"]["t"]
 _lin719 = _b719["b"] + _t * _b719["x"]
 _hf = {mo: _b719["b"] + _t * _b719["x"] * plate_nl.sag_ratio(_b719["x"], _b719["ba"], mo) for mo in plate_nl.MODES}
@@ -1316,7 +1334,8 @@ _rfp = next(c for c in body.analyze(_sf, detail=False)["cases"] if c["key"] == "
 _uf = max(k["util"] for k in _rfp["checks"] if k["part"] == "floor" and k.get("key") == "floor_sag")
 ok("ของหนักชิ้นเดียว (พื้นเรียบ): ที่น้ำหนักที่โปรแกรมบอก พื้นยุบถึงเกณฑ์พอดี (0.95–1.01)", 0.95 <= _uf <= 1.01,
    f'{fpt["allow_static_kg"]:.1f} กก. → {_uf:.3f}')
-_r08 = body.analyze({"kind": "flat", "floor": {"t": 0.8}}, detail=False)
+# แผ่นบางที่รับน้ำหนักส่วนที่ไม่อยู่ในโมเดลบนแผ่น (แผ่ทั่วพื้น) — วางรอบขอบแบบค่าตั้งต้นใหม่ แผ่น 0.8 ไม่มีของได้ 0.41 เท่าเกณฑ์
+_r08 = body.analyze({"kind": "flat", "floor": {"t": 0.8}, "extra_at": "floor"}, detail=False)
 _p08 = next(c for c in _r08["cases"] if c["key"] == "point")["point"]
 _a08 = {a["key"]: a for a in assist.answers(_r08)}["point"]
 ok("แผ่น 0.8 มม. (คิดแรงดึงในแผ่นแล้ว): ยังยุบเกินเกณฑ์แม้ไม่มีของ ต้องแจ้งแยก และคำตอบเตือน",
@@ -1325,8 +1344,9 @@ ok("แผ่น 0.8 มม. (คิดแรงดึงในแผ่นแ�
 # น้ำหนักบรรทุกสูงสุด: เดิม 0 กก. (ค่าเชิงเส้น พื้นยุบเกินแม้ไม่มีของ) · ทุกช่องแผ่นคิดแยก (ช่องที่ใกล้เกณฑ์สุดเปลี่ยนตามน้ำหนัก)
 _cf = assist.capacity({"kind": "flat"})
 _cfo = body.analyze({"kind": "flat", "payload_kg": _cf["payload_max"] + 30}, detail=False)
+# 2.12 ขั้น 5: วางรอบขอบ 80 → 330 กก. (แผ่ทั่วพื้นแบบเดิมยังได้ 80 กก.)
 ok("บรรทุกสูงสุด พื้นเรียบ 1.2 มม.: มากกว่า 0 (เดิม 0) ยืนยันแล้วผ่าน เกินไป 30 กก. ไม่ผ่าน",
-   40 <= _cf["payload_max"] <= 300 and _cf["status_at_max"] != "fail" and not _cf["confirm_fails"] and _cfo["status"] == "fail",
+   250 <= _cf["payload_max"] <= 420 and _cf["status_at_max"] != "fail" and not _cf["confirm_fails"] and _cfo["status"] == "fail",
    f'{_cf["payload_max"]} กก. {_cf["status_at_max"]} · +30 กก. {_cfo["status"]}')
 
 # ตาราง K2 และสัดส่วนความเค้น: คำนวณช่องแผ่นเดี่ยวซ้ำด้วย CalculiX แบบยุบมาก (Mesh 12 ช่อง ตารางใช้ 16)
@@ -1354,6 +1374,105 @@ if ccx:
                      _v / (_v0 / 0.001 * _qx(_x)), plate_nl.stress_ratio(_x, _ba, _mo), 8.0)
 else:
     print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (ช่องแผ่นยุบมาก)")
+
+# ------------------------------------------------------------------ 2.12 ขั้น 5: นำเข้าแบบ และบัญชีน้ำหนัก
+print("\n[2.12-5] นำเข้าแบบ: หน้าตัดคว่ำ @180 · ชิ้นหลายท่อน · คานหลายขนาด · คันลาก · แบบวางเอียง · น้ำหนักจากปริมาตรจริง")
+# A8.1 '@180' = หน้าตัดคว่ำ (ปากลง) — สะท้อนรอบแกนนอน ไม่ใช่ประกอบจากแผ่นแบน
+_h0, _h1 = sx.parse("hat 50x50x1.5"), sx.parse("hat 50x50x1.5@180")
+near("ตัวยูคว่ำ: พื้นที่และ Iy เท่าเดิม", _h1.A * _h1.Iy, _h0.A * _h0.Iy, 0.001)
+ok("ตัวยูคว่ำ: ระยะผิวบน/ล่างสลับกัน · Iyz กลับเครื่องหมาย · ชื่อบอกว่าคว่ำ",
+   abs(_h1.z_top - _h0.z_bot) < 1e-9 and abs(_h1.z_bot - _h0.z_top) < 1e-9 and abs(_h1.Iyz + _h0.Iyz) < 1e-6
+   and "คว่ำ" in _h1.name and _h1.dims.get("flip") == 1, f"{_h1.z_top:.2f}/{_h1.z_bot:.2f}")
+near("ตัวยู 50x38x3 คว่ำ: Iy (ตรวจด้วย OCC 10.1e4)", sx.parse("hat 50x38x3@180").Iy, 9.85e4, 1.0)
+ok("หมุน 90 และคว่ำ ใช้ร่วมกันได้ทั้งสองลำดับ", sx.parse("angle 50x50x5@180@90").A == sx.parse("angle 50x50x5@90@180").A
+   and sx._orient("hat 50x50x1.5@180") == ("hat 50x50x1.5", False, True))
+_dn = recognize.recognize(step.read(stepgen.flat_tray({"cross_down": True})))
+ok("แบบมีคานขวางตัวยูคว่ำ (ท้องแนบพื้น) → อ่านเป็น @180", _dn["spec"]["cross"]["sec"] == "hat 60x50x2x20@180"
+   and sp["cross"]["sec"] == "hat 60x50x2x20", _dn["spec"]["cross"]["sec"])
+_rd = body.analyze({**sp, "cross": {**sp["cross"], "sec": "hat 60x50x2x20@180"}, "mesh": 100}, detail=False)
+ok("หน้าตัดคว่ำคำนวณได้ และน้ำหนักโครงเท่าเดิม", abs(_rd["mass"]["body_kg"] - ri["mass"]["body_kg"]) < 0.01,
+   f'{_rd["mass"]["body_kg"]:.1f} / {ri["mass"]["body_kg"]:.1f}')
+# A8.2 ความลึกหน้าตัดวัดถึงขอบอิสระที่ยาวตลอดชิ้น (หูปลายชิ้นลึกกว่าไม่นับ) — กรอบชิ้น 75 → หน้าตัด 50
+_pl = np.array([[0, 0, -1, 0, 3000, 500, 1.5, 50, 0, 0, 50, 1000, 3, 50],      # ขอบอิสระตลอดชิ้น ที่ระดับ 50
+                [0, 0, -1, 0, 120, 20, 1.5, 75, 0, 0, 75, 40, 3, 75]], float)   # หูปลายชิ้น ลึกถึง 75
+ok("ความลึกผนังตั้ง: ใช้ขอบอิสระตลอดชิ้น ไม่ใช่กรอบชิ้นที่รวมหูปลาย", recognize._free_edge(_pl, 0, 1, 2, {"pos": 0, "a": 0, "b": 75}, 3, 1000) == 50)
+# A8.3 คานยาวที่วาดหลายท่อนต่อกัน → รวมเป็นชิ้นเดียว · ไม่มีคานยาว → ใช้คานขอบข้างพร้อมรายการให้ตรวจ
+_sp2 = recognize.recognize(step.read(stepgen.flat_tray({"rail_pieces": 3})))
+ok("คานยาว 3 ท่อนต่อกัน: อ่านได้เหมือนชิ้นเดียว และเตือน", _sp2["spec"]["rails"] == sp["rails"]
+   and any("หลายท่อน" in w_ for w_ in _sp2["warnings"]), str(_sp2["spec"]["rails"]))
+_nr = recognize.recognize(step.read(stepgen.flat_tray({"rail_pieces": 0})))
+ok("ไม่มีคานยาวใต้พื้น: ใช้คานขอบข้างเป็นคานยาว และขึ้นช่องเหลืองให้ตรวจ", _nr["spec"]["rails"]["sec"] == "channel 60x40x3"
+   and any("rails.sec" in a["p"] for a in _nr["spec"]["assumed"]), str(_nr["spec"]["rails"]))
+# A8.5 คานขวางหลายขนาด → ใช้ตัวที่รับแรงได้น้อยสุด พร้อมบอก
+_mx = recognize.recognize(step.read(stepgen.flat_tray({"cross_list": {1: (60, 50, 3, 20), 2: (60, 50, 3, 20)}})))
+ok("คานขวาง 2 ขนาด: ใช้ขนาดที่อ่อนที่สุด และบอกในคำเตือน", _mx["spec"]["cross"]["sec"] == "hat 60x50x2x20"
+   and any("2 ขนาด" in w_ and "น้อยที่สุด" in w_ for w_ in _mx["warnings"]))
+# A8.4 คันลาก: คานกลางและคานรับปลายคันลากอ่านจากแบบ · A9.2 หางลากไม่มีตู้ → น้ำหนักตู้/ล้อเป็นค่าที่ต้องกรอก
+_dbar = [("คันลาก", stepgen.box(100, 50, 3), 2200, (3000 - 700, -3 - 60 - 100 - 100, 25), (1, 0, 0), (0, 0, -1))]
+_t6 = recognize.recognize(step.read(stepgen.flat_tray({"extra": _dbar, "front_h": 200, "mount_x": [300, 640, 1500, 2700]})))
+_tw6 = _t6["spec"]["tow"]
+ok("คันลาก: คานกลาง · คานรับปลายคันลาก (หน้าตัดและตำแหน่ง) อ่านจากแบบ",
+   (_tw6.get("tongue_sec"), _tw6.get("cross"), _tw6.get("attach_x")) == ("box 100x50x3", "box 50x50x3", 640), str(_tw6))
+ok("คานรับคันลากไม่นับซ้ำเป็นจุดยึดแชสซี", 640 not in (_t6["spec"].get("mounts") or {}).get("x", []))
+ok("หางลากมีแต่โครง (ไม่มีตู้ในแบบ): น้ำหนักส่วนที่ไม่อยู่ในโมเดลและล้อเพลาเป็นช่องให้ตรวจ",
+   any(set(a["p"]) >= {"extra_kg", "unsprung_kg"} for a in _t6["spec"]["assumed"]))
+ok("คันลากในแบบไม่คิดซ้ำในน้ำหนักส่วนที่ไม่อยู่ในโมเดล", _t6["spec"]["extra_kg"] == sp["extra_kg"]
+   and any(g["group"] == "drawbar" for g in _t6["info"]["mass"]["groups"]), f'{_t6["spec"]["extra_kg"]}')
+ok("คานขวางพื้นยังไม่ถูกเลือกเป็นคานรับคันลาก (เลือกเฉพาะใกล้ปลายแขน)", t5.get("cross") == "box 100x50x3" and t5.get("attach_x") == 700)
+# A8.7 แบบวางหมุน/เอียงเล็กน้อย → หมุนให้ตรงแกนก่อนอ่าน · เกิน 10° → บอกให้วางแบบใหม่
+for _yt in ((2.0, 0.0), (0.0, 3.0), (1.5, 0.8)):
+    _tr = recognize.recognize(step.read(stepgen.flat_tray({"turn": _yt})))
+    ok(f"แบบหมุน {_yt[0]:g}° เอียง {_yt[1]:g}°: อ่านค่าได้เท่าแบบตรง และเตือน",
+       all(_tr["spec"][k] == sp[k] for k in ("L", "W", "cross", "rails", "edge", "mounts")) and _tr["info"]["turned"] > 0
+       and any("หมุนให้ตรงแกน" in w_ for w_ in _tr["warnings"]), f'{_tr["info"]["turned"]}° {_tr["spec"]["cross"]}')
+try:
+    recognize.recognize(step.read(stepgen.flat_tray({"turn": (20.0, 0.0)})))
+    ok("แบบหมุน 20°: ต้องบอกให้วางแบบตรงแกน", False)
+except recognize.RecognizeError as _e:
+    ok("แบบหมุน 20°: บอกเป็นภาษาไทยให้วางพื้นขนานระนาบหลัก", "ไม่เกิน 10°" in str(_e) and "ZW3D" in str(_e), str(_e)[:60])
+ok("แบบตรงแกนไม่ถูกหมุน", rc["info"]["turned"] == 0 and not any("หมุนให้ตรงแกน" in w_ for w_ in rc["warnings"]))
+# A9.5 ปริมาตรชิ้นจากผิว (Divergence) — ตรงพอดีทั้งชิ้นตันและชิ้นกลวง (เดิม เส้นรอบรูป × 1.08)
+_vol = {s_["name"]: s_["vol"] for s_ in cad["solids"]}
+near("ปริมาตรกล่อง 50×50×3 ยาว 1100 (มม.³)", _vol["ฐานรองแชสซี"], (50 * 50 - 44 * 44) * 1100, 1e-6)
+_shoe = lambda lps: sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(lp, lp[1:] + lp[:1]))) / 2 * (1 if k == 0 else -1)
+                        for k, lp in enumerate(lps))
+near("ปริมาตรตัวยู 60×50×2 ปีก 20 ยาว 1720 (มม.³)", _vol["คานขวางพื้น"], _shoe(stepgen.hat(60, 50, 2, 20)) * 1720, 1e-6)
+near("ปริมาตรแผ่นพื้น 3000×1800×3 (มม.³)", _vol["พื้น"], 3000 * 1800 * 3, 1e-6)
+_cf = step.read(stepgen.flat_tray(), faces=True)
+ok("ปริมาตรจากผิวที่แสดงผล = ปริมาตรจากระนาบ", all(abs(s_["faces"]["vol"] - s_["vol"]) < 1e-3 * s_["vol"] for s_ in _cf["solids"]))
+# A9.3 วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลตามจริง: หางลาก/พื้นเรียบ ตั้งต้นรอบขอบ · ดั้มพ์ทั่วพื้น · รายการเฉพาะช่วง
+ok("ค่าตั้งต้นที่วางน้ำหนักส่วนที่ไม่อยู่ในโมเดล: หางลาก/พื้นเรียบ = รอบขอบ · ดั้มพ์ = ทั่วพื้น",
+   [body.defaults(k)["extra_at"] for k in ("trailer", "flat", "dump")] == ["ring", "ring", "floor"])
+_cu = lambda r: max(k["util"] for c in r["cases"] for k in c["checks"] if k["part"] == "cross" and k["kind"] == "stress")
+_eb = lambda r: next(c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] == "empty")
+_ta = {at: body.analyze({"kind": "trailer", "mesh": 100, "extra_at": at}, detail=False) for at in ("ring", "floor")}
+ok("หางลาก: วางรอบขอบ คานขวางรับแรงน้อยกว่าแผ่ทั่วพื้น (182.5 → 167.2 % ที่ Mesh 100)", _cu(_ta["ring"]) < 0.95 * _cu(_ta["floor"]),
+   f'{_cu(_ta["floor"]) * 100:.1f} → {_cu(_ta["ring"]) * 100:.1f} %')
+near("หางลาก: วางรอบขอบ แรงกดลูกบอลตอนเปล่าเท่าเดิม (%)", _eb(_ta["ring"]), _eb(_ta["floor"]), 0.5)
+_ti = body.analyze({"kind": "trailer", "mesh": 100, "extra_items": [{"kg": 150, "at": "rear", "x0": 4900, "x1": 5700}]}, detail=False)
+ok("ประตูท้าย 150 กก. (รายการเฉพาะช่วง): แรงกดลูกบอลตอนเปล่า -2.7 → ราว -10.5 %", -11.5 < _eb(_ti) < -9.5 and _eb(_ta["ring"]) > -3.5,
+   f'{_eb(_ta["ring"]):.2f} → {_eb(_ti):.2f} %')
+ok("รายการเฉพาะช่วงวางในช่วงที่กำหนด และแสดงในผล", [(e["at"], e["x0"], e["x1"]) for e in _ti["mass"]["extra"]][1:] == [("rear", 4900, 5700)])
+for _bad, _w in (({"extra_at": "roof"}, "ไม่รู้จัก"), ({"extra_at": "point"}, "จุดเดียว"),
+                 ({"extra_items": [{"kg": 50, "x0": 3000, "x1": 1000}]}, "ต้องไม่น้อยกว่า"),
+                 ({"extra_items": [{"kg": 50, "at": "point"}]}, "ยังไม่ได้กรอก")):
+    try:
+        body.normalize({"kind": "trailer", **_bad})
+        ok(f"ค่าวางน้ำหนักผิด {_bad}: ต้องแจ้ง", False)
+    except ValueError as _e:
+        ok(f"ค่าวางน้ำหนักผิด: แจ้งเป็นภาษาไทย ({_w})", _w in str(_e), str(_e)[:70])
+# A9.4 แยกน้ำหนัก: เหล็กที่คิดกำลัง · ส่วนที่ไม่อยู่ในโมเดล · ล้อเพลา · น้ำหนักที่ควรชั่งได้
+_m = _ta["ring"]["mass"]
+ok("แยกน้ำหนักในผล: เหล็ก + ส่วนที่ไม่อยู่ในโมเดล = น้ำหนักโครง · + ล้อเพลา = ที่ควรชั่งได้",
+   abs(_m["steel_kg"] + _m["lump_kg"] - _m["body_kg"]) < 0.01 and _m["lump_kg"] == 511.0 and _m["unsprung_kg"] == 250.0
+   and abs(_m["expected_scale_kg"] - _m["body_kg"] - 250.0) < 0.01, f'{_m["steel_kg"]:.1f} + {_m["lump_kg"]:.1f} + {_m["unsprung_kg"]:.0f}')
+ok("ดั้มพ์ไม่มีล้อเพลาในน้ำหนักที่ควรชั่ง", body.analyze({"kind": "dump", "mesh": 100}, detail=False)["mass"]["unsprung_kg"] == 0.0)
+# แบบพื้นเรียบ/หางลากที่บันทึกก่อน 2.12: คงวางแผ่ทั่วพื้น ผลเท่าเดิม
+_old_flat = {"kind": "flat", "v": 1, "extra_kg": 250}
+_mf = specver.migrate_saved(_old_flat)
+ok("แบบพื้นเรียบรุ่นก่อน 2.12: คงแผ่ทั่วพื้นตามที่เคยคำนวณ และขึ้นรายการให้ตรวจ", _mf["extra_at"] == "floor"
+   and any(a["p"] == ["extra_at"] for a in _mf["assumed"]) and "extra_at" not in _old_flat and _mf["v"] == specver.SPEC_VERSION)
+ok("แบบดั้มพ์รุ่นเก่าไม่ถูกแตะเรื่องที่วาง", "extra_at" not in specver.migrate_saved({"kind": "dump", "v": 1}))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

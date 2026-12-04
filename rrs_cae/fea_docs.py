@@ -9,6 +9,8 @@ from .db import repo
 
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", None: "ยังไม่วิเคราะห์"}
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
+_AT = {"ring": "รอบขอบพื้น", "sides": "ขอบซ้าย-ขวา", "front": "ขอบหน้า", "rear": "ขอบท้าย", "rails": "ตามคานยาว",
+       "floor": "แผ่ทั่วพื้น", "point": "จุดเดียว"}
 
 # ---------------------------------------------------------------- ป้ายภาษาไทยของค่าทั้งแบบ
 _GROUP = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rails": "คานยาว", "spine": "คานกลางใต้พื้น", "edge": "คานขอบพื้น",
@@ -35,7 +37,8 @@ _FIELD = {"sec": "หน้าตัด", "mat": "วัสดุ", "t": "หน
 _TOP = {"name": "ชื่อแบบ", "customer": "ลูกค้า", "so_no": "เลขที่งาน / SO", "by": "ผู้คำนวณ", "kind": "ชนิดงาน",
         "L": "ความยาวพื้น (มม.)", "W": "ความกว้างพื้น (มม.)", "mesh": "ขนาด Mesh (มม.)",
         "payload_kg": "น้ำหนักบรรทุกพิกัด (กก.)", "df": "ตัวคูณแรงกระแทกขณะวิ่ง", "df_lift": "ตัวคูณตอนเริ่มยก",
-        "extra_kg": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล (กก.)", "unsprung_kg": "ล้อ เพลา แหนบ (กก.)", "pallets": "พาเลท"}
+        "extra_kg": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล (กก.)", "extra_at": "วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลที่",
+        "extra_items": "น้ำหนักเพิ่มเฉพาะช่วง", "unsprung_kg": "ล้อ เพลา แหนบ (กก.)", "pallets": "พาเลท"}
 _SKIP = {"cad", "assumed", "materials", "id", "rev", "v"}
 _ORDER = list(_TOP) + list(_GROUP)
 
@@ -53,7 +56,8 @@ def _show(v) -> str:
     if isinstance(v, (int, float)):
         return f"{float(v):,.10g}"
     if isinstance(v, dict):
-        return " ".join(f"{_show(v.get(k))}" for k in ("kg", "x", "a", "b") if k in v) or str(v)
+        return " ".join(_AT.get(v[k], v[k]) if k == "at" else _show(v[k])
+                        for k in ("kg", "at", "x0", "x1", "x", "a", "b") if k in v) or str(v)
     if isinstance(v, (list, tuple)):
         return " · ".join(_show(x) for x in v) or "—"
     return str(v)
@@ -68,7 +72,7 @@ def _flat(spec: dict) -> dict:
             for k, x in v.items():
                 out[f"{g}.{k}"] = _show(x)
         else:
-            out[g] = KIND.get(v, v) if g == "kind" else _show(v)
+            out[g] = (KIND.get(v, v) if g == "kind" else _AT.get(v, v) if g == "extra_at" else _show(v))
     return out
 
 

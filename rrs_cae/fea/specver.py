@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import copy
 
-SPEC_VERSION = 1
+SPEC_VERSION = 2          # 2: มี extra_at (2.12)
 
 # เรื่องที่เติมให้แบบเก่า — ข้อความขึ้นในรายการ "ยังตรวจไม่ครบ" จนกว่าผู้ใช้จะยืนยันหรือแก้ค่า
 MIGRATED_EQUALIZER = ("แบบนี้บันทึกจากโปรแกรมรุ่นก่อน 2.7 ซึ่งยังไม่มีตัวเลือกโตงเตง — คิดเป็นไม่มีโตงเตง "
                       "(หูแหนบ 2 จุด) ให้ได้ผลเท่ากับตอนบันทึก ตรวจกับรถจริงว่ามีโตงเตงหรือไม่")
+MIGRATED_EXTRA_AT = ("แบบนี้บันทึกจากโปรแกรมรุ่นก่อน 2.12 ซึ่งแผ่น้ำหนักส่วนที่ไม่อยู่ในโมเดลทั่วพื้น — คงไว้ให้ได้ผลเท่ากับตอนบันทึก "
+                     "ถ้าน้ำหนักนี้เป็นผนัง ตู้ หรือฝา ให้เลือกวางรอบขอบพื้น")
 
 
 def version_of(spec: dict) -> int:
@@ -32,11 +34,21 @@ def migrate_saved(spec):
         return spec
     out = copy.deepcopy(spec)
     notes = []
+    ver = version_of(spec)
     # รุ่น 0 (ก่อนมีเลขรุ่น): ตัวเลือกโตงเตงเพิ่มใน 2.7 พร้อมค่าตั้งต้น "มี" — หางลากที่บันทึกก่อนนั้นคำนวณแบบไม่มีโตงเตง
     tow = out.get("tow")
-    if out.get("kind") == "trailer" and isinstance(tow, dict) and "equalizer" not in tow:
+    if ver < 1 and out.get("kind") == "trailer" and isinstance(tow, dict) and "equalizer" not in tow:
         tow["equalizer"] = False
         notes.append({"t": MIGRATED_EQUALIZER, "p": ["tow.equalizer"], "k": "migrated"})
+    # รุ่น 1 → 2: ค่าตั้งต้นที่วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลของพื้นเรียบ/หางลากเปลี่ยนจากแผ่ทั่วพื้นเป็นรอบขอบ (2.12)
+    if ver < 2 and out.get("kind") in ("flat", "trailer") and "extra_at" not in out:
+        out["extra_at"] = "floor"
+        try:
+            heavy = "extra_kg" not in out or float(out.get("extra_kg") or 0) > 0   # ไม่มีค่า = ค่าตั้งต้น (มีน้ำหนัก)
+        except (TypeError, ValueError):
+            heavy = True
+        if heavy:
+            notes.append({"t": MIGRATED_EXTRA_AT, "p": ["extra_at"], "k": "migrated"})
     if notes:
         have = {a.get("t") for a in out.get("assumed") or [] if isinstance(a, dict)}
         out["assumed"] = list(out.get("assumed") or []) + [a for a in notes if a["t"] not in have]

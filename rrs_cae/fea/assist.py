@@ -98,6 +98,11 @@ def _norm(text) -> str:
     return " ".join(str(text).strip().lower().replace("×", "x").split())
 
 
+def _plain(text) -> str:
+    """ตัดคำวาง '@90' (นอน) และ '@180' (คว่ำ) ออก เหลือแต่ขนาด"""
+    return re.sub(r"@(?:180|90)", "", _norm(text))
+
+
 def _nums(piece: str, kind: str) -> list:
     """ตัวเลขขนาดของชิ้นเดียว 'box 100x50x3 r6' → [100, 50, 3] (ไม่นับรัศมีมุม r)"""
     body_ = re.sub(r"\s+r\s*[0-9.]+\s*$", "", piece.strip())[len(kind):]
@@ -114,7 +119,7 @@ def _sec(text):
 def compact(text) -> bool:
     """ผนังหน้าตัดไม่บางเกินไป (กันผนังย่นก่อนถึงกำลัง): ท่อ ≤ 50t · เอวชิ้นพับ ≤ 60t · ปีกยื่นอิสระ ≤ 16t"""
     try:
-        pieces = sx._split(_norm(text).replace("@90", ""))
+        pieces = sx._split(_plain(text))
     except AttributeError:
         return False
     for piece, _, _ in pieces:
@@ -136,7 +141,7 @@ def compact(text) -> bool:
 def bendable(text, bend_t: float = 6.0) -> bool:
     """ชิ้นพับทำได้บนเครื่องพับ: หนาไม่เกิน bend_t · ขาแต่ละด้านยาวพอให้แม่พิมพ์จับ (ราว 4–5 เท่าความหนา และไม่ต่ำกว่า 15 มม.)"""
     try:
-        pieces = sx._split(_norm(text).replace("@90", ""))
+        pieces = sx._split(_plain(text))
     except AttributeError:
         return False
     for piece, _, _ in pieces:
@@ -161,7 +166,7 @@ def bendable(text, bend_t: float = 6.0) -> bool:
 def family(text) -> str:
     """ชนิดเหล็กหลักของหน้าตัด (ชิ้นแรก): box · hat · channel …"""
     try:
-        return sx._split(_norm(text).replace("@90", ""))[0][0].split()[0]
+        return sx._split(_plain(text))[0][0].split()[0]
     except (AttributeError, IndexError):
         return ""
 
@@ -173,8 +178,8 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     โหมด retrofit (งานที่ผลิตแล้ว) ให้เฉพาะการเสริม ไม่เปลี่ยนชิ้นเดิม
     """
     old = _norm(old)
-    rot = old.endswith("@90")
-    base = old[:-3].strip() if rot else old
+    base, rot, flip = sx._orient(old)
+    tail = ("@90" if rot else "") + ("@180" if flip else "")          # ชิ้นคว่ำ/วางนอน: ชิ้นแทนวางแบบเดียวกัน
     cur = _sec(old)
     out: list = []
     if cur is None:
@@ -183,7 +188,7 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     pieces = sx._split(base)
     first = pieces[0][0]
     kind = first.split()[0]
-    if not rot and len(pieces) == 1:
+    if not rot and not flip and len(pieces) == 1:
         # เสริมใต้ท้อง: ท่อในสต็อก หรือเหล็กแบนตัดจากแผ่น (วางนอน กว้างเท่าท้องชิ้นเดิม) — ชิ้นที่เสริมแล้วไม่เสริมซ้อนอีกชั้น
         for t in tubes:
             out.append((sx.add_piece(base, t, "under"), "under"))
@@ -196,10 +201,10 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     if mode != "retrofit":
         def put(new_first):
             txt = sx.replace_first(base, new_first) if len(pieces) > 1 else new_first
-            out.append((txt + ("@90" if rot else ""), "replace"))
+            out.append((txt + tail, "replace"))
         for t in tubes:
             put(t)
-            if not rot:                            # ท่อสองเส้นซ้อนกัน เชื่อมตลอดแนว (แทนชิ้นเดิมทั้งชิ้น ได้สองชิ้นเสมอ)
+            if not rot and not flip:               # ท่อสองเส้นซ้อนกัน เชื่อมตลอดแนว (แทนชิ้นเดิมทั้งชิ้น ได้สองชิ้นเสมอ)
                 for t2 in tubes:
                     if sx.parse(t2).b <= sx.parse(t).b + 1e-6:
                         out.append((sx.add_piece(t, t2, "under"), "replace"))
@@ -1016,7 +1021,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 for txt, how in candidates(old, stock, "redesign", room=0, length=_length(cur, path)):
                     c = _sec(txt)
                     if how != "replace" or not c or c.h > c0.h + 1e-6 or c.A > 0.93 * c0.A or c.h < 0.6 * c0.h \
-                            or len(sx._split(txt.replace("@90", ""))) > len(sx._split(_norm(old).replace("@90", ""))):
+                            or len(sx._split(_plain(txt))) > len(sx._split(_plain(old))):
                         continue
                     if c.Zy >= c0.Zy * nz and c.Iy >= c0.Iy * ni:
                         save = _group_kg(res, grp) * (1 - c.A / c0.A)
