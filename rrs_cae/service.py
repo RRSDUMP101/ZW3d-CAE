@@ -247,6 +247,7 @@ def fea_models(con) -> list[dict]:
         sm = r["summary"] or {}
         out.append({"id": r["id"], "name": r["name"], "kind": r["kind"], "status": r["status"],
                     "rev": r["rev"], "so_no": r["so_no"], "updated_at": r["updated_at"],
+                    "customer": r["spec"].get("customer") or "", "cad_file": (r["spec"].get("cad") or {}).get("file") or "",
                     "report_no": fea_report_no(r["id"], r["rev"]),
                     "pending": len(sm.get("pending") or []), "offstock": sm.get("offstock") or [],
                     "payload_kg": r["spec"].get("payload_kg"),

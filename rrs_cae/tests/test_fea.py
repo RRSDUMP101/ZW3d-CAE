@@ -580,6 +580,26 @@ for bad_spec, word in (({"kind": "flat", "L": 2000}, "ตำแหน่งค�
 ok("ข้อมูลรถไม่ครบ = ยังคำนวณน้ำหนักลงเพลาไม่ได้", not body.vehicle_ready(None) and not body.vehicle_ready({"wheelbase": 3270})
    and body.vehicle_ready({"wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000}))
 
+# ---- ใบสั่งงานช่าง: รายการตัดเหล็กจากสิ่งที่ผู้ช่วยเปลี่ยน (2.10)
+import copy  # noqa: E402
+from rrs_cae.fea import assist as _as  # noqa: E402
+_b = body.normalize(body.defaults("dump"))
+_a = copy.deepcopy(_b)
+_a["rails"]["sec"] = _b["rails"]["sec"] + " + flat 50x6 ^-53"
+_a["cross"]["x"] = [100, 500, 700, 900, 1300, 1700, 2100, 2300]
+_a["floor"]["t"] = 4.0
+_w = _as.worklist({**_b, "cross": {**_b["cross"], "x": [100, 500, 900, 1300, 1700, 2100, 2300]}}, _a)
+_rl = next(r for r in _w["rows"] if r["part"] == "คานยาว")
+ok("ใบสั่งงาน: ชิ้นเสริมบอกเฉพาะเหล็กที่เพิ่ม จำนวน ความยาว และน้ำหนัก",
+      "เสริม" in _rl["action"] and _rl["qty"] == 2 and _rl["len"] == 2400 and abs(_rl["kg"] - 2 * 2.4 * 50 * 6 * 7.85e-3) < 0.1
+      and "แบน" in _rl["sec"], str(_rl))
+_cx = next(r for r in _w["rows"] if "เพิ่มคานขวาง" in r["action"])
+ok("ใบสั่งงาน: คานขวางที่เพิ่มบอกตำแหน่งวัดจากหน้า", _cx["qty"] == 1 and "700" in _cx["where"] and _w["plan"]["new"] == [700]
+      and len(_w["plan"]["cross"]) == 8, str(_cx))
+_fl = next(r for r in _w["rows"] if r["part"] == "แผ่นพื้น")
+ok("ใบสั่งงาน: แผ่นพื้นบอกขนาดแผ่นและน้ำหนัก", abs(_fl["kg"] - 2400 * 1750 * 4 * 7.85e-6) < 0.2 and "4" in _fl["sec"]
+      and abs(_w["total_kg"] - sum(r["kg"] for r in _w["rows"])) < 0.2, str(_fl))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

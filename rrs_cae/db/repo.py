@@ -147,6 +147,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 def init(con: sqlite3.Connection) -> None:
     con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    # ข้อมูลจากรุ่นก่อน 2.10 เก็บเฉพาะฉบับล่าสุด: ลงเป็นฉบับแรกในประวัติ
+    con.execute("INSERT OR IGNORE INTO fea_rev (model_id,rev,name,spec,status,summary,saved_at) "
+                "SELECT id,rev,name,spec,status,summary,updated_at FROM fea_model")
     for g in grades.as_dicts():
         cols = ",".join(g)
         marks = ",".join("?" * len(g))
@@ -475,14 +478,44 @@ def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
         con.execute("UPDATE fea_model SET name=?, kind=?, spec=?, status=?, summary=?, so_no=?, "
                     "rev=rev+1, updated_at=? WHERE id=?",
                     (name, kind, js, status, sm, so_no, now(), mid))
-        return mid
-    cur = con.execute("INSERT INTO fea_model (name,kind,spec,status,summary,rev,so_no,created_at,updated_at)"
-                      " VALUES (?,?,?,?,?,1,?,?,?)", (name, kind, js, status, sm, so_no, now(), now()))
-    return cur.lastrowid
+    else:
+        mid = con.execute("INSERT INTO fea_model (name,kind,spec,status,summary,rev,so_no,created_at,updated_at)"
+                          " VALUES (?,?,?,?,?,1,?,?,?)", (name, kind, js, status, sm, so_no, now(), now())).lastrowid
+    # ทุกครั้งที่บันทึก = ฉบับใหม่ในประวัติ ฉบับเก่าไม่ถูกเขียนทับ
+    con.execute("INSERT OR REPLACE INTO fea_rev (model_id,rev,name,spec,status,summary,saved_at) "
+                "SELECT id,rev,name,spec,status,summary,updated_at FROM fea_model WHERE id=?", (mid,))
+    return mid
 
 
 def fea_model_delete(con, mid: int) -> None:
+    con.execute("DELETE FROM fea_rev WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_model WHERE id=?", (mid,))
+
+
+def fea_revs(con, mid: int | None = None, light: bool = False) -> list[dict]:
+    """ประวัติฉบับ (ไม่รวมค่าทั้งแบบและภาพ) — เรียงแบบ แล้วฉบับใหม่ก่อน · light = ไม่อ่านผล (ใช้ทำรายการเลือก)"""
+    q = ("SELECT model_id, rev, name, status, saved_at, images IS NOT NULL AS has_images, "
+         + ("NULL AS summary" if light else "summary") + " FROM fea_rev"
+         + (" WHERE model_id=?" if mid else "") + " ORDER BY model_id, rev DESC")
+    out = []
+    for r in con.execute(q, (mid,) if mid else ()):
+        d = dict(r)
+        d["summary"] = json.loads(d["summary"]) if d.get("summary") else None
+        out.append(d)
+    return out
+
+
+def fea_rev_get(con, mid: int, rev: int) -> dict | None:
+    d = _fea_row(con.execute("SELECT * FROM fea_rev WHERE model_id=? AND rev=?", (mid, rev)).fetchone())
+    if d:
+        d["images"] = json.loads(d["images"]) if d.get("images") else []
+    return d
+
+
+def fea_rev_images(con, mid: int, rev: int, images: list) -> bool:
+    cur = con.execute("UPDATE fea_rev SET images=? WHERE model_id=? AND rev=?",
+                      (json.dumps(images, ensure_ascii=False) if images else None, mid, rev))
+    return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------- setting

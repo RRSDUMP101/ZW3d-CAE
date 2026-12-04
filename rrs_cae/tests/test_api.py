@@ -416,8 +416,53 @@ try:
     ok("ส่งออกไฟล์ CalculiX .inp", ip["name"].endswith(".inp") and "*BEAM SECTION" in ip["text"])
     cs = call("/api/fea/ccx")
     ok("สถานะตัวแก้ CalculiX ตอบได้", "found" in cs)
+    # ---- เอกสารและงานต่อเนื่อง (2.10): ประวัติฉบับ · เทียบ · รายงานมีรูปและลูกค้า · นำเข้าแบบแก้ไข
+    mid = fr["id"]
+    rv = call(f"/api/fea/revs?id={mid}")["revs"]
+    ok("ทุกครั้งที่บันทึกเป็นฉบับใหม่ ฉบับเก่ายังอยู่", [v["rev"] for v in rv] == list(range(len(rv), 0, -1)) and len(rv) >= 2
+       and rv[-1]["report_no"].endswith("-R1"), str([v["rev"] for v in rv]))
+    old = call(f"/api/fea/model?id={mid}&rev=1")
+    ok("เปิดฉบับเก่าได้ค่าของฉบับนั้น", old["opened_rev"] == 1 and old["spec"]["payload_kg"] == fr["spec"]["payload_kg"]
+       and old["report_no"].endswith("-R1") and old["rev"] == len(rv))
+    ok("รายการฉบับแบบย่อของทุกแบบ ใช้ทำรายการเลือกเทียบ", any(v["id"] == mid and v["rev"] == 1 for v in call("/api/fea/revs")["revs"]))
+    cp = long_post("/api/fea/compare", {"a": {"id": mid, "rev": 1}, "b": {"id": mid, "rev": 2}})
+    ok("เทียบสองฉบับ: บอกค่าที่ต่างเป็นภาษาไทย", any(d["path"] == "payload_kg" and d["b"] == "900" and "น้ำหนักบรรทุก" in d["label"] for d in cp["spec"])
+       and any(d["path"] == "floor.mat" and d["b"] == "S700MC" for d in cp["spec"]), str([d["path"] for d in cp["spec"]]))
+    ok("เทียบสองฉบับ: บอกผลที่เปลี่ยนและการใช้กำลังรายรายการ", cp["results"][0]["label"] == "ผลรวม" and len(cp["checks"]) > 3
+       and cp["a"]["report_no"].endswith("-R1") and cp["b"]["report_no"].endswith("-R2"))
+    sv3 = long_post("/api/fea/run", {"id": mid, "save": True, "detail": False,
+                                     "spec": {**fr["spec"], "customer": "บริษัท ทดสอบ จำกัด", "so_no": "SO-6912-001", "by": "ผู้ทดสอบ"}})
+    ok("ชื่อลูกค้า เลขที่งาน และผู้คำนวณ เก็บไปกับแบบ", sv3["saved"] and sv3["spec"]["customer"] == "บริษัท ทดสอบ จำกัด"
+       and next(m for m in call("/api/fea/models")["models"] if m["id"] == mid)["customer"] == "บริษัท ทดสอบ จำกัด")
+    px = "data:image/jpeg;base64," + "A" * 400
+    im = long_post("/api/fea/images", {"id": mid, "rev": sv3["rev"], "images": [{"title": "มองจากด้านบน", "data": px}]})
+    rp3 = call(f"/api/fea/report?id={mid}", raw=True).decode("utf-8")
+    ok("รายงานมีรูป ชื่อลูกค้า เลขที่งาน ผู้คำนวณ และประวัติฉบับ", im["n"] == 1 and px in rp3 and "บริษัท ทดสอบ จำกัด" in rp3
+       and "SO-6912-001" in rp3 and "ผู้ทดสอบ" in rp3 and "ประวัติการแก้ไข" in rp3)
+    rp1 = call(f"/api/fea/report?id={mid}&rev=1", raw=True).decode("utf-8")
+    ok("รายงานของฉบับเก่ายังพิมพ์ได้ และเตือนว่าไม่ใช่ฉบับล่าสุด", "-R1" in rp1 and "ฉบับเก่า" in rp1 and px not in rp1)
+    try:
+        long_post("/api/fea/images", {"id": mid, "rev": sv3["rev"], "images": [{"title": "x", "data": "javascript:alert(1)"}]})
+        ok("ภาพที่ไม่ใช่รูปต้องถูกปฏิเสธ", False)
+    except urllib.error.HTTPError as e:
+        ok("ภาพที่ไม่ใช่รูปต้องถูกปฏิเสธ", e.code == 400)
+    fresh = call(f"/api/fea/defaults?kind={fr['spec']['kind']}")["spec"]
+    fresh = {**fresh, "L": fresh["L"], "name": "ไฟล์แก้ไขรอบ 2", "floor": {**fresh["floor"], "t": 4.5},
+             "assumed": [{"t": "น้ำหนักบรรทุกเป็นค่าตั้งต้น", "p": ["payload_kg"]}]}
+    cr = long_post("/api/fea/import/carry", {"spec": fresh, "base_id": mid})
+    ok("นำเข้าแบบแก้ไข: คงน้ำหนักบรรทุก ลูกค้า และชื่อแบบเดิม รูปทรงตามไฟล์ใหม่",
+       cr["spec"]["payload_kg"] == sv3["spec"]["payload_kg"] and cr["spec"]["customer"] == "บริษัท ทดสอบ จำกัด"
+       and cr["spec"]["name"] == sv3["spec"]["name"] and cr["spec"]["floor"]["t"] == 4.5 and "assumed" not in cr["spec"]
+       and cr["base"]["id"] == mid and any(d["path"] == "floor.t" for d in cr["changes"])
+       and any(d["path"] == "customer" for d in cr["carried"]), str([d["path"] for d in cr["carried"]]))
+    try:
+        long_post("/api/fea/import/carry", {"spec": {**fresh, "kind": "trailer" if fresh["kind"] != "trailer" else "flat"}, "base_id": mid})
+        ok("แบบแก้ไขคนละชนิดงานต้องถูกปฏิเสธ", False)
+    except urllib.error.HTTPError as e:
+        ok("แบบแก้ไขคนละชนิดงานต้องถูกปฏิเสธ", e.code == 400)
     urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={fr['id']}", method="DELETE"),
                            timeout=10).read()
+    ok("ลบแบบแล้วประวัติฉบับหายไปด้วย", not call(f"/api/fea/revs?id={mid}")["revs"])
     ok("ลบแบบทดสอบได้", all(m["id"] != fr["id"] for m in call("/api/fea/models")["models"]))
 
 finally:

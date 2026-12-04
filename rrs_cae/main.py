@@ -510,11 +510,39 @@ def api_fea_models(_q, _b):
 
 
 def api_fea_model(q, _b):
+    """แบบในทะเบียน — ไม่ระบุ rev = ฉบับล่าสุด · ระบุ rev = ฉบับนั้นจากประวัติ"""
+    from . import fea_docs
     row = repo.fea_model_get(CON, int(q["id"][0]))
     if not row:
         raise ApiError("ไม่พบแบบนี้", 404)
-    row["report_no"] = service.fea_report_no(row["id"], row["rev"])
+    rev = int(q.get("rev", ["0"])[0] or 0)
+    if rev and rev != row["rev"]:
+        old = _fea_error(lambda: fea_docs.rev_get(CON, row["id"], rev))
+        row.update(name=old["name"], spec=old["spec"], status=old["status"], summary=old["summary"], opened_rev=rev)
+    row["report_no"] = service.fea_report_no(row["id"], rev or row["rev"])
     return row
+
+
+def api_fea_revs(q, _b):
+    from . import fea_docs
+    mid = int(q.get("id", ["0"])[0] or 0)
+    return {"revs": fea_docs.revs(CON, mid or None, light=not mid)}
+
+
+def api_fea_compare(_q, body):
+    from . import fea_docs
+    return _fea_error(lambda: fea_docs.compare(CON, body.get("a") or {}, body.get("b") or {}))
+
+
+def api_fea_carry(_q, body):
+    from . import fea_docs
+    return _fea_error(lambda: fea_docs.carry(CON, body.get("spec") or {}, body.get("base"), body.get("base_id")))
+
+
+def api_fea_images(_q, body):
+    from . import fea_docs
+    return _fea_error(lambda: fea_docs.images_save(CON, int(body.get("id") or 0), int(body.get("rev") or 0),
+                                                   body.get("images") or []))
 
 
 def api_fea_model_delete(q, _b):
@@ -527,13 +555,20 @@ def api_fea_section(q, _b):
     return _fea_error(lambda: service.fea_section(q.get("spec", [""])[0], CON))
 
 
-def fea_report_html(mid: int) -> str:
+def fea_report_html(mid: int, rev: int = 0) -> str:
+    """รายงานของฉบับล่าสุด หรือฉบับที่ระบุ — ใช้ผล ภาพ และชื่อลูกค้าที่เก็บไว้กับฉบับนั้น"""
+    from . import fea_docs
     from .fea import report
     row = repo.fea_model_get(CON, mid)
-    if not row or not row.get("summary"):
+    r = repo.fea_rev_get(CON, mid, rev or row["rev"]) if row else None
+    if not r or not r.get("summary"):
         raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
-    return report.html(row["summary"], {"report_no": service.fea_report_no(row["id"], row["rev"]),
-                                        "date": (row["updated_at"] or "")[:10], "so_no": row.get("so_no")})
+    sp = r["spec"] or {}
+    return report.html(r["summary"], {
+        "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
+        "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
+        "customer": sp.get("customer"), "by": sp.get("by"), "images": r["images"],
+        "rev": r["rev"], "latest": row["rev"], "history": fea_docs.revs(CON, mid)})
 
 
 def api_vehicles(_q, _b):
@@ -658,6 +693,10 @@ ROUTES = {
     ("GET", "/api/fea/models"): api_fea_models,
     ("GET", "/api/fea/model"): api_fea_model,
     ("DELETE", "/api/fea/model"): api_fea_model_delete,
+    ("GET", "/api/fea/revs"): api_fea_revs,
+    ("POST", "/api/fea/compare"): api_fea_compare,
+    ("POST", "/api/fea/import/carry"): api_fea_carry,
+    ("POST", "/api/fea/images"): api_fea_images,
     ("GET", "/api/fea/section"): api_fea_section,
     ("GET", "/api/vehicles"): api_vehicles,
     ("POST", "/api/vehicle"): api_vehicle_save,
@@ -752,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/report":
             with LOCK:
-                page = fea_report_html(int(q.get("id", ["0"])[0]))
+                page = fea_report_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 

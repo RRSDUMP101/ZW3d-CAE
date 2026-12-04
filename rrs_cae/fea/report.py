@@ -37,7 +37,7 @@ def _checks(rows):
 
 
 def html(res: dict, meta: dict | None = None) -> str:
-    """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no}"""
+    """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no, customer, by, images, rev, latest, history}"""
     meta = meta or {}
     s = res["spec"]
     lim = s["limits"]
@@ -128,6 +128,27 @@ def html(res: dict, meta: dict | None = None) -> str:
         answers = "<h2>สรุปสำหรับผู้ใช้งาน</h2><table>" + "".join(
             f'<tr><th style="width:38%">{e(a["q"])}</th><td>{_tag(a["status"]) if a["status"] != "info" else ""} '
             f'{e(a["a"])}<br><span class="note">{e(a["detail"])}</span></td></tr>' for a in res["answers"]) + "</table>"
+    imgs = [im for im in meta.get("images") or [] if str(im.get("data", "")).startswith("data:image/")]
+    figures = ""
+    if imgs:
+        figures = ('<h2>ภาพโครงสร้างและผลวิเคราะห์</h2><div class="figs">' + "".join(
+            f'<figure><img src="{e(im["data"])}" alt=""><figcaption>{e(im.get("title", ""))}</figcaption></figure>'
+            for im in imgs) + '</div><p class="note">สีบนภาพ = สัดส่วนกำลังที่ใช้เทียบเกณฑ์ (ค่าสูงสุดจากทุกกรณีโหลด): '
+            'เขียว = เหลือเผื่อมาก · เหลือง = ใกล้เกณฑ์ · แดง = เกินเกณฑ์ · รูปทรงเป็นโมเดลคำนวณ ไม่ใช่แบบผลิต</p>')
+    hist = meta.get("history") or []
+    history = ""
+    if len(hist) > 1:
+        history = ('<h2>ประวัติการแก้ไขของแบบนี้</h2><table style="width:80%"><tr><th>เลขรายงาน</th><th>วันที่บันทึก</th>'
+                   '<th>ผล</th><th class="r">ค่าความปลอดภัยต่ำสุด</th><th class="r">โครง (กก.)</th></tr>' + "".join(
+                       f'<tr><td>{e(h["report_no"])}{" (ฉบับนี้)" if h["rev"] == meta.get("rev") else ""}</td>'
+                       f'<td>{e(str(h["saved_at"])[:16])}</td><td>{_tag(h["status"]) if h["status"] else "—"}</td>'
+                       f'<td class="r">{_n(h["min_sf"], 2)}</td><td class="r">{_n(h["body_kg"])}</td></tr>' for h in hist)
+                   + "</table>")
+    stale = ""
+    if meta.get("rev") and meta.get("latest") and meta["rev"] != meta["latest"]:
+        stale = (f'<div class="verdict marginal"><b>รายงานนี้เป็นฉบับเก่า (R{meta["rev"]})</b> — แบบนี้มีฉบับล่าสุดคือ '
+                 f'R{meta["latest"]} ตรวจว่าใช้ฉบับที่ถูกต้องก่อนส่งผลิต</div>')
+    who = "".join(f"<br>{k} <b>{e(str(meta[m]))}</b>" for m, k in (("customer", "ลูกค้า"), ("so_no", "เลขที่งาน / SO")) if meta.get(m))
     return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
 <title>{e(meta.get("report_no", "รายงานคำนวณ"))} — {e(res["name"])}</title>
 <style>
@@ -147,16 +168,19 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .verdict.marginal{{background:#fbefd9;border-color:#b06d06}}
 .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}}
 .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
+.figs{{display:grid;grid-template-columns:1fr 1fr;gap:8px}} .figs figure{{margin:0;border:1px solid #c3cad3;break-inside:avoid}}
+.figs img{{display:block;width:100%}} .figs figcaption{{font-size:11px;padding:2px 6px;background:#eef1f5}}
 @media print{{body{{margin:0}} h3{{break-after:avoid}} tr{{break-inside:avoid}} .noprint{{display:none}}}}
 </style></head><body>
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
-<div class="head"><div><h1>รายงานคำนวณโครงสร้าง</h1><div>{e(res["name"])}</div></div>
-<div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}
-{("<br>SO " + e(meta["so_no"])) if meta.get("so_no") else ""}</div></div>
+<div class="head"><div><h1>รายงานคำนวณโครงสร้าง</h1><div>{e(res["name"])}{who}</div></div>
+<div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
+{stale}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
 {notes}
 
 {answers}
+{figures}
 <h2>1. ข้อมูลแบบ</h2><table class="kv">{spec_tbl}</table>
 <h2>2. วัสดุและเกณฑ์</h2>
 <table><tr><th>วัสดุ</th><th class="r">E (MPa)</th><th class="r">ν</th><th class="r">กก./ลบ.ม.</th>
@@ -176,5 +200,6 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า
 การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง
 ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>
-<div class="sign"><div>ผู้คำนวณ</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
+{history}
+<div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
 </body></html>'''

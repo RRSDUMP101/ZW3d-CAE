@@ -411,6 +411,101 @@ def _cross_x(spec: dict) -> list:
     return body._cross_positions(spec)
 
 
+# ---------------------------------------------------------------- ใบสั่งงานสำหรับช่าง
+def _members(spec: dict, path: tuple) -> tuple[int, float, str]:
+    """ชิ้นของตำแหน่งนั้นในแบบ: (จำนวนท่อน, ความยาวต่อท่อน มม., อยู่ตรงไหน)"""
+    L, W = float(spec["L"]), float(spec["W"])
+    xs = lambda v: " · ".join(f"{float(x):,.0f}" for x in v)
+    if path == ("cross", "sec"):
+        x = _cross_x(spec)
+        return len(x), W, f"ขวางใต้พื้น ที่ระยะจากหน้า {xs(x)} มม."
+    if path == ("rails", "sec"):
+        r = spec["rails"]
+        a, b = float(r.get("x0", 0)), float(r.get("x1", L))
+        return 2, b - a, (f'ตามยาว ซ้าย-ขวา ห่างกัน {float(r["spacing"]):,.0f} มม. (กึ่งกลางถึงกึ่งกลาง)'
+                          + (f" ช่วง {a:,.0f}–{b:,.0f} มม. จากหน้า" if a > 1 or b < L - 1 else ""))
+    if path == ("spine", "sec"):
+        return 1, L, "ตามยาว แนวกึ่งกลางใต้พื้น"
+    if path == ("edge", "sec"):
+        return 2, L, "ขอบพื้นซ้ายและขวา ตลอดความยาว"
+    if path in (("edge", "front"), ("edge", "rear")):
+        return 1, W, "ขอบพื้นด้านหน้า" if path[1] == "front" else "ขอบพื้นด้านท้าย"
+    if path == ("sides", "top"):
+        return 2, L, "ขอบบนฝาข้าง ซ้ายและขวา"
+    if path == ("front", "top"):
+        return 1, W, "ขอบบนหน้าโปร"
+    if path == ("sides", "post"):
+        sd = spec["sides"]
+        n = max(1, round(L / float(sd.get("post_pitch") or L))) + 1
+        return 2 * n, float(sd["h"]), f'เสาฝาข้าง ข้างละ {n} ต้น ห่างกันราว {L / (n - 1):,.0f} มม.'
+    if path == ("lift", "cyl_sec"):
+        return 1, _length(spec, path), f'ขวางระหว่างคานยาว ที่ระยะจากหน้า {float(spec["lift"]["cyl_x"]):,.0f} มม. (แนวหัวกระบอก)'
+    if path == ("tow", "drawbar"):
+        t = spec["tow"]
+        return 2, _length(spec, path), (f'คันลากซ้าย-ขวา จากหัวลากถึงคานยาวที่ระยะ {float(t.get("attach_x", 0)):,.0f} มม. จากหน้าตู้'
+                                         + (" (คานกลางคันลากใช้หน้าตัดเดียวกัน วัดความยาวจากงานจริง)" if t.get("tongue") else ""))
+    if path == ("tow", "cross"):
+        return 1, _length(spec, path), f'ขวางใต้คานยาว ที่ระยะจากหน้าตู้ {float(spec["tow"].get("attach_x", 0)):,.0f} มม.'
+    return 1, _length(spec, path), ""
+
+
+def _pieces(text) -> list[str]:
+    return [t for t, _dy, _dz in sx._split(str(text))] if "+" in str(text) else [" ".join(str(text).lower().split())]
+
+
+def worklist(before: dict, after: dict) -> dict:
+    """รายการตัดเหล็กและตำแหน่งของสิ่งที่ผู้ช่วยเปลี่ยน — ให้ช่างทำงานได้โดยไม่ต้องเปิดโปรแกรม
+
+    ความยาวเป็นความยาวในโมเดล (วัดถึงแนวกึ่งกลางชิ้นที่ต่อกัน) ยังไม่หักหรือเผื่อรอยต่อ ช่างต้องวัดจากงานจริงก่อนตัด
+    """
+    rows = []
+
+    def add(part, action, sec, qty, length, where, kg_m=None, kg=None, note=""):
+        c = _sec(sec) if kg_m is None and kg is None and sec else None
+        kg_m = c.A * RHO * 1000 if c else kg_m
+        total = qty * length / 1000
+        rows.append({"part": part, "action": action, "sec": (sx.describe(sec)["label"] if c else sec) or "", "code": sec if c else "",
+                     "qty": qty, "len": round(length), "total_m": round(total, 2),
+                     "kg": round(kg if kg is not None else (kg_m or 0) * total, 1), "where": where, "note": note})
+
+    for path, label in PATH_LABEL.items():
+        old = (before.get(path[0]) or {}).get(path[1])
+        new = (after.get(path[0]) or {}).get(path[1])
+        if not new or old == new:
+            continue
+        qty, length, where = _members(after, path)
+        po, pn = _pieces(old) if old else [], _pieces(new)
+        kept = old and all(q in pn for q in po) and len(pn) > len(po)
+        added = list(pn)
+        for q in po if kept else []:
+            added.remove(q)
+        for q in added:
+            add(label, "เชื่อมเสริมเข้ากับชิ้นเดิม (ไม่รื้อของเดิม)" if kept else ("เปลี่ยนชิ้นเดิมเป็น" if old else "เพิ่มชิ้นใหม่"),
+                q, qty, length, where, note="เชื่อมตลอดแนว" if kept else "")
+    x0, x1 = _cross_x(before), _cross_x(after)
+    new_x = [x for x in x1 if all(abs(x - y) > 1 for y in x0)]
+    if new_x and before["cross"]["sec"] == after["cross"]["sec"]:
+        add("คานขวาง/กระดูกรองพื้น", "เพิ่มคานขวาง ขนาดเดียวกับของเดิม", after["cross"]["sec"], len(new_x), float(after["W"]),
+            "แทรกที่ระยะจากหน้า " + " · ".join(f"{x:,.0f}" for x in new_x) + " มม.")
+    L, W = float(after["L"]), float(after["W"])
+    walls = [(("floor", "t"), "แผ่นพื้น", 1, L, W, "เต็มพื้น"),
+             (("sides", "t"), "แผ่นฝาข้าง", 2, L, float((after.get("sides") or {}).get("h") or 0), "ซ้ายและขวา"),
+             (("front", "t"), "แผ่นหน้าโปร", 1, W, float((after.get("front") or {}).get("h") or 0), "ด้านหน้า")]
+    for (g, k), label, qty, a, b, where in walls:
+        t0, t1 = (before.get(g) or {}).get(k), (after.get(g) or {}).get(k)
+        if t1 and t0 and abs(float(t1) - float(t0)) > 1e-6:
+            add(label, "เปลี่ยนแผ่นเป็น", f"เหล็กแผ่นหนา {float(t1):g} มม. ขนาด {a:,.0f} × {b:,.0f} มม.", qty, a, where,
+                kg=qty * a * b * float(t1) * RHO, note=f"ของเดิมหนา {float(t0):g} มม.")
+    moves = []
+    if after.get("tow") and before.get("tow") and abs(float(after["tow"]["axle_x"]) - float(before["tow"]["axle_x"])) > 1:
+        a, b = float(before["tow"]["axle_x"]), float(after["tow"]["axle_x"])
+        moves.append(f'ย้ายศูนย์ชุดเพลาจาก {a:,.0f} เป็น {b:,.0f} มม. จากหน้าตู้ ({"ไปทางท้าย" if b > a else "ไปทางหน้า"} {abs(b - a):,.0f} มม.)')
+    plan = {"L": L, "W": W, "cross": [round(x) for x in x1], "new": [round(x) for x in new_x],
+            "rails": float(after["rails"]["spacing"]), "x0": float(after["rails"].get("x0", 0)),
+            "x1": float(after["rails"].get("x1", L))}
+    return {"rows": rows, "moves": moves, "plan": plan, "total_kg": round(sum(r["kg"] for r in rows), 1)}
+
+
 def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_runs: int = 44,
            max_steps: int | None = None) -> dict:
     """แก้แบบให้ผ่านทุกรายการตรวจด้วยเหล็กในสต็อก โดยเพิ่มน้ำหนักน้อยที่สุด
@@ -799,5 +894,6 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 "worst": ({"label": w["label"], "what": w["what"], "util": w["util"]} if w else None),
                 "min_sf": (r.get("min_sf") or {}).get("value")}
     return {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
+            "work": worklist(start, cur) if out_changes else None,
             "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback,
             "stock": stock, "log": log[-40:], "runs": state["runs"], "seconds": round(time.time() - t0, 1)}

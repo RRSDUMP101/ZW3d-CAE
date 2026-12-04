@@ -1,0 +1,254 @@
+"""เอกสารและงานต่อเนื่องของ RRS FEA: ประวัติฉบับ · เทียบแบบ · นำเข้าแบบแก้ไขโดยคงค่าเดิม · ภาพในรายงาน"""
+from __future__ import annotations
+
+import copy
+import re
+
+from . import service
+from .db import repo
+
+ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", None: "ยังไม่วิเคราะห์"}
+KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
+
+# ---------------------------------------------------------------- ป้ายภาษาไทยของค่าทั้งแบบ
+_GROUP = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rails": "คานยาว", "spine": "คานกลางใต้พื้น", "edge": "คานขอบพื้น",
+          "inner": "คานยาวคู่ใน", "lower": "คานขวางล่าง", "sides": "ฝาข้าง", "front": "หน้าโปร", "tail": "ฝาท้าย",
+          "lift": "ชุดยก", "point": "ของหนักชิ้นเดียว", "bulk": "วัสดุเต็มขอบ", "mounts": "จุดยึดแชสซี",
+          "tow": "ชุดลากและเพลา", "rules": "ข้อกำหนดน้ำหนัก", "vehicle": "รถที่ติดตั้ง", "limits": "เกณฑ์ตัดสิน"}
+_FIELD = {"sec": "หน้าตัด", "mat": "วัสดุ", "t": "หนา (มม.)", "h": "สูง (มม.)", "x": "ตำแหน่งจากหน้า (มม.)",
+          "spacing": "ระยะห่าง (มม.)", "pitch": "ระยะห่างเท่ากัน (มม.)", "first": "ตัวแรกห่างจากหน้า (มม.)",
+          "structural": "เชื่อมติดโครง (รับแรง)", "stacked": "คานขวางวางบนคานยาว", "x0": "เริ่มที่ (มม.)", "x1": "สิ้นสุดที่ (มม.)",
+          "front": "คานปิดหัว", "rear": "คานปิดท้าย", "secs": "หน้าตัดรายตัว", "top": "ขอบบน", "post": "เสา",
+          "post_pitch": "ระยะเสา (มม.)", "hinge_x": "บานพับท้าย ห่างจากหน้า (มม.)", "cyl_x": "หัวกระบอก ห่างจากหน้า (มม.)",
+          "cyl_y": "ตำแหน่งกระบอกตามขวาง (มม.)", "cyl_sec": "คานรับหัวกระบอก", "cyl_angle": "มุมกระบอกตอนเริ่มยก (°)",
+          "cyl_cap_kg": "กระบอกรับได้ (กก.)", "kg": "น้ำหนัก (กก.)", "a": "รอยกด ยาว (มม.)", "b": "รอยกด กว้าง (มม.)",
+          "rho": "ความหนาแน่น (กก./ลบ.ม.)", "k": "สัมประสิทธิ์ดันข้าง", "coupling_x": "หัวลาก (มม. ลบ = หน้าตู้)",
+          "axle_x": "ศูนย์ชุดเพลา ห่างจากหน้า (มม.)", "hanger_dx": "หูแหนบห่างศูนย์ ± (มม.)", "equalizer": "มีโตงเตง",
+          "drawbar": "คันลาก", "attach_x": "คันลากยึดคานยาวที่ (มม.)", "cross": "คานขวางรับคันลาก", "tongue": "มีคานกลางคันลาก",
+          "gross_max": "น้ำหนักรวมสูงสุด (กก.)", "tare_max": "น้ำหนักเปล่าสูงสุด (กก.)", "ball_min": "แรงกดลูกบอลต่ำสุด (%)",
+          "ball_max": "แรงกดลูกบอลสูงสุด (%)", "tail_drop": "ท้ายตกไม่เกิน (มม.)", "name": "รุ่น", "wheelbase": "ฐานล้อ (มม.)",
+          "body_x0": "เพลาหน้า → หน้ากระบะ (มม.)", "kerb_front": "รถเปล่า ลงเพลาหน้า (กก.)",
+          "kerb_rear": "รถเปล่า ลงเพลาหลัง (กก.)", "gvm": "GVM (กก.)", "gawr_f": "พิกัดเพลาหน้า (กก.)",
+          "gawr_r": "พิกัดเพลาหลัง (กก.)", "crew_kg": "คนขับ+ผู้โดยสาร (กก.)", "kit_kg": "เฟรมล่าง+ไฮดรอลิก (กก.)",
+          "sf": "ค่าความปลอดภัย", "floor_ratio": "แผ่นพื้นยุบ ช่วง/", "beam_ratio": "คานแอ่น ช่วง/",
+          "cantilever_ratio": "ปลายยื่นตก ระยะยื่น/"}
+_TOP = {"name": "ชื่อแบบ", "customer": "ลูกค้า", "so_no": "เลขที่งาน / SO", "by": "ผู้คำนวณ", "kind": "ชนิดงาน",
+        "L": "ความยาวพื้น (มม.)", "W": "ความกว้างพื้น (มม.)", "mesh": "ขนาด Mesh (มม.)",
+        "payload_kg": "น้ำหนักบรรทุกพิกัด (กก.)", "df": "ตัวคูณแรงกระแทกขณะวิ่ง", "df_lift": "ตัวคูณตอนเริ่มยก",
+        "extra_kg": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล (กก.)", "unsprung_kg": "ล้อ เพลา แหนบ (กก.)", "pallets": "พาเลท"}
+_SKIP = {"cad", "assumed", "materials", "id", "rev"}
+_ORDER = list(_TOP) + list(_GROUP)
+
+
+def label(path: str) -> str:
+    g, _, k = path.partition(".")
+    return _TOP.get(g, g) if not k else f"{_GROUP.get(g, g)} · {_FIELD.get(k, k)}"
+
+
+def _show(v) -> str:
+    if v is None or v == "":
+        return "—"
+    if isinstance(v, bool):
+        return "ใช่" if v else "ไม่"
+    if isinstance(v, (int, float)):
+        return f"{float(v):,.10g}"
+    if isinstance(v, dict):
+        return " ".join(f"{_show(v.get(k))}" for k in ("kg", "x", "a", "b") if k in v) or str(v)
+    if isinstance(v, (list, tuple)):
+        return " · ".join(_show(x) for x in v) or "—"
+    return str(v)
+
+
+def _flat(spec: dict) -> dict:
+    out = {}
+    for g, v in (spec or {}).items():
+        if g in _SKIP:
+            continue
+        if isinstance(v, dict):
+            for k, x in v.items():
+                out[f"{g}.{k}"] = _show(x)
+        else:
+            out[g] = KIND.get(v, v) if g == "kind" else _show(v)
+    return out
+
+
+def _norm(spec: dict) -> dict:
+    try:
+        s = service._fea_body().normalize({k: v for k, v in (spec or {}).items() if k != "materials"})
+        s.pop("materials", None)
+        return s
+    except (ValueError, KeyError, TypeError):
+        return spec or {}
+
+
+def spec_diff(a: dict, b: dict) -> list[dict]:
+    """ค่าที่ต่างกันระหว่างสองแบบ — [{path, label, a, b}] เรียงตามลำดับในฟอร์ม"""
+    fa, fb = _flat(_norm(a)), _flat(_norm(b))
+    rank = lambda p: (_ORDER.index(p.split(".")[0]) if p.split(".")[0] in _ORDER else 99, p)
+    return [{"path": p, "label": label(p), "a": fa.get(p, "—"), "b": fb.get(p, "—")}
+            for p in sorted(set(fa) | set(fb), key=rank) if fa.get(p, "—") != fb.get(p, "—")]
+
+
+# ---------------------------------------------------------------- ประวัติฉบับ
+def _brief(sm: dict | None) -> dict:
+    sm = sm or {}
+    w = sm.get("worst") or {}
+    return {"min_sf": (sm.get("min_sf") or {}).get("value"), "body_kg": (sm.get("mass") or {}).get("body_kg"),
+            "payload_kg": (sm.get("spec") or {}).get("payload_kg"), "pending": len(sm.get("pending") or []),
+            "worst": f'{w.get("label", "")} — {w.get("what", "")} {float(w.get("util") or 0) * 100:.0f} %' if w else ""}
+
+
+def revs(con, mid: int | None = None, light: bool = False) -> list[dict]:
+    return [{"id": r["model_id"], "rev": r["rev"], "name": r["name"], "status": r["status"], "saved_at": r["saved_at"],
+             "images": bool(r["has_images"]), "report_no": service.fea_report_no(r["model_id"], r["rev"]),
+             **_brief(r["summary"])} for r in repo.fea_revs(con, mid, light)]
+
+
+def rev_get(con, mid: int, rev: int | None = None) -> dict:
+    row = repo.fea_model_get(con, mid)
+    if not row:
+        raise ValueError("ไม่พบแบบนี้ในทะเบียน")
+    r = repo.fea_rev_get(con, mid, int(rev or row["rev"]))
+    if not r:
+        raise ValueError(f"ไม่พบฉบับ R{rev} ของแบบนี้")
+    r.update(id=mid, kind=row["kind"], latest=row["rev"], report_no=service.fea_report_no(mid, r["rev"]))
+    return r
+
+
+def compare(con, a: dict, b: dict) -> dict:
+    """เทียบสองฉบับ (แบบเดียวกันหรือคนละแบบ): ค่าที่ต่างกัน และผลที่ต่างกัน"""
+    ra, rb = rev_get(con, int(a["id"]), a.get("rev")), rev_get(con, int(b["id"]), b.get("rev"))
+    sa, sb = ra["summary"] or {}, rb["summary"] or {}
+    head = lambda r: {"id": r["id"], "rev": r["rev"], "name": r["name"], "report_no": r["report_no"],
+                      "saved_at": r["saved_at"], "status": r["status"]}
+    ba, bb = _brief(sa), _brief(sb)
+    num = lambda v, d=0: "—" if v is None else f"{float(v):,.{d}f}"
+    fails = lambda s: len({(k["case"], k["label"], k["what"]) for k in _judged(s) if k["status"] == "fail"})
+    results = [{"label": "ผลรวม", "a": ST.get(ra["status"], "—"), "b": ST.get(rb["status"], "—")},
+               {"label": "ค่าความปลอดภัยต่ำสุด", "a": num(ba["min_sf"], 2), "b": num(bb["min_sf"], 2),
+                "d": _delta(ba["min_sf"], bb["min_sf"], 2)},
+               {"label": "น้ำหนักโครงสร้าง (กก.)", "a": num(ba["body_kg"]), "b": num(bb["body_kg"]),
+                "d": _delta(ba["body_kg"], bb["body_kg"], 0)},
+               {"label": "น้ำหนักบรรทุกพิกัด (กก.)", "a": num(ba["payload_kg"]), "b": num(bb["payload_kg"]),
+                "d": _delta(ba["payload_kg"], bb["payload_kg"], 0)},
+               {"label": "รายการที่ไม่ผ่าน", "a": str(fails(sa)), "b": str(fails(sb))},
+               {"label": "เรื่องที่ยังตรวจไม่ครบ", "a": str(ba["pending"]), "b": str(bb["pending"])},
+               {"label": "รายการที่ใช้กำลังมากที่สุด", "a": ba["worst"] or "—", "b": bb["worst"] or "—"}]
+    ka = {(k["case"], k["label"], k["what"]): k for k in _judged(sa)}
+    kb = {(k["case"], k["label"], k["what"]): k for k in _judged(sb)}
+    title = {c["key"]: c["title"] for s in (sa, sb) for c in s.get("cases") or []}
+    checks = []
+    for key in set(ka) | set(kb):
+        x, y = ka.get(key), kb.get(key)
+        checks.append({"case": title.get(key[0], "ข้อกำหนดน้ำหนัก"), "label": key[1], "what": key[2],
+                       "a": x and x["util"], "b": y and y["util"], "sa": x and x["status"], "sb": y and y["status"]})
+    checks.sort(key=lambda c: -max(c["a"] or 0, c["b"] or 0))
+    return {"a": head(ra), "b": head(rb), "spec": spec_diff(ra["spec"], rb["spec"]), "results": results,
+            "checks": checks[:30], "more": max(0, len(checks) - 30)}
+
+
+def _judged(sm: dict) -> list:
+    rows = [k for c in sm.get("cases") or [] if not c.get("advisory") for k in c.get("checks") or []]
+    return [k for k in rows + list(sm.get("rules") or []) if k.get("limit") and k.get("status") != "info"]
+
+
+def _delta(a, b, d) -> str:
+    if a is None or b is None or abs(float(b) - float(a)) < 0.5 * 10 ** -d:
+        return ""
+    return f"{float(b) - float(a):+,.{d}f}"
+
+
+# ---------------------------------------------------------------- นำเข้าแบบแก้ไข: คงค่าที่ไม่ได้มาจากไฟล์แบบ
+JOB_KEYS = ("name", "customer", "so_no", "by", "payload_kg", "df", "df_lift", "vehicle", "limits", "rules", "point",
+            "bulk", "unsprung_kg")
+_POS = re.compile(r"(^|[._])(x|y)$|_x$|_y$|_dx$")
+
+
+def _gp(s: dict, path: str):
+    for k in path.split("."):
+        s = s.get(k) if isinstance(s, dict) else None
+    return s
+
+
+def _sp(s: dict, path: str, v) -> None:
+    ks = path.split(".")
+    for k in ks[:-1]:
+        s = s.setdefault(k, {})
+    if v is None:
+        s.pop(ks[-1], None)
+    else:
+        s[ks[-1]] = copy.deepcopy(v)
+
+
+def carry(con, new: dict, base: dict | None = None, base_id: int | None = None) -> dict:
+    """แบบที่นำเข้าใหม่เป็นฉบับแก้ไขของแบบเดิม: รูปทรงใช้ตามไฟล์ใหม่ ส่วนน้ำหนักบรรทุก ข้อมูลรถ เกณฑ์ วัสดุ
+    และค่าที่เคยยืนยันแล้ว (ที่ไฟล์แบบไม่มีให้อ่าน) ยกมาจากแบบเดิม"""
+    ref = None
+    if base_id:
+        row = repo.fea_model_get(con, int(base_id))
+        if not row:
+            raise ValueError("ไม่พบแบบเดิมในทะเบียน — เลือกแบบอื่น หรือนำเข้าเป็นแบบใหม่")
+        base, ref = row["spec"], {"id": row["id"], "rev": row["rev"], "name": row["name"]}
+    if not isinstance(base, dict) or not isinstance(new, dict) or not new:
+        raise ValueError("ไม่มีแบบเดิมให้ยกค่ามา")
+    if base.get("kind") != new.get("kind"):
+        raise ValueError(f'แบบเดิมเป็น{KIND.get(base.get("kind"), "ชนิดอื่น")} แต่ไฟล์ที่นำเข้าถูกจัดเป็น'
+                         f'{KIND.get(new.get("kind"), "ชนิดอื่น")} — เลือกชนิดงานให้ตรงกันก่อน หรือนำเข้าเป็นแบบใหม่')
+    old, out, review = _norm(base), copy.deepcopy(new), []
+    for k in JOB_KEYS:
+        if base.get(k) is not None:
+            out[k] = copy.deepcopy(base[k])
+    for g, v in out.items():                                   # ไฟล์แบบไม่มีวัสดุ: ใช้เกรดที่เลือกไว้เดิม
+        if isinstance(v, dict) and isinstance(old.get(g), dict):
+            if "mat" in v and old[g].get("mat"):
+                v["mat"] = old[g]["mat"]
+            if old[g].get("structural") is False and g in ("floor", "sides"):
+                v["structural"] = False
+    moved = abs(float(old.get("L", 0)) - float(new.get("L", 0))) > 2 or abs(float(old.get("W", 0)) - float(new.get("W", 0))) > 2
+    old_open = {p for a in base.get("assumed") or [] for p in a.get("p") or []}
+    keep = []
+    for a in new.get("assumed") or []:
+        paths = list(a.get("p") or [])
+        if not paths or any(p in old_open for p in paths) or old.get(paths[0].split(".")[0]) is None:
+            keep.append(a)                                     # แบบเดิมก็ยังไม่ได้ยืนยันเรื่องนี้ หรือไม่มีส่วนนี้
+        elif moved and any(_POS.search(p) for p in paths):
+            keep.append(a)
+            review.append("ขนาดพื้นเปลี่ยนจากแบบเดิม ตำแหน่งที่เคยยืนยันจึงไม่ยกมา — " + str(a.get("t", "")))
+        else:
+            for p in paths:
+                _sp(out, p, _gp(old, p))
+    out["assumed"] = keep
+    if not keep:
+        out.pop("assumed")
+    if out.get("kind") == "trailer":
+        L = float(out["L"])
+        pal = base.get("pallets") or []
+        if pal and all(0 <= float(p["x"]) - float(p["a"]) / 2 and float(p["x"]) + float(p["a"]) / 2 <= L for p in pal):
+            out["pallets"] = copy.deepcopy(pal)
+        else:
+            half = float(out["payload_kg"]) / 2
+            out["pallets"] = [{"kg": half, "x": round(L * f), "a": 1200, "b": 1000} for f in (0.25, 0.75)]
+            review.append("ตำแหน่งพาเลทเดิมไม่อยู่ในพื้นใหม่ — วางใหม่ 2 ใบที่ 1/4 และ 3/4 ของความยาว ตรวจในฟอร์ม")
+    service._fea_body().normalize({k: v for k, v in out.items() if k != "materials"})      # ค่าที่ยกมาต้องใช้ได้กับรูปทรงใหม่
+    if isinstance(out.get("cad"), dict):
+        out["cad"]["sig"] = service.cad_sig(out)
+    geo = [d for d in spec_diff(base, out) if d["path"] not in ("name",)]
+    return {"spec": out, "base": ref, "carried": spec_diff(new, out), "changes": geo, "review": review}
+
+
+# ---------------------------------------------------------------- ภาพในรายงาน
+MAX_IMG = 1_500_000
+
+
+def images_save(con, mid: int, rev: int, images: list) -> dict:
+    """เก็บภาพผลบนจอ (ไม่เกิน 4 ภาพ) ไว้กับฉบับที่บันทึก — รายงานของฉบับนั้นใช้ภาพชุดนี้เสมอ"""
+    ok = []
+    for im in (images or [])[:4]:
+        data = str((im or {}).get("data") or "")
+        if not re.match(r"^data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+$", data) or len(data) > MAX_IMG:
+            raise ValueError("ภาพที่ส่งมาใช้ไม่ได้ (ต้องเป็น JPEG/PNG ขนาดไม่เกิน 1 MB)")
+        ok.append({"title": str(im.get("title") or "")[:120], "data": data})
+    if not repo.fea_rev_images(con, int(mid), int(rev), ok):
+        raise ValueError("ไม่พบฉบับที่จะเก็บภาพ")
+    con.commit()
+    return {"ok": True, "n": len(ok)}

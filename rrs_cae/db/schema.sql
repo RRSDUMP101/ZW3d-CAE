@@ -182,6 +182,19 @@ CREATE TABLE IF NOT EXISTS fea_model (
     updated_at TEXT NOT NULL
 );
 
+-- ทุกฉบับที่เคยบันทึกของแต่ละแบบ (ฉบับล่าสุดอยู่ใน fea_model ด้วย) — เปิดดู พิมพ์รายงาน และเทียบย้อนหลังได้
+CREATE TABLE IF NOT EXISTS fea_rev (
+    model_id INTEGER NOT NULL REFERENCES fea_model(id) ON DELETE CASCADE,
+    rev      INTEGER NOT NULL,
+    name     TEXT NOT NULL,
+    spec     TEXT NOT NULL,
+    status   TEXT,
+    summary  TEXT,
+    images   TEXT,                      -- JSON [{title, data}] ภาพผลบนจอตอนบันทึก ใช้ในรายงาน
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, rev)
+);
+
 -- ค่าตั้งของโปรแกรม (เช่น ตำแหน่งตัวแก้ CalculiX สำหรับตรวจผลซ้ำ)
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,

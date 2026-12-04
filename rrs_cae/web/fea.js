@@ -37,7 +37,11 @@ const FEA = (() => {
     st.stockList = r.stock || st.stockList;
     if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.cap = st.adv = st.ccx = null; keep(); }
   }
-  async function loadModels() { st.models = (await get("/api/fea/models")).models; }
+  async function loadModels() {
+    st.models = (await get("/api/fea/models")).models;
+    st.revList = (await get("/api/fea/revs")).revs;          // ทุกฉบับของทุกแบบ (ย่อ) สำหรับรายการเลือกเทียบ
+    st.revRows = {}; st.cmp = null; st.cmpSel = null;
+  }
   async function init() {
     let cur = null;
     try { cur = JSON.parse(store.get("fea.cur", "null")); } catch (e) { /* ค่าเสีย */ }
@@ -63,13 +67,36 @@ const FEA = (() => {
     openDoc("fea"); openCmd("feaspec");
     log(`แบบใหม่: ${KIND[kind]} — แก้ค่าตามแบบจริงแล้วกด ✓ เพื่อวิเคราะห์`, "o");
   }
-  async function openModel(id) {
-    if (id !== st.id && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
+  async function openModel(id, rev = 0) {
+    if ((id !== st.id || rev) && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
     if (formBody()) closeCmd();
-    const r = await get(`/api/fea/model?id=${id}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = false; st.cap = st.adv = st.ccx = null; keep();
+    const r = await get(`/api/fea/model?id=${id}${rev ? `&rev=${rev}` : ""}`);
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.cap = st.adv = st.ccx = null; keep();
+    if (r.opened_rev) log(`เปิดฉบับเก่า R${r.opened_rev} ของ "${r.name}" (ฉบับล่าสุดคือ R${r.rev}) — ถ้ากดบันทึกผล จะเป็นฉบับใหม่ R${r.rev + 1} โดยฉบับเดิมทุกฉบับยังอยู่ในประวัติ`, "w");
     openDoc("fea");
     await run(false);
+  }
+  // ทำสำเนา: ค่าทั้งแบบเหมือนเดิม แต่บันทึกเป็นแบบใหม่ในทะเบียน (ใช้ทำรุ่นย่อยหรือลองแก้โดยไม่แตะของเดิม)
+  async function copyModel(id) {
+    if (!(await leaveOk("ทำสำเนาแบบจากทะเบียน"))) return;
+    if (formBody()) closeCmd();
+    const r = await get(`/api/fea/model?id=${id}`);
+    st.spec = { ...r.spec, name: `${r.spec.name || r.name} (สำเนา)` }; st.id = null; st.res = null; st.dirty = true; st.touched = true;
+    st.cap = st.adv = st.ccx = null; keep();
+    log(`ทำสำเนาจาก "${r.name}" — แก้ชื่อและค่าในฟอร์ม แล้วกด ✓ จากนั้นกด "บันทึกผล" เพื่อเก็บเป็นแบบใหม่`, "o");
+    openDoc("fea"); openCmd("feaspec");
+  }
+  async function saveCopy() {
+    if (!st.spec || st.busy || !(await takeForm())) return;
+    if (!st.id) { await go(true); return; }
+    const nm = st.spec.name || KIND[st.spec.kind];
+    const a = await ask({ title: "บันทึกเป็นแบบใหม่ (สำเนา)",
+      text: `แบบ "${nm}" ในทะเบียนจะคงอยู่ตามเดิม ค่าบนจอจะบันทึกเป็นแบบใหม่ชื่อ "${nm} (สำเนา)" — เปลี่ยนชื่อได้ภายหลังในฟอร์ม "ขนาดและโครง"`,
+      buttons: [["ok", "บันทึกเป็นแบบใหม่", "primary"], ["", "ยกเลิก"]] });
+    if (a !== "ok") return;
+    if (formBody()) closeCmd();
+    st.spec.name = `${nm} (สำเนา)`; st.id = null; st.dirty = true; keep();
+    await run(true);
   }
   async function removeModel(id) {
     const m = st.models.find(x => x.id === id);
@@ -113,7 +140,7 @@ const FEA = (() => {
     try {
       const r = await post("/api/fea/run", { id: st.id, spec: st.spec, save: !!save });
       st.res = r; st.spec = r.spec; st.dirty = false;
-      if (save && r.saved) st.touched = false;
+      if (save && r.saved) { st.touched = false; await saveShots(r); }
       st.id = r.id || null;                 // เลขที่เก็บจริงในทะเบียน (แบบถูกลบไปแล้ว = ไม่มี)
       if (save) await loadModels();
       keep();
@@ -258,6 +285,7 @@ const FEA = (() => {
         st.imp = q.result;
         break;
       }
+      await impBase(null);
       const i = st.imp.info;
       log(`นำเข้า ${file.name}: ${n0(i.solids)} ชิ้น · พื้น ${n0(i.L)} × ${n0(i.W)} มม. หนา ${i.floor_t} มม. · ชิ้นโครงสร้าง ${i.structure_n} ชิ้น — ตรวจแล้วกด "ใช้ค่านี้และวิเคราะห์"`, "o");
     } catch (e) {
@@ -269,18 +297,61 @@ const FEA = (() => {
   async function importAgain(change) {
     const i = st.imp;
     if (!i || !i.token) return;
-    try { st.imp = await post("/api/fea/import/again", { token: i.token, kind: i.info.kind, flip: i.info.flip, solid_t: (i.info.solid || {}).t || null, ...change }); }
+    try { st.imp = await post("/api/fea/import/again", { token: i.token, kind: i.info.kind, flip: i.info.flip, solid_t: (i.info.solid || {}).t || null, ...change }); await impBase(st.impBase); }
     catch (e) { toast(e.message, 7000); }
     renderDocs();
   }
+  /* ไฟล์ที่นำเข้าเป็นแบบใหม่ หรือเป็นแบบแก้ไขของแบบเดิม? — แบบแก้ไข: รูปทรงตามไฟล์ใหม่ ส่วนน้ำหนักบรรทุก ข้อมูลรถ เกณฑ์ วัสดุ
+   * และค่าที่ยืนยันไว้แล้ว ยกมาจากแบบเดิม และบันทึกเป็นฉบับถัดไปของแบบนั้น */
+  function baseCands() {
+    const k = st.imp && st.imp.spec && st.imp.spec.kind, out = [];
+    if (!k) return out;
+    const real = st.spec && st.spec.kind === k && (st.id || st.touched || st.spec.cad);
+    if (real) out.push(["cur", `แบบที่เปิดอยู่: ${st.spec.name || KIND[k]}${st.id ? "" : " (ยังไม่ได้บันทึก)"}`]);
+    st.models.filter(m => m.kind === k && !(real && m.id === st.id)).forEach(m => out.push([String(m.id), `${m.name} · ${m.report_no}`]));
+    return out;
+  }
+  async function impBase(want) {
+    const i = st.imp;
+    if (!i || !i.spec) return;
+    const cands = baseCands();
+    if (want == null || (want && !cands.some(c => c[0] === want))) {
+      const same = st.models.find(m => m.kind === i.spec.kind && m.cad_file && m.cad_file === i.file);
+      want = cands.some(c => c[0] === "cur") ? "cur" : same && cands.some(c => c[0] === String(same.id)) ? String(same.id) : "";
+    }
+    st.impBase = want; i.carry = null; i.carryErr = "";
+    if (!want) return;
+    try { i.carry = await post("/api/fea/import/carry", want === "cur" ? { spec: i.spec, base: st.spec } : { spec: i.spec, base_id: +want }); }
+    catch (e) { i.carryErr = e.message; }
+  }
+  function impBaseHtml() {
+    const i = st.imp, cands = baseCands();
+    if (!cands.length) return `<p class="note">น้ำหนักบรรทุก ค่าเผื่อ และข้อมูลรถใช้ค่าตั้งต้นของชนิดงาน แก้ได้ในฟอร์มหลังกดใช้ค่า</p>`;
+    const c = i.carry, row = d => `<tr><td>${esc(d.label)}</td><td>${esc(d.a)}</td><td><b>${esc(d.b)}</b></td></tr>`;
+    return `<div class="imp-rev"><label><b>ไฟล์นี้คือ</b>
+        <select data-fea-impbase><option value="">แบบใหม่ — น้ำหนักบรรทุกและข้อมูลรถเริ่มจากค่าตั้งต้น</option>
+        ${cands.map(([v, t]) => `<option value="${v}" ${v === st.impBase ? "selected" : ""}>แบบแก้ไขของ ${esc(t)}</option>`).join("")}</select></label>
+      ${i.carryErr ? `<div class="failbar">ยกค่าจากแบบเดิมไม่ได้: ${esc(i.carryErr)}</div>` : ""}
+      ${c ? `<div class="infobar"><b>คงค่าจากแบบเดิมไว้ ${c.carried.length} รายการ</b> (ไฟล์แบบไม่มีค่าเหล่านี้ให้อ่าน) · รูปทรงใช้ตามไฟล์ใหม่ ·
+          เมื่อกด "บันทึกผล" จะเป็น<b>ฉบับถัดไปของแบบเดิม</b> ฉบับก่อนหน้ายังเปิดดูและเทียบได้ในทะเบียนแบบ</div>
+        ${c.review.length ? `<div class="warnbar">ต้องตรวจใหม่:<ul>${c.review.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
+        ${c.carried.length ? `<details><summary>ค่าที่คงไว้จากแบบเดิม ${c.carried.length} รายการ</summary><div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ค่าตั้งต้นของไฟล์</th><th>ใช้ค่าเดิม</th></tr></thead><tbody>${c.carried.map(row).join("")}</tbody></table></div></details>` : ""}
+        <details ${c.changes.length && c.changes.length <= 12 ? "open" : ""}><summary>สิ่งที่ต่างจากแบบเดิม ${c.changes.length} รายการ</summary>${c.changes.length ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th>แบบเดิม</th><th>ไฟล์ใหม่</th></tr></thead><tbody>${c.changes.map(row).join("")}</tbody></table></div>` : `<p class="note">ค่าโครงสร้างที่อ่านได้เหมือนแบบเดิมทุกรายการ</p>`}</details>` : ""}
+      ${!st.impBase ? `<p class="note">แบบใหม่: น้ำหนักบรรทุก ค่าเผื่อ และข้อมูลรถใช้ค่าตั้งต้นของชนิดงาน แก้ได้ในฟอร์มหลังกดใช้ค่า</p>` : ""}</div>`;
+  }
   async function importApply(edit) {
     if (!st.imp || !st.imp.spec) return;
-    if (!(await leaveOk("ใช้ค่าจากไฟล์ที่นำเข้า"))) return;
+    const base = st.impBase && st.imp.carry ? st.impBase : "";
+    if (st.impBase && !base) { toast("ยกค่าจากแบบเดิมไม่สำเร็จ — เลือก \"แบบใหม่\" หรือเลือกแบบเดิมอีกครั้ง", 6000); return; }
+    // แบบแก้ไขของแบบที่เปิดอยู่: ค่าที่ไม่ได้มาจากไฟล์ถูกยกมาแล้ว จึงไม่มีอะไรหาย ไม่ต้องถาม
+    if (base !== "cur" && !(await leaveOk("ใช้ค่าจากไฟล์ที่นำเข้า"))) return;
     if (!st.imp || !st.imp.spec) return;
     if (formBody()) closeCmd();
-    const file = st.imp.file;
-    st.spec = st.imp.spec; st.id = null; st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
+    const file = st.imp.file, c = base ? st.imp.carry : null;
+    st.spec = c ? c.spec : st.imp.spec; st.id = base === "cur" ? st.id : base ? +base : null;
+    st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
     st.cad = null; cadWant = ""; st.view.cad = true;
+    if (c) log(`แบบแก้ไขของ "${st.spec.name}": รูปทรงตามไฟล์ ${file} · คงค่าเดิม ${c.carried.length} รายการ (น้ำหนักบรรทุก ข้อมูลรถ ฯลฯ)${st.id ? " · บันทึกผลแล้วจะเป็นฉบับถัดไป" : ""}`, "o");
     log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
     if (edit) { renderDocs(); openCmd("feaspec"); } else run(false);
   }
@@ -305,6 +376,8 @@ const FEA = (() => {
         <li>ลากไฟล์ .stp ที่ได้มาวางในหน้านี้ หรือกดปุ่มด้านล่าง</li></ol>${pick}</div>`;
     }
     const n = i.info, s = i.spec, kv = [];
+    // แบบแก้ไข: เรื่องที่แบบเดิมยืนยันไว้แล้วถูกยกมา จึงไม่ต้องเตือนซ้ำ
+    const asm0 = (st.impBase && i.carry ? i.carry.spec.assumed : s.assumed) || [];
     const sc = v => `<b>${esc((i.sec_names || {})[v] || v)}</b> <code>${esc(v)}</code>`;
     const row = (k, v) => kv.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
     row("พื้น", `${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม.`);
@@ -330,15 +403,16 @@ const FEA = (() => {
         <span class="unit"><input type="text" inputmode="decimal" id="impSolidT" value="${n.solid.t || ""}" placeholder="เช่น 3" style="width:64px"> มม.</span>
         <button class="btn sm" data-fea="impsolid">${n.solid.t ? "เปลี่ยนความหนา" : "ใช้ความหนานี้"}</button>
         ${n.solid.t ? `<small>คิดเป็นเหล็กกล่องหนา ${n.solid.t} มม. แล้ว (น้ำหนักและความแข็งตามเหล็กกล่อง)</small>` : `<small>ยังคิดเป็นเหล็กตันตามที่วาด — หนักและแข็งเกินจริงถ้าของจริงเป็นเหล็กกล่อง</small>`}</div>` : ""}
-      ${(s.assumed || []).length ? `<div class="warnbar"><b>ค่าที่โปรแกรมอ่านจากแบบไม่ได้ จึงใส่ค่าตั้งต้นให้ ${s.assumed.length} เรื่อง</b> — ผลจะขึ้น "ยังตรวจไม่ครบ" จนกว่าจะแก้หรือยืนยันค่าเหล่านี้:<ul>${s.assumed.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : ""}
+      ${asm0.length ? `<div class="warnbar"><b>ค่าที่โปรแกรมอ่านจากแบบไม่ได้ จึงใส่ค่าตั้งต้นให้ ${asm0.length} เรื่อง</b> — ผลจะขึ้น "ยังตรวจไม่ครบ" จนกว่าจะแก้หรือยืนยันค่าเหล่านี้:<ul>${asm0.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : ""}
       ${i.warnings.length ? `<div class="warnbar">ตรวจก่อนใช้ผล:<ul>${i.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
       <details><summary>ชิ้นส่วนที่อ่านได้จากแบบ</summary>
         <div class="scroll"><table class="fea-tbl"><thead><tr><th>โปรแกรมจัดเป็น</th><th class="num">จำนวน</th><th>หน้าตัดที่อ่านได้</th><th>ขนาดกรอบ (มม.)</th><th>ชื่อในแบบ</th><th class="num">กก.</th></tr></thead><tbody>${grp}</tbody></table></div>
         ${oth ? `<p class="note">ชิ้นส่วนอื่นที่หนักที่สุด: ${oth}</p>` : ""}</details>
+      ${impBaseHtml()}
       <button class="btn" data-fea="impapply">${icon("study")}ใช้ค่านี้และวิเคราะห์</button>
       <button class="btn ghost" data-fea="impedit">${icon("mesh")}ใช้ค่านี้ แล้วแก้ในฟอร์มก่อน</button>
       <button class="btn ghost" data-fea="impclose">ยกเลิก</button>
-      <p class="note">ตัวเลขหน้าตัดคือ สูง × กว้าง × หนา (มม.) รหัสในกรอบเทาคือค่าที่ใส่ในฟอร์ม · น้ำหนักบรรทุก ค่าเผื่อ และข้อมูลรถใช้ค่าตั้งต้นของชนิดงาน แก้ได้ในฟอร์ม</p></div>`;
+      <p class="note">ตัวเลขหน้าตัดคือ สูง × กว้าง × หนา (มม.) รหัสในกรอบเทาคือค่าที่ใส่ในฟอร์ม</p></div>`;
   }
 
   // เปิดฟอร์มแล้วพาไปที่ช่องที่ต้องแก้
@@ -418,7 +492,8 @@ const FEA = (() => {
         { label: "ขนาดและโครง", icon: "mesh", ic: "steel", tip: "ขนาดพื้น หน้าตัดคาน ความหนา น้ำหนักบรรทุก จุดรองรับ", run: () => openCmd("feaspec") }] },
       { name: "วิเคราะห์", btns: [
         { label: "วิเคราะห์", icon: "study", ic: "green", tip: "สร้าง Mesh แก้สมการ และตัดสินผลทุกกรณีโหลด", run: () => go(false) },
-        { label: "บันทึกผล", icon: "export", ic: "blue", tip: "วิเคราะห์แล้วบันทึกลงทะเบียนแบบ พร้อมออกเลขรายงาน", run: () => go(true) }] },
+        { label: "บันทึกผล", icon: "export", ic: "blue", tip: "วิเคราะห์แล้วบันทึกลงทะเบียนแบบ พร้อมออกเลขรายงาน", run: () => go(true) },
+        { label: "บันทึกเป็นแบบใหม่", icon: "export", ic: "steel", tip: "เก็บค่าบนจอเป็นแบบใหม่ในทะเบียน (สำเนา) โดยไม่แตะแบบเดิม — ใช้ทำรุ่นย่อย หรือลองแก้แล้วเทียบกับของเดิม", run: saveCopy }] },
       { name: "ผู้ช่วย", btns: [
         { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
         { label: "แก้แบบให้ผ่าน", icon: "help", ic: "violet", tip: "ให้โปรแกรมหาทางแก้ให้ผ่านทุกข้อ ด้วยเหล็กที่มีในสต็อกเท่านั้น โดยเพิ่มน้ำหนักน้อยที่สุด (แบบที่ยังไม่ผลิต)", run: () => advise("redesign") },
@@ -512,6 +587,8 @@ const FEA = (() => {
         <label class="chk"><input type="checkbox" data-assumed-ok> ตรวจแล้ว ค่าในช่องพื้นเหลืองถูกต้องตามของจริงทุกช่อง</label></div>` : "";
     h += sec("ทั่วไป",
       fld("ชื่อแบบ", T("name"))
+      + fld("ลูกค้า (ขึ้นในรายงาน)", T("customer", "เว้นว่างได้")) + fld("เลขที่งาน / SO", T("so_no", "เว้นว่างได้"))
+      + fld("ผู้คำนวณ", T("by", "ชื่อผู้กรอกและตรวจค่า"))
       + fld("ความยาวพื้น", N("L", "mm", 10)) + fld("ความกว้างพื้น", N("W", "mm", 10))
       + fld("น้ำหนักบรรทุกพิกัด", N("payload_kg", "kg", 50))
       + fld("ตัวคูณแรงกระแทกขณะวิ่ง", N("df", "", 0.1))
@@ -654,7 +731,8 @@ const FEA = (() => {
           return;
         }
         setp(s, p, el.value.trim());
-      } else setp(s, p, el.value);
+      } else if (["customer", "so_no", "by"].includes(p)) { const v = el.value.trim(); if (v) s[p] = v; else delete s[p]; }
+      else setp(s, p, el.value);
     });
     if (pitchEmpty && !(s.cross.x && s.cross.x.length)) errs.push([pitchEmpty, "ใส่ระยะห่างคานขวาง หรือกรอกรายการตำแหน่งด้านบน"]);
     const pal = $("[data-pallets]", body);
@@ -854,7 +932,7 @@ const FEA = (() => {
     return rgb(USTOPS[4][1], USTOPS[4][1], 0);
   }
   let proj = null, raf = 0;
-  const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
+  const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => draw()); };
 
   function caseData(M) {
     if (st.view.case !== ENV) return M.cases[st.view.case];
@@ -1002,13 +1080,42 @@ const FEA = (() => {
     return val;
   }
 
-  function draw() {
-    const cv = $("#feaCanvas");
+  /* ภาพสำหรับรายงาน: วาดมุมมาตรฐานลง canvas นอกจอ (พื้นขาว สีธีมสว่าง) แล้วเก็บไว้กับฉบับที่บันทึก */
+  function shots() {
+    if (!st.res || !st.res.mesh) return [];
+    const root = document.documentElement, th = root.getAttribute("data-theme"), keepV = JSON.stringify(st.view), out = [];
+    root.setAttribute("data-theme", "light");
+    try {
+      for (const [title, yaw, el] of [["มองจากด้านบน", -0.65, 0.55], ["มองจากใต้ท้อง (โครงคานและจุดรองรับ)", -0.65, -0.5]]) {
+        Object.assign(st.view, { case: ENV, mode: "util", yaw, el, zf: 1, pan: [0, 0], xray: false, mesh: false, anim: false, hide: {}, cad: false });
+        const cv = document.createElement("canvas");
+        cv._w = 1100; cv._h = 660;
+        draw(cv);
+        const g = cv.getContext("2d");
+        g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "destination-over";
+        g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+        out.push({ title, data: cv.toDataURL("image/jpeg", 0.85) });
+      }
+    } catch (e) { /* ไม่มีภาพ = รายงานยังออกได้ */ }
+    Object.assign(st.view, JSON.parse(keepV));
+    if (th) root.setAttribute("data-theme", th); else root.removeAttribute("data-theme");
+    return out;
+  }
+  async function saveShots(r) {
+    try {
+      const images = shots();
+      if (images.length) await post("/api/fea/images", { id: r.id, rev: r.rev, images });
+    } catch (e) { log(`เก็บภาพสำหรับรายงานไม่สำเร็จ (${e.message}) — รายงานฉบับนี้จะไม่มีภาพ`, "w"); }
+  }
+
+  function draw(off) {
+    if (!(off instanceof HTMLCanvasElement)) off = null;
+    const cv = off || $("#feaCanvas");
     if (!cv || !st.res || !st.res.mesh) return;
     const M = st.res.mesh, C = caseData(M);
     if (!C) return;
     const v = st.view, isEnv = v.case === ENV, mode = isEnv ? "util" : v.mode;
-    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    const dpr = off ? 1 : window.devicePixelRatio || 1, w = off ? off._w : cv.clientWidth, h = off ? off._h : cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1282,6 +1389,7 @@ const FEA = (() => {
         g.fillStyle = "#fff"; g.fillText(txt, bx + 7, by + 11.5);
       });
     }
+    if (off) return;
     proj = { px, py, F, nn, C, X, isEnv };
     const lg = $("#feaLegend");
     if (lg) {
@@ -1382,7 +1490,7 @@ const FEA = (() => {
           </tbody></table></div>
           <p>รายการไม่ผ่าน ${a.before.fails} → <b>${a.after.fails}</b> · น้ำหนักโครง ${n0(a.before.body_kg)} → <b>${n0(a.after.body_kg)} กก.</b> (${dk >= 0 ? "+" : ""}${n0(dk)} กก.)
           ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${f(a.after.min_sf, 2)}` : ""} · คำนวณยืนยัน ${a.runs} รอบ ${a.seconds} วินาที</p>
-          <button class="btn" data-fea="apply">ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>`;
+          ${workHtml(a)}<button class="btn" data-fea="apply">ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>`;
       if (a.notes.length) h += `<div class="warnbar">ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้:<ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
       if (fb) h += `<div class="infobar">${fb.payload_max > 0
         ? `ทางที่เป็นไปได้: ใช้แบบที่แก้แล้วนี้ และลดน้ำหนักบรรทุกพิกัดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> รายการที่ขึ้นกับน้ำหนักบรรทุกจะผ่านทั้งหมด${fb.governed ? ` (ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)})` : ""}`
@@ -1437,7 +1545,7 @@ const FEA = (() => {
     const saved = r.saved && st.id && !st.dirty;
     const repTxt = saved ? `รายงาน ${esc(r.report_no)}` : st.id ? `<b class="unsaved">ผลบนจอนี้ยังไม่ได้บันทึก</b> (ฉบับล่าสุดในทะเบียนคือ ${esc(r.report_no)})` : `<b class="unsaved">ยังไม่ได้บันทึก</b>`;
     const head = `<div class="pg-head"><div><h2>${esc(r.name)} ${tag(r.status)}${pend.length && r.status !== "fail" ? ` <span class="tag warn" title="ผลนี้ยังไม่ใช่คำตอบสุดท้าย ดูรายการด้านล่าง">ยังตรวจไม่ครบ ${pend.length} ข้อ</span>` : ""}${st.dirty ? ` <span class="tag warn">แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่</span>` : ""}</h2>
-      <p>${KIND[r.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก. · ${repTxt}</p>
+      <p>${s.customer ? `ลูกค้า ${esc(s.customer)} · ` : ""}${KIND[r.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก. · ${repTxt}</p>
       <p class="sub">${n0(r.model.nodes)} จุดต่อ · ${n0(r.model.dof)} องศาอิสระ · Mesh ${r.model.mesh} มม. · ${r.seconds} วินาที</p></div>${btns}</div>`;
     const pendHtml = (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
         ถ้าจะผลิตด้วยเหล็กในสต็อก (${esc(st.grades.join(", "))}) ให้กด <b>แก้ค่า</b> เปลี่ยนวัสดุแล้ววิเคราะห์ใหม่ · ซื้อเกรดนี้เป็นประจำ: เพิ่มใน "สต็อกเหล็ก"</div>` : "")
@@ -1548,18 +1656,121 @@ const FEA = (() => {
       pending: r && !st.dirty ? (r.pending || []).length : 0 };
   }
 
+  /* ใบสั่งงานช่างจากคำแนะนำของผู้ช่วย: สิ่งที่ต้องทำ รายการตัดเหล็ก และผังตำแหน่งคานขวาง */
+  const workTable = w => `<table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>งานที่ทำ</th><th>เหล็กที่ใช้</th><th class="num">จำนวน</th><th class="num">ยาวท่อนละ (มม.)</th><th class="num">รวม (ม.)</th><th class="num">กก.</th><th>ตำแหน่ง</th></tr></thead><tbody>
+    ${w.rows.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.action)}${x.note ? `<br><small>${esc(x.note)}</small>` : ""}</td><td><b>${esc(x.sec)}</b>${x.code ? `<br><code>${esc(x.code)}</code>` : ""}</td>
+      <td class="num">${x.qty}</td><td class="num">${n0(x.len)}</td><td class="num">${f(x.total_m, 2)}</td><td class="num">${f(x.kg, 1)}</td><td>${esc(x.where)}</td></tr>`).join("")}
+    ${w.moves.map(t => `<tr><td colspan="8">${esc(t)}</td></tr>`).join("")}</tbody></table>`;
+  const WORK_NOTE = `ความยาวเป็นความยาวในโมเดล ยังไม่หักหรือเผื่อรอยต่อ — วัดจากงานจริงก่อนตัด · ระยะ "จากหน้า" วัดจากขอบหน้าของพื้น`;
+  function workHtml(a) {
+    const w = a.work;
+    if (!w || !(w.rows.length || w.moves.length)) return "";
+    return `<details class="work" open><summary>รายการตัดเหล็กและตำแหน่ง สำหรับส่งช่าง — ${w.rows.length} รายการ รวมราว ${n0(w.total_kg)} กก.</summary>
+      <div class="scroll">${workTable(w)}</div><p class="note">${WORK_NOTE}</p>
+      <button class="btn ghost" data-fea="workprint">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button></details>`;
+  }
+  function workPrint() {
+    const a = st.adv, s = st.spec;
+    if (!a || !a.work) return;
+    const win = window.open("", "_blank");
+    if (!win) { toast("เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาตป๊อปอัปของหน้านี้แล้วกดอีกครั้ง", 6000); return; }
+    const w = a.work, p = w.plan, sc = 700 / p.L, H = p.W * sc;
+    const fresh = x => p.new.includes(x);
+    const svg = `<svg viewBox="-12 -74 724 ${Math.round(H + 100)}" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:720px">
+      <rect x="0" y="0" width="700" height="${H}" fill="#f4f6f8" stroke="#16202a" stroke-width="1.5"/>
+      ${[-1, 1].map(k => `<line x1="${p.x0 * sc}" x2="${p.x1 * sc}" y1="${(p.W + k * p.rails) / 2 * sc}" y2="${(p.W + k * p.rails) / 2 * sc}" stroke="#1e3a55" stroke-width="4" opacity=".55"/>`).join("")}
+      ${p.cross.map(x => `<line x1="${x * sc}" x2="${x * sc}" y1="0" y2="${H}" stroke="${fresh(x) ? "#b3261e" : "#55606c"}" stroke-width="${fresh(x) ? 3 : 1.5}" ${fresh(x) ? 'stroke-dasharray="8 4"' : ""}/>
+        <text transform="translate(${x * sc + 4},-6) rotate(-60)" font-size="11" font-weight="${fresh(x) ? 700 : 400}" fill="${fresh(x) ? "#b3261e" : "#16202a"}">${n0(x)}</text>`).join("")}
+      <text x="0" y="${H + 16}" font-size="12">◀ หน้า (0)</text><text x="700" y="${H + 16}" font-size="12" text-anchor="end">ท้าย (${n0(p.L)}) ▶</text></svg>`;
+    win.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ใบสั่งงานช่าง — ${esc(s.name || "")}</title><style>
+      body{font-family:"IBM Plex Sans Thai","Noto Sans Thai",Tahoma,sans-serif;font-size:13px;color:#16202a;max-width:190mm;margin:12mm auto;line-height:1.5}
+      h1{font-size:19px;margin:0} h2{font-size:14.5px;margin:16px 0 6px;border-bottom:1.5px solid #1e3a55}
+      table{border-collapse:collapse;width:100%;font-size:12px} th,td{border:1px solid #c3cad3;padding:3px 6px;text-align:left;vertical-align:top}
+      th{background:#eef1f5} .num{text-align:right;white-space:nowrap} code{font-size:11px;color:#55606c} small,.note{color:#55606c;font-size:11.5px}
+      .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px}
+      .warn{background:#fbefd9;border-left:5px solid #b06d06;padding:6px 10px;margin:8px 0}
+      .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:40px} .sign div{border-top:1px solid #16202a;padding-top:4px;text-align:center}
+      @media print{body{margin:0} .noprint{display:none} tr{break-inside:avoid}}</style></head><body>
+      <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
+      <div class="head"><div><h1>ใบสั่งงานช่าง — ${a.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบก่อนผลิต"}</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
+        <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.</div></div>
+      <div class="warn"><b>ผลหลังทำตามใบนี้: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
+        ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}
+        <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล" เพื่อออกเลขรายงานคำนวณของแบบที่แก้</div>
+      <h2>1. สิ่งที่ต้องทำ</h2><table><tr><th>ชิ้นส่วน</th><th>ของเดิม</th><th>สิ่งที่ต้องทำ</th><th>เพราะ</th></tr>
+        ${a.changes.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.from)}</td><td>${esc(x.how || "เปลี่ยนเป็น")} <b>${esc(x.to)}</b></td><td>${esc(x.why)}</td></tr>`).join("")}</table>
+      <h2>2. รายการตัดเหล็ก (รวมราว ${n0(w.total_kg)} กก.)</h2>${workTable(w)}<p class="note">${WORK_NOTE}</p>
+      <h2>3. ผังตำแหน่งคานขวาง (มองจากด้านบน ระยะจากหน้า มม.)</h2>${svg}
+      <p class="note">เส้นตั้ง = คานขวาง ${p.cross.length} เส้น${p.new.length ? ` · <b style="color:#b3261e">เส้นประสีแดง = คานที่ต้องเพิ่ม ${p.new.length} เส้น</b>` : ""} · เส้นนอนหนา = คานยาว</p>
+      <h2>4. ข้อกำหนดงานเชื่อม</h2><p>ชิ้นเสริมต้องเชื่อมตลอดแนวทั้งสองข้างให้เป็นเนื้อเดียวกับชิ้นเดิม · ขัดสีและสนิมออกก่อนเชื่อม · ใช้เหล็กตามขนาดและความหนาในตารางเท่านั้น
+        ถ้าไม่มีในสต็อกให้แจ้งผู้สั่งงาน ห้ามใช้ขนาดอื่นแทนเอง · โปรแกรมไม่ได้ตรวจกำลังของรอยเชื่อม</p>
+      <div class="sign"><div>ผู้สั่งงาน${s.by ? `<br>${esc(s.by)}` : ""}</div><div>ช่างผู้ทำ</div><div>ผู้ตรวจงาน</div></div></body></html>`);
+    win.document.close();
+  }
+
+  const dt = t => esc(String(t || "").slice(0, 16).replace("T", " "));
+  function revsHtml(m) {
+    const rows = st.revRows[m.id];
+    if (!rows) return `<p class="note">กำลังโหลดประวัติ…</p>`;
+    return `<table class="fea-tbl"><thead><tr><th>เลขรายงาน</th><th>บันทึกเมื่อ</th><th>ผล</th><th class="num">SF ต่ำสุด</th><th class="num">โครง (กก.)</th><th class="num">บรรทุก (กก.)</th><th></th></tr></thead><tbody>
+      ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}</td>
+        <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
+        <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
+          ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
+            <button class="btn sm ghost" data-fea-cmp="${m.id}:${v.rev}|${m.id}:${m.rev}">เทียบกับฉบับล่าสุด</button>` : ""}</td></tr>`).join("")}</tbody></table>
+      <p class="note">ทุกครั้งที่กด "บันทึกผล" โปรแกรมเก็บเป็นฉบับใหม่ ฉบับเก่าไม่ถูกเขียนทับ · เปิดฉบับเก่าแล้วบันทึก = ฉบับใหม่ที่ใช้ค่าของฉบับเก่า${rows.length < m.rev ? ` · ฉบับที่บันทึกด้วยโปรแกรมก่อนรุ่น 2.10 เก็บไว้เฉพาะฉบับสุดท้าย` : ""}</p>`;
+  }
+  function cmpHtml() {
+    const L = st.revList || [], key = v => `${v.id}:${v.rev}`;
+    if (L.length < 2) return "";
+    if (!st.cmpSel) {                       // ค่าเริ่มต้น: ฉบับก่อนหน้ากับฉบับล่าสุดของแบบที่บันทึกหลังสุด (รายการเรียงฉบับใหม่ก่อน)
+      const m = st.models.find(x => L.filter(v => v.id === x.id).length > 1), mine = m ? L.filter(v => v.id === m.id) : L;
+      st.cmpSel = [key(mine[1]), key(mine[0])];
+    }
+    const opts = sel => st.models.map(m => `<optgroup label="${esc(m.name)}">${L.filter(v => v.id === m.id).map(v =>
+      `<option value="${key(v)}" ${key(v) === sel ? "selected" : ""}>${esc(v.report_no)} · ${dt(v.saved_at)} · ${STL[v.status] || "—"}</option>`).join("")}</optgroup>`).join("");
+    let h = `<div class="panel cmp"><h3>เทียบสองฉบับ <small>ฉบับเก่ากับฉบับใหม่ของแบบเดียวกัน หรือคนละแบบก็ได้</small></h3>
+      <div class="cmp-pick"><label>ก (ของเดิม)<select data-fea-cmpsel="0">${opts(st.cmpSel[0])}</select></label>
+        <label>ข (ของใหม่)<select data-fea-cmpsel="1">${opts(st.cmpSel[1])}</select></label>
+        <button class="btn" data-fea="cmprun">เทียบ</button></div>`;
+    const c = st.cmp;
+    if (c) {
+      const pct = u => (u == null ? "—" : `${(u * 100).toFixed(0)} %`), cl = s_ => (s_ === "fail" ? "fail" : s_ === "marginal" ? "warn" : "");
+      h += `<p><b>ก</b> = ${esc(c.a.name)} · ${esc(c.a.report_no)} (${dt(c.a.saved_at)}) &nbsp;→&nbsp; <b>ข</b> = ${esc(c.b.name)} · ${esc(c.b.report_no)} (${dt(c.b.saved_at)})</p>
+        <h4>ผล</h4><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ก</th><th>ข</th><th class="num">เปลี่ยน</th></tr></thead><tbody>
+          ${c.results.map(x => `<tr class="${x.a !== x.b ? "chg" : ""}"><td>${esc(x.label)}</td><td>${esc(x.a)}</td><td><b>${esc(x.b)}</b></td><td class="num">${esc(x.d || "")}</td></tr>`).join("")}</tbody></table>
+        <h4>ค่าที่ต่างกัน ${c.spec.length} รายการ</h4>
+        ${c.spec.length ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ก</th><th>ข</th></tr></thead><tbody>
+          ${c.spec.map(x => `<tr class="chg"><td>${esc(x.label)}</td><td>${esc(x.a)}</td><td><b>${esc(x.b)}</b></td></tr>`).join("")}</tbody></table></div>` : `<p class="note">ค่าที่กรอกเหมือนกันทุกรายการ</p>`}
+        <details><summary>การใช้กำลังเทียบเกณฑ์ รายรายการ (${c.checks.length} รายการที่ใช้กำลังมากที่สุด${c.more ? ` จากทั้งหมด ${c.checks.length + c.more}` : ""})</summary>
+          <div class="scroll"><table class="fea-tbl"><thead><tr><th>กรณี</th><th>ชิ้นส่วน</th><th>รายการตรวจ</th><th class="num">ก</th><th class="num">ข</th></tr></thead><tbody>
+          ${c.checks.map(x => `<tr><td>${esc(x.case)}</td><td>${esc(x.label)}</td><td>${esc(x.what)}</td><td class="num ${cl(x.sa)}">${pct(x.a)}</td><td class="num ${cl(x.sb)}"><b>${pct(x.b)}</b></td></tr>`).join("")}</tbody></table></div></details>`;
+    }
+    return h + "</div>";
+  }
+  async function cmpRun() {
+    const [a, b] = (st.cmpSel || []).map(k => { const [id, rev] = k.split(":").map(Number); return { id, rev }; });
+    if (!a || !b) return;
+    if (a.id === b.id && a.rev === b.rev) { toast("เลือกสองฉบับที่ต่างกัน", 4000); return; }
+    try { st.cmp = await post("/api/fea/compare", { a, b }); } catch (e) { st.cmp = null; toast(e.message, 6000); }
+    renderDocs(); showView(".cmp");
+  }
+
   function docModels() {
-    const rows = st.models.map(m => `<tr><td><b>${esc(m.name)}</b></td><td>${KIND[m.kind] || m.kind}</td>
+    const rows = st.models.map(m => `<tr><td><b>${esc(m.name)}</b>${m.customer ? `<br><small>ลูกค้า ${esc(m.customer)}</small>` : ""}</td><td>${KIND[m.kind] || m.kind}</td>
       <td class="num">${n0(m.payload_kg)}</td><td class="num">${n0(m.body_kg)}</td><td class="num">${m.min_sf ? f(m.min_sf, 2) : "—"}</td>
       <td>${tag(m.status)}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
       <td><button class="btn sm" data-fea-open="${m.id}">เปิด</button>
         <a class="btn sm ghost" href="/api/fea/report?id=${m.id}" target="_blank">รายงาน</a>
-        <button class="btn sm ghost" data-fea-del="${m.id}">ลบ</button></td></tr>`).join("");
+        <button class="btn sm ghost ${st.revOpen === m.id ? "on" : ""}" data-fea-revs="${m.id}" title="ฉบับที่เคยบันทึกทั้งหมดของแบบนี้: เปิดดู พิมพ์รายงาน หรือเทียบกับฉบับล่าสุด">ประวัติ (${m.rev})</button>
+        <button class="btn sm ghost" data-fea-copy="${m.id}" title="เปิดค่าของแบบนี้เป็นแบบใหม่ ไม่แตะแบบเดิม">ทำสำเนา</button>
+        <button class="btn sm ghost" data-fea-del="${m.id}">ลบ</button></td></tr>
+      ${st.revOpen === m.id ? `<tr class="revs"><td colspan="9">${revsHtml(m)}</td></tr>` : ""}`).join("");
     return `<div class="pg-head"><div><h2>ทะเบียนแบบที่วิเคราะห์แล้ว</h2>
       <p>หนึ่งแถว = หนึ่งแบบกระบะ × รุ่นย่อย · ใช้ตอบว่าแบบนี้ผ่านการคำนวณหรือยังก่อนปล่อยงานผลิต</p></div></div>
       ${rows ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>แบบ</th><th>ชนิด</th><th class="num">บรรทุก (กก.)</th><th class="num">โครง (กก.)</th>
         <th class="num">SF ต่ำสุด</th><th>ผล</th><th>เลขรายงาน</th><th>วิเคราะห์ล่าสุด</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : `<div class="empty">ยังไม่มีแบบที่บันทึก — วิเคราะห์แล้วกด "บันทึกผล"</div>`}`;
+        : `<div class="empty">ยังไม่มีแบบที่บันทึก — วิเคราะห์แล้วกด "บันทึกผล"</div>`}${cmpHtml()}`;
   }
 
   function wire(pg) {
@@ -1567,7 +1778,7 @@ const FEA = (() => {
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
                    imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
-                   impedit: () => importApply(true),
+                   impedit: () => importApply(true), cmprun: cmpRun, workprint: workPrint, savecopy: saveCopy,
                    impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
                    impflip: () => importAgain({ flip: !st.imp.info.flip }),
                    ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
@@ -1580,6 +1791,18 @@ const FEA = (() => {
     pg.ondrop = e => { const fl = e.dataTransfer.files[0]; if (fl && isCad(fl.name)) { e.preventDefault(); importFile(fl); } };
     $$("[data-fea-open]", pg).forEach(b => b.onclick = () => openModel(+b.dataset.feaOpen));
     $$("[data-fea-del]", pg).forEach(b => b.onclick = () => removeModel(+b.dataset.feaDel));
+    $$("[data-fea-revs]", pg).forEach(b => b.onclick = async () => {
+      const id = +b.dataset.feaRevs;
+      st.revOpen = st.revOpen === id ? 0 : id;
+      renderDocs();
+      if (st.revOpen && !st.revRows[id]) { try { st.revRows[id] = (await get(`/api/fea/revs?id=${id}`)).revs; } catch (e) { toast(e.message, 6000); } renderDocs(); }
+    });
+    $$("[data-fea-openrev]", pg).forEach(b => b.onclick = () => { const [id, rev] = b.dataset.feaOpenrev.split(":").map(Number); openModel(id, rev); });
+    $$("[data-fea-copy]", pg).forEach(b => b.onclick = () => copyModel(+b.dataset.feaCopy));
+    $$("[data-fea-cmp]", pg).forEach(b => b.onclick = () => { st.cmpSel = b.dataset.feaCmp.split("|"); cmpRun(); });
+    $$("[data-fea-cmpsel]", pg).forEach(el => el.onchange = () => { st.cmpSel[+el.dataset.feaCmpsel] = el.value; st.cmp = null; });
+    const ib = $("[data-fea-impbase]", pg);
+    if (ib) ib.onchange = async () => { await impBase(ib.value); renderDocs(); };
     $$("[data-fea-pick]", pg).forEach(tr => tr.onclick = () => { st.view.case = tr.dataset.feaPick; renderDocs(); showView(); });
     const cs = $("[data-fea-case]", pg);
     if (cs) cs.onchange = () => { st.view.case = cs.value; renderDocs(); };
