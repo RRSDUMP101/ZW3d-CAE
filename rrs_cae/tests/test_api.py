@@ -444,8 +444,10 @@ try:
     ok("เทียบสองฉบับ: รายการเดียวกันจับคู่เป็นแถวเดียว (ไม่มีแถวที่ฝั่งหนึ่งว่าง)",
        all(x["a"] is not None and x["b"] is not None for x in cp["checks"]),
        str([x["what"] for x in cp["checks"] if x["a"] is None or x["b"] is None][:3]))
+    # แบบนี้เริ่มจากค่าตั้งต้นดั้มพ์ (ค่าตัวอย่าง) — ตอนกรอกลูกค้าและเลขที่งาน ผู้ใช้ยืนยันค่าตัวอย่างทุกเรื่องแล้ว (2.12)
+    ok("แบบที่เริ่มจากค่าตั้งต้นยังมีรายการค่าตัวอย่างค้างจนกว่าจะยืนยัน", any(a.get("k") == "example" for a in fr["spec"].get("assumed", [])))
     sv3 = long_post("/api/fea/run", {"id": mid, "save": True, "detail": False,
-                                     "spec": {**fr["spec"], "customer": "บริษัท ทดสอบ จำกัด", "so_no": "SO-6912-001", "by": "ผู้ทดสอบ"}})
+                                     "spec": {**fr["spec"], "assumed": [], "customer": "บริษัท ทดสอบ จำกัด", "so_no": "SO-6912-001", "by": "ผู้ทดสอบ"}})
     ok("ชื่อลูกค้า เลขที่งาน และผู้คำนวณ เก็บไปกับแบบ", sv3["saved"] and sv3["spec"]["customer"] == "บริษัท ทดสอบ จำกัด"
        and next(m for m in call("/api/fea/models")["models"] if m["id"] == mid)["customer"] == "บริษัท ทดสอบ จำกัด")
     px = "data:image/jpeg;base64," + "A" * 400
@@ -478,6 +480,34 @@ try:
                            timeout=10).read()
     ok("ลบแบบแล้วประวัติฉบับหายไปด้วย", not call(f"/api/fea/revs?id={mid}")["revs"])
     ok("ลบแบบทดสอบได้", all(m["id"] != fr["id"] for m in call("/api/fea/models")["models"]))
+
+    print("\n[FEA 2.12] ค่าตัวอย่าง · ค่าที่เป็นไปไม่ได้ · หน้าจอไม่ค้างระหว่างคำนวณ")
+    exs = [a for a in d["spec"].get("assumed", []) if a.get("k") == "example"]
+    ok("แบบใหม่จากค่าตั้งต้นดั้มพ์: ขนาด หน้าตัด ตำแหน่งกระบอก และน้ำหนักบรรทุก ติดป้ายค่าตัวอย่าง", len(exs) == 4, str(len(exs)))
+    ok("ผลและรายงานของแบบค่าตัวอย่าง: ประทับ 'ห้ามใช้อ้างอิงการผลิต'", fr.get("example") is True
+       and "ห้ามใช้อ้างอิงการผลิต" in rep)
+    ok("แบบที่ไม่มีค่าตัวอย่างค้าง: ไม่ประทับ", vok.get("example") is False and tr.get("example") is False)
+    for bad, word in (({"kind": "dump", "mesh": 100, "cross": {"pitch": 0}}, "ระยะห่างคานขวาง"),
+                      ({"kind": "dump", "mesh": 100, "lift": {"cyl_angle": 0}}, "มุมกระบอก"),
+                      ({"kind": "trailer", "mesh": 100, "pallets": [{"kg": 1600, "x": 9000, "a": 1200, "b": 1000}]}, "พาเลท")):
+        code, msg = bad_post("/api/fea/run", {"spec": bad, "detail": False})
+        ok(f"ค่าที่เป็นไปไม่ได้ ({word}): ตอบ 400 ภาษาไทย ไม่ใช่ 500", code == 400 and word in msg, f"{code} {msg[:70]}")
+    import threading
+    done = {}
+
+    def _slow():
+        long_post("/api/fea/run", {"spec": {"kind": "dump", "mesh": 50}, "detail": False})
+        done["run"] = time.monotonic()
+    th = threading.Thread(target=_slow)
+    th.start()
+    time.sleep(0.5)
+    t0 = time.monotonic()
+    call("/api/state")
+    done["state"] = time.monotonic()
+    th.join(300)
+    ok("ระหว่างคำนวณ FEA หน้าจออื่นยังใช้ได้ (/api/state ตอบก่อนคำนวณเสร็จ)",
+       done["state"] < done.get("run", 1e18) and done["state"] - t0 < 2.0,
+       f"state {done['state'] - t0:.2f} วินาที · คำนวณเสร็จหลังจากนั้น {done.get('run', 0) - done['state']:.1f} วินาที")
 
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้

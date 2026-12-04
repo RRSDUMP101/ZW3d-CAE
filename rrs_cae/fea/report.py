@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from html import escape as e
 
-from .body import pct
+from .body import EXAMPLE_STAMP, is_example, pct
 
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
@@ -86,6 +86,12 @@ def html(res: dict, meta: dict | None = None) -> str:
              ("ตัวคูณแรงกระแทกขณะวิ่ง", f'{s["df"]:g}')]
     spec_tbl = "".join(f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in rows)
     notes = ""
+    example = bool(res.get("example")) or is_example(s)
+    if example:
+        notes += (f'<div class="verdict fail"><b>{e(EXAMPLE_STAMP)}</b><br>ค่าบางเรื่องในแบบนี้ยังเป็นค่าตัวอย่างของโปรแกรม '
+                  'ไม่ได้มาจากแบบที่จะผลิต ผลข้างล่างจึงใช้อ้างอิงการผลิตหรือรับประกันไม่ได้ — แก้ค่าตามแบบจริงแล้ววิเคราะห์ใหม่</div>')
+    if res.get("mesh_note"):
+        notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
     if res.get("offstock"):
         notes += (f'<div class="verdict marginal"><b>คำนวณด้วยเหล็ก {e(", ".join(res["offstock"]))} ซึ่งไม่มีในสต็อก</b><br>'
                   f'ผลนี้ใช้ไม่ได้ถ้าผลิตด้วยเหล็กเกรดอื่น</div>')
@@ -184,7 +190,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 @media print{{body{{margin:0}} h3{{break-after:avoid}} tr{{break-inside:avoid}} .noprint{{display:none}}}}
 </style></head><body>
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
-<div class="head"><div><h1>รายงานคำนวณโครงสร้าง</h1><div>{e(res["name"])}{who}</div></div>
+<div class="head"><div><h1>รายงานคำนวณโครงสร้าง{' <span class="t fail">ค่าตัวอย่าง</span>' if example else ""}</h1><div>{e(res["name"])}{who}</div></div>
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
 {stale}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>

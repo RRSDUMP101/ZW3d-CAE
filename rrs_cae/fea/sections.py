@@ -296,6 +296,30 @@ def describe(spec) -> dict:
     return {"label": label, "pieces": pieces}
 
 
+def _sane(kind: str, d: dict, spec) -> None:
+    """ผนังที่หนาจนเป็นไปไม่ได้ (พิมพ์ 30 แทน 3.0) ทำให้หน้าตัดแข็งเกินจริง ซึ่งเป็นทางไม่ปลอดภัย — ต้องปฏิเสธ"""
+    g = lambda v: f"{v:g}"
+    t = d.get("t")
+    why = None
+    if kind == "box" and 2 * t >= min(d["h"], d["b"]):
+        why = f"ผนังหนา {g(t)} มม. สองข้างรวมกันเท่ากับหรือเกินขนาด {g(min(d['h'], d['b']))} มม. (ถ้าเป็นแท่งตันให้ใช้ flat)"
+    elif kind == "pipe" and 2 * t >= d["d"]:
+        why = f"ผนังหนา {g(t)} มม. สองข้างรวมกันเท่ากับหรือเกินเส้นผ่านศูนย์กลาง {g(d['d'])} มม."
+    elif kind in ("channel", "c") and (t >= d["b"] or 2 * t >= d["h"]):
+        why = f"ผนังหนา {g(t)} มม. เกินขนาดปีกหรือความสูงของราง"
+    elif kind == "c" and not (t < d["lip"] < d["h"] / 2):
+        raise ValueError(f"หน้าตัด '{spec}' เป็นไปไม่ได้: ขอบพับ {g(d['lip'])} มม. ต้องยาวกว่าความหนา {g(t)} มม. "
+                         "และไม่เกินครึ่งความสูง — ไม่มีขอบพับให้ใช้ channel h×b×t")
+    elif kind == "hat" and (2 * t >= d["b"] or t >= d["h"]):
+        why = f"ผนังหนา {g(t)} มม. สองข้างรวมกันเท่ากับหรือเกินความกว้าง {g(d['b'])} มม."
+    elif kind == "angle" and t >= min(d["h"], d["b"]):
+        why = f"ผนังหนา {g(t)} มม. เท่ากับหรือเกินขาฉาก {g(min(d['h'], d['b']))} มม."
+    elif kind == "ibeam" and (2 * d["tf"] >= d["h"] or d["tw"] >= d["b"]):
+        why = "ปีกหรือเอวหนาเกินขนาดหน้าตัด"
+    if why:
+        raise ValueError(f"หน้าตัด '{spec}' เป็นไปไม่ได้: {why} — ตรวจว่ากรอกความหนาถูก เช่น 3 ไม่ใช่ 30")
+
+
 def parse(spec) -> Section:
     """สร้างหน้าตัดจากข้อความ เช่น 'box 100x50x2.3' · 'c 180x70x20x3' · 'hat 60x80x3' · 'flat 50x6'
 
@@ -306,7 +330,11 @@ def parse(spec) -> Section:
     if isinstance(spec, dict):
         kind = str(spec.get("kind", "box")).lower()
         fn, keys = _KINDS[kind]
-        s = fn(*[float(spec[k]) for k in keys.split()])
+        vals = [float(spec[k]) for k in keys.split()]
+        if min(vals) <= 0:
+            raise ValueError(f"หน้าตัด '{spec}' มีค่าที่ไม่มากกว่าศูนย์")
+        _sane(kind, dict(zip(keys.split(), vals)), spec)
+        s = fn(*vals)
         return rotated(s) if spec.get("rot") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
     if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
@@ -332,5 +360,6 @@ def parse(spec) -> Section:
         raise ValueError(f"หน้าตัด '{spec}' ต้องมี {len(keys.split())} ค่า ({keys.replace(' ', ' × ')})")
     if min(nums) <= 0:
         raise ValueError(f"หน้าตัด '{spec}' มีค่าที่ไม่มากกว่าศูนย์")
+    _sane(kind, dict(zip(keys.split(), nums)), spec)
     s = fn(*nums)
     return rotated(s) if rot else s

@@ -18,7 +18,7 @@ from . import elements as el
 from . import solver
 from .model import Model
 
-BOX_SECTION = False       # หน้าตัด BOX สำเร็จรูปของ CalculiX (ทดลอง)
+BOX_SECTION = False       # หน้าตัด BOX สำเร็จรูปของ CalculiX (ทดลอง) — ccx 2.21 ไม่สนใจ OFFSET ของ BOX จึงใช้ได้เฉพาะคานที่ไม่เยื้องศูนย์
 RIGID_SIDE = 120.0       # ด้านของหน้าตัดตันที่ใช้แทนตัวต่อแข็งเกร็ง
 STRUT_AREA = 2000.0
 
@@ -32,11 +32,14 @@ def _lines(ids, per=12):
     return "\n".join(", ".join(str(i) for i in ids[k:k + per]) for k in range(0, len(ids), per))
 
 
-def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = True) -> str:
+def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = True,
+           shell_print: tuple = (), shell_ids: dict | None = None) -> str:
     """ข้อความไฟล์ .inp ของกรณีโหลดหนึ่งกรณี (จุดรองรับและแรงของกรณีนั้น)
 
     quadratic=True ใช้เอลิเมนต์กำลังสอง S8R / B32R (เพิ่มจุดกึ่งกลางขอบ) ซึ่งเป็นชนิดที่ CalculiX แนะนำ
     เอลิเมนต์เชิงเส้น S4 ของ CalculiX แข็งเกินจริงมากเมื่อ Mesh หยาบ
+    shell_print = กลุ่มแผ่น (เช่น ("floor",)) ที่ให้ ccx พิมพ์ความเค้นที่จุดอินทิเกรตลงไฟล์ .dat (ใช้เทียบความเค้น)
+    shell_ids = dict ที่จะเติม {เลขเอลิเมนต์ ccx: ลำดับแผ่นในโมเดล}
     """
     lc = next((c for c in m.cases if c.name == case_name), None)
     if lc is None:
@@ -71,14 +74,19 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
 
     # แผ่น: ชุดเอลิเมนต์ต่อกลุ่ม × ความหนา × วัสดุ
     shells: dict[tuple, list] = {}
-    for s in m.shells:
-        shells.setdefault((s.group, s.t, s.mat["name"], s.mat["E"]), []).append(s)
+    for k, s in enumerate(m.shells):
+        shells.setdefault((s.group, s.t, s.mat["name"], s.mat["E"]), []).append((k, s))
         mats[f'{s.mat["name"]}_E{s.mat["E"]:.0f}'] = s.mat
+    printed: list[str] = []
     for (group, t, mat, E), items in shells.items():
         name = _name(f"S_{group}_t{t:g}")
+        if group in shell_print and name not in printed:
+            printed.append(name)
         out.append(f"*ELEMENT, TYPE={s_type}, ELSET={name}")
-        for s in items:
+        for k, s in items:
             eid += 1
+            if shell_ids is not None:
+                shell_ids[eid] = k
             q = s.nodes
             extra = [mid(q[k], q[(k + 1) % 4]) for k in range(4)] if quadratic else []
             out.append(f"{eid}, " + ", ".join(str(n) for n in [n + 1 for n in q] + extra))
@@ -116,7 +124,7 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
         x = R[0]
         sections.append(f"*ORIENTATION, NAME={ori}, SYSTEM=RECTANGULAR\n"
                         f"{x[0]:.6g}, {x[1]:.6g}, {x[2]:.6g}, {y[0]:.6g}, {y[1]:.6g}, {y[2]:.6g}")
-        if quadratic and not rigid and b0.sec.kind == "box" and BOX_SECTION:
+        if quadratic and not rigid and b0.sec.kind == "box" and BOX_SECTION and abs(oy) < 1e-6 and abs(oz) < 1e-6:
             dm = b0.sec.dims
             hh, bb, tt = (dm["b"], dm["h"], dm["t"]) if dm.get("rot") else (dm["h"], dm["b"], dm["t"])
             name = _name(f"B_{group}_{count}")
@@ -126,7 +134,7 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
                 out.append(f"{eid}, {beam_nodes(b)}")
             sections.append(
                 f"*BEAM SECTION, ELSET={name}, MATERIAL={matname}, SECTION=BOX, ORIENTATION={ori}, "
-                f"OFFSET1={oz / hh:.6g}, OFFSET2={-oy / bb:.6g}\n"
+                f"OFFSET1=0, OFFSET2=0\n"
                 f"{hh:.6g}, {bb:.6g}, {tt:.6g}, {tt:.6g}, {tt:.6g}, {tt:.6g}\n{z[0]:.6g}, {z[1]:.6g}, {z[2]:.6g}")
             continue
         for (w, d, cy, cz) in parts:
@@ -137,9 +145,11 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
                 eid += 1
                 out.append(f"{eid}, {beam_nodes(b)}")
             # ทิศ 1 = แกนลึก (z ของหน้าตัด) ความหนา d · ทิศ 2 = t × n1 = -y ความหนา w
+            # OFFSET ของ ccx คือระยะจากศูนย์หน้าตัดไปถึงแกนเอลิเมนต์ (จุดต่อ) หารด้วยความหนา จึงเป็นค่าลบของระยะเยื้อง
+            # ของศูนย์ชิ้นจากจุดต่อ — เครื่องหมายผิดแล้วคานใต้พื้นจะไปอยู่เหนือพื้น (ตรวจด้วยแรงตามแนวที่ปลายคานยื่น)
             sections.append(
                 f"*BEAM SECTION, ELSET={name}, MATERIAL={matname}, SECTION=RECT, ORIENTATION={ori}, "
-                f"OFFSET1={(oz + cz) / d:.6g}, OFFSET2={-(oy + cy) / w:.6g}\n"
+                f"OFFSET1={-(oz + cz) / d:.6g}, OFFSET2={(oy + cy) / w:.6g}\n"
                 f"{d:.6g}, {w:.6g}\n{z[0]:.6g}, {z[1]:.6g}, {z[2]:.6g}")
 
     out[node_at:node_at] = mid_lines
@@ -166,6 +176,8 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
     for (a, b), i in mids.items():          # จุดกึ่งกลางขอบที่ปลายทั้งสองถูกยึด ต้องยึดด้วย
         for d in sorted(sup.get(a, set()) & sup.get(b, set())):
             out.append(f"{i}, {d + 1}, {d + 1}")
+    if printed:
+        out += ["*ELSET, ELSET=Eprint", _lines(printed, 4)]
     out += ["*STEP", "*STATIC", "*CLOAD"]
     Fn = F.reshape(-1, 6)
     for n in range(len(X)):
@@ -173,8 +185,56 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
             if abs(Fn[n, d]) > 1e-9:
                 out.append(f"{n + 1}, {d + 1}, {Fn[n, d]:.8g}")
     out += ["*NODE FILE", "U, RF", "*EL FILE", "S",
-            "*NODE PRINT, NSET=Ncorner", "U", "*NODE PRINT, NSET=Nsupport, TOTALS=YES", "RF", "*END STEP", ""]
+            "*NODE PRINT, NSET=Ncorner", "U", "*NODE PRINT, NSET=Nsupport, TOTALS=YES", "RF"]
+    if printed:
+        out += ["*EL PRINT, ELSET=Eprint", "S"]
+    out += ["*END STEP", ""]
     return "\n".join(out)
+
+
+def read_stress(text: str) -> dict:
+    """ความเค้นที่จุดอินทิเกรตจาก *EL PRINT S ในไฟล์ .dat: {เลขเอลิเมนต์: [[sxx, syy, szz, sxy, sxz, syz], ...]}
+    แผ่น S8R ที่ ccx ขยายเป็นก้อน C3D20R มี 8 จุด: 4 จุดแรกอยู่ผิวหนึ่ง 4 จุดหลังอยู่อีกผิว (±0.577 ของครึ่งความหนา)"""
+    out: dict[int, list] = {}
+    on = False
+    for line in text.splitlines():
+        low = line.lower().strip()
+        if low.startswith("stresses"):
+            on = True
+            continue
+        if not low:
+            continue
+        if any(w in low for w in ("displacements", "forces", "total", "strains")):
+            on = False
+            continue
+        if on:
+            p = line.split()
+            if len(p) == 9 and not p[8][0].isdigit() and p[8][0] != "-":     # ccx 2.21 ต่อท้ายชื่อเอลิเมนต์ (_shell_…)
+                p = p[:8]
+            if len(p) != 8:
+                continue
+            try:
+                v = [float(x) for x in p]
+            except ValueError:
+                continue
+            out.setdefault(int(v[0]), []).append(v[2:])
+    return out
+
+
+def shell_surface_vm(pts: list) -> float:
+    """ฟอนมิสเซสสูงสุดที่ผิวบน/ล่างของแผ่นหนึ่งแผ่น จากความเค้น 8 จุดของ ccx
+    ขยายเชิงเส้นจากจุดอินทิเกรต (±1/√3 ของครึ่งความหนา) ไปที่ผิว — เทียบได้กับค่าที่ผิว ณ จุดเกาส์ในแนวระนาบของ RRS"""
+    if len(pts) < 8:
+        return float("nan")
+    a = np.asarray(pts[:8], float)
+    lo, hi = a[:4], a[4:]
+    mid, half = (lo + hi) / 2, (hi - lo) / 2 * np.sqrt(3.0)
+    best = 0.0
+    for s in (mid + half, mid - half):
+        sx, sy, sz, txy, txz, tyz = s.T
+        vm = np.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * (txy ** 2 + txz ** 2 + tyz ** 2))
+        best = max(best, float(vm.max()))
+    return best
 
 
 def read_dat(text: str) -> dict:

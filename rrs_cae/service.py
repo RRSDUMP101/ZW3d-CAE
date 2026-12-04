@@ -172,10 +172,20 @@ def cad_sig(spec: dict) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True) -> dict:
-    """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง"""
+def _nolock():
+    import contextlib
+    return contextlib.nullcontext()
+
+
+def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True, db=None) -> dict:
+    """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง
+
+    db = ตัวล็อกฐานข้อมูล (ถือเฉพาะตอนอ่าน/เขียนฐานข้อมูล ไม่ถือระหว่างคำนวณ ให้หน้าจออื่นใช้งานได้)"""
+    db = db or _nolock()
     spec = {k: v for k, v in (spec or {}).items() if k != "materials"}
-    res = _fea_body().analyze({**spec, "materials": fea_materials(con)}, detail=detail)
+    with db:
+        mats = fea_materials(con)
+    res = _fea_body().analyze({**spec, "materials": mats}, detail=detail)
     res["spec"].pop("materials", None)
     from .fea import assist
     res["answers"] = assist.answers(res)
@@ -183,6 +193,12 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     if isinstance(cad, dict) and cad.get("sig"):
         res["cad_changed"] = cad_sig(res["spec"]) != cad["sig"]
     res["pending"] = fea_pending(res)
+    res["example"] = _fea_body().is_example(res["spec"])       # ค่าตัวอย่างของโปรแกรม: รายงานต้องประทับว่าห้ามใช้ผลิต
+    with db:
+        return _fea_run_db(con, res, spec, mid, save)
+
+
+def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool) -> dict:
     res["offstock"] = fea_offstock(con, res)
     row = repo.fea_model_get(con, mid) if mid else None
     # ไม่ได้สั่งบันทึก: เลขรายงานที่ส่งกลับคือฉบับล่าสุดในทะเบียน และบอกว่าผลบนจอตรงกับฉบับนั้นหรือไม่
@@ -221,7 +237,8 @@ def _spec_sig(spec: dict) -> str:
         if isinstance(v, (list, tuple)):
             return [canon(x) for x in v]
         return str(v)
-    return json.dumps(canon(spec or {}), sort_keys=True, ensure_ascii=False)
+    # "v" = รุ่นของรูปแบบค่าแบบ ไม่ใช่ค่าของแบบ
+    return json.dumps(canon({k: x for k, x in (spec or {}).items() if k != "v"}), sort_keys=True, ensure_ascii=False)
 
 
 def fea_pending(res: dict) -> list:
@@ -294,10 +311,12 @@ def _fea_spec(con, spec: dict) -> dict:
     return {**{k: v for k, v in (spec or {}).items() if k != "materials"}, "materials": fea_materials(con)}
 
 
-def fea_capacity(con, spec: dict) -> dict:
+def fea_capacity(con, spec: dict, db=None) -> dict:
     _fea_body()
     from .fea import assist
-    return assist.capacity(_fea_spec(con, spec))
+    with db or _nolock():
+        full = _fea_spec(con, spec)
+    return assist.capacity(full)
 
 
 def fea_stock(con) -> dict:
@@ -413,19 +432,21 @@ def fea_inp(con, spec: dict, case: str) -> dict:
     return {"name": name + ".inp", "text": calculix.to_inp(m, case, name)}
 
 
-def fea_ccx(con, spec: dict, case: str, timeout: int = 600) -> dict:
+def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
     """แก้โมเดลเดียวกันด้วย CalculiX แล้วเทียบกับผลของ RRS FEA: แรงที่จุดรองรับและระยะเคลื่อนตัว"""
     import os
     import re
     import subprocess
     import time
     import numpy as np
-    exe = ccx_find(con)
+    with db or _nolock():
+        exe = ccx_find(con)
+        full = _fea_spec(con, spec) if exe else None
     if not exe:
         raise ValueError("ยังไม่พบตัวแก้ CalculiX — ใส่ตำแหน่งโฟลเดอร์ PrePoMax หรือไฟล์ ccx ในช่องตั้งค่าก่อน")
     body = _fea_body()
     from .fea import calculix, solver
-    m, meta = body.build(_fea_spec(con, spec))
+    m, meta = body.build(full)
     lc = next((c for c in m.cases if c.name == case), None)
     if lc is None:
         raise ValueError(f"ไม่พบกรณีโหลด '{case}'")
@@ -435,7 +456,9 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600) -> dict:
     job = re.sub(r"[^A-Za-z0-9_]", "_", f"rrs_{meta['spec']['kind']}_{case}")
     for ext in ("inp", "dat", "frd", "sta", "cvg", "12d"):
         (work / f"{job}.{ext}").unlink(missing_ok=True)
-    (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job), encoding="ascii")
+    sids: dict = {}
+    (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job, shell_print=("floor",), shell_ids=sids),
+                                     encoding="ascii")
     t0 = time.time()
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
@@ -466,12 +489,51 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600) -> dict:
                  "ccx": float(-uc[k, 2]) / gf})
     rows.append({"what": "ระยะเคลื่อนตัวสูงสุดทั้งโมเดล", "unit": "มม.", "rrs": float(np.abs(ur).max()) / gf,
                  "ccx": float(np.abs(uc).max()) / gf})
+    rows += _ccx_floor_rows(m, meta, lc, r, calculix.read_stress(dat.read_text(errors="replace")), sids, gf)
     for row in rows:
         ref = max(abs(row["rrs"]), abs(row["ccx"]))
         row["diff_pct"] = 100 * (row["ccx"] - row["rrs"]) / ref if ref > 1e-9 else 0.0
     rms = float(np.sqrt((uc[:, 2] ** 2).mean() / max((ur[:, 2] ** 2).mean(), 1e-30)))
-    worst = max(abs(x["diff_pct"]) for x in rows)
+    worst = max(abs(x["diff_pct"]) for x in rows if not x.get("info"))
     return {"case": case, "title": lc.title, "rows": rows, "shape_ratio": rms, "max_diff_pct": worst,
             "agree": "good" if worst <= 5 else "fair" if worst <= 15 else "poor",
             "exe": exe, "seconds": round(time.time() - t0, 1), "file": str(work / f"{job}.inp"),
             "nodes": len(m.xyz)}
+
+
+CCX_HOT_R = 100.0       # มม. — รัศมีรอบจุดต่อแข็งเกร็งและจุดรองรับที่ความเค้นแผ่นขึ้นกับ Mesh (ยอดเฉพาะจุด) ไม่นำมาเทียบ
+
+
+def _ccx_floor_rows(m, meta, lc, r, S: dict, sids: dict, gf: float) -> list:
+    """เทียบความเค้นแผ่นพื้น RRS กับ CalculiX ที่ผิวแผ่น ณ จุดเกาส์ — นอกรัศมี 100 มม. จากตัวต่อและจุดรองรับ
+    (ที่จุดต่อ ความเค้นโตขึ้นเรื่อย ๆ เมื่อ Mesh ละเอียดขึ้น ทั้งสองโปรแกรม จึงแสดงเป็นข้อมูลแยก ไม่นำมาตัดสินว่าตรงกัน)"""
+    import numpy as np
+    from .fea import calculix
+    X = m.coords
+    floor = [(e, k) for e, k in sids.items() if m.shells[k].group == "floor" and e in S]
+    if not floor:
+        return []
+    hot = set(m.supports.get(lc.support, {})) | set(meta.get("hot") or [])
+    hot |= {n for b in m.beams if b.rigid for n in (b.n1, b.n2)}
+    hot |= {n for n, _f in lc.node_forces}
+    H = X[sorted(hot)] if hot else np.zeros((0, 3))
+    conn = np.array([m.shells[k].nodes for _e, k in floor])
+    if len(H):
+        P = X[conn.ravel()]
+        d = np.full(len(P), np.inf)
+        for a in range(0, len(H), 256):                      # ทีละชุด ไม่จองเมทริกซ์ระยะทั้งก้อน
+            d = np.minimum(d, np.linalg.norm(P[:, None, :] - H[None, a:a + 256, :], axis=2).min(axis=1))
+        near = (d.reshape(conn.shape) < CCX_HOT_R).any(axis=1)
+    else:
+        near = np.zeros(len(floor), bool)
+    rv = np.array([float(r["shell_vm"][k]) for _e, k in floor])
+    cv = np.array([calculix.shell_surface_vm(S[e]) for e, _k in floor])
+    unit = "MPa" + (f" (× {gf:g})" if abs(gf - 1) > 1e-9 else "")
+    out = []
+    if (~near).any():
+        out.append({"what": f"ความเค้นแผ่นพื้นสูงสุด (ห่างจุดต่อ/จุดรองรับเกิน {CCX_HOT_R:g} มม.)", "unit": unit,
+                    "rrs": float(rv[~near].max()), "ccx": float(np.nanmax(cv[~near])), "key": "floor_vm"})
+    if near.any():
+        out.append({"what": "ยอดความเค้นแผ่นพื้นที่จุดต่อ (ขึ้นกับขนาด Mesh — แสดงเป็นข้อมูล ไม่นำมาเทียบ)", "unit": unit,
+                    "rrs": float(rv[near].max()), "ccx": float(np.nanmax(cv[near])), "key": "floor_vm_hot", "info": True})
+    return out

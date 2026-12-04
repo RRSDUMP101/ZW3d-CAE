@@ -730,6 +730,190 @@ ok("ใบสั่งงาน หน้าตัดประกอบ: ชิ�
    and abs(_tw[1]["kg"] - _kg1) < 0.2 and "ไม่ใช้แล้ว" in _tw[2]["action"] and _tw[2]["kg"] == 0
    and "75" in _tw[2]["sec"], str([(r["action"], r["kg"]) for r in _tw]))
 
+# ------------------------------------------------------------------ 2.12 ขั้น 2: แบบที่บันทึกไว้ ค่าตัวอย่าง ค่าผิด เครื่องสำนักงาน CalculiX
+print("\n[2.12-2] แบบจากรุ่นเก่า · ค่าตัวอย่าง · ค่าที่เป็นไปไม่ได้ · หน่วยความจำ · ตรวจซ้ำด้วย CalculiX")
+import json as _json      # noqa: E402
+import re as _re          # noqa: E402
+import sqlite3 as _sq     # noqa: E402
+from rrs_cae.fea import report as _rep, specver  # noqa: E402
+# C1 แบบหางลากที่บันทึกจากรุ่น 2.6 (ยังไม่มีตัวเลือกโตงเตง) — ค่าตั้งต้นของ 2.6 ตามที่ service.fea_run บันทึกลงทะเบียน
+_old26 = {"kind": "trailer", "name": "หางลากตู้ทึบ Ford 5.70 × 1.80 ม.", "L": 5700.0, "W": 1800.0, "mesh": 75.0,
+          "floor": {"t": 3.0, "mat": "SS400"}, "cross": {"sec": "box 50x50x2.3", "pitch": 600, "first": 450, "mat": "SS400"},
+          "spine": {"sec": "box 75x38x3", "mat": "SS400"},
+          "rails": {"sec": "box 100x50x3 + box 75x38x3 ^62.5 >44", "spacing": 1712, "stacked": False, "mat": "SS400"},
+          "edge": {"front": "box 75x38x3", "rear": "box 75x38x3", "mat": "SS400"}, "extra_kg": 511, "unsprung_kg": 250,
+          "payload_kg": 3200.0, "df": 2.0,
+          "tow": {"coupling_x": -1556, "axle_x": 2634, "hanger_dx": 490, "drawbar": "box 100x50x3", "attach_x": 700,
+                  "tongue": True, "cross": "box 100x50x3"},
+          "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000}, {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
+          "rules": {"gross_max": 4500, "tare_max": 1300, "ball_min": 4.0, "ball_max": 10.0, "tail_drop": 20.0},
+          "limits": {"sf": 1.5, "floor_ratio": 150.0, "beam_ratio": 250.0, "cantilever_ratio": 125.0}}
+_mg = specver.migrate_saved(_old26)
+ok("แบบเก่า (ไม่มีเลขรุ่น): เติมโตงเตง = ไม่มี ตามที่เคยคำนวณ และขึ้นรายการให้ตรวจ",
+   _mg["tow"]["equalizer"] is False and _mg["v"] == specver.SPEC_VERSION
+   and any(a["p"] == ["tow.equalizer"] for a in _mg["assumed"]) and "equalizer" not in _old26["tow"])
+ok("แปลงซ้ำไม่เพิ่มรายการซ้ำ และแบบรุ่นปัจจุบันไม่ถูกแตะ", specver.migrate_saved(_mg) is _mg
+   and len(specver.migrate_saved({**_old26, "assumed": _mg["assumed"]})["assumed"]) == 1)
+ok("ค่าแบบที่ไม่มีเลขรุ่นในการคำนวณปกติ = แบบรุ่นนี้ (ยังมีโตงเตงตามแบบจริง)",
+   body.normalize({"kind": "trailer"})["tow"]["equalizer"] is True and body.normalize({"kind": "dump"})["v"] == specver.SPEC_VERSION)
+_rail = lambda r: max(k["value"] for c in r["cases"] for k in c["checks"] if k["part"] == "rail" and k["kind"] == "stress")
+_tdrop = lambda r: next(c["trailer"]["tail_drop"] for c in r["cases"] if c["key"] == "uniform")
+_r_as = body.analyze(_old26, detail=False)
+_r_mg = body.analyze(_mg, detail=False)
+near("แบบหางลาก 2.6 เปิดใน 2.12: ความเค้นคานยาวเท่าตอนบันทึก (2.6 = 376.4 MPa · ไม่แปลง = 438)", _rail(_r_mg), 376.4, 1.0)
+near("แบบหางลาก 2.6 เปิดใน 2.12: ท้ายตกเท่าตอนบันทึก (2.6 = 48.57 มม.)", _tdrop(_r_mg), 48.57, 0.5)
+ok("ถ้าไม่แปลง ผลเปลี่ยนเอง (+16 %) ทั้งที่แบบไม่ได้เปลี่ยน", _rail(_r_as) > 1.1 * _rail(_r_mg), f"{_rail(_r_as):.1f} MPa")
+with tempfile.TemporaryDirectory() as _tmp:
+    from rrs_cae.db import repo as _repo
+    _con = _repo.connect(Path(_tmp, "t.db"))
+    _repo.init(_con)
+    _con.execute("INSERT INTO fea_model (name,kind,spec,status,summary,rev,created_at,updated_at) VALUES (?,?,?,?,?,1,?,?)",
+                 ("เก่า", "trailer", _json.dumps(_old26, ensure_ascii=False), "fail", None, "2026-12-04", "2026-12-04"))
+    _con.execute("INSERT OR IGNORE INTO fea_rev (model_id,rev,name,spec,status,summary,saved_at) "
+                 "SELECT id,rev,name,spec,status,summary,updated_at FROM fea_model")
+    _mid = _con.execute("SELECT id FROM fea_model").fetchone()[0]
+    _row = _repo.fea_model_get(_con, _mid)
+    _rv = _repo.fea_rev_get(_con, _mid, 1)
+    _mid2 = _repo.fea_model_save(_con, None, "ใหม่", "dump", {"kind": "dump"}, "pass", None)
+    _raw = _json.loads(_con.execute("SELECT spec FROM fea_model WHERE id=?", (_mid2,)).fetchone()[0])
+    _con.close()
+ok("อ่านแบบเก่าจากทะเบียน (ฉบับล่าสุดและประวัติ) ได้แบบที่แปลงแล้ว", _row["spec"]["tow"]["equalizer"] is False
+   and _rv["spec"]["tow"]["equalizer"] is False and _row["spec"]["v"] == specver.SPEC_VERSION)
+ok("บันทึกแบบแล้วติดเลขรุ่นของรูปแบบค่าแบบ", _raw.get("v") == specver.SPEC_VERSION)
+# C2 ค่าตัวอย่าง: อยู่ในรายการเฉพาะแบบใหม่จากหน้าจอ ไม่อยู่ใน defaults()/normalize()
+_ex = body.EXAMPLE_ASSUMED["dump"]
+_nd = body.normalize({"kind": "dump"})
+ok("ค่าตั้งต้นดั้มพ์ไม่มีรายการ 'ค่าตัวอย่าง' ในตัว (ยืนยันแล้วไม่กลับมาเอง)",
+   "assumed" not in body.defaults("dump") and "assumed" not in _nd and not body.is_example(_nd))
+ok("รายการค่าตัวอย่างชี้ช่องที่มีอยู่จริงในฟอร์ม", all(body._get(_nd, p) is not None for a in _ex for p in a["p"])
+   and all(a["k"] == "example" for a in _ex))
+_rx = body.analyze({**_nd, "mesh": 100, "assumed": [dict(a) for a in _ex]}, detail=False)
+_h1, _h0 = _rep.html({**_rx, "pending": []}), _rep.html({**d, "pending": []})
+ok("รายงานของแบบที่ยังเป็นค่าตัวอย่าง: ประทับ 'ห้ามใช้อ้างอิงการผลิต' · แบบจริงไม่ประทับ",
+   body.EXAMPLE_STAMP in _h1 and "ค่าตัวอย่าง" not in _h0)
+# C3 ค่าที่เป็นไปไม่ได้: บอกช่องที่ต้องแก้เป็นภาษาไทย (เดิม: คำนวณเงียบ ๆ, HTTP 500, หรือ "ค่าที่กรอกไม่ครบ: 42")
+_bad = [({"kind": "dump", "cross": {"pitch": 0}}, "ระยะห่างคานขวาง"),
+        ({"kind": "dump", "cross": {"pitch": -400}}, "ระยะห่างคานขวาง"),
+        ({"kind": "dump", "lift": {"cyl_angle": 0}}, "มุมกระบอก"),
+        ({"kind": "dump", "lift": {"cyl_angle": 90}}, "มุมกระบอก"),
+        ({"kind": "dump", "lift": {"hinge_x": 5000}}, "บานพับท้าย"),
+        ({"kind": "dump", "lift": {"cyl_x": 2400}}, "หัวกระบอก"),
+        ({"kind": "dump", "sides": {"h": -100}}, "ความสูงฝาข้าง"),
+        ({"kind": "dump", "point": {"kg": -50}}, "ของหนักชิ้นเดียว"),
+        ({"kind": "dump", "bulk": {"rho": 0}}, "ความหนาแน่น"),
+        ({"kind": "dump", "floor": {"mat": "SS-400"}}, "ไม่รู้จักวัสดุ"),
+        ({"kind": "dump", "L": ""}, "ความยาวพื้น"),
+        ({"kind": "dump", "rails": {"spacing": 0}}, "ระยะห่างคานยาว"),
+        ({"kind": "trailer", "tow": {"axle_x": 6000}}, "ศูนย์ชุดเพลา"),
+        ({"kind": "trailer", "tow": {"axle_x": -100}}, "ศูนย์ชุดเพลา"),
+        ({"kind": "trailer", "tow": {"coupling_x": 0}}, "หัวลาก"),
+        ({"kind": "trailer", "pallets": [{"kg": 1600, "x": 9000, "a": 1200, "b": 1000}]}, "พาเลทใบที่ 1"),
+        ({"kind": "trailer", "pallets": [{"kg": "หนึ่งพัน", "x": 1000, "a": 1200, "b": 1000}]}, "ตัวเลข"),
+        ({"kind": "flat", "mounts": {"x": [27, 783, 1675, 2660]}, "rails": {"x1": 2633}}, "จุดยึด")]
+_miss = []
+for _sp, _word in _bad:
+    try:
+        body.normalize(_sp)
+        _miss.append((_sp, "ไม่แจ้ง"))
+    except ValueError as _e:
+        if _word not in str(_e) or not _re.search("[฀-๿]", str(_e)):
+            _miss.append((_sp, str(_e)))
+ok(f"ค่าที่เป็นไปไม่ได้ {len(_bad)} แบบ: แจ้งเป็นภาษาไทยพร้อมชื่อช่อง", not _miss, str(_miss[:2]))
+for _t in ("box 100x50x30", "pipe 60x30", "channel 75x40x40", "c 180x70x2x3"):
+    try:
+        sx.parse(_t)
+        ok(f"หน้าตัด '{_t}' ที่เป็นไปไม่ได้ถูกปฏิเสธ (เดิม A = 5,400 มม.² มากกว่าแท่งตัน)", False)
+    except ValueError as _e:
+        ok(f"หน้าตัด '{_t}' ที่เป็นไปไม่ได้ถูกปฏิเสธ (เดิม A = 5,400 มม.² มากกว่าแท่งตัน)", "เป็นไปไม่ได้" in str(_e), str(_e)[:60])
+try:
+    body.build({"kind": "dump", "point": {"kg": 300, "x": 2390, "y": 2000, "a": 200, "b": 200}})
+    ok("ของหนักชิ้นเดียววางนอกพื้น: แจ้ง ไม่ยืดพื้นออกไปเอง", False)
+except ValueError as _e:
+    ok("ของหนักชิ้นเดียววางนอกพื้น: แจ้ง ไม่ยืดพื้นออกไปเอง", "นอกพื้น" in str(_e) or "ตำแหน่งของหนัก" in str(_e), str(_e))
+# น้ำหนักบรรทุกที่แสดง = น้ำหนักที่ลงโครงจริงทุกกรณี (เดิม หางลากยาว 5.1 ม. กรณีของอยู่ครึ่งท้าย ลง 3,212.5 กก. แต่แสดง 3,200)
+_t51 = body.analyze({"kind": "trailer", "L": 5100, "mesh": 75, "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000},
+                                                                          {"kg": 1600, "x": 3800, "a": 1200, "b": 1000}]}, detail=False)
+_gap = max(abs(c["total_kg"] - _t51["mass"]["body_kg"] - c["payload_kg"]) for c in _t51["cases"])
+ok("น้ำหนักที่ลงโครงเท่าน้ำหนักบรรทุกที่แสดงทุกกรณี (หางลาก 5.1 ม. กรณีครึ่งท้าย เดิมเกิน 12.5 กก.)", _gap < 0.05, f"{_gap:.3f} กก.")
+# C4 หน่วยความจำ: ประมาณก่อนจองเมทริกซ์ ไม่พอ = ข้อความไทย (เดิม Mesh 20 ใช้ 9.4 GB 248 วินาที หรือ MemoryError ภาษาอังกฤษ)
+solver.MEM_LIMIT = 1e8
+try:
+    body.analyze({"kind": "dump", "mesh": 100}, detail=False)
+    ok("หน่วยความจำไม่พอ: แจ้งเป็นภาษาไทยก่อนเริ่มแก้สมการ", False)
+except ValueError as _e:
+    ok("หน่วยความจำไม่พอ: แจ้งเป็นภาษาไทยก่อนเริ่มแก้สมการ", "หน่วยความจำ" in str(_e) and "Mesh" in str(_e), str(_e)[:70])
+finally:
+    solver.MEM_LIMIT = None
+body.analyze({"kind": "dump", "mesh": 50}, detail=False)
+ok("ประมาณหน่วยความจำ ดั้มพ์ Mesh 50: 1–3 GB (วัดจริง 0.5 GB)", 1e9 < solver.LAST_NEED < 3e9, f"{solver.LAST_NEED / 1e9:.2f} GB")
+ok("Mesh หยาบกว่า 75 มม.: ผลบอกว่าความเค้นอาจต่ำกว่าจริง · 75 มม. ไม่เตือน",
+   "mesh_note" in _rx and "mesh_note" not in body.analyze({"kind": "trailer"}, detail=False))
+# A11 CalculiX: เครื่องหมายระยะเยื้องศูนย์คานถูก (เดิมคานใต้พื้นไปอยู่เหนือพื้น) · เทียบความเค้นแผ่นพื้น
+_cm = Model()
+_ns = [_cm.node(100.0 * k, 0.0, 0.0) for k in range(21)]
+_bs = sx.parse("box 100x50x3")
+for _a, _b in zip(_ns, _ns[1:]):
+    _cm.beam(_a, _b, _bs, ST, "rail", off=(0.0, 30.0, -51.5))
+_cm.fix(_ns[0], "x y z rx ry rz", "c")
+_cm.case("ax", "c").node_forces = [(_ns[-1], (10000.0, 0, 0, 0, 0, 0))]
+_cinp = calculix.to_inp(_cm, "ax", "offs")
+_o1 = [float(v) for v in _re.findall(r"OFFSET1=(-?[0-9.eE+-]+)", _cinp)]
+ok("ไฟล์ .inp: คานที่ศูนย์อยู่ต่ำกว่าจุดต่อ เขียน OFFSET1 เป็นบวกทุกชิ้น (ระยะจากศูนย์ชิ้นถึงจุดต่อ)", _o1 and min(_o1) > 0, str(_o1[:4]))
+_ur = solver.solve(_cm)["ax"]["u"][_ns[-1]]
+ok("RRS: ดึงคานที่ศูนย์อยู่ต่ำกว่าจุดต่อ ปลายคานโก่งลง (uz < 0) และเยื้องข้าง +y โก่งไป +y", _ur[2] < 0 and _ur[1] > 0,
+   f"uz {_ur[2]:.3f} uy {_ur[1]:.3f}")
+if ccx:
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(_cinp, encoding="ascii")
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        _dc = calculix.read_dat(Path(tmp, "j.dat").read_text())
+    _uc = _dc["u"][_ns[-1]]
+    near("CalculiX แรงตามแนวที่ปลาย (เยื้อง z −51.5): ระยะโก่ง uz ทิศและขนาดเท่า RRS", _uc[2], float(_ur[2]), 1.0)
+    near("CalculiX แรงตามแนวที่ปลาย (เยื้อง y +30): ระยะโก่ง uy ทิศและขนาดเท่า RRS", _uc[1], float(_ur[1]), 1.0)
+    # แผ่นวางอิสระสี่ด้าน: ความเค้นกลางแผ่นที่อ่านจากไฟล์ .dat ของ CalculiX = RRS = ตำรา (0.0479 qa² → 115 MPa)
+    _pm = Model()
+    _xs = np.linspace(0, 1000.0, 9)
+    for i in range(8):
+        for j in range(8):
+            _pm.shell(_pm.node(_xs[i], _xs[j], 0), _pm.node(_xs[i + 1], _xs[j], 0), _pm.node(_xs[i + 1], _xs[j + 1], 0),
+                      _pm.node(_xs[i], _xs[j + 1], 0), 5.0, ST, "floor")
+    for i in range(9):
+        for j in range(9):
+            if i in (0, 8) or j in (0, 8):
+                _pm.fix(_pm.node(_xs[i], _xs[j], 0), "z")
+    _pm.fix(_pm.node(0, 0, 0), "x y")
+    _pm.fix(_pm.node(1000.0, 0, 0), "y")
+    _pm.case("q").shell_traction = [(i, (0, 0, -0.01)) for i in range(len(_pm.shells))]
+    _pr = solver.solve(_pm)["q"]
+    _ids = {}
+    _pinp = calculix.to_inp(_pm, "q", "plate", shell_print=("floor",), shell_ids=_ids)
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(_pinp, encoding="ascii")
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        _S = calculix.read_stress(Path(tmp, "j.dat").read_text())
+    _X = _pm.coords
+    _cen = {e: _X[list(_pm.shells[k].nodes)].mean(axis=0) for e, k in _ids.items()}
+    _ec = min(_cen, key=lambda e: np.linalg.norm(_cen[e][:2] - 500.0))
+    near("CalculiX: อ่านความเค้นผิวแผ่นกลางแผ่นจากไฟล์ .dat ได้ตรงตำรา", calculix.shell_surface_vm(_S[_ec]),
+         0.0479 * 6 * 0.01 * 1e6 / 25, 2.0)
+    near("CalculiX เทียบ RRS: ความเค้นผิวแผ่นกลางแผ่นตรงกัน", calculix.shell_surface_vm(_S[_ec]),
+         float(_pr["shell_vm"][_ids[_ec]]), 1.0)
+    from rrs_cae import service as _svc
+    _lc = next(c for c in m.cases if c.name == "lift")
+    _sid = {}
+    _finp = calculix.to_inp(m, "lift", "fl", shell_print=("floor",), shell_ids=_sid)
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(_finp, encoding="ascii")
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        _FS = calculix.read_stress(Path(tmp, "j.dat").read_text())
+    _fr = {x["key"]: x for x in _svc._ccx_floor_rows(m, meta, _lc, r, _FS, _sid, _lc.info["gf"])}
+    ok("ตรวจซ้ำด้วย CalculiX (ดั้มพ์ยกเท): เทียบความเค้นแผ่นพื้นนอกจุดต่อ ต่างกันไม่เกิน 20 % · ยอดที่จุดต่อเป็นข้อมูล",
+       "floor_vm" in _fr and abs(_fr["floor_vm"]["ccx"] / _fr["floor_vm"]["rrs"] - 1) < 0.2
+       and _fr.get("floor_vm_hot", {}).get("info") is True,
+       f'RRS {_fr["floor_vm"]["rrs"]:.1f} ccx {_fr["floor_vm"]["ccx"]:.1f} MPa' if "floor_vm" in _fr else str(_fr))
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (ตรวจเครื่องหมายระยะเยื้อง และความเค้นแผ่นด้วย CalculiX)")
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

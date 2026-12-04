@@ -202,6 +202,23 @@ try:
         {"name": "RRS CAE 3.1", "body": 'a <!-- rrs-cae: {"version": "3.2", "build": "B"} -->',
          "html_url": "u"}) == ("3.2", "B", "u"))
     ok("ไม่มีเครื่องหมาย ใช้ชื่อ Release", system.update_parse({"name": "RRS CAE 3.1 · Windows"})[0] == "3.1")
+    from rrs_cae.db import repo as _repo
+    _st = T / "unit_starter"
+    for _f in ("cad/abc-flat.json", "exports/Study/traceability.csv", "certs/c.pdf", "ccx/j.inp"):
+        (_st / _f).parent.mkdir(parents=True, exist_ok=True)
+        (_st / _f).write_bytes(b"x")
+    shutil.copy2(SEED / "rrs.db", _st / "rrs.db")
+    _keep = (_repo.SEED_DIR, _repo.DATA_DIR, _repo.DB_PATH, _repo.legacy_dirs)
+    _repo.SEED_DIR, _repo.DATA_DIR, _repo.DB_PATH = _st, T / "unit_seeded", T / "unit_seeded" / "rrs.db"
+    _repo.legacy_dirs = lambda: []
+    try:
+        _repo.seed()
+    finally:
+        _repo.SEED_DIR, _repo.DATA_DIR, _repo.DB_PATH, _repo.legacy_dirs = _keep
+        _repo.SEEDED = None
+    _got = sorted(f.relative_to(T / "unit_seeded").as_posix() for f in (T / "unit_seeded").rglob("*") if f.is_file())
+    ok("ข้อมูลตั้งต้นที่คัดลอกให้ผู้ใช้ใหม่: ไม่มี Mesh จากไฟล์แบบ (cad) ไฟล์ส่งออก (exports) และไฟล์ทำงาน ccx",
+       _got == ["certs/c.pdf", "rrs.db"], str(_got))
     del os.environ["RRS_CAE_DATA"]
 
     # ---------------------------------------------------------------- เปิดครั้งแรก

@@ -36,7 +36,7 @@ _TOP = {"name": "ชื่อแบบ", "customer": "ลูกค้า", "so_n
         "L": "ความยาวพื้น (มม.)", "W": "ความกว้างพื้น (มม.)", "mesh": "ขนาด Mesh (มม.)",
         "payload_kg": "น้ำหนักบรรทุกพิกัด (กก.)", "df": "ตัวคูณแรงกระแทกขณะวิ่ง", "df_lift": "ตัวคูณตอนเริ่มยก",
         "extra_kg": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล (กก.)", "unsprung_kg": "ล้อ เพลา แหนบ (กก.)", "pallets": "พาเลท"}
-_SKIP = {"cad", "assumed", "materials", "id", "rev"}
+_SKIP = {"cad", "assumed", "materials", "id", "rev", "v"}
 _ORDER = list(_TOP) + list(_GROUP)
 
 

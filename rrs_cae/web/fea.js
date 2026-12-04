@@ -439,6 +439,7 @@ const FEA = (() => {
     r.pending.splice(i, 1);
     st.spec.assumed = (st.spec.assumed || []).filter(a => a.t !== q.text);
     if (!st.spec.assumed.length) delete st.spec.assumed;
+    r.example = (st.spec.assumed || []).some(a => a.k === "example");
     r.saved = false; st.touched = true; keep(); renderDocs();
     log(`ยืนยันค่าตั้งต้นแล้ว: ${q.text}`, "o");
   }
@@ -601,7 +602,7 @@ const FEA = (() => {
       + fld("น้ำหนักบรรทุกพิกัด", N("payload_kg", "kg", 50))
       + fld("ตัวคูณแรงกระแทกขณะวิ่ง", N("df", "", 0.1))
       + (k === "dump" ? fld("ตัวคูณตอนเริ่มยก", N("df_lift", "", 0.1)) : "")
-      + fld("ขนาด Mesh", N("mesh", "mm", 5)));
+      + fld("ขนาด Mesh (ใช้ตัดสินแบบ: ไม่เกิน 75)", N("mesh", "mm", 5)));
     h += sec("แผ่นพื้น",
       fld("ความหนา", N("floor.t", "mm", 0.1)) + fld("วัสดุ", M("floor.mat"))
       + fld("", B("floor.structural", "เชื่อมติดโครง (ช่วยรับแรงดัด)"), "full"));
@@ -1652,9 +1653,10 @@ const FEA = (() => {
       const word = { good: "ตรงกันดี", fair: "ใกล้เคียง", poor: "ต่างกันมาก ควรตรวจโมเดล" }[x.agree];
       h += `<div class="panel"><h3>ตรวจซ้ำด้วย CalculiX — ${esc(x.title)} <span class="tag ${x.agree === "good" ? "pass" : x.agree === "fair" ? "warn" : "fail"}">${word}</span></h3>
         <div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th class="num">RRS FEA</th><th class="num">CalculiX</th><th class="num">ต่างกัน</th></tr></thead><tbody>
-        ${x.rows.map(q => `<tr><td>${esc(q.what)}</td><td class="num">${f(q.rrs, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${f(q.ccx, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${q.diff_pct >= 0 ? "+" : ""}${f(q.diff_pct, 1)} %</td></tr>`).join("")}
+        ${x.rows.map(q => `<tr${q.info ? ' class="muted"' : ""}><td>${esc(q.what)}</td><td class="num">${f(q.rrs, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${f(q.ccx, q.unit === "มม." ? 3 : 1)} ${q.unit}</td><td class="num">${q.info ? "ไม่นำมาเทียบ" : `${q.diff_pct >= 0 ? "+" : ""}${f(q.diff_pct, 1)} %`}</td></tr>`).join("")}
         </tbody></table></div>
-        <p class="note">CalculiX แก้โมเดลเดียวกัน (${n0(x.nodes)} จุดต่อ เอลิเมนต์ S8R/B32R) ใน ${x.seconds} วินาที · โหลดชุดเดียวกัน · ค่าไม่คูณตัวคูณแรงกระแทก
+        <p class="note">CalculiX แก้โมเดลเดียวกัน (${n0(x.nodes)} จุดต่อ เอลิเมนต์ S8R/B32R) ใน ${x.seconds} วินาที · โหลดชุดเดียวกัน · แรงและระยะไม่คูณตัวคูณแรงกระแทก ความเค้นคูณแล้ว (เหมือนตารางผลตรวจ)
+        · ความเค้นแผ่นพื้นเทียบที่ผิวแผ่น ณ จุดเกาส์ ห่างจุดต่อเกิน 100 มม. (ยอดที่จุดต่อขึ้นกับขนาด Mesh จึงไม่นำมาเทียบ)
         · คานสั้นที่รับแรงเฉือนมาก CalculiX จะแข็งกว่าเล็กน้อยเพราะคิดให้ปีกคานช่วยรับแรงเฉือน</p>
         <button class="btn ghost sm" data-fea="inp">ดาวน์โหลดไฟล์ .inp ของกรณีนี้</button></div>`;
     }
@@ -1691,7 +1693,10 @@ const FEA = (() => {
     const head = `<div class="pg-head"><div><h2>${esc(r.name)} ${tag(r.status)}${pend.length && r.status !== "fail" ? ` <span class="tag warn" title="ผลนี้ยังไม่ใช่คำตอบสุดท้าย ดูรายการด้านล่าง">ยังตรวจไม่ครบ ${pend.length} ข้อ</span>` : ""}${st.dirty ? ` <span class="tag warn">แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่</span>` : ""}</h2>
       <p>${s.customer ? `ลูกค้า ${esc(s.customer)} · ` : ""}${KIND[r.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก. · ${repTxt}</p>
       <p class="sub">${n0(r.model.nodes)} จุดต่อ · ${n0(r.model.dof)} องศาอิสระ · Mesh ${r.model.mesh} มม. · ${r.seconds} วินาที</p></div>${btns}</div>`;
-    const pendHtml = (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
+    const pendHtml = (r.example ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
+        · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
+      + (r.mesh_note ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
+      + (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
         ถ้าจะผลิตด้วยเหล็กในสต็อก (${esc(st.grades.join(", "))}) ให้กด <b>แก้ค่า</b> เปลี่ยนวัสดุแล้ววิเคราะห์ใหม่ · ซื้อเกรดนี้เป็นประจำ: เพิ่มใน "สต็อกเหล็ก"</div>` : "")
       + (pend.length ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>
         <ul>${pend.map((q, i) => `<li>${esc(q.text)} <span class="pend-btns">${q.p && q.p.length ? `<button class="btn sm ghost" data-fea-fix="${esc(q.p[0])}">แก้ค่า</button>` : ""}${q.key === "assumed" ? `<button class="btn sm ghost" data-fea-pend="${i}" title="ยืนยันว่าค่าตั้งต้นนี้ตรงกับของจริงแล้ว">ค่านี้ถูกแล้ว</button>` : ""}</span></li>`).join("")}</ul></div>` : "");

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import grades
+from ..fea.specver import SPEC_VERSION, migrate_saved      # ไม่ใช้ numpy
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -128,7 +129,7 @@ def seed() -> dict | None:
             return SEEDED
     if (SEED_DIR / "rrs.db").is_file():
         shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
-            "backups", "ccx", "install.json", "*.log", "*.db-wal", "*.db-shm"))
+            "backups", "ccx", "cad", "exports", "install.json", "*.log", "*.db-wal", "*.db-shm"))
         SEEDED = {"origin": "seed", "from": ""}
         return SEEDED
     return None
@@ -457,7 +458,8 @@ def _fea_row(r) -> dict | None:
     if r is None:
         return None
     d = dict(r)
-    d["spec"] = json.loads(d["spec"])
+    # แบบที่บันทึกจากโปรแกรมรุ่นเก่า: เติมค่าที่เพิ่มภายหลังให้ได้โครงสร้างเดิม (ไม่ใช่ค่าตั้งต้นของรุ่นนี้)
+    d["spec"] = migrate_saved(json.loads(d["spec"]))
     d["summary"] = json.loads(d["summary"]) if d.get("summary") else None
     return d
 
@@ -472,7 +474,7 @@ def fea_model_get(con, mid: int) -> dict | None:
 
 def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
                    status: str | None, summary: dict | None, so_no: str | None = None) -> int:
-    js = json.dumps(spec, ensure_ascii=False)
+    js = json.dumps({**spec, "v": spec.get("v") or SPEC_VERSION}, ensure_ascii=False)     # รุ่นของรูปแบบค่าแบบ
     sm = json.dumps(summary, ensure_ascii=False) if summary is not None else None
     if mid and fea_model_get(con, mid):
         con.execute("UPDATE fea_model SET name=?, kind=?, spec=?, status=?, summary=?, so_no=?, "

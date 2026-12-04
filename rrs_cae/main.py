@@ -45,6 +45,9 @@ class Server(ThreadingHTTPServer):
 CON = None
 SRV = None
 LOCK = threading.Lock()
+# งานคำนวณ FE (วิเคราะห์ บรรทุกสูงสุด ตรวจด้วย CalculiX) ทีละงาน — แยกจาก LOCK ของฐานข้อมูล
+# ระหว่างคำนวณหน้าจออื่น (ทะเบียน ใบเซอร์ สถานะ) ยังใช้งานได้ และสองงานไม่แย่งหน่วยความจำกัน
+FEA_LOCK = threading.Lock()
 
 
 class ApiError(Exception):
@@ -306,18 +309,54 @@ def api_upload_pdf(name: str, data: bytes):
 
 
 # ------------------------------------------------------------ RRS FEA
+MEM_MSG = ("หน่วยความจำเครื่องไม่พอสำหรับ Mesh ขนาดนี้ — เพิ่มขนาด Mesh (เช่น 50 มม.) แล้วคำนวณใหม่ "
+           "หรือปิดโปรแกรมอื่นที่ใช้หน่วยความจำมาก")
+
+
+def _fea_msg(e: Exception) -> str | None:
+    """ข้อความภาษาไทยที่บอกผู้ใช้ว่าต้องแก้อะไร — None = ไม่ใช่ความผิดพลาดจากค่าที่กรอก"""
+    if isinstance(e, MemoryError):
+        return MEM_MSG
+    if isinstance(e, ValueError):
+        s = str(e)
+        if s.startswith("could not convert"):                 # float('abc') ที่ยังหลุดการตรวจในฟอร์ม
+            return "ค่าที่กรอกต้องเป็นตัวเลข: " + s.split(":", 1)[-1].strip()
+        return s
+    if isinstance(e, KeyError):
+        k = e.args[0] if e.args else ""
+        if isinstance(k, str):
+            return f"ค่าที่กรอกไม่ครบ: '{k}'"
+        return "ค่าที่กรอกไม่ถูกต้อง — ตำแหน่งที่กรอกอาจอยู่นอกพื้นหรือนอกช่วงคานยาว ตรวจตำแหน่งในฟอร์ม"
+    if isinstance(e, (ZeroDivisionError, IndexError, TypeError)):
+        return ("ค่าที่กรอกไม่ถูกต้อง — ตรวจว่าระยะ ขนาด และน้ำหนักเป็นตัวเลขที่มากกว่าศูนย์ "
+                "และตำแหน่งทั้งหมดอยู่บนพื้น")
+    return None
+
+
 def _fea_error(fn):
     try:
         return fn()
-    except (ValueError, KeyError) as e:
-        raise ApiError(str(e) if isinstance(e, ValueError) else f"ค่าที่กรอกไม่ครบ: {e}") from e
+    except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
+        raise ApiError(_fea_msg(e), 507 if isinstance(e, MemoryError) else 400) from e
+
+
+def _fea_job(fn):
+    """งานคำนวณ FE: ทีละงาน (FEA_LOCK) และไม่ถือ LOCK ของฐานข้อมูลระหว่างคำนวณ — ส่วนที่อ่าน/เขียนฐานข้อมูลถือ LOCK เอง"""
+    with FEA_LOCK:
+        return _fea_error(fn)
 
 
 def api_fea_defaults(q, _b):
     from .fea import sections as fs
     kind = q.get("kind", ["dump"])[0]
     stock = _fea_error(lambda: service.fea_stock(CON)["stock"])
-    return {"spec": _fea_error(lambda: service._fea_body().normalize({"kind": kind})),
+    spec = _fea_error(lambda: service._fea_body().normalize({"kind": kind}))
+    # แบบใหม่จากค่าตั้งต้นที่เป็นตัวอย่าง (ดั้มพ์): ติดรายการ "ค่าตัวอย่าง" จนกว่าผู้ใช้จะแก้หรือยืนยันแต่ละเรื่อง
+    # ใส่ที่นี่เท่านั้น ไม่ใส่ใน body.defaults() — normalize เติมค่าตั้งต้นให้ทุกแบบ รายการจะกลับมาหลังผู้ใช้ยืนยันแล้ว
+    ex = service._fea_body().EXAMPLE_ASSUMED.get(kind)
+    if ex:
+        spec["assumed"] = [dict(a) for a in ex]
+    return {"spec": spec,
             "materials": _fea_error(lambda: service.fea_materials(CON)),
             "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON),
             "stock_grades": stock["grades"],
@@ -326,12 +365,12 @@ def api_fea_defaults(q, _b):
 
 def api_fea_run(_q, body):
     mid = body.get("id")
-    return _fea_error(lambda: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
-                                              bool(body.get("save")), body.get("detail", True)))
+    return _fea_job(lambda: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
+                                            bool(body.get("save")), body.get("detail", True), db=LOCK))
 
 
 def api_fea_capacity(_q, body):
-    return _fea_error(lambda: service.fea_capacity(CON, body.get("spec") or {}))
+    return _fea_job(lambda: service.fea_capacity(CON, body.get("spec") or {}, db=LOCK))
 
 
 JOBS: dict = {}              # งานแก้แบบที่รันเบื้องหลัง: id → {done, progress, result, error}
@@ -341,7 +380,7 @@ def api_fea_advise(_q, body):
     """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
     work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
     if body.get("wait"):
-        return _fea_error(work)
+        return _fea_error(work)            # ถือ LOCK อยู่แล้ว (เรียกผ่านตัวจัดเส้นทางปกติ)
     jid = f"{int(time.time() * 1000):x}{len(JOBS):x}"
     job = JOBS[jid] = {"done": False, "progress": {"text": "เริ่มคำนวณ", "runs": 0}, "result": None, "error": None,
                        "t0": time.time()}
@@ -351,8 +390,8 @@ def api_fea_advise(_q, body):
     def run():
         try:
             job["result"] = work(lambda p: job.__setitem__("progress", p))
-        except (ValueError, KeyError) as e:
-            job["error"] = str(e) if isinstance(e, ValueError) else f"ค่าที่กรอกไม่ครบ: {e}"
+        except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
+            job["error"] = _fea_msg(e)
         except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
             job["error"] = f"คำนวณไม่สำเร็จ: {e}"
         job["done"] = True
@@ -491,7 +530,7 @@ def api_fea_inp(_q, body):
 
 
 def api_fea_ccx(_q, body):
-    return _fea_error(lambda: service.fea_ccx(CON, body.get("spec") or {}, body.get("case") or ""))
+    return _fea_job(lambda: service.fea_ccx(CON, body.get("spec") or {}, body.get("case") or "", db=LOCK))
 
 
 def api_fea_ccx_status(_q, _b):
@@ -710,6 +749,7 @@ ROUTES = {
     ("POST", "/api/backup/restore"): api_backup_restore,
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
+FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore}
 MAX_BACKUP = 2 * 1024 ** 3
 
@@ -843,6 +883,9 @@ class Handler(BaseHTTPRequestHandler):
                 "application/json"):
             raise ApiError("ต้องส่งเป็น JSON", 415)
         body = self._read_body() if self.command in ("POST", "PATCH") else {}
+        if fn in FEA_ROUTES:                     # ถือ LOCK เฉพาะตอนอ่าน/เขียนฐานข้อมูล ไม่ถือตลอดการคำนวณ
+            self._json(fn(q, body))
+            return
         with LOCK:
             self._json(fn(q, body))
 

@@ -21,6 +21,7 @@ import numpy as np
 from . import sections as sx
 from .model import Model, material
 from .solver import Unstable, solve
+from .specver import SPEC_VERSION, migrate_saved  # noqa: F401  (migrate_saved ใช้ที่ repo เมื่ออ่านแบบจากทะเบียน)
 
 G = 9810.0          # มม./วินาที²
 
@@ -114,6 +115,28 @@ def defaults(kind: str = "dump") -> dict:
     raise ValueError(f"ไม่รู้จักชนิดงาน '{kind}'")
 
 
+# ค่าตั้งต้นที่เป็นตัวอย่างล้วน (ไม่ได้มาจากแบบจริง): ติดไปกับแบบใหม่ที่หน้าจอขอค่าตั้งต้น (main.api_fea_defaults เท่านั้น)
+# อยู่ในรายการ "ยังตรวจไม่ครบ" และรายงานพิมพ์ "ค่าตัวอย่าง ห้ามใช้อ้างอิงการผลิต" จนกว่าผู้ใช้จะแก้ค่าหรือยืนยันทีละเรื่อง
+# ห้ามใส่ใน defaults(): normalize เติมค่าตั้งต้นให้ทุกแบบ รายการจะกลับมาเองหลังผู้ใช้ยืนยันแล้ว และติดไปกับแบบเก่าทุกแบบ
+EXAMPLE_ASSUMED = {
+    "dump": [
+        {"t": "ค่าตัวอย่าง: ขนาดพื้นและความสูงฝาข้างไม่ใช่แบบจริง — แก้ให้ตรงแบบที่จะผลิต",
+         "p": ["L", "W", "sides.h"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: ความหนาพื้นและหน้าตัดคานขวาง คานยาว คานขอบ ไม่ใช่แบบจริง",
+         "p": ["floor.t", "cross.sec", "rails.sec", "edge.sec"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: ตำแหน่งบานพับท้าย หัวกระบอก และมุมกระบอก ไม่ใช่แบบจริง",
+         "p": ["lift.hinge_x", "lift.cyl_x", "lift.cyl_angle"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: น้ำหนักบรรทุกพิกัดยังไม่ได้กำหนดตามงานจริง", "p": ["payload_kg"], "k": "example"},
+    ],
+}
+EXAMPLE_STAMP = "ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต"
+COARSE_MESH = 75.0      # Mesh หยาบกว่านี้ ความเค้นคานต่ำกว่าค่าที่ลู่เข้าแล้วราว 14–22 % (ตรวจกับกระบะดั้มพ์ Mesh 100–150)
+
+
+def is_example(spec: dict) -> bool:
+    return any(isinstance(a, dict) and a.get("k") == "example" for a in (spec or {}).get("assumed") or [])
+
+
 def _merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
@@ -126,21 +149,99 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+def _get(s: dict, path: str):
+    v = s
+    for k in path.split("."):
+        if not isinstance(v, dict):
+            return None
+        v = v.get(k)
+    return v
+
+
+def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_open=False,
+         unit="มม.", hint="", need=False) -> float | None:
+    """อ่านตัวเลขตามพาธ (เช่น 'lift.cyl_angle') แล้วตรวจช่วง — ผิดแล้วบอกเป็นภาษาไทยว่าช่องไหน กรอกไว้เท่าไร ต้องเป็นเท่าไร
+    คืนค่า (float) หรือ None ถ้าไม่ได้กรอกและไม่บังคับ · ไม่เขียนค่ากลับ"""
+    v = _get(s, path)
+    if v is None or v == "":
+        if need:
+            raise ValueError(f"ยังไม่ได้กรอก{label}")
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label}ต้องเป็นตัวเลข (กรอกไว้ '{v}')") from None
+    if not math.isfinite(x):
+        raise ValueError(f"{label}ต้องเป็นตัวเลข (กรอกไว้ '{v}')")
+    u = f" {unit}" if unit else ""
+    bad_lo = lo is not None and (x <= lo if lo_open else x < lo)
+    bad_hi = hi is not None and (x >= hi if hi_open else x > hi)
+    if bad_lo or bad_hi:
+        if lo is not None and hi is not None:
+            want = f"อยู่ในช่วง {lo:,.4g}–{hi:,.4g}{u}"
+        elif lo is not None:
+            want = f"{'มากกว่า' if lo_open else 'ไม่น้อยกว่า'} {lo:,.4g}{u}"
+        else:
+            want = f"{'น้อยกว่า' if hi_open else 'ไม่เกิน'} {hi:,.4g}{u}"
+        sp = " " if label.endswith(")") else ""
+        raise ValueError(f"{label}{sp}ต้อง{want} (กรอกไว้ {x:,.4g}{u})" + (f" — {hint}" if hint else ""))
+    return x
+
+
+MAT_GROUPS = (("floor", "แผ่นพื้น"), ("cross", "คานขวาง"), ("rails", "คานยาว"), ("edge", "คานขอบพื้น"),
+              ("spine", "คานกลาง"), ("inner", "คานยาวคู่ใน"), ("lower", "คานขวางล่าง"), ("sides", "ฝาข้าง"),
+              ("front", "หน้าโปร"), ("tow", "คันลาก"))
+
+
 def normalize(spec: dict) -> dict:
-    """เติมค่าที่ไม่ได้กรอกด้วยค่าตั้งต้นของชนิดงาน และตรวจค่าที่เป็นไปไม่ได้"""
+    """เติมค่าที่ไม่ได้กรอกด้วยค่าตั้งต้นของชนิดงาน และตรวจค่าที่เป็นไปไม่ได้ (ข้อความบอกช่องที่ต้องแก้)
+
+    ไม่แปลงแบบเก่า: ค่าแบบที่ไม่มี "v" ถือเป็นแบบของรุ่นนี้ — แบบที่อ่านจากทะเบียนแปลงแล้วที่ repo (specver.migrate_saved)
+    """
     kind = (spec or {}).get("kind", "dump")
     base = defaults(kind)
     s = _merge(base, spec or {})
-    for k in ("L", "W", "mesh", "payload_kg", "df"):
-        s[k] = float(s[k])
+    s.setdefault("v", SPEC_VERSION)
+    for k, lab in (("L", "ความยาวพื้น"), ("W", "ความกว้างพื้น"), ("mesh", "ขนาด Mesh"),
+                   ("payload_kg", "น้ำหนักบรรทุกพิกัด"), ("df", "ตัวคูณแรงกระแทก")):
+        s[k] = _num(s, k, lab, unit="", need=True)
     if not (500 <= s["L"] <= 14000 and 500 <= s["W"] <= 3000):
         raise ValueError("ขนาดพื้นต้องอยู่ในช่วง ยาว 500–14,000 มม. กว้าง 500–3,000 มม.")
-    if not (0.8 <= float(s["floor"]["t"]) <= 25):
+    if not (0.8 <= (_num(s, "floor.t", "ความหนาแผ่นพื้น", need=True)) <= 25):
         raise ValueError("ความหนาแผ่นพื้นต้องอยู่ในช่วง 0.8–25 มม.")
     if s["payload_kg"] < 0 or s["df"] < 1:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
     s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    L, W = s["L"], s["W"]
+    _num(s, "limits.sf", "ค่าความปลอดภัยที่ต้องการ", lo=1.0, unit="")
+    for k, lab in (("floor_ratio", "เกณฑ์ระยะยุบแผ่นพื้น (ช่วง/…)"), ("beam_ratio", "เกณฑ์ระยะยุบคาน (ช่วง/…)"),
+                   ("cantilever_ratio", "เกณฑ์ระยะยุบปลายยื่น (ระยะยื่น/…)")):
+        _num(s, f"limits.{k}", lab, lo=0, lo_open=True, unit="")
+    _num(s, "extra_kg", "น้ำหนักส่วนที่ไม่ได้อยู่ในโมเดล", lo=0, unit="กก.")
+    _num(s, "unsprung_kg", "น้ำหนักล้อ เพลา แหนบ", lo=0, unit="กก.")
+    if kind == "dump":
+        _num(s, "df_lift", "ตัวคูณแรงตอนเริ่มยก", lo=1, unit="")
+    # วัสดุ: ชื่อที่ไม่มีในตาราง (พิมพ์ผิด เช่น SS-400) ต้องบอกว่าช่องไหน ไม่ใช่ "ค่าที่กรอกไม่ครบ: 'SS-400'"
+    known = set(MATERIALS) | set(s.get("materials") or {})
+    for g, lab in MAT_GROUPS:
+        m = (s.get(g) or {}).get("mat") if isinstance(s.get(g), dict) else None
+        if m is not None and m not in known:
+            raise ValueError(f"ไม่รู้จักวัสดุ '{m}' ของ{lab} — เลือกจากรายการวัสดุในฟอร์ม")
+    # คานขวาง: ระยะห่างต้องเป็นบวก (0 หารด้วยศูนย์ · ติดลบได้คานขวางสองตัวโดยไม่มีใครรู้)
+    if not (s.get("cross") or {}).get("x"):
+        _num(s, "cross.pitch", "ระยะห่างคานขวาง", lo=0, lo_open=True, need=True)
+        _num(s, "cross.first", "ระยะคานขวางตัวแรกจากหน้า", lo=0, hi=L / 2, hi_open=True)
+    rl = s.get("rails") or {}
+    _num(s, "rails.spacing", "ระยะห่างคานยาว", lo=0, hi=W, lo_open=True, need=True,
+         hint=f"วัดกึ่งกลางถึงกึ่งกลาง ไม่เกินความกว้างพื้น {W:,.0f} มม.")
+    # ช่วงคานยาวตรวจหลังรายการตำแหน่ง (ย่อพื้นแล้ว ต้องบอกรายการตำแหน่งที่เกินพื้นก่อน)
+    rx0 = _num(s, "rails.x0", "จุดเริ่มคานยาว")
+    rx1 = _num(s, "rails.x1", "จุดสิ้นสุดคานยาว")
+    rx0 = 0.0 if rx0 is None else rx0
+    rx1 = L if rx1 is None else rx1
+    ry = float(rl["spacing"]) / 2
+    on_rail = f"ต้องอยู่บนช่วงคานยาว {rx0:,.0f}–{rx1:,.0f} มม."
     inner = s.get("inner")
     if inner and inner.get("sec") and not (0 < float(inner.get("spacing") or 0) < s["W"]):
         raise ValueError("ระยะห่างคานยาวคู่ในต้องมากกว่า 0 และน้อยกว่าความกว้างพื้น")
@@ -157,6 +258,73 @@ def normalize(spec: dict) -> dict:
         if bad:
             raise ValueError(f"{label} {bad[0]:,.0f} มม. อยู่นอกพื้นยาว {s['L']:,.0f} มม. — แก้รายการตำแหน่งให้อยู่ในช่วง 0–{s['L']:,.0f}"
                              + (" หรือลบให้ว่างเพื่อใช้ระยะห่างเท่ากัน" if key == "cross" else ""))
+        if key == "mounts" and kind == "flat":
+            off = [v for v in xs if v < rx0 - 0.5 or v > rx1 + 0.5]
+            if off:
+                raise ValueError(f"จุดยึด x={off[0]:,.0f} มม. {on_rail}")
+    _num(s, "rails.x0", "จุดเริ่มคานยาว", lo=0, hi=L)
+    _num(s, "rails.x1", "จุดสิ้นสุดคานยาว", lo=0, hi=L)
+    if rx1 - rx0 < 1:
+        raise ValueError(f"คานยาวต้องเริ่มก่อนจุดสิ้นสุด (กรอกไว้ {rx0:,.0f}–{rx1:,.0f} มม.)")
+    # ฝา: ความสูงติดลบเคยทำให้ฝาหายไปเงียบ ๆ
+    for g, lab in (("sides", "ฝาข้าง"), ("front", "หน้าโปร"), ("tail", "ฝาท้าย")):
+        if not isinstance(s.get(g), dict):
+            continue
+        h = _num(s, f"{g}.h", f"ความสูง{lab}", lo=0, hint="ใส่ 0 ถ้าไม่มี")
+        if h and h > 0:
+            _num(s, f"{g}.t", f"ความหนา{lab}", lo=0.5, hi=25, need=True)
+        _num(s, f"{g}.kg", f"น้ำหนัก{lab}", lo=0, unit="กก.")
+    if isinstance(s.get("sides"), dict):
+        _num(s, "sides.post_pitch", "ระยะห่างเสาฝาข้าง", lo=0, hint="ใส่ 0 ถ้าไม่มีเสา")
+    pt = s.get("point")
+    if isinstance(pt, dict):
+        kg = _num(s, "point.kg", "น้ำหนักของหนักชิ้นเดียว", lo=0, unit="กก.", hint="ใส่ 0 ถ้าไม่ตรวจ")
+        if kg and kg > 0:
+            _num(s, "point.a", "ความยาวฐานของหนักชิ้นเดียว", lo=0, lo_open=True)
+            _num(s, "point.b", "ความกว้างฐานของหนักชิ้นเดียว", lo=0, lo_open=True)
+            _num(s, "point.x", "ตำแหน่งของหนักชิ้นเดียว (จากหน้า)", lo=0, hi=L)
+            _num(s, "point.y", "ตำแหน่งของหนักชิ้นเดียว (จากกึ่งกลาง)", lo=-W / 2, hi=W / 2)
+    if kind == "dump" and isinstance(s.get("lift"), dict):
+        hx = _num(s, "lift.hinge_x", "ตำแหน่งบานพับท้าย", lo=rx0, hi=rx1, need=True, hint=on_rail)
+        cx = _num(s, "lift.cyl_x", "ตำแหน่งหัวกระบอก", lo=rx0, hi=rx1, need=True, hint=on_rail)
+        if cx >= hx:
+            raise ValueError(f"หัวกระบอก (x={cx:,.0f}) ต้องอยู่หน้าบานพับท้าย (x={hx:,.0f} มม.)")
+        _num(s, "lift.cyl_angle", "มุมกระบอกตอนเริ่มยก", lo=5, hi=85, unit="°", need=True,
+             hint="วัดจากแนวนอน ตอนกระบะยังนั่งบนเฟรม")
+        _num(s, "lift.cyl_cap_kg", "แรงยกของกระบอก", lo=0, unit="กก.")
+        lim_y = ry if s["lift"].get("cyl_sec") else W / 2
+        try:
+            cys = [float(v) for v in s["lift"].get("cyl_y", [0])]
+        except (TypeError, ValueError):
+            raise ValueError("ตำแหน่งกระบอกตามขวางต้องเป็นตัวเลข (มม. จากกึ่งกลาง)") from None
+        for y in cys:
+            if abs(y) > lim_y + 0.5:
+                raise ValueError(f"ตำแหน่งกระบอกตามขวาง {y:,.0f} มม. ต้องอยู่ระหว่างคานยาว (±{lim_y:,.0f} มม.)")
+    if kind == "dump" and isinstance(s.get("bulk"), dict) and isinstance(s.get("sides"), dict):
+        _num(s, "bulk.rho", "ความหนาแน่นวัสดุที่บรรทุก", lo=0, lo_open=True, unit="กก./ลบ.ม.")
+        _num(s, "bulk.k", "สัมประสิทธิ์แรงดันด้านข้าง", lo=0, hi=1, unit="")
+    if kind == "trailer" and isinstance(s.get("tow"), dict):
+        _num(s, "tow.coupling_x", "ตำแหน่งหัวลาก", hi=0, hi_open=True, need=True,
+             hint="หัวลากอยู่หน้าตู้ จึงเป็นค่าติดลบ (มม. จากหน้าตู้)")
+        ax = _num(s, "tow.axle_x", "ศูนย์ชุดเพลา", lo=rx0, hi=rx1, need=True, hint=on_rail)
+        dx = _num(s, "tow.hanger_dx", "ระยะหูแหนบจากศูนย์เพลา", lo=0) or 0.0
+        if ax - dx < rx0 - 0.5 or ax + dx > rx1 + 0.5:
+            raise ValueError(f"หูแหนบที่ {ax - dx:,.0f} และ {ax + dx:,.0f} มม. {on_rail} — ลดระยะหูแหนบหรือย้ายศูนย์เพลา")
+        _num(s, "tow.attach_x", "จุดยึดปลายคันลาก", lo=0, hi=L)
+    pal = s.get("pallets")
+    if pal:
+        if not isinstance(pal, list):
+            raise ValueError("รายการพาเลทต้องเป็นรายการ กก. · ศูนย์ห่างจากหน้าตู้ · ยาว · กว้าง")
+        for i, p in enumerate(pal):
+            tag = f"พาเลทใบที่ {i + 1}: "
+            kg = _num(p, "kg", tag + "น้ำหนัก", lo=0, unit="กก.", need=True)
+            x = _num(p, "x", tag + "ศูนย์ห่างจากหน้า", need=True)
+            a = _num(p, "a", tag + "ความยาว", lo=0, lo_open=True, need=True)
+            b = _num(p, "b", tag + "ความกว้าง", lo=0, lo_open=True, need=True)
+            y = _num(p, "y", tag + "ตำแหน่งตามขวาง") or 0.0
+            if x - a / 2 < -0.5 or x + a / 2 > L + 0.5 or abs(y) + b / 2 > W / 2 + 0.5:
+                raise ValueError(f"{tag}วางเกินพื้น (ช่วง x {x - a / 2:,.0f}–{x + a / 2:,.0f} มม. บนพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม.)"
+                                 f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง ย้ายพาเลทให้อยู่บนพื้นทั้งใบ")
     return s
 
 
@@ -225,11 +393,18 @@ def build(spec: dict):
     if inner:
         yi = float(inner["spacing"]) / 2
         ypts += [-yi, yi]
+    if kind in ("dump", "trailer"):
+        xpts.append(L / 2)    # กรณี "ของอยู่ครึ่งท้าย" แผ่จาก L/2: ต้องมีเส้นกริดที่ L/2 น้ำหนักจึงลงครบพอดี
     patches = []            # (ชื่อ, กก., x0, x1, y0, y1)
 
     def patch(name, kg, xc, yc, a, b):
         x0, x1 = max(0, xc - a / 2), min(L, xc + a / 2)
         y0, y1 = max(-W / 2, yc - b / 2), min(W / 2, yc + b / 2)
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            # วางนอกพื้นทั้งชิ้น: เดิมเส้นกริดยืดพื้นออกไปเกินจริง และน้ำหนักหายไปจากกรณีโหลดโดยไม่มีใครรู้
+            what = "ของหนักชิ้นเดียว" if name == "point" else f"พาเลทใบที่ {int(name[6:]) + 1}"
+            raise ValueError(f"{what} (ศูนย์ x={xc:,.0f} y={yc:,.0f} มม.) อยู่นอกพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม."
+                             " — ย้ายให้อยู่บนพื้น")
         xpts.extend([x0, x1]); ypts.extend([y0, y1])
         patches.append((name, float(kg), x0, x1, y0, y1))
 
@@ -603,16 +778,24 @@ def _cases(m: Model, meta: dict):
     yc = (ys[:-1] + ys[1:]) / 2
     pay, df = s["payload_kg"], s["df"]
 
-    def floor_load(lc, kg, x0=0.0, x1=None, y0=None, y1=None):
+    dxs, dys = np.diff(xs), np.diff(ys)
+
+    def floor_load(lc, kg, x0=0.0, x1=None, y0=None, y1=None) -> None:
+        """แรงแผ่บนพื้นในกรอบที่กำหนด — ขอบกรอบอยู่บนเส้นกริดเสมอ น้ำหนักที่ลงพื้นจึงเท่าที่กรอกพอดี (ตรวจทุกครั้ง)"""
         x1 = L if x1 is None else x1
         y0 = -W / 2 if y0 is None else y0
         y1 = W / 2 if y1 is None else y1
         area = (x1 - x0) * (y1 - y0)
-        if kg <= 0 or area <= 0:
+        if kg <= 0:
             return
-        p = kg * G / 1000 / area
         mi = np.flatnonzero((xc > x0) & (xc < x1))
         mj = np.flatnonzero((yc > y0) & (yc < y1))
+        got = float(dxs[mi].sum() * dys[mj].sum())
+        # น้ำหนักที่ลงพื้นต้องเท่าที่กรอก: เดิมของที่วางเกินพื้นหายไปเงียบ ๆ แต่ยังแสดงน้ำหนักบรรทุกเต็ม
+        if area <= 0 or abs(got - area) > 1e-3 * area:
+            raise ValueError(f"น้ำหนัก {kg / lc.info['gf']:,.0f} กก. ลงพื้นได้ไม่ครบ (ลงได้ {100 * got / max(area, 1e-9):.0f} %) "
+                             "— ตรวจตำแหน่งและขนาดของที่วางให้อยู่บนพื้น")
+        p = kg * G / 1000 / area
         for i in mi:
             for j in mj:
                 lc.shell_traction.append((int(fid[i, j]), (0.0, 0.0, -p)))
@@ -624,7 +807,7 @@ def _cases(m: Model, meta: dict):
         return lc
 
     def uniform(lc, kg, factor, **kw):
-        floor_load(lc, kg * factor, **kw)
+        floor_load(lc, kg * factor, **kw)              # ลงไม่ครบ = แจ้งผิดพลาด ไม่นับน้ำหนักที่ไม่ได้ลงพื้น
         lc.info["payload_kg"] += kg
 
     def patch_load(lc, name, factor, scale=1.0):
@@ -982,6 +1165,9 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                         if n in {b.mat["name"] for b in m.beams} | {sh.mat["name"] for sh in m.shells}}
     if detail:
         out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by)
+    if s["mesh"] > COARSE_MESH:
+        out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
+                            f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out

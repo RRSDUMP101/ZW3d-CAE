@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from . import elements as el
@@ -209,6 +211,66 @@ def _best_levels(X, ea, eb, active):
     return best
 
 
+# ------------------------------------------------------------------ หน่วยความจำ
+# หน่วยความจำสูงสุดจริง ≈ 1.2 × ขนาดบล็อกเมทริกซ์ (D + B + W) + 1.5 GB (ตัวโปรแกรม โมเดล และสำเนาชั่วคราวของ numpy)
+# วัดจากกระบะดั้มพ์ Mesh 50/35/30/25/20: จริง 0.5/1.4/2.1/3.2/9.4 GB · ประมาณ 1.7/2.2/2.6/3.2/11.3 GB (ไม่ต่ำกว่าจริง)
+MEM_SCALE, MEM_BASE = 1.2, 1.5e9
+MEM_SHARE = 0.7         # ใช้ได้ไม่เกินสัดส่วนนี้ของ RAM ในเครื่อง (ที่เหลือให้ระบบและโปรแกรมอื่น)
+MEM_LIMIT: float | None = None      # ไบต์ — ตั้งค่าเองได้ (ชุดทดสอบ) · None = คิดจาก RAM ของเครื่อง
+LAST_NEED = 0.0                     # หน่วยความจำที่ประมาณไว้ของการแก้ครั้งล่าสุด (ไบต์)
+
+
+def ram_bytes() -> float | None:
+    """RAM ทั้งหมดของเครื่อง (ไบต์) — None ถ้าอ่านไม่ได้"""
+    try:
+        n = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        if n > 0:
+            return float(n)
+    except (ValueError, OSError, AttributeError):
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            ms = MS()
+            ms.dwLength = ctypes.sizeof(MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                return float(ms.ullTotalPhys)
+        except (OSError, AttributeError, ImportError):
+            pass
+    return None
+
+
+def mem_limit() -> float | None:
+    if MEM_LIMIT:
+        return float(MEM_LIMIT)
+    env = os.environ.get("RRS_FEA_MEM_GB")
+    if env:
+        try:
+            return float(env) * 1e9
+        except ValueError:
+            pass
+    ram = ram_bytes()
+    return ram * MEM_SHARE if ram else None
+
+
+def _mem_guard(nD: float, nB: float) -> None:
+    """ประมาณหน่วยความจำก่อนจองเมทริกซ์ก้อนใหญ่ — เกินที่เครื่องมี = บอกเป็นภาษาไทยแทนเครื่องค้างหรือ MemoryError"""
+    global LAST_NEED
+    need = 8.0 * (nD + 2.0 * nB) * MEM_SCALE + MEM_BASE
+    LAST_NEED = need
+    lim = mem_limit()
+    if lim and need > lim:
+        raise ValueError(f"Mesh ละเอียดเกินไปสำหรับเครื่องนี้: ต้องใช้หน่วยความจำราว {need / 1e9:.1f} GB "
+                         f"แต่ใช้ได้ราว {lim / 1e9:.1f} GB — เพิ่มขนาด Mesh (เช่น 50 มม.) แล้วคำนวณใหม่")
+
+
 # ------------------------------------------------------------------ แก้สมการ
 def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     """แก้ K u = F (F มีหลายคอลัมน์ได้) โดยตรึงองศาอิสระใน fixed เป็นศูนย์"""
@@ -241,6 +303,7 @@ def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     n = counts.astype(np.int64)
     offD = np.concatenate([[0], np.cumsum(n * n)])
     offB = np.concatenate([[0], np.cumsum(n[1:] * n[:-1])]) if nblk > 1 else np.array([0, 0])
+    _mem_guard(float(offD[-1]), float(offB[-1]))
     same = br == bc
     flatD = np.bincount(offD[br[same]] + loc[r[same]] * n[br[same]] + loc[c[same]],
                         weights=v[same], minlength=int(offD[-1]))
