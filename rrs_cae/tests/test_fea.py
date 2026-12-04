@@ -2006,7 +2006,7 @@ ok("เกจคานยาวติดขวางแนวคาน (90°): �
    and _gr["R5"]["status"] != "info")
 ok("เกจคานขวางกรอกทิศ 0° (ตามแนวยาวรถ = ขวางคาน): ไม่ตัดสิน · เว้นว่าง = ตามแนวคาน ยังตัดสิน",
    _gr["C0"]["status"] == "info" and _gr["C0s"]["status"] == "info" and "ไม่ตรงแนว" in _gr["C0"]["note"]
-   and _gr["Cb"]["status"] != "info", [_gr[k]["status"] for k in ("C0", "C0s", "Cb")])
+   and _gr["Cb"]["status"] != "info", str([_gr[k]["status"] for k in ("C0", "C0s", "Cb")]))
 # (6) ปรับเทียบขอบแผ่นพื้น: บอกแบบก่อน/หลัง
 ok("ปรับเทียบขอบแผ่นพื้น: ก่อน/หลังบอกแบบขอบ", _ci["free"]["before"].get("mode") and _ci["free"]["after"].get("mode") == "free",
    f'{_ci["free"]["before"]} → {_ci["free"]["after"]}')
