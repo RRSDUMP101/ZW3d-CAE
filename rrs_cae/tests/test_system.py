@@ -308,8 +308,8 @@ try:
     stray = [f for f in T.rglob("*") if f.name in ("evil.txt", "abs.txt", "up.txt")]
     ok("zip ของโฟลเดอร์ data รุ่นเก่ากู้คืนได้ และไฟล์ที่ชี้ออกนอกโฟลเดอร์ถูกทิ้ง",
        (D / "certs" / "ok.pdf").is_file() and not stray and abs(payload() - 1800) < 1e-6, f"{stray} {payload()}")
-    ok("ไม่เหลือไฟล์พักหลังกู้คืน", not any((D / "backups" / ".stage").glob("*"))
-       if (D / "backups" / ".stage").is_dir() else True)
+    left = [f.relative_to(D / "backups" / ".stage").as_posix() for f in (D / "backups" / ".stage").rglob("*")]
+    ok("ไม่เหลือไฟล์พักหลังกู้คืน", not left, left[:8])
 
     print("\n[6] นำเข้าจากโฟลเดอร์โปรแกรมเก่าด้วยการวางที่อยู่")
     F = T / "Downloads" / "RRS_CAE เก่า"

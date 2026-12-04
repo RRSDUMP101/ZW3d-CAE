@@ -84,13 +84,37 @@ def summary_con(con) -> dict:
 
 
 def _open_ro(db: Path):
+    con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
     try:
-        con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
         con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         return con
     except sqlite3.Error:
-        # โฟลเดอร์อ่านอย่างเดียว: ฐานข้อมูลแบบ WAL เปิดอ่านอย่างเดียวธรรมดาไม่ได้
-        return sqlite3.connect(db.as_uri() + "?immutable=1", uri=True)
+        con.close()                 # ต้องปิดเอง ไม่อย่างนั้น Windows ยังล็อกไฟล์ไว้ ลบโฟลเดอร์พักไม่ได้
+    # โฟลเดอร์อ่านอย่างเดียว: ฐานข้อมูลแบบ WAL เปิดอ่านอย่างเดียวธรรมดาไม่ได้
+    return sqlite3.connect(db.as_uri() + "?immutable=1", uri=True)
+
+
+def _rm(path: Path) -> None:
+    """ลบโฟลเดอร์พัก — บน Windows ไฟล์ที่เพิ่งปิดอาจยังถูกโปรแกรมสแกนไวรัสถืออยู่ชั่วครู่ จึงลองซ้ำ"""
+    for _ in range(8):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.15)
+
+
+def _sweep() -> None:
+    """ของค้างในโฟลเดอร์พักที่ไม่มีชุดไหนใช้แล้ว (ลบไม่ออกในรอบก่อน หรือเลือกไฟล์แล้วไม่ได้ยืนยัน)"""
+    live = {st["tmp"] for st in STAGED.values() if st["tmp"]}
+    for f in (list(STAGE.iterdir()) if STAGE.is_dir() else []):
+        if f not in live and time.time() - f.stat().st_mtime > 60:
+            if f.is_dir():
+                shutil.rmtree(f, ignore_errors=True)
+            else:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
 
 
 def check_db(db: Path) -> dict:
@@ -204,8 +228,9 @@ def _stage(root: Path, tmp: Path | None, source: str, label: str) -> dict:
                          "อัปเดตโปรแกรมก่อนแล้วจึงกู้คืน")
     except Exception:
         if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _rm(tmp)
         raise
+    _sweep()
     for tok in sorted(STAGED, key=lambda k: STAGED[k]["t0"])[:-3]:      # เก็บไว้แค่ชุดล่าสุด
         _unstage(tok)
     tok = secrets.token_hex(8)
@@ -222,7 +247,7 @@ def _stage(root: Path, tmp: Path | None, source: str, label: str) -> dict:
 def _unstage(tok: str) -> None:
     st = STAGED.pop(tok, None)
     if st and st["tmp"]:
-        shutil.rmtree(st["tmp"], ignore_errors=True)
+        _rm(st["tmp"])
 
 
 def stage_zip(zpath: Path, label: str) -> dict:
@@ -257,7 +282,7 @@ def stage_zip(zpath: Path, label: str) -> dict:
                 with z.open(i) as src, open(dest, "wb") as out:
                     shutil.copyfileobj(src, out)
         except (OSError, zipfile.BadZipFile, RuntimeError):
-            shutil.rmtree(tmp, ignore_errors=True)
+            _rm(tmp)
             raise Refuse("แตกไฟล์ zip ไม่สำเร็จ ไฟล์อาจเสียหรือใส่รหัสผ่านไว้")
     return _stage(tmp, tmp, "zip", label)
 
