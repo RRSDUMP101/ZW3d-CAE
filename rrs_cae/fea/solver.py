@@ -503,6 +503,8 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
     ns = len(m.shells)
     svm = np.zeros(ns)                 # ค่าสูงสุดของเอลิเมนต์ (จุดเกาส์)
     snode = np.zeros((ns, 4))          # ค่าที่จุดต่อของเอลิเมนต์ (ขยายจากจุดเกาส์)
+    seps = np.zeros((ns, 2, 3))        # ความเครียดที่ผิวบน/ล่าง กลางเอลิเมนต์ [εx, εy, γxy] แกนเฉพาะที่ (เทียบ Strain gauge 2.12 B3)
+    saxes = np.zeros((ns, 3, 3))       # แกนเฉพาะที่ของแผ่น (แถว = e1, e2, n) · ผิวบน = ด้าน +n
     for g in asm["sgroups"]:
         loc = g["loc"]
         d = u[g["dofs"]] @ g["T"].T                              # (ne,24) แกนเฉพาะที่
@@ -513,6 +515,9 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
         bot = (em - 0.5 * g["t"] * kp) @ D.T
         vm = np.maximum(el.von_mises(top), el.von_mises(bot))    # (ne,4)
         svm[g["idx"]] = vm.max(axis=1)
+        seps[g["idx"], 0] = (em + 0.5 * g["t"] * kp).mean(axis=1)
+        seps[g["idx"], 1] = (em - 0.5 * g["t"] * kp).mean(axis=1)
+        saxes[g["idx"]] = g["R"]
         snode[g["idx"]] = np.maximum(vm @ el.EXTRAP.T, 0.0)
 
     node_vm = np.zeros(nn)
@@ -535,4 +540,5 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
             "applied": F.reshape(nn, 6)[:, :3].sum(axis=0),
             "unbalance": unbalance, "beam_force": bforce, "beam_stress": bstress,
             "beam_util": butil, "shell_vm": svm, "node_vm": node_vm, "group_node_vm": gvm,
+            "shell_eps": seps, "shell_axes": saxes,
             "X": X}

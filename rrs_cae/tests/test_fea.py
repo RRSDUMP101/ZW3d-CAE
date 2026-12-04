@@ -229,9 +229,16 @@ ok("แบบเดิม (ศูนย์เพลาหน้ากึ่ง�
 ok("แบบเดิม: คานยาวเกินเกณฑ์ตอนจอดนิ่ง แต่ยังไม่ถึงจุดคราก (ตรงกับที่ทดสอบ: โก่งแล้วคืนรูป)",
    163.3 < val(tb["pallet"], "rail", "stress") < 245, f'{val(tb["pallet"], "rail", "stress"):.0f} MPa')
 ok("แบบเดิม: ผลรวมไม่ผ่าน", t["status"] == "fail")
-near("แบบเดิม: น้ำหนักหางเปล่า 1.3 ตัน", tb["empty"]["trailer"]["gross_kg"], 1300, 1.0)
-fix = body.analyze({"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"},
-                    "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3180}}, detail=False)
+# 2.12 B2: เดิมตรึง "น้ำหนักหางเปล่า 1.3 ตัน" (โมเดล 1,290.5 กก. เพราะส่วนเพิ่มตั้งต้นถูกตั้งให้ได้ 1,300) — ค่านั้นยังไม่ได้ชั่ง
+# แทนด้วย: ใบชั่ง 1,300 กก. → ปรับเทียบส่วนที่ไม่อยู่ในโมเดล แล้วน้ำหนักในโมเดลตรงกับใบชั่ง และบอกที่มา "ชั่งจริง"
+_w13 = body.calibrate({"kind": "trailer"}, {"total": 1300, "date": "2026-12-02"})
+_t13 = body.analyze(_w13["spec"], detail=False, bounds=False)
+near("แบบเดิม ชั่งได้ 1,300 กก.: ปรับเทียบแล้วน้ำหนักหางเปล่าในโมเดลตรงกับใบชั่ง",
+     {c["key"]: c for c in _t13["cases"]}["empty"]["trailer"]["gross_kg"], 1300, 0.1)
+ok("แบบเดิม ชั่งแล้ว: ข้อกำหนดน้ำหนักบอกที่มา \"ชั่งจริง\"", all(r.get("basis") == "ชั่งจริง" for r in _t13["rules"]))
+_FIX = {"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"},
+        "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3180}}
+fix = body.analyze(_FIX, detail=False)
 fb = {c["key"]: c for c in fix["cases"]}
 ok("แบบแก้ (เพลาหลังกึ่งกลาง 330 มม.): แรงกดลูกบอลอยู่ในช่วง 4–10 % ทั้งเปล่าและบรรทุกเต็ม",
    4 <= fb["uniform"]["trailer"]["ball_pct"] <= 10 and 4 <= fb["empty"]["trailer"]["ball_pct"] <= 10,
@@ -240,8 +247,10 @@ ok("แบบแก้: น้ำหนักหางเปล่าไม่�
    f'{fb["empty"]["trailer"]["gross_kg"]:.0f} กก.')
 ok("แบบแก้ (C 180×70×20×3 S700MC): คานยาวผ่านขณะวิ่ง",
    all(k["status"] == "pass" for k in fb["road"]["checks"] if k["part"] == "rail" and k["kind"] == "stress"))
-ok("แบบแก้: ข้อกำหนดน้ำหนักผ่านทุกข้อ", all(k["status"] == "pass" for k in fix["rules"]),
-   str([k["what"] for k in fix["rules"] if k["status"] != "pass"]))
+# 2.12 B2: ยังไม่ชั่ง น้ำหนักรวม 96 % ของเกณฑ์ = ก้ำกึ่ง (เดิม "ผ่านทุกข้อ") — ชั่งแล้วกลับเป็นผ่าน ดู [2.12-7]
+ok("แบบแก้: ข้อกำหนดน้ำหนักไม่มีข้อไม่ผ่าน (น้ำหนักรวม 96 % ยังเป็นค่าประมาณ = ก้ำกึ่ง)",
+   all(k["status"] != "fail" for k in fix["rules"]) and {k["key"]: k for k in fix["rules"]}["gross"]["status"] == "marginal",
+   str([(k["key"], k["status"]) for k in fix["rules"] if k["status"] != "pass"]))
 bare = body.analyze({"kind": "trailer", "floor": {"structural": False}, "spine": None,
                      "tow": {"hanger_dx": 0}}, detail=False)
 bb = {c["key"]: c for c in bare["cases"]}
@@ -1655,6 +1664,154 @@ _dk0 = body.analyze({"kind": "dump", "mesh": 100, "mounts": {"x": [300, 1200, 21
 ok("สปริงฐานรองทำงานเฉพาะตอนนั่งบนเฟรม: กรณียกดั้มพ์ได้ผลเท่ากันทุกตัวเลข",
    [k["value"] for c in _dk6["cases"] if c["key"] == "lift" for k in c["checks"]]
    == [k["value"] for c in _dk0["cases"] if c["key"] == "lift" for k in c["checks"]])
+
+print("\n[2.12-7] ผลวัดจริง: ใบชั่ง · กรณีทดสอบ · ตารางเทียบ · ปรับเทียบทีละเรื่อง · ของที่ผลิตจริง")
+from rrs_cae.fea import measure as ms                          # noqa: E402
+from rrs_cae.fea import report as rp                           # noqa: E402
+_tb0 = {c["key"]: c for c in res["trailer"]["cases"]}         # tb/fb ถูกใช้ชื่อซ้ำในหัวข้ออื่น
+_fixe = {c["key"]: c for c in body.analyze(_FIX, detail=False, bounds=False)["cases"]}["empty"]
+
+# --- B6 ของที่ผลิตจริง: ความหนาที่วัดแทนค่าในแบบ (ทุกท่อนของหน้าตัดประกอบ) คงทิศ @180
+ok("ความหนาวัดจริง: แทนความหนาผนังทุกท่อน คงตำแหน่ง/ทิศ",
+   sx.with_t("box 100x50x3 + box 75x38x3 ^62.5 >44", 2.7, 4) == "box 100x50x2.7 r4 + box 75x38x2.7 r4 ^62.5 >44"
+   and sx.with_t("c 180x70x20x3 @180", 2.9) == "c 180x70x20x2.9 @180")
+_ab = body.analyze({"kind": "trailer", "asbuilt": {"members": {"rail": {"t": 2.7}}, "serial": "T-001"}}, detail=False)
+ok("ความหนาวัดจริง: โมเดลใช้ค่าวัด แต่แบบที่แสดง/บันทึกยังเป็นค่าในแบบ และมีตารางแบบ → วัดจริง",
+   _ab["spec"]["rails"]["sec"].startswith("box 100x50x3") and _ab["asbuilt"][0]["asbuilt"].startswith("box 100x50x2.7")
+   and any(a["k"] == "asbuilt" for a in _ab["assumptions"]))
+ok("ความหนาวัดจริงบางลง 10 %: เหล็กเบาลง และคานยาวรับความเค้นมากขึ้น",
+   _ab["mass"]["steel_kg"] < res["trailer"]["mass"]["steel_kg"]
+   and val({c["key"]: c for c in _ab["cases"]}["pallet"], "rail", "stress") > val(_tb0["pallet"], "rail", "stress"))
+try:
+    body.normalize({"kind": "flat", "asbuilt": {"members": {"wing": {"t": 2}}}})
+    ok("ของที่ผลิตจริง: ชิ้นส่วนที่ไม่รู้จักถูกปฏิเสธ", False)
+except ValueError as e:
+    ok("ของที่ผลิตจริง: ชิ้นส่วนที่ไม่รู้จักถูกปฏิเสธ", "ไม่รู้จักชิ้นส่วน" in str(e))
+
+# --- B2 น้ำหนัก: ค่าประมาณเกิน 95 % = ก้ำกึ่ง · ชั่งจริงแล้วบอกที่มา
+_tr = {r["key"]: r for r in res["trailer"]["rules"]}
+ok("ยังไม่ชั่ง: ทุกข้อกำหนดน้ำหนักบอกที่มา \"ประมาณ (ยังไม่ชั่ง)\"",
+   all(r.get("basis") == "ประมาณ (ยังไม่ชั่ง)" for r in res["trailer"]["rules"]))
+ok("ยังไม่ชั่ง: น้ำหนักหางเปล่า 99.3 % ของเกณฑ์ = ก้ำกึ่ง (เดิมผ่าน)", _tr["tare"]["status"] == "marginal"
+   and 0.95 < _tr["tare"]["util"] <= 1.0, f'{_tr["tare"]["util"]:.3f}')
+_truth = {"kind": "trailer", "extra_kg": 400, "extra_x": 2500}
+_q = ms._quick(_truth)
+_w = body.calibrate({"kind": "trailer"}, {"total": _q["model_kg"] + 250, "ball": _q["ball"], "date": "2026-12-02"})
+near("ใบชั่งสังเคราะห์ (ส่วนเพิ่ม 400 กก. ที่ x=2,500): หาส่วนเพิ่มคืนได้", _w["extra_kg"], 400, 0.5)
+near("ใบชั่งสังเคราะห์: หาศูนย์ถ่วงส่วนเพิ่มคืนได้จากแรงกดลูกบอล", _w["extra_x"], 2500, 0.5)
+_wr = body.analyze(_w["spec"], detail=False)
+ok("ชั่งแล้ว: ข้อกำหนดน้ำหนักบอก \"ชั่งจริง\" พร้อมค่าบนใบชั่ง และมีแถวชั่งจริงในตารางน้ำหนัก",
+   all(r.get("basis") == "ชั่งจริง" for r in _wr["rules"]) and abs(_wr["mass"]["weigh"]["total"] - (_q["model_kg"] + 250)) < 0.5
+   and abs(_wr["mass"]["expected_scale_kg"] - (_q["model_kg"] + 250)) < 0.5)
+ok("ชั่งแล้ว: ปรับเทียบแล้วแสดงข้างค่าที่ขึ้นกับน้ำหนัก", any(c["k"] == "weigh" and c["done"] for c in _wr["calib"])
+   and all("ปรับเทียบแล้ว" in r["calib"]["text"] for r in _wr["rules"] if r.get("calib")))
+_wlo = body.calibrate({"kind": "trailer"}, {"total": 700, "ball": 60})
+ok("ชั่งได้น้อยกว่าเหล็กในโมเดลเกิน 2 %: ไม่ปรับ แจ้งแบบกับของจริงไม่ตรงกัน",
+   not _wlo["ok"] and "แบบกับของจริงไม่ตรงกัน" in _wlo["msg"])
+_wf = body.calibrate({"kind": "flat"}, {"total": 420})
+ok("พื้นเรียบ: ไม่มีแรงกดลูกบอล ปรับเฉพาะน้ำหนักส่วนเพิ่ม", _wf["ok"] and "extra_x" not in _wf["spec"]
+   and abs(_wf["total_after"] - 420) < 0.5, f'{_wf["extra_kg"]:.1f} กก.')
+_fixw = body.calibrate(_FIX, {"total": _fixe["trailer"]["gross_kg"], "date": "2026-12-02"})   # น้ำหนักหางเปล่ารวมล้อเพลาแล้ว
+_fixr = body.analyze(_fixw["spec"], detail=False)
+ok("แบบแก้ ชั่งแล้วตรงกับโมเดล: น้ำหนักรวม 96 % กลับเป็นผ่าน (ก้ำกึ่งเฉพาะตอนยังเป็นค่าประมาณ)",
+   all(k["status"] == "pass" for k in _fixr["rules"]), str([(k["key"], k["status"]) for k in _fixr["rules"]]))
+
+# --- B3/B4 กรณีทดสอบและตารางเทียบ: ผลวัดสังเคราะห์จากโมเดล ± ค่าคลาดที่รู้
+_MX = {"x": [27, 783, 1675, 2180]}
+_LD = [{"kg": 1000, "x": 800, "y": 0, "a": 1200, "b": 1000}, {"kg": 1000, "x": 1900, "y": 0, "a": 1200, "b": 1000}]
+
+
+def _synth(spec, pts, mode="lin", err=0.0, typ="defl", steps=(100,)):
+    rec = {"type": typ, "date": "2026-12-01", "serial_no": "F-001", "support": "rest", "loads": _LD, "steps": list(steps),
+           "points": [dict(p, values=[1.0] * (len(steps) if p.get("type", typ) in ("defl", "strain") else 1)) for p in pts]}
+    c = ms.compare(spec, rec)
+    for p, r in zip(rec["points"], c["rows"]):
+        if r["model"] is None:
+            continue
+        if r.get("steps"):
+            p["values"] = [q["model"] * (1 + err) for q in r["steps"]]
+        else:
+            v = r["model"] if mode == "lin" or r.get("lo") is None else (r["lo"] if mode == "held" else r["hi"])
+            p["values"] = [v * (1 + err)]
+    return rec
+
+
+_fs = {"kind": "flat", "mounts": _MX}
+_pts = [{"name": "C1", "x": 1220, "y": 0, "member": "cross", "ref": "supports"},
+        {"name": "G1", "type": "strain", "x": 1220, "y": 0, "member": "cross", "face": "bottom"},
+        {"name": "G2", "type": "strain", "x": 1220, "y": 0, "member": "cross", "face": "top"},
+        {"name": "B1", "x": 954, "y": -300, "ref": "bay"}]
+_r10 = _synth(_fs, _pts, err=0.10, steps=(50, 100))
+_c10 = ms.compare(_fs, _r10)
+_rw = {r["name"]: r for r in _c10["rows"]}
+ok("ตารางเทียบ: ผลวัด = โมเดลเชิงเส้น +10 % → คลาด −9.1 % ทุกจุด · คาน/เกจผ่านเกณฑ์ ±15 %",
+   all(abs(r["err_pct"] + 9.09) < 0.1 for r in _c10["rows"]) and all(_rw[k]["status"] == "pass" for k in ("C1", "G1", "G2")),
+   str([(r["name"], round(r["err_pct"], 2)) for r in _c10["rows"]]))
+ok("ตารางเทียบ: ทีละขั้นการวางของ (50/100 %) และโปรแกรมเป็นเชิงเส้นตามน้ำหนัก",
+   len(_rw["C1"]["steps"]) == 2 and abs(_rw["C1"]["steps"][0]["model"] * 2 - _rw["C1"]["steps"][1]["model"]) < 1e-6)
+ok("ความเครียดคานขวาง: ผิวล่างดึง ผิวบนอัด (ไมโครสเตรน)", _rw["G1"]["model"] > 50 and _rw["G2"]["model"] < 0,
+   f'{_rw["G1"]["model"]:.0f} / {_rw["G2"]["model"]:.0f} µε')
+ok("พื้นยุบเทียบไม้บรรทัดพาดคานขวาง: แผ่นยุบมาก ตัดสินด้วยช่วงที่คาด — ค่าเชิงเส้น +10 % อยู่นอกช่วง = ไม่ผ่าน (ค่าเชิงเส้นยังแสดง)",
+   _rw["B1"]["lo"] is not None and _rw["B1"]["hi"] < _rw["B1"]["model"] and _rw["B1"]["inside"] is False
+   and _rw["B1"]["status"] == "fail", f'{_rw["B1"]["lo"]:.1f}–{_rw["B1"]["hi"]:.1f} / {_rw["B1"]["model"]:.1f} มม.')
+_rb = ms.compare(_fs, _synth(_fs, _pts[3:], mode="free", err=0.05))["rows"][0]
+ok("พื้นยุบ = ค่าบนของช่วง +5 %: ผ่าน (เทียบช่วงที่คาด)", _rb["status"] == "pass", f'{_rb["measured"]:.2f} มม.')
+_r25 = _synth(_fs, _pts[:2], err=0.25)
+ok("ผลวัด = โมเดล +25 %: ไม่ผ่านเกณฑ์ยอมรับ", ms.compare(_fs, _r25)["status"] == "fail")
+_WR = {"type": "weigh_total", "date": "2026-12-01", "points": [{"name": "W", "values": [1000]}, {"name": "B", "type": "weigh_ball", "values": [0]}]}
+_W0 = {r["name"]: r["model"] for r in ms.compare({"kind": "trailer"}, _WR)["rows"]}
+_WR["points"][0]["values"], _WR["points"][1]["values"] = [round(_W0["W"] * 1.015, 1)], [round(_W0["B"] + 12, 1)]
+_W = ms.compare({"kind": "trailer"}, _WR)
+_Ww = {r["name"]: r for r in _W["rows"]}
+ok("ชั่งหางลาก: น้ำหนักรวมคลาด 1.5 % ผ่าน (±2 %) · ลูกบอลคลาด 12 กก. ไม่ผ่าน (±10 กก.)",
+   _Ww["W"]["status"] == "pass" and _Ww["B"]["status"] == "fail", f'{_Ww["W"]["err_pct"]:.2f} % · ลูกบอลโปรแกรม {_Ww["B"]["model"]:.1f} วัด {_Ww["B"]["measured"]:.1f} กก.')
+try:
+    ms.clean({"type": "defl", "date": "2026-12-01", "points": [{"name": "X", "x": 9000, "y": 0, "values": [1]}]}, _fs)
+    ok("ผลวัด: ตำแหน่งนอกตัวรถถูกปฏิเสธเป็นภาษาไทย", False)
+except ValueError as e:
+    ok("ผลวัด: ตำแหน่งนอกตัวรถถูกปฏิเสธเป็นภาษาไทย", "นอกตัวรถ" in str(e))
+
+# --- B5 ปรับเทียบทีละเรื่อง หาค่าที่ใส่ไว้คืน · เกินช่วง = ไม่ปรับ
+_pm = [{"name": f"M{i}", "x": x, "y": y, "ref": "mount"} for i, (x, y) in enumerate([(27, -590), (783, -590), (1675, 590), (2180, 590)])]
+_rk = _synth({"kind": "flat", "mounts": dict(_MX, k=12000)}, _pm)
+_ck = ms.calibrate(_fs, _rk, "mounts_k", mid=7)
+near("ความแข็งจุดยึด: เริ่มจากยึดแน่น หาค่า 12,000 นิวตัน/มม. คืนจากไดอัลเกจที่จุดยึด", _ck["spec"]["mounts"]["k"], 12000, 1.0)
+ok("ปรับเทียบแล้ว: เก็บที่มา (เลขที่ผลวัด วันที่ หมายเลขคัน)", _ck["spec"]["calib"]["mounts_k"]["no"] == "RRS-M-0007"
+   and _ck["spec"]["calib"]["mounts_k"]["serial"] == "F-001")
+_pb = [{"name": "B1", "x": 954, "y": -300, "ref": "bay"}, {"name": "B2", "x": 1580, "y": 300, "ref": "bay"}]
+_ci = {md: ms.calibrate(_fs, _synth(_fs, _pb, mode=md, err=0.05), "inplane", mid=8) for md in ("held", "free")}
+ok("ขอบแผ่นพื้น: ผลวัดตามแบบยึดแน่น/เลื่อนได้ (+5 %) เลือกถูกทั้งสองแบบ",
+   _ci["held"]["spec"]["floor"]["inplane"] == "held" and _ci["free"]["spec"]["floor"]["inplane"] == "free",
+   str({k: v.get("candidates") for k, v in _ci.items()}))
+_cx = ms.calibrate(_fs, _synth(_fs, _pb, mode="free", err=1.0), "inplane", mid=8)
+ok("ขอบแผ่นพื้น: ยุบมากกว่าช่วงที่คาด 2 เท่า = ไม่ปรับ แจ้งแบบกับของจริงไม่ตรงกัน",
+   not _cx["ok"] and "แบบกับของจริงไม่ตรงกัน" in _cx["msg"] and "spec" not in _cx)
+_cw = ms.calibrate(_fs, _synth({"kind": "flat", "mounts": _MX, "floor": {"weld": "none"}}, _pts[:3], err=0.03), "weld", mid=9)
+ok("การเชื่อมแผ่นพื้น: ผลวัดจากแผ่นไม่เชื่อม → เลือก \"ไม่เชื่อม\"", _cw["ok"] and _cw["spec"]["floor"]["weld"] == "none",
+   str(_cw.get("candidates")))
+_ra = {"type": "accel", "date": "2026-12-01", "points": [{"name": "A", "values": [0.85]}]}
+_cd = ms.calibrate(_fs, _ra, "df", mid=10)
+ok("ตัวคูณแรงกระแทกจากความเร่ง 99 % = 0.85 g → 1.85 (ค่าตั้งต้นไม่เปลี่ยน)", _cd["ok"] and _cd["spec"]["df"] == 1.85
+   and body.normalize({"kind": "flat"})["df"] == res["flat"]["spec"]["df"])
+ok("ความเร่ง 2.5 g → ตัวคูณ 3.5 นอกช่วง 1–3: ไม่ปรับ",
+   not ms.calibrate(_fs, dict(_ra, points=[{"name": "A", "values": [2.5]}]), "df")["ok"])
+_rt = {"type": "thickness", "date": "2026-12-01", "serial_no": "F-002",
+       "points": [{"name": "T1", "member": "cross", "values": [1.4, 1.45, 1.42]}, {"name": "T2", "member": "floor", "values": [1.1]},
+                  {"name": "T3", "member": "rail", "values": [9.0]}]}
+_ct = ms.calibrate(_fs, _rt, "thickness", mid=11)
+ok("ความหนาวัดจริง (แบบ 1.5/1.2 มม.): เฉลี่ยหลายจุดแล้วเก็บเป็นของที่ผลิตจริง + หมายเลขคัน · ต่างจากแบบเกินครึ่งไม่ใช้",
+   _ct["ok"] and _ct["spec"]["asbuilt"]["members"]["cross"]["t"] == 1.42 and _ct["spec"]["asbuilt"]["members"]["floor"]["t"] == 1.1
+   and "rail" not in _ct["spec"]["asbuilt"]["members"] and _ct["spec"]["asbuilt"]["serial"] == "F-002"
+   and any("ไม่ใช้" in w for w in _ct["warn"]), str(_ct.get("warn") or _ct.get("msg")))
+_ctr = body.analyze(_ct["spec"], detail=False, bounds=False)
+ok("ความหนาวัดจริงเข้าโมเดลอัตโนมัติ: ค่าที่ขึ้นกับความหนาบอก \"ปรับเทียบแล้ว: ความหนาวัดจริง\"",
+   any("ความหนาวัดจริง" in (k.get("calib") or {}).get("text", "") for c in _ctr["cases"] for k in c["checks"]))
+
+# --- รายงาน: ตราเทียบกับการวัดจริง และตารางผลวัด
+_c10.update(no="RRS-M-0003", date="2026-12-01", serial_no="F-001", type_label="ระยะยุบ (ไดอัลเกจ)")
+_html = rp.html(_ctr, {"rev": 1, "latest": 1, "report_no": "T-1", "date": "2026-12-02", "measures": [_c10]})
+ok("รายงาน: มีตรา \"ตรวจเทียบกับการวัดจริง เลขที่ … วันที่ …\" และตารางผลวัด",
+   "ตรวจเทียบกับการวัดจริง เลขที่ RRS-M-0003" in _html and "ผลวัดจริงเทียบกับโมเดล" in _html and "ปรับเทียบ" in _html)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

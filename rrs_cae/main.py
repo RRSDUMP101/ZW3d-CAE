@@ -590,6 +590,31 @@ def api_fea_model_delete(q, _b):
     return {"ok": True}
 
 
+def api_fea_measures(q, _b):
+    return _fea_error(lambda: service.fea_measures(CON, int(q.get("id", ["0"])[0] or 0)))
+
+
+def api_fea_measure_save(_q, body):
+    return _fea_error(lambda: service.fea_measure_save(CON, body))
+
+
+def api_fea_measure_delete(q, _b):
+    return _fea_error(lambda: service.fea_measure_delete(CON, int(q.get("id", ["0"])[0] or 0)))
+
+
+def api_fea_measure_compare(_q, body):
+    return _fea_job(lambda: service.fea_measure_compare(CON, int(body.get("id") or 0), body.get("spec"), db=LOCK))
+
+
+def api_fea_measure_calibrate(_q, body):
+    return _fea_job(lambda: service.fea_measure_calibrate(CON, int(body.get("id") or 0), body.get("param") or "",
+                                                          body.get("spec"), db=LOCK))
+
+
+def api_fea_fy(_q, body):
+    return _fea_error(lambda: service.fea_fy_certs(CON, body.get("spec") or {}))
+
+
 def api_fea_section(q, _b):
     return _fea_error(lambda: service.fea_section(q.get("spec", [""])[0], CON))
 
@@ -603,7 +628,9 @@ def fea_report_html(mid: int, rev: int = 0) -> str:
     if not r or not r.get("summary"):
         raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
     sp = r["spec"] or {}
-    return report.html(r["summary"], {
+    # ผลวัดจริงที่เทียบกับฉบับนี้แล้ว (2.12 B4): พิมพ์ตารางและประทับ "ตรวจเทียบกับการวัดจริง"
+    meas = [x["result"] for x in repo.fea_measures(CON, mid) if x.get("result") and x.get("result_rev") == r["rev"]]
+    return report.html(r["summary"], {"measures": meas,
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
         "customer": sp.get("customer"), "by": sp.get("by"), "images": r["images"],
@@ -737,6 +764,12 @@ ROUTES = {
     ("POST", "/api/fea/import/carry"): api_fea_carry,
     ("POST", "/api/fea/images"): api_fea_images,
     ("GET", "/api/fea/section"): api_fea_section,
+    ("GET", "/api/fea/measures"): api_fea_measures,
+    ("POST", "/api/fea/measure"): api_fea_measure_save,
+    ("DELETE", "/api/fea/measure"): api_fea_measure_delete,
+    ("POST", "/api/fea/measure/compare"): api_fea_measure_compare,
+    ("POST", "/api/fea/measure/calibrate"): api_fea_measure_calibrate,
+    ("POST", "/api/fea/fy"): api_fea_fy,
     ("GET", "/api/vehicles"): api_vehicles,
     ("POST", "/api/vehicle"): api_vehicle_save,
     ("DELETE", "/api/vehicle"): api_vehicle_delete,
@@ -749,7 +782,7 @@ ROUTES = {
     ("POST", "/api/backup/restore"): api_backup_restore,
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
-FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx}
+FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore}
 MAX_BACKUP = 2 * 1024 ** 3
 

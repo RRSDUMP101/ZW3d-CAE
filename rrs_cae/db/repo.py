@@ -490,6 +490,7 @@ def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
 
 
 def fea_model_delete(con, mid: int) -> None:
+    con.execute("DELETE FROM fea_measure WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_rev WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_model WHERE id=?", (mid,))
 
@@ -518,6 +519,53 @@ def fea_rev_images(con, mid: int, rev: int, images: list) -> bool:
     cur = con.execute("UPDATE fea_rev SET images=? WHERE model_id=? AND rev=?",
                       (json.dumps(images, ensure_ascii=False) if images else None, mid, rev))
     return cur.rowcount > 0
+
+
+# -------------------------------------------------------- measurements
+MEASURE_JSON = ("loads", "steps", "points", "photos", "result")
+MEASURE_COLS = ("rev", "date", "serial_no", "type", "instrument", "cal_cert", "operator", "load_desc", "support",
+                "loads", "steps", "points", "photos", "note")
+
+
+def _measure_row(r) -> dict | None:
+    if r is None:
+        return None
+    d = dict(r)
+    for k in MEASURE_JSON:
+        d[k] = json.loads(d[k]) if d.get(k) else None
+    return d
+
+
+def fea_measures(con, mid: int) -> list[dict]:
+    return [_measure_row(r) for r in con.execute(
+        "SELECT * FROM fea_measure WHERE model_id=? ORDER BY date DESC, id DESC", (mid,))]
+
+
+def fea_measure_get(con, meas_id: int) -> dict | None:
+    return _measure_row(con.execute("SELECT * FROM fea_measure WHERE id=?", (meas_id,)).fetchone())
+
+
+def fea_measure_save(con, model_id: int, data: dict, meas_id: int | None = None) -> int:
+    """บันทึกผลวัด 1 ชุด (data ผ่าน measure.clean แล้ว) — แก้ผลวัดแล้ว ผลเทียบเดิมถูกล้าง"""
+    vals = {k: (json.dumps(data.get(k), ensure_ascii=False) if k in MEASURE_JSON and data.get(k) is not None
+                else data.get(k)) for k in MEASURE_COLS}
+    if meas_id and fea_measure_get(con, meas_id):
+        con.execute("UPDATE fea_measure SET " + ", ".join(f"{k}=?" for k in MEASURE_COLS)
+                    + ", result=NULL, result_rev=NULL, updated_at=? WHERE id=? AND model_id=?",
+                    (*vals.values(), now(), meas_id, model_id))
+        return meas_id
+    return con.execute("INSERT INTO fea_measure (model_id, " + ", ".join(MEASURE_COLS) + ", created_at, updated_at) VALUES ("
+                       + ",".join("?" * (len(MEASURE_COLS) + 3)) + ")",
+                       (model_id, *vals.values(), now(), now())).lastrowid
+
+
+def fea_measure_result(con, meas_id: int, result: dict | None, rev: int | None) -> None:
+    con.execute("UPDATE fea_measure SET result=?, result_rev=? WHERE id=?",
+                (json.dumps(result, ensure_ascii=False) if result is not None else None, rev, meas_id))
+
+
+def fea_measure_delete(con, meas_id: int) -> None:
+    con.execute("DELETE FROM fea_measure WHERE id=?", (meas_id,))
 
 
 # ---------------------------------------------------------------- setting

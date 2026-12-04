@@ -556,6 +556,20 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .panel.adv code{font-size:11px;color:var(--ink-3)}
 .panel.adv tr.trim td{background:var(--surface-2)}
 
+/* ผลวัดจริง (2.12): ฟอร์มจุดวัด และตารางเทียบกับโมเดล — แถวผ่าน/ไม่ผ่านแยกสี */
+.panel.meas{border-left:3px solid var(--accent)}
+.panel.meas h4{font-size:12.5px;margin:10px 0 4px}
+.stk select{font:inherit;font-size:12.5px;padding:3px 4px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--ink)}
+.meas-pts td{padding:2px 3px}
+.meas-pts td.nowrap{white-space:nowrap}
+.meas-pts input,.meas-pts select{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--ink);max-width:160px}
+.meas-res tr.pass td{background:var(--pass-soft)}
+.meas-res tr.fail td{background:var(--fail-soft)}
+.meas-res tr.sub td{background:none;padding-top:0;color:var(--ink-3)}
+.fea-tbl small.calib{display:block;color:var(--ink-3);font-size:11px}
+.fea-tbl small.calib.todo{color:var(--amber)}
+@media (max-width:640px){.stk{grid-template-columns:1fr}}
+
 /* ฟอร์ม FEA: ช่องที่อ่านค่าไม่ได้ · ช่องค่าตั้งต้นที่ยังไม่ได้ยืนยัน · รายการที่ยังไม่ได้ตรวจ */
 .fld input.bad,.fld textarea.bad{border-color:var(--fail);box-shadow:0 0 0 1px var(--fail);background:var(--fail-soft)}
 .fld-err{grid-column:1 / -1;display:block;font-size:11.5px;line-height:1.35;color:var(--fail)}

@@ -330,6 +330,43 @@ try:
         "name": "ทดสอบ", "wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000, "gvm": 4500}}, "detail": False})
     ok("กรอกข้อมูลรถครบแล้วไม่ค้างเรื่องน้ำหนักลงเพลา", not any(q["key"] == "vehicle" for q in vok["pending"]))
 
+    # 2.12 ขั้น 7: ทะเบียนผลวัดจริง → เทียบกับโมเดล → ปรับเทียบ → รายงานประทับ "ตรวจเทียบกับการวัดจริง"
+    fm = long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100, "name": "ทดสอบ API ผลวัด", "mounts": {"x": [27, 783, 1675, 2180]}},
+                                    "save": True, "detail": False})
+    ml = call(f"/api/fea/measures?id={fm['id']}")
+    ok("ผลวัด: แบบใหม่ยังไม่มีผลวัด และส่งรายการชนิด/การอ้างอิงให้ฟอร์ม",
+       ml["measures"] == [] and "defl" in ml["types"] and "bay" in ml["refs"] and "mounts_k" in ml["params"])
+    pts = [{"name": f"M{i}", "x": x, "y": y, "ref": "mount", "values": [v]}
+           for i, (x, y, v) in enumerate([(27, -590, 0.05), (783, -590, 0.6), (1675, 590, 0.6), (2180, 590, 0.3)])]
+    rec = {"type": "defl", "date": "2026-12-01", "serial_no": "F-API-1", "instrument": "ไดอัลเกจ 0.01", "cal_cert": "C-77",
+           "operator": "ทดสอบ", "support": "rest", "load_desc": "พาเลท 2 ใบ", "steps": [100],
+           "loads": [{"kg": 1000, "x": 800, "y": 0, "a": 1200, "b": 1000}, {"kg": 1000, "x": 1900, "y": 0, "a": 1200, "b": 1000}],
+           "points": pts}
+    code, msg = bad_post("/api/fea/measure", {"model_id": fm["id"], "rec": {**rec, "date": "1/12/2026"}})
+    ok("ผลวัด: วันที่ผิดรูปแบบถูกปฏิเสธเป็นภาษาไทย", code == 400 and "วันที่" in msg, msg)
+    sm = long_post("/api/fea/measure", {"model_id": fm["id"], "rec": rec})
+    ok("ผลวัด: บันทึกแล้วได้เลขที่ RRS-M-…", sm["measure"]["no"].startswith("RRS-M-") and sm["measure"]["serial_no"] == "F-API-1")
+    cmp_ = long_post("/api/fea/measure/compare", {"id": sm["measure"]["id"]})
+    ok("ผลวัด: เทียบกับฉบับในทะเบียนได้ตารางครบทุกจุด และเก็บผลไว้",
+       len(cmp_["rows"]) == 4 and cmp_["from_saved"] and cmp_["model_rev"] == fm["rev"] and "mounts_k" in cmp_["params"]
+       and call(f"/api/fea/measures?id={fm['id']}")["measures"][0]["result"]["status"] == cmp_["status"], cmp_["status"])
+    rep_m = call(f"/api/fea/report?id={fm['id']}", raw=True).decode("utf-8")
+    ok("รายงาน: ประทับ \"ตรวจเทียบกับการวัดจริง เลขที่ … วันที่ …\" และมีตารางผลวัด",
+       f"ตรวจเทียบกับการวัดจริง เลขที่ {sm['measure']['no']}" in rep_m and "ผลวัดจริงเทียบกับโมเดล" in rep_m)
+    cal = long_post("/api/fea/measure/calibrate", {"id": sm["measure"]["id"], "param": "mounts_k"})
+    ok("ปรับเทียบความแข็งจุดยึดจากผลวัด: ได้ค่าในช่วง และที่มาเป็นเลขที่ผลวัด",
+       cal["ok"] and 200 <= (cal["spec"]["mounts"]["k"] or 2e5) <= 2e5 and cal["spec"]["calib"]["mounts_k"]["no"] == sm["measure"]["no"]
+       and "materials" not in cal["spec"], cal.get("value") or cal.get("msg"))
+    fc = long_post("/api/fea/run", {"id": fm["id"], "spec": cal["spec"], "save": True, "detail": False})
+    ok("บันทึกแบบที่ปรับเทียบแล้ว: ผลบอก \"ปรับเทียบแล้ว\" และผลวัดเดิมต้องเทียบใหม่กับฉบับนี้",
+       fc["rev"] == 2 and any(c_["k"] == "mounts_k" and c_["done"] for c_ in fc["calib"])
+       and "ตรวจเทียบกับการวัดจริง" not in call(f"/api/fea/report?id={fm['id']}", raw=True).decode("utf-8"))
+    fy = long_post("/api/fea/fy", {"spec": fc["spec"]})
+    ok("ตรวจกำลังครากกับใบเซอร์: ทุกชิ้นส่วนมีค่าที่ใช้คำนวณ (ข้อมูลประกอบ ไม่เปลี่ยนค่า)",
+       fy["rows"] and all(r_["fy_used"] > 0 and r_["status"] in ("none", "pass", "fail") for r_ in fy["rows"]))
+    call(f"/api/fea/measure?id={sm['measure']['id']}", "DELETE")
+    ok("ลบผลวัดได้", call(f"/api/fea/measures?id={fm['id']}")["measures"] == [])
+
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
     ok("บรรทุกสูงสุด: คำนวณยืนยันที่ค่านั้นแล้วผ่าน (บอกผ่านได้เฉพาะเมื่อยืนยันแล้ว)",

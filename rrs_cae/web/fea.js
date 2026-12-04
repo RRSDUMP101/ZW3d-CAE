@@ -37,7 +37,7 @@ const FEA = (() => {
     const r = await get(`/api/fea/defaults?kind=${kind}`);
     st.mats = r.materials; st.vehicles = r.vehicles; st.grades = r.stock_grades || st.grades;
     st.stockList = r.stock || st.stockList;
-    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.cap = st.adv = st.ccx = null; keep(); unpick(); }
+    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick(); }
   }
   async function loadModels() {
     st.models = (await get("/api/fea/models")).models;
@@ -73,7 +73,7 @@ const FEA = (() => {
     if ((id !== st.id || rev) && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}${rev ? `&rev=${rev}` : ""}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.cap = st.adv = st.ccx = null; keep();
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.cap = st.adv = st.ccx = st.meas = null; keep();
     unpick();
     if (r.opened_rev) log(`เปิดฉบับเก่า R${r.opened_rev} ของ "${r.name}" (ฉบับล่าสุดคือ R${r.rev}) — ถ้ากดบันทึกผล จะเป็นฉบับใหม่ R${r.rev + 1} โดยฉบับเดิมทุกฉบับยังอยู่ในประวัติ`, "w");
     openDoc("fea");
@@ -85,7 +85,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}`);
     st.spec = { ...r.spec, name: `${r.spec.name || r.name} (สำเนา)` }; st.id = null; st.res = null; st.dirty = true; st.touched = true;
-    st.cap = st.adv = st.ccx = null; keep(); unpick();
+    st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
     log(`ทำสำเนาจาก "${r.name}" — แก้ชื่อและค่าในฟอร์ม แล้วกด ✓ จากนั้นกด "บันทึกผล" เพื่อเก็บเป็นแบบใหม่`, "o");
     openDoc("fea"); openCmd("feaspec");
   }
@@ -250,6 +250,248 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="stockreset">คืนค่าตั้งต้น</button>
       <button class="btn ghost" data-fea="stockclose">ปิด</button></div>`;
   }
+  /* ---------------- ผลวัดจริง (2.12 B1–B5): บันทึก เทียบกับโมเดล และปรับเทียบทีละเรื่อง ---------------- */
+  const MP_KEYS = ["name", "type", "x", "y", "z", "member", "ref", "face", "dir", "values", "unload", "bore", "desc"];
+  const mpBlank = i => Object.fromEntries(MP_KEYS.map(k => [k, k === "name" ? `P${i + 1}` : ""]));
+  function measBlank() {
+    return { id: null, type: "defl", date: new Date().toISOString().slice(0, 10), serial_no: "", instrument: "", cal_cert: "",
+             operator: "", support: st.spec && st.spec.kind === "trailer" ? "tow" : "rest", load_desc: "", loads: "",
+             steps: "100", points: [mpBlank(0)] };
+  }
+  const nstr = v => (v == null || v === "" ? "" : String(v));
+  function measFromRow(m) {               // แถวในทะเบียน → ค่าในฟอร์ม
+    return { id: m.id, type: m.type, date: m.date, serial_no: m.serial_no || "", instrument: m.instrument || "",
+             cal_cert: m.cal_cert || "", operator: m.operator || "", support: m.support, load_desc: m.load_desc || "",
+             loads: (m.loads || []).map(q => [q.kg, q.x, q.y, q.a, q.b].join(" ")).join("\n"),
+             steps: (m.steps || [100]).join(" "),
+             points: (m.points || []).map(p => ({ ...mpBlank(0), ...Object.fromEntries(MP_KEYS.map(k => [k, nstr(p[k])])),
+                                                  type: p.type === m.type ? "" : p.type, values: (p.values || []).join(" "),
+                                                  dir: p.dir ? String(p.dir) : "" })) };
+  }
+  async function measOpen() {
+    const keepCmp = st.meas && st.meas.cmp, keepEdit = st.meas && st.meas.edit;
+    st.meas = { open: true, list: [], M: null, edit: keepEdit || null, cmp: keepCmp || null, cal: null, fy: null };
+    if (st.id) {
+      try {
+        const r = await get(`/api/fea/measures?id=${st.id}`);
+        st.meas.list = r.measures; st.meas.M = r;
+      } catch (e) { toast(e.message, 6000); }
+    }
+    renderDocs(); showView(".meas");
+  }
+  function measRead() {                    // ค่าที่พิมพ์ในฟอร์ม → st.meas.edit (ก่อนวาดหน้าใหม่ทุกครั้ง)
+    const e = st.meas && st.meas.edit, pg = $("#docPage");
+    if (!e || !pg || !$("[data-meas-form]", pg)) return;
+    $$("[data-m]", pg).forEach(el => { e[el.dataset.m] = el.value; });
+    $$("[data-mp]", pg).forEach(tr => {
+      const p = e.points[+tr.dataset.mp];
+      if (p) $$("[data-p]", tr).forEach(el => { p[el.dataset.p] = el.value; });
+    });
+  }
+  const mopt = (obj, cur, blank) => (blank != null ? `<option value="">${esc(blank)}</option>` : "")
+    + Object.entries(obj || {}).map(([k, v]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(typeof v === "string" ? v : v.label)}</option>`).join("");
+  function measForm(e, M) {
+    const inp = (k, w) => `<input type="text" data-p="${k}" value="${esc(nstr(e._p[k]))}"${w ? ` style="width:${w}px"` : ""}>`;
+    return `<div class="meas-form" data-meas-form>
+      <div class="stk">
+        <label>ชนิดการวัดหลัก<select data-m="type">${mopt(M.types, e.type)}</select></label>
+        <label>วันที่วัด<input type="date" data-m="date" value="${esc(e.date)}"></label>
+        <label>หมายเลขของที่ผลิต (คันที่วัด)<input type="text" data-m="serial_no" value="${esc(e.serial_no)}"></label>
+        <label>ตอนวัดตั้งอยู่บน<select data-m="support">${mopt(M.supports, e.support)}</select></label>
+        <label>เครื่องมือ<input type="text" data-m="instrument" value="${esc(e.instrument)}" placeholder="เช่น ไดอัลเกจ 0.01 มม."></label>
+        <label>ใบสอบเทียบเครื่องมือ<input type="text" data-m="cal_cert" value="${esc(e.cal_cert)}"></label>
+        <label>ผู้วัด<input type="text" data-m="operator" value="${esc(e.operator)}"></label>
+        <label>ขั้นการวางของ (%)<input type="text" data-m="steps" value="${esc(e.steps)}" placeholder="25 50 75 100"></label>
+        <label class="wide">ของที่วางตอนวัด — บรรทัดละชิ้น: กก. · ศูนย์ x · ศูนย์ y · ยาว · กว้าง (มม.) · ชั่งเปล่าให้เว้นว่าง
+          <textarea data-m="loads" rows="3" placeholder="1000 800 0 1200 1000">${esc(e.loads)}</textarea></label>
+        <label class="wide">คำอธิบายการวางของ<input type="text" data-m="load_desc" value="${esc(e.load_desc)}" placeholder="เช่น ถุงทราย 25 กก. 40 ถุง วางเต็มช่องที่ 3"></label>
+      </div>
+      <div class="scroll"><table class="fea-tbl meas-pts"><thead><tr><th>จุด</th><th>วัดอะไร</th><th>x</th><th>y</th><th>z</th><th>ชิ้นส่วน</th>
+        <th>เทียบกับ</th><th>ผิว · ทิศ°</th><th>ค่าที่วัดได้ (ทีละขั้น)</th><th>หลังเอาของออก</th><th>ลูกสูบ มม.</th><th></th></tr></thead><tbody>
+        ${e.points.map((p, i) => { e._p = p; return `<tr data-mp="${i}"><td>${inp("name", 56)}</td>
+          <td><select data-p="type">${mopt(M.types, p.type, "ตามชนิดหลัก")}</select></td>
+          <td>${inp("x", 64)}</td><td>${inp("y", 64)}</td><td>${inp("z", 48)}</td>
+          <td><select data-p="member">${mopt(M.members, p.member, "แผ่นพื้น/ไม่ระบุ")}</select></td>
+          <td><select data-p="ref">${mopt(M.refs, p.ref, "ตั้งต้น")}</select></td>
+          <td class="nowrap"><select data-p="face" style="width:76px">${mopt(M.faces, p.face, "—")}</select> ${inp("dir", 40)}</td>
+          <td>${inp("values", 130)}</td><td>${inp("unload", 56)}</td><td>${inp("bore", 48)}</td>
+          <td><button class="btn sm ghost" data-measdel="${i}" title="ลบจุดนี้">ลบ</button></td></tr>`; }).join("")}
+      </tbody></table></div>
+      <div class="row"><button class="btn sm ghost" data-fea="measrow">+ เพิ่มจุดวัด</button>
+        <button class="btn" data-fea="meassave">บันทึกผลวัด</button> <button class="btn ghost" data-fea="measclose">ยกเลิก</button></div>
+      <p class="note">ตำแหน่ง: x จากขอบหน้าพื้น · y จากกึ่งกลาง (ซ้ายติดลบ) · z ใส่เมื่อวัดที่คาน · ระยะยุบใส่บวกเมื่อยุบลง ·
+        Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
+        "เทียบกับ" ต้องตรงกับวิธีวัด เช่น พื้นยุบวัดด้วยไม้บรรทัดพาดคานขวาง = "พื้นยุบเทียบไม้บรรทัดพาดคานขวางสองตัว"</p></div>`;
+  }
+  function measCmpHtml(c, M) {
+    const d = u => (u === "กก." || u === "µε" || u === "บาร์" ? 0 : 2);
+    const rows = c.rows.map(r => {
+      const dd = d(r.unit), rng = r.lo != null ? `${f(r.lo, dd)}–${f(r.hi, dd)}` : "—";
+      const steps = (r.steps || []).map(q => `${n0(q.pct)} %: ${f(q.measured, dd)} / ${f(q.model, dd)}`).join(" · ");
+      const where = [r.member_label, r.where, r.face, r.type === "strain" && r.dir ? `${r.dir}°` : ""].filter(Boolean).join(" ");
+      return `<tr class="${r.status}"><td><b>${esc(r.name)}</b></td><td>${esc(r.type_label)}${r.ref_label ? `<br><small>${esc(r.ref_label)}</small>` : ""}</td>
+        <td>${esc(where)}</td><td class="num">${r.measured == null ? "—" : f(r.measured, dd)} ${esc(r.unit)}</td>
+        <td class="num">${r.model == null ? "—" : f(r.model, dd)}</td><td class="num">${rng}${r.inside != null ? `<br><small>${r.inside ? "อยู่ในช่วง" : "นอกช่วง"}</small>` : ""}</td>
+        <td class="num">${r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
+        ${steps || r.note || r.unload ? `<tr class="sub"><td></td><td colspan="8"><small>${[steps && "ทีละขั้น (วัด / โปรแกรม): " + steps, r.note, r.unload && r.unload.text].filter(Boolean).map(esc).join(" · ")}</small></td></tr>` : ""}`;
+    }).join("");
+    return `<h4>เทียบกับโมเดล — ผลวัดเลขที่ ${esc(c.no)} วันที่ ${esc(c.date)} ${tag(c.status)}</h4>
+      <p class="note">${esc(c.support_label)}${c.load_kg ? ` · ของทดสอบ ${n0(c.load_kg)} กก.` : ""} · ไม่คูณตัวคูณ · เกจตั้งศูนย์ก่อนวางของ
+        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
+        ${c.from_saved ? "· เก็บผลนี้ไว้พิมพ์ในรายงานแล้ว" : "· <b>เทียบกับค่าในฟอร์มที่ยังไม่บันทึก</b> — บันทึกผลวิเคราะห์ก่อนจึงพิมพ์ในรายงานได้"}</p>
+      <div class="scroll"><table class="fea-tbl meas-res"><thead><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="num">วัดได้</th>
+        <th class="num">โปรแกรม</th><th class="num">ช่วงที่คาด</th><th class="num">คลาด</th><th>เกณฑ์</th><th>ผล</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${(c.params || []).length ? `<div class="row"><b>ปรับเทียบทีละเรื่อง:</b> ${c.params.map(p => `<button class="btn sm ghost" data-meascal="${p}">${esc(M.params[p] || p)}</button>`).join(" ")}</div>` : ""}`;
+  }
+  function measCalHtml(x) {
+    if (!x) return "";
+    const ba = x.before && x.after && x.before.rms_pct != null ? ` · ค่าคลาดเฉลี่ย ${f(x.before.rms_pct, 1)} % → ${f(x.after.rms_pct, 1)} %`
+      : x.after && x.after.rms_pct != null ? ` · ค่าคลาดเฉลี่ยหลังปรับ ${f(x.after.rms_pct, 1)} %` : "";
+    const wt = x.param === "weigh" && x.ok ? ` · น้ำหนักในโมเดล ${n0(x.total_before)} → ${n0(x.total_after)} กก.${x.ball_after != null ? ` · แรงกดลูกบอล ${n0(x.ball_before)} → ${n0(x.ball_after)} กก.` : ""}` : "";
+    const cand = x.candidates ? `<br><small>ค่าคลาดเฉลี่ยของแต่ละทางเลือก: ${Object.entries(x.candidates).map(([k, v]) => `${esc(k)} ${f(v, 1)} %`).join(" · ")}</small>` : "";
+    if (!x.ok) return `<div class="${x.mismatch ? "failbar" : "warnbar"}"><b>${esc(x.label || "")}: ไม่ปรับ</b> — ${esc(x.msg || "")}${cand}</div>`;
+    return `<div class="infobar ok"><b>ปรับเทียบ${esc(x.label || "")}: ${esc(x.value || "")}</b> (จากผลวัด ${esc(x.no || "")})${ba}${wt}${cand}
+      ${(x.warn || []).length ? `<ul>${x.warn.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      <div class="row"><button class="btn" data-fea="measapply">ใช้ค่านี้กับแบบ แล้ววิเคราะห์ใหม่</button>
+      <small>แล้วกด "บันทึกผล" ให้รายงานแสดง "ปรับเทียบแล้ว"</small></div></div>`;
+  }
+  function measHtml() {
+    const S = st.meas;
+    if (!S || !S.open) return "";
+    const r = st.res, M = S.M;
+    const cal = (r && r.calib || []).map(c => `<span class="tag ${c.done ? "pass" : "info"}" title="${esc(c.text)}">${esc(c.label)}: ${c.done ? "ปรับเทียบแล้ว" : "ยังไม่ปรับเทียบ"}</span>`).join(" ");
+    let h = `<div class="panel meas"><h3>ผลวัดจริง — เทียบค่าที่โปรแกรมแสดงกับของที่ผลิตจริง</h3>
+      ${cal ? `<p>${cal}</p>` : ""}`;
+    if (!st.id || !M) {
+      return h + `<div class="infobar">บันทึกผลวิเคราะห์ของแบบนี้ก่อน (ปุ่ม "บันทึกผล") แล้วจึงบันทึกผลวัดของคันที่ผลิตได้ — ผลวัดผูกกับแบบในทะเบียน</div>
+        <button class="btn ghost" data-fea="measclose">ปิด</button></div>`;
+    }
+    h += S.list.length ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>เลขที่</th><th>วันที่</th><th>วัดอะไร</th><th>คันที่วัด</th><th class="num">จุด</th><th>ผลเทียบล่าสุด</th><th></th></tr></thead><tbody>
+      ${S.list.map(m => `<tr><td>${esc(m.no)}</td><td>${esc(m.date)}</td><td>${esc(m.type_label)}</td><td>${esc(m.serial_no || "—")}</td>
+        <td class="num">${(m.points || []).length}</td><td>${m.result ? `${tag(m.result.status)} <small>(ฉบับ R${m.result_rev})</small>` : "<small>ยังไม่เทียบ</small>"}</td>
+        <td><button class="btn sm" data-measrun="${m.id}">เทียบกับโมเดล</button> <button class="btn sm ghost" data-measedit="${m.id}">แก้</button>
+          <button class="btn sm ghost" data-measrm="${m.id}">ลบ</button></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="note">ยังไม่มีผลวัดของแบบนี้ — ชั่งน้ำหนัก วัดระยะยุบ หรือติด Strain gauge แล้วกรอกที่นี่ โปรแกรมจะคำนวณค่าที่จุดเดียวกันมาเทียบ</p>`;
+    if (S.edit) h += measForm(S.edit, M);
+    else h += `<div class="row"><button class="btn" data-fea="measnew">+ เพิ่มผลวัด</button>
+      <button class="btn ghost" data-fea="measfy" title="เทียบกำลังครากที่ใช้คำนวณกับใบเซอร์ในทะเบียน">ตรวจกำลังครากจากใบเซอร์</button>
+      <button class="btn ghost" data-fea="measclose">ปิด</button></div>`;
+    if (S.fy) h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>วัสดุ</th><th class="num">หนา</th><th class="num">ใช้คำนวณ</th><th class="num">ใบเซอร์ต่ำสุด</th><th>หมายเหตุ</th></tr></thead><tbody>
+      ${S.fy.rows.map(q => `<tr class="${q.status === "fail" ? "fail" : ""}"><td>${esc(q.label)}</td><td>${esc(q.mat)}</td><td class="num">${q.t == null ? "—" : f(q.t, 1)}</td>
+        <td class="num">${n0(q.fy_used)} MPa</td><td class="num">${q.fy_cert == null ? "—" : n0(q.fy_cert) + " MPa"}</td><td>${q.status === "none" ? `<span class="tag warn">ไม่มีใบเซอร์</span> ` : q.status === "fail" ? `<span class="tag fail">ต่ำกว่า</span> ` : ""}${esc(q.text)}</td></tr>`).join("")}</tbody></table></div>`;
+    if (S.cmp) h += measCmpHtml(S.cmp, M);
+    h += measCalHtml(S.cal);
+    h += abHtml(M);
+    return h + `<p class="note">เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก.
+      · ปรับเทียบได้ทีละเรื่องในช่วงที่เป็นไปได้จริงเท่านั้น ถ้าเกินช่วง โปรแกรมจะไม่ปรับและแจ้ง "แบบกับของจริงไม่ตรงกัน ให้ตรวจ"</p></div>`;
+  }
+  /* ของที่ผลิตจริง (B6): ความหนาผนัง/รัศมีมุมที่วัดได้ต่อชิ้นส่วน การเชื่อมแผ่นพื้นที่ตรวจจริง และหมายเลขคัน
+   * โปรแกรมใช้ค่าวัดแทนค่าในแบบเอง (หน้าตัดในโมเดล) — ค่าในแบบยังเก็บไว้แสดงคู่กัน */
+  function abHtml(M) {
+    const av = st.res && st.res.asbuilt_avail;
+    if (!av || !Object.keys(av).length) return "";
+    const ab = (st.spec && st.spec.asbuilt) || {}, mem = ab.members || {};
+    const w = ab.weld, wk = w == null || w === "" ? "" : typeof w === "object" ? "pitch" : w;
+    const rows = Object.entries(av).map(([g, nom]) => `<tr data-ab="${g}"><td>${esc(M.members[g] || g)}</td><td><small>${esc(nom)}</small></td>
+      <td><input type="text" data-abt value="${esc(nstr((mem[g] || {}).t))}" style="width:64px" placeholder="ตามแบบ"></td>
+      <td>${/\.t$/.test(g) || ["floor", "side", "front"].includes(g) ? "—" : `<input type="text" data-abr value="${esc(nstr((mem[g] || {}).r))}" style="width:56px" placeholder="ตามแบบ">`}</td></tr>`).join("");
+    return `<details class="ab" ${Object.keys(mem).length || ab.weld || ab.serial ? "open" : ""}><summary>ของที่ผลิตจริง — ความหนาที่วัดได้ การเชื่อม หมายเลขคัน</summary>
+      <div class="stk"><label>หมายเลขของที่ผลิต<input type="text" id="abSerial" value="${esc(ab.serial || "")}"></label>
+        <label>แผ่นพื้นเชื่อมกับคานจริง<select id="abWeld"><option value="">ตามแบบ</option>
+          <option value="continuous" ${wk === "continuous" ? "selected" : ""}>เชื่อมตลอดแนว</option>
+          <option value="pitch" ${wk === "pitch" ? "selected" : ""}>เชื่อมเป็นช่วง</option>
+          <option value="none" ${wk === "none" ? "selected" : ""}>ไม่เชื่อม (วางเฉย ๆ)</option></select></label>
+        <label>ระยะห่างรอยเชื่อมเป็นช่วง (มม.)<input type="text" id="abPitch" value="${esc(wk === "pitch" ? nstr(w.pitch) : "")}"></label></div>
+      <div class="scroll"><table class="fea-tbl meas-pts"><thead><tr><th>ชิ้นส่วน</th><th>ในแบบ</th><th>หนาที่วัด (มม.)</th><th>รัศมีมุมนอก (มม.)</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="row"><button class="btn" data-fea="abapply">ใช้ค่าวัดจริง แล้ววิเคราะห์ใหม่</button>
+        <small>เว้นว่าง = ตามแบบ · โปรแกรมเปลี่ยนความหนาในหน้าตัดให้เอง รายงานแสดงค่าในแบบคู่กับค่าวัด</small></div></details>`;
+  }
+  function abApply() {
+    const pg = $("#docPage"), mem = {}, bad = [];
+    $$("[data-ab]", pg).forEach(tr => {
+      const g = tr.dataset.ab, o = {};
+      [["t", "[data-abt]"], ["r", "[data-abr]"]].forEach(([k, sel]) => {
+        const el = $(sel, tr);
+        if (!el || !el.value.trim()) return;
+        const r = pnum(el.value);
+        if (r.err || !(r.v >= 0)) bad.push(`${(st.meas.M.members || {})[g] || g}: "${el.value}" ไม่ใช่ตัวเลข`); else o[k] = r.v;
+      });
+      if (Object.keys(o).length) mem[g] = o;
+    });
+    const wk = ($("#abWeld", pg) || {}).value || "";
+    let weld = wk || null;
+    if (wk === "pitch") {
+      const r = pnum(($("#abPitch", pg) || {}).value);
+      if (r.err || r.empty || !(r.v > 0)) bad.push("ใส่ระยะห่างรอยเชื่อมเป็นช่วง (มม.)"); else weld = { pitch: r.v };
+    }
+    if (bad.length) { toast(bad[0], 6000); return; }
+    const serial = (($("#abSerial", pg) || {}).value || "").trim();
+    const ab = {};
+    if (Object.keys(mem).length) ab.members = mem;
+    if (weld) ab.weld = weld;
+    if (serial) ab.serial = serial;
+    if (Object.keys(ab).length) st.spec.asbuilt = ab; else delete st.spec.asbuilt;
+    st.dirty = true; st.touched = true; keep();
+    log(Object.keys(ab).length ? "ใช้ค่าวัดจากของที่ผลิตจริงกับแบบ" : "กลับไปใช้ค่าตามแบบ", "o");
+    go(false);
+  }
+  async function measSave() {
+    measRead();
+    const e = st.meas.edit, bad = [];
+    const nums = (t, what) => { const r = plist(t || ""); if (r.err) bad.push(`${what}: ${r.err}`); return r.v || []; };
+    const loads = (e.loads || "").split("\n").map(l => l.trim()).filter(Boolean).map((l, i) => {
+      const v = nums(l, `ของชิ้นที่ ${i + 1}`);
+      if (v.length < 4) bad.push(`ของชิ้นที่ ${i + 1}: ต้องมี กก. x y ยาว กว้าง (หรือ กก. x ยาว กว้าง)`);
+      return v.length >= 5 ? { kg: v[0], x: v[1], y: v[2], a: v[3], b: v[4] } : { kg: v[0], x: v[1], y: 0, a: v[2], b: v[3] };
+    });
+    const pts = e.points.filter(p => (p.values || "").trim() || (p.x || "").trim()).map(p => {
+      const q = {};
+      MP_KEYS.forEach(k => { if (p[k] !== "" && p[k] != null) q[k] = p[k]; });
+      q.values = nums(p.values, `จุด ${p.name}`);
+      return q;
+    });
+    if (bad.length) { toast(bad[0], 6000); return; }
+    const rec = { type: e.type, date: e.date, serial_no: e.serial_no, instrument: e.instrument, cal_cert: e.cal_cert,
+                  operator: e.operator, support: e.support, load_desc: e.load_desc, loads, steps: nums(e.steps, "ขั้นการวางของ"), points: pts };
+    try {
+      const r = await post("/api/fea/measure", { model_id: st.id, id: e.id, rec });
+      toast(`บันทึกผลวัด ${r.measure.no} แล้ว`);
+      st.meas.edit = null;
+      await measOpen();
+      await measRun(r.measure.id);
+    } catch (err) { toast(err.message, 7000); }
+  }
+  async function measRun(id) {
+    measRead();
+    st.work = "กำลังเทียบผลวัดกับโมเดล…"; renderDocs();
+    try {
+      st.meas.cmp = await post("/api/fea/measure/compare", isSaved() ? { id } : { id, spec: st.spec });
+      st.meas.cal = null;
+      const r = await get(`/api/fea/measures?id=${st.id}`);
+      st.meas.list = r.measures;
+    } catch (e) { toast(e.message, 7000); }
+    st.work = ""; renderDocs(); showView(".meas-res");
+  }
+  async function measCal(param) {
+    const c = st.meas.cmp;
+    if (!c) return;
+    st.work = "กำลังปรับเทียบ…"; renderDocs();
+    try { st.meas.cal = await post("/api/fea/measure/calibrate", isSaved() ? { id: c.id, param } : { id: c.id, param, spec: st.spec }); }
+    catch (e) { toast(e.message, 7000); }
+    st.work = ""; renderDocs(); showView(".meas");
+  }
+  async function measFy() {
+    try { st.meas.fy = await post("/api/fea/fy", { spec: st.spec }); } catch (e) { toast(e.message, 6000); }
+    renderDocs();
+  }
+  function measApply() {
+    const x = st.meas && st.meas.cal;
+    if (!x || !x.spec) return;
+    st.spec = x.spec; st.dirty = true; st.touched = true; keep();
+    st.meas.cal = null;
+    log(`ปรับเทียบ${x.label}: ${x.value} (ผลวัด ${x.no})`, "o");
+    go(false);
+  }
   /* ---------------- นำเข้าไฟล์แบบจาก ZW3D (STEP) ---------------- */
   const STEP_EXT = /\.(stp|step)$/i, Z3_EXT = /\.(z3\w*|vx)$/i, IGS_EXT = /\.(igs|iges)$/i;
   const isCad = name => STEP_EXT.test(name) || Z3_EXT.test(name) || IGS_EXT.test(name);
@@ -357,7 +599,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const file = st.imp.file, c = base ? st.imp.carry : null;
     st.spec = c ? c.spec : st.imp.spec; st.id = base === "cur" ? st.id : base ? +base : null;
-    st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = null; st.imp = null; keep();
+    st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = st.meas = null; st.imp = null; keep();
     st.cad = null; cadWant = ""; st.view.cad = true;
     if (c) log(`แบบแก้ไขของ "${st.spec.name}": รูปทรงตามไฟล์ ${file} · คงค่าเดิม ${c.carried.length} รายการ (น้ำหนักบรรทุก ข้อมูลรถ ฯลฯ)${st.id ? " · บันทึกผลแล้วจะเป็นฉบับถัดไป" : ""}`, "o");
     log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
@@ -1662,7 +1904,7 @@ const FEA = (() => {
       const pct = c.limit && c.status !== "info" ? upct(c.util) : null;
       const fy = c.kind === "stress" && c.fy ? `<br><small title="ความเค้น ÷ จุดคราก (ไม่หารค่าความปลอดภัย)">= ${upct(c.value / c.fy)} % ของจุดคราก</small>` : "";
       const lim = c.limit ? `${c.lower != null ? f(c.lower, d) + "–" : ""}${f(c.limit, d)} ${esc(c.unit)}` : "—";
-      return `<tr title="${esc(c.where || "")}"><td>${esc(c.label)}</td><td>${esc(c.what)}${c.kind === "rule" && c.where ? ` <small>(${esc(c.where)})</small>` : ""}${c.sub ? `<br><small class="sub">${esc(c.sub)}</small>` : ""}</td>
+      return `<tr title="${esc(c.where || "")}"><td>${esc(c.label)}</td><td>${esc(c.what)}${c.kind === "rule" && c.where ? ` <small>(${esc(c.where)})</small>` : ""}${c.sub ? `<br><small class="sub">${esc(c.sub)}</small>` : ""}${c.basis ? `<small class="calib ${c.basis === "ชั่งจริง" ? "" : "todo"}" title="${esc(c.basis_note || "")}">น้ำหนัก: ${esc(c.basis)}</small>` : ""}${c.calib ? `<small class="calib ${c.calib.ok ? "" : "todo"}">${esc(c.calib.text)}</small>` : ""}</td>
         <td class="num">${f(c.value, d)} ${esc(c.unit)}${fy}</td><td class="num">${lim}</td>
         <td>${pct == null ? "—" : `<div class="ubar ${tagc(c.status)}"><i style="width:${Math.min(100, pct)}%"></i><span>${pct}%</span></div>`}</td>
         <td>${tag(c.status)}</td></tr>`;
@@ -1684,10 +1926,12 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="adv" ${dis} title="แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก">${icon("help")}แก้แบบให้ผ่าน</button>
       <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม">${icon("link")}เสริมของที่ผลิตแล้ว</button>
       <button class="btn ghost" data-fea="stock" ${dis}>${icon("material")}สต็อกเหล็ก</button>
+      <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
       <small class="assist-note"><b>แก้แบบให้ผ่าน</b> = แบบที่ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · <b>เสริมของที่ผลิตแล้ว</b> = งานที่สร้างเสร็จแล้ว เชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · ทั้งสองใช้เฉพาะเหล็กใน "สต็อกเหล็ก"</small>
       ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
     h += stockHtml();
+    h += measHtml();
     const c = st.cap;
     if (c) {
       const gov = c.governed ? ` · ตัวจำกัดคือ ${esc(c.governed.label)} — ${esc(c.governed.what)} ในกรณี${esc(c.governed.case)}` : "";
@@ -1840,7 +2084,9 @@ const FEA = (() => {
         ${r.mass.steel_kg != null ? `<tr><td class="muted">— เหล็กที่คิดกำลัง</td><td class="num">${f(r.mass.steel_kg, 1)} กก.</td></tr>
         <tr><td class="muted">— ส่วนที่ไม่อยู่ในโมเดล (${esc((r.mass.extra || []).map(e => `${n0(e.kg)} กก. ${e.label}${e.x0 != null ? ` ${n0(e.x0)}–${n0(e.x1)} มม.` : ""}`).join(" · ") || "ไม่มี")})</td><td class="num">${f(r.mass.lump_kg, 1)} กก.</td></tr>` : ""}
         ${r.mass.unsprung_kg ? `<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="num">${f(r.mass.unsprung_kg, 1)} กก.</td></tr>
-        <tr><td><b>น้ำหนักเปล่าที่ควรชั่งได้</b></td><td class="num"><b>${f(r.mass.expected_scale_kg, 1)} กก.</b></td></tr>` : ""}</tbody></table></div></div>
+        <tr><td><b>น้ำหนักเปล่าที่ควรชั่งได้</b></td><td class="num"><b>${f(r.mass.expected_scale_kg, 1)} กก.</b></td></tr>` : ""}
+        ${r.mass.weigh ? `<tr><td><b>ชั่งจริง</b> <small>${esc([r.mass.weigh.no, r.mass.weigh.date].filter(Boolean).join(" · "))}${r.mass.weigh.ball != null ? ` · แรงกดลูกบอล ${n0(r.mass.weigh.ball)} กก.` : ""}${r.mass.weigh.steel_delta ? ` · เหล็กเปลี่ยนจากตอนชั่ง ${r.mass.weigh.steel_delta > 0 ? "+" : ""}${f(r.mass.weigh.steel_delta, 1)} กก.` : ""}</small></td><td class="num">${f(r.mass.weigh.total, 1)} กก.</td></tr>`
+          : `<tr><td colspan="2"><small class="muted">น้ำหนักเป็นค่าประมาณ (ยังไม่ชั่ง) — ชั่งของจริงแล้วบันทึกใน "ผลวัดจริง" เพื่อปรับเทียบ</small></td></tr>`}</tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · "เทียบเกณฑ์" 100 % = ถึงความเค้นที่ยอมให้ (จุดคราก ÷ ${esc(s.limits.sf)}) ยังไม่ถึงจุดคราก · ระยะยุบเป็นค่าที่น้ำหนักใช้งาน ความเค้นคูณตัวคูณแรงกระแทกแล้ว · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (สีเทาบนภาพ ค่านี้ขึ้นกับ Mesh ถ้าสงสัยให้วัดด้วย Strain gauge)
         · แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา มีแรงดึงในแผ่นช่วยรับ: แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น (ปลอดภัยไว้ก่อน)
@@ -2023,6 +2269,10 @@ const FEA = (() => {
     const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, adv: () => advise("redesign"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
+                   meas: measOpen, measnew: () => { st.meas.edit = measBlank(); st.meas.cal = null; renderDocs(); showView(".meas-form"); },
+                   measrow: () => { measRead(); const e = st.meas.edit; e.points.push(mpBlank(e.points.length)); renderDocs(); },
+                   meassave: measSave, measclose: () => { if (st.meas && st.meas.edit) st.meas.edit = null; else st.meas = null; renderDocs(); },
+                   measapply: measApply, measfy: measFy, abapply: abApply,
                    imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
                    impedit: () => importApply(true), cmprun: cmpRun, workprint: workPrint, savecopy: saveCopy,
                    impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
@@ -2030,6 +2280,19 @@ const FEA = (() => {
                    ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
+    $$("[data-measrun]", pg).forEach(b => b.onclick = () => measRun(+b.dataset.measrun));
+    $$("[data-measedit]", pg).forEach(b => b.onclick = () => {
+      const m = st.meas.list.find(x => x.id === +b.dataset.measedit);
+      if (m) { st.meas.edit = measFromRow(m); st.meas.cal = null; renderDocs(); showView(".meas-form"); }
+    });
+    $$("[data-measrm]", pg).forEach(b => b.onclick = async () => {
+      const m = st.meas.list.find(x => x.id === +b.dataset.measrm);
+      if (!m || !confirm(`ลบผลวัด ${m.no}?`)) return;
+      try { await del(`/api/fea/measure?id=${m.id}`); if (st.meas.cmp && st.meas.cmp.id === m.id) st.meas.cmp = null; await measOpen(); }
+      catch (e) { toast(e.message, 6000); }
+    });
+    $$("[data-measdel]", pg).forEach(b => b.onclick = () => { measRead(); const e = st.meas.edit; e.points.splice(+b.dataset.measdel, 1); if (!e.points.length) e.points.push(mpBlank(0)); renderDocs(); });
+    $$("[data-meascal]", pg).forEach(b => b.onclick = () => measCal(b.dataset.meascal));
     $$("[data-fea-pend]", pg).forEach(b => b.onclick = () => confirmAssumed(+b.dataset.feaPend));
     $$("[data-fea-impkind]", pg).forEach(b => b.onclick = () => importAgain({ kind: b.dataset.feaImpkind, flip: false }));
     // ลากไฟล์แบบมาวางที่ใดก็ได้ในหน้านี้

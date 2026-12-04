@@ -543,3 +543,125 @@ def _ccx_floor_rows(m, meta, lc, r, S: dict, sids: dict, gf: float) -> list:
         out.append({"what": "ยอดความเค้นแผ่นพื้นที่จุดต่อ (ขึ้นกับขนาด Mesh — แสดงเป็นข้อมูล ไม่นำมาเทียบ)", "unit": unit,
                     "rrs": float(rv[near].max()), "ccx": float(np.nanmax(cv[near])), "key": "floor_vm_hot", "info": True})
     return out
+
+
+# ------------------------------------------------------------ ผลวัดจริง (2.12 B1–B5)
+def _measure_mod():
+    _fea_body()
+    from .fea import measure
+    return measure
+
+
+def fea_measure_meta() -> dict:
+    m = _measure_mod()
+    return {"types": m.TYPES, "refs": m.REFS, "supports": m.SUPPORTS, "faces": m.FACES, "members": m.MEMBERS,
+            "params": m.PARAMS, "tol": {k: list(v) for k, v in m.TOL.items()}}
+
+
+def _measure_view(row: dict) -> dict:
+    m = _measure_mod()
+    row = dict(row)
+    row["no"] = m.mno(row["id"])
+    row["type_label"] = m.TYPES.get(row["type"], {}).get("label", row["type"])
+    return row
+
+
+def fea_measures(con, mid: int) -> dict:
+    if not repo.fea_model_get(con, mid):
+        raise ValueError("ไม่พบแบบนี้ในทะเบียน — บันทึกผลวิเคราะห์ก่อน แล้วจึงบันทึกผลวัด")
+    return {"measures": [_measure_view(r) for r in repo.fea_measures(con, mid)], **fea_measure_meta()}
+
+
+def _model_spec(con, mid: int, spec: dict | None) -> tuple[dict, dict]:
+    row = repo.fea_model_get(con, mid)
+    if not row:
+        raise ValueError("ไม่พบแบบนี้ในทะเบียน — บันทึกผลวิเคราะห์ก่อน แล้วจึงบันทึกผลวัด")
+    return row, _fea_spec(con, spec or row["spec"])
+
+
+def fea_measure_save(con, data: dict) -> dict:
+    """บันทึกผลวัด 1 ชุดของแบบในทะเบียน (ตรวจค่าก่อน ข้อความไทยบอกช่องที่ผิด)"""
+    m = _measure_mod()
+    mid = int(data.get("model_id") or 0)
+    row, full = _model_spec(con, mid, data.get("spec"))
+    rec = m.clean(data.get("rec") or {}, full)
+    rec["rev"] = int(data.get("rev") or row["rev"])
+    rec["photos"] = [str(p)[:200] for p in (data.get("rec") or {}).get("photos") or []] or None
+    meas_id = repo.fea_measure_save(con, mid, rec, int(data.get("id") or 0) or None)
+    con.commit()
+    return {"measure": _measure_view(repo.fea_measure_get(con, meas_id))}
+
+
+def fea_measure_delete(con, meas_id: int) -> dict:
+    repo.fea_measure_delete(con, meas_id)
+    con.commit()
+    return {"ok": True}
+
+
+def _measure_load(con, meas_id: int, spec: dict | None):
+    row = repo.fea_measure_get(con, meas_id)
+    if not row:
+        raise ValueError("ไม่พบผลวัดนี้")
+    model, full = _model_spec(con, row["model_id"], spec)
+    return row, model, full
+
+
+def fea_measure_compare(con, meas_id: int, spec: dict | None = None, db=None) -> dict:
+    """เทียบผลวัดกับโมเดล (แบบที่ส่งมา หรือฉบับล่าสุดในทะเบียน) แล้วเก็บผลไว้พิมพ์ในรายงาน"""
+    m = _measure_mod()
+    with db or _nolock():
+        row, model, full = _measure_load(con, meas_id, spec)
+    out = m.compare(full, row)
+    out.update(no=m.mno(meas_id), date=row["date"], serial_no=row.get("serial_no"), id=meas_id,
+               model_rev=model["rev"], from_saved=spec is None, type_label=m.TYPES[row["type"]]["label"],
+               params=m.params_for(full, row), instrument=row.get("instrument"), cal_cert=row.get("cal_cert"),
+               operator=row.get("operator"), load_desc=row.get("load_desc"))
+    with db or _nolock():
+        if spec is None:                       # เก็บเฉพาะผลที่เทียบกับฉบับในทะเบียน (รายงานพิมพ์จากฉบับนั้น)
+            repo.fea_measure_result(con, meas_id, out, model["rev"])
+            con.commit()
+    return out
+
+
+def fea_measure_calibrate(con, meas_id: int, param: str, spec: dict | None = None, db=None) -> dict:
+    """ปรับเทียบทีละเรื่องจากผลวัดชุดนี้ — คืนแบบที่ปรับแล้ว (ยังไม่บันทึก ผู้ใช้ตรวจแล้วกดวิเคราะห์/บันทึกเอง)"""
+    m = _measure_mod()
+    with db or _nolock():
+        row, model, full = _measure_load(con, meas_id, spec)
+    out = m.calibrate(full, row, param, mid=meas_id)
+    if out.get("spec"):
+        out["spec"].pop("materials", None)
+        out["spec"].pop("test", None)
+    out["no"] = m.mno(meas_id)
+    return out
+
+
+def fea_fy_certs(con, spec: dict) -> dict:
+    """กำลังครากจากใบเซอร์ในทะเบียนของเหล็กแต่ละชิ้นส่วน (ตามเกรดและความหนา) — ข้อมูลประกอบ ไม่เปลี่ยนค่าที่ใช้คำนวณ
+    ไม่มีใบเซอร์ = เตือน · ใบเซอร์ต่ำกว่าค่าที่ใช้คำนวณ = แบบกับของจริงไม่ตรงกัน ให้ตรวจ"""
+    m = _measure_mod()
+    body = _fea_body()
+    s = body.normalize(_fea_spec(con, spec))
+    mats = fea_materials(con)
+    heats_ = [h for h in repo.heats_all(con) if h.get("ys")]
+    rows = []
+    for g, lab in m.MEMBERS.items():
+        path = (body.ASBUILT_PATHS.get(g) or [""])[0].split(".")[0]
+        grp = s.get(path) if path else None
+        if not isinstance(grp, dict) or not (grp.get("sec") or grp.get("t")):
+            continue
+        t = m.nominal_t(s, g)
+        mat = grp.get("mat") or "SS400"
+        used = float((mats.get(mat) or {}).get("fy") or 0)
+        cand = [h for h in heats_ if h.get("grade_name") == mat and (t is None or h.get("thk") is None
+                                                                      or abs(float(h["thk"]) - t) <= 0.3)]
+        lo = min(cand, key=lambda h: h["ys"]) if cand else None
+        st = "none" if not lo else ("fail" if float(lo["ys"]) < used else "pass")
+        rows.append({"g": g, "label": lab, "mat": mat, "t": t, "fy_used": used,
+                     "fy_cert": float(lo["ys"]) if lo else None, "heat": lo["heat_no"] if lo else None,
+                     "cert": lo["cert_no"] if lo else None, "n": len(cand), "status": st,
+                     "text": (f"ไม่มีใบเซอร์ของ {mat} หนา {t:g} มม. ในทะเบียน — ใช้ค่าขั้นต่ำตามมาตรฐาน {used:g} MPa" if not lo else
+                              f"ใบเซอร์ {lo['cert_no']} Heat {lo['heat_no']}: {float(lo['ys']):g} MPa "
+                              + ("ต่ำกว่าค่าที่ใช้คำนวณ — แบบกับของจริงไม่ตรงกัน ให้ตรวจ" if st == "fail" else
+                                 f"≥ ค่าที่ใช้คำนวณ {used:g} MPa"))})
+    return {"rows": rows}

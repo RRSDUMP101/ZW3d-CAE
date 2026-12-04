@@ -34,10 +34,51 @@ def _checks(rows):
         fy = (f'<br><span class="note">= {pct(c["value"] / c["fy"])} % ของจุดคราก</span>'
               if c.get("fy") and c.get("kind") == "stress" else "")
         sub = f'<br><span class="note">{e(c["sub"])}</span>' if c.get("sub") else ""
+        if c.get("basis"):                     # ข้อกำหนดน้ำหนัก: ชั่งจริง / ประมาณ (2.12 B2)
+            sub += f'<br><span class="note">ที่มาของน้ำหนัก: {e(c.get("basis_note") or c["basis"])}</span>'
+        if (c.get("calib") or {}).get("text"):
+            sub += f'<br><span class="note">{e(c["calib"]["text"])}</span>'
         out.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["what"])}{sub}</td>'
                    f'<td class="r">{_n(c["value"], d)} {e(c["unit"])}{fy}</td><td class="r">{lim}</td>'
                    f'<td class="r">{util}</td><td>{_tag(c["status"])}</td><td>{e(c["where"])}</td></tr>')
     out.append("</table>")
+    return "".join(out)
+
+
+def _num_or(v, d=2):
+    return "—" if v is None else _n(v, d)
+
+
+def _measures(ms: list) -> str:
+    """ผลวัดจริงเทียบกับโมเดล (2.12 B4) — ทุกจุด ค่าคลาด ช่วงที่คาด และผลตามเกณฑ์ยอมรับ"""
+    out = []
+    for m in ms:
+        dd = lambda u: 0 if u in ("กก.", "µε", "บาร์") else 2
+        head = " · ".join(x for x in (
+            f'ผลวัดเลขที่ <b>{e(m.get("no", ""))}</b>', f'วันที่ {e(str(m.get("date") or ""))}',
+            f'ของที่ผลิต {e(m["serial_no"])}' if m.get("serial_no") else "",
+            f'{e(m.get("type_label") or "")}', f'การรองรับ: {e(m.get("support_label") or "")}',
+            f'ของทดสอบ {_n(m.get("load_kg"))} กก.' if m.get("load_kg") else "",
+            f'ขั้น {" / ".join(_n(v) for v in m.get("steps") or [])} %' if len(m.get("steps") or []) > 1 else "",
+            f'เครื่องมือ {e(m["instrument"])}' if m.get("instrument") else "",
+            f'ใบสอบเทียบ {e(m["cal_cert"])}' if m.get("cal_cert") else "",
+            f'ผู้วัด {e(m["operator"])}' if m.get("operator") else "") if x)
+        rows = []
+        for r in m.get("rows") or []:
+            d = dd(r.get("unit"))
+            rng = f'{_num_or(r.get("lo"), d)}–{_num_or(r.get("hi"), d)}' if r.get("lo") is not None else "—"
+            err = f'{r["err_pct"]:+.1f} %' if r.get("err_pct") is not None else "—"
+            where = " ".join(x for x in (r.get("member_label"), r.get("where"), r.get("face"),
+                                         (f'ทิศ {r["dir"]:g}°' if r.get("type") == "strain" and r.get("dir") else "")) if x)
+            note = " · ".join(x for x in (r.get("ref_label"), r.get("note"), (r.get("unload") or {}).get("text")) if x)
+            rows.append(f'<tr><td>{e(r["name"])}</td><td>{e(r["type_label"])}<br><span class="note">{e(note)}</span></td>'
+                        f'<td>{e(where)}</td><td class="r">{_num_or(r.get("measured"), d)} {e(r["unit"])}</td>'
+                        f'<td class="r">{_num_or(r.get("model"), d)}</td><td class="r">{rng}</td><td class="r">{err}</td>'
+                        f'<td>{e(r.get("tol") or "")}</td><td>{_tag(r["status"])}</td></tr>')
+        out.append(f'<p>{head}</p><table><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="r">วัดได้</th>'
+                   f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด</th><th>เกณฑ์ยอมรับ</th>'
+                   f'<th>ผล</th></tr>{"".join(rows)}</table>'
+                   f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>')
     return "".join(out)
 
 
@@ -128,6 +169,13 @@ def html(res: dict, meta: dict | None = None) -> str:
         mass_tail += (f'<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="r">{_n(ms["unsprung_kg"], 1)}</td></tr>'
                       f'<tr><th>น้ำหนักเปล่าที่ควรชั่งได้</th><th class="r">{_n(ms["expected_scale_kg"], 1)}</th></tr>')
 
+    wg = ms.get("weigh")
+    if wg and wg.get("total") is not None:
+        dk = float(wg.get("steel_delta") or 0)
+        mass_tail += (f'<tr><td>ชั่งจริง{(" " + e(str(wg["date"]))) if wg.get("date") else ""}'
+                      f'{(" ผลวัด " + e(str(wg["no"]))) if wg.get("no") else ""}'
+                      + (f' + เหล็กที่เปลี่ยนหลังชั่ง {dk:+,.1f} กก.' if abs(dk) >= 0.5 else "")
+                      + f'</td><td class="r">{_n(float(wg["total"]) + (dk if abs(dk) >= 0.5 else 0), 1)}</td></tr>')
     cases = []
     for i, c in enumerate(res["cases"], 1):
         reac = " · ".join(f'{e(r["label"])} {_n(r["kg"])} กก.' for r in c["reactions"])
@@ -155,6 +203,24 @@ def html(res: dict, meta: dict | None = None) -> str:
             f'<p class="note">แรงที่จุดรองรับ (ไม่คูณตัวคูณ): {reac}</p>{extra}{_checks(c["checks"])}')
 
     rules = f'<h2>5. ข้อกำหนดน้ำหนัก</h2>{_checks(res["rules"])}' if res["rules"] else ""
+    sec_n = 6 if res["rules"] else 5
+    meas = [m for m in meta.get("measures") or [] if m.get("rows")]
+    measured = ""
+    stamp = ""
+    if meas:
+        measured = (f'<h2>{sec_n}. ผลวัดจริงเทียบกับโมเดล</h2><p class="note">ค่าโปรแกรมคิดจากกรณี "ทดสอบจริง": ไม่คูณตัวคูณ '
+                    'จุดรองรับและของที่วางตามที่ทดสอบ · เกจตั้งศูนย์ก่อนวางของ จึงเทียบเฉพาะส่วนที่เพิ่มจากของที่วาง · '
+                    'เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก.</p>'
+                    + _measures(meas))
+        sec_n += 1
+        stamp = ('<div class="stamp">ตรวจเทียบกับการวัดจริง ' + " · ".join(
+            f'เลขที่ {e(m.get("no", ""))} วันที่ {e(str(m.get("date") or ""))} ({ST.get(m.get("status"), "")})' for m in meas) + '</div>')
+    cal = [c for c in res.get("calib") or []]
+    if cal or res.get("asbuilt"):
+        notes += ('<div class="note"><b>การปรับเทียบกับของจริง</b><ul style="margin:4px 0 0 18px;padding:0">'
+                  + "".join(f'<li>{e(c["label"])}: {e(c["text"])}</li>' for c in cal)
+                  + "".join(f'<li>ความหนาวัดจริง: {e(a["t"])}</li>' for a in res.get("asbuilt") or [])
+                  + "</ul></div>")
     sf = res.get("min_sf")
     sf_txt = (f'ค่าความปลอดภัยต่ำสุดเทียบกำลังคราก <b>{sf["value"]:.2f}</b> ที่{e(sf["label"])} '
               f'ในกรณี "{e(sf["title"])}" (เกณฑ์ ≥ {sf["required"]:g})') if sf else ""
@@ -205,6 +271,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .verdict{{font-size:15px;padding:8px 12px;margin:8px 0;border-left:5px solid}}
 .verdict.pass{{background:#dff0e6;border-color:#24704a}} .verdict.fail{{background:#f9e1df;border-color:#b3261e}}
 .verdict.marginal{{background:#fbefd9;border-color:#b06d06}}
+.stamp{{display:inline-block;margin:8px 0 0;padding:4px 10px;border:2px solid #1d5c3c;color:#1d5c3c;font-weight:600;border-radius:3px}}
 .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}}
 .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
 .figs{{display:grid;grid-template-columns:1fr 1fr;gap:8px}} .figs figure{{margin:0;border:1px solid #c3cad3;break-inside:avoid}}
@@ -214,7 +281,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
 <div class="head"><div><h1>รายงานคำนวณโครงสร้าง{' <span class="t fail">ค่าตัวอย่าง</span>' if example else ""}</h1><div>{e(res["name"])}{who}</div></div>
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
-{stale}
+{stamp}{stale}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
 {notes}
 
@@ -235,7 +302,8 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <tr><th>รวม</th><th class="r">{_n(res["mass"]["body_kg"], 1)}</th></tr>{mass_tail}</table>
 <h2>4. กรณีโหลดและผลตรวจ</h2>{"".join(cases)}
 {rules}
-<h2>{"6" if res["rules"] else "5"}. ข้อจำกัดของการวิเคราะห์</h2>
+{measured}
+<h2>{sec_n}. ข้อจำกัดของการวิเคราะห์</h2>
 <p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า
 การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง
 ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (ค่านี้ขึ้นกับ Mesh แสดงเป็นรายการข้อมูล ถ้าสงสัยให้วัดด้วย Strain gauge)

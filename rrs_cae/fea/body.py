@@ -286,6 +286,11 @@ def normalize(spec: dict) -> dict:
     _num(s, "extra_kg", "น้ำหนักส่วนที่ไม่ได้อยู่ในโมเดล", lo=0, unit="กก.")
     _num(s, "unsprung_kg", "น้ำหนักล้อ เพลา แหนบ", lo=0, unit="กก.")
     _extra_check(s)
+    _num(s, "extra_x", "ศูนย์ถ่วงน้ำหนักส่วนที่ไม่อยู่ในโมเดล (จากใบชั่ง)", lo=0, hi=L,
+         hint="วัดจากหน้าพื้น — ได้จากการปรับเทียบกับใบชั่ง")
+    _asbuilt_check(s)
+    if s.get("calib") is not None and not isinstance(s.get("calib"), dict):
+        s["calib"] = {}
     if kind == "dump":
         _num(s, "df_lift", "ตัวคูณแรงตอนเริ่มยก", lo=1, unit="")
     # วัสดุ: ชื่อที่ไม่มีในตาราง (พิมพ์ผิด เช่น SS-400) ต้องบอกว่าช่องไหน ไม่ใช่ "ค่าที่กรอกไม่ครบ: 'SS-400'"
@@ -479,7 +484,8 @@ def extra_items(s: dict) -> list[dict]:
     out = []
     kg = float(s.get("extra_kg") or 0)
     if kg > 0:
-        out.append({"kg": kg, "at": s.get("extra_at") or "floor", "label": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล"})
+        out.append({"kg": kg, "at": s.get("extra_at") or "floor", "label": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล",
+                    "cx": s.get("extra_x")})
     for it in s.get("extra_items") or []:
         if float(it.get("kg") or 0) > 0:
             out.append({**it, "kg": float(it["kg"]), "at": it.get("at") or "floor"})
@@ -574,9 +580,27 @@ def _place_extra(m: Model, s: dict, N, xs, ys, area_n, RN, jr) -> list[dict]:
         tot = sum(w.values())
         if tot <= 0:
             continue
+        cx, clamped = None, False
+        if it.get("cx") not in (None, "") and len(w) > 1:
+            # ศูนย์ถ่วงจากใบชั่ง (2.12 B2): เอียงน้ำหนักเป็นเส้นตรงตามแนวยาว รูปแบบการวาง (รอบขอบ ฯลฯ) คงเดิม
+            # ศูนย์ถ่วงใหม่ = เดิม + c·ความแปรปรวน (ตรงพอดี) · น้ำหนักทุกจุดต้องไม่ติดลบ จึงเอียงได้จำกัด
+            xn = np.array([m.xyz[n][0] for n in w])
+            wv = np.array(list(w.values()))
+            xb = float((wv * xn).sum() / wv.sum())
+            var = float((wv * (xn - xb) ** 2).sum() / wv.sum())
+            c = (float(it["cx"]) - xb) / var if var > 0 else 0.0
+            cmax = 1.0 / max(float(np.abs(xn - xb).max()), 1e-9)
+            if abs(c) > cmax:
+                c, clamped = math.copysign(cmax, c), True
+            w = {n: v * (1.0 + c * (x - xb)) for (n, v), x in zip(w.items(), xn)}
+            tot = sum(w.values())
+            cx = xb + c * var
         for n, v in w.items():
             m.extra_mass.append((n, kg / 1000 * v / tot))
-        out.append({"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w)})
+        row = {"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w)}
+        if cx is not None:
+            row.update(cx=round(cx, 1), clamped=clamped)
+        out.append(row)
     return out
 
 
@@ -670,9 +694,173 @@ def _chassis(m: Model, s: dict, ch: dict, nodes: list, RN: dict, jr: list, xs, y
             m.spring(rn, "z", k, support="rest", other=line[round(x, 3)])
 
 
+# ------------------------------------------------------------------ ของที่ผลิตจริง (2.12 B6)
+# ชิ้นส่วน → ช่องในแบบที่ความหนาที่วัดได้ไปแทน (ชื่อกลุ่มเดียวกับผลตรวจ)
+ASBUILT_PATHS = {
+    "floor": ["floor.t"], "cross": ["cross.sec"], "rail": ["rails.sec"], "edge": ["edge.sec", "edge.front", "edge.rear"],
+    "spine": ["spine.sec"], "inner": ["inner.sec"], "lower": ["lower.sec"], "side": ["sides.t"], "front": ["front.t"],
+    "top": ["sides.top", "front.top"], "post": ["sides.post"], "cyl": ["lift.cyl_sec"], "drawbar": ["tow.drawbar"],
+}
+
+
+def _asbuilt_check(s: dict) -> None:
+    ab = s.get("asbuilt")
+    if ab in (None, ""):
+        s.pop("asbuilt", None)
+        return
+    if not isinstance(ab, dict):
+        raise ValueError("ค่าตามของที่ผลิตจริงต้องเป็นรายการชิ้นส่วน · ความหนาที่วัด")
+    mem = ab.get("members") or {}
+    if not isinstance(mem, dict):
+        raise ValueError("ความหนาที่วัดจากของจริงต้องระบุเป็นรายชิ้นส่วน")
+    for g, v in mem.items():
+        lab = GROUP_LABEL.get(g, g)
+        if g not in ASBUILT_PATHS:
+            raise ValueError(f"ไม่รู้จักชิ้นส่วน '{g}' ในค่าตามของที่ผลิตจริง — ใช้ {', '.join(ASBUILT_PATHS)}")
+        if not isinstance(v, dict):
+            raise ValueError(f"ความหนาที่วัดของ{lab}ต้องเป็นตัวเลข มม.")
+        _num(v, "t", f"ความหนาที่วัดได้ของ{lab}", lo=0.3, hi=30)
+        _num(v, "r", f"รัศมีมุมนอกที่วัดได้ของ{lab}", lo=0, hi=100)
+    if ab.get("weld") not in (None, ""):
+        _weld({"L": s["L"], "floor": {"weld": ab["weld"]}})
+
+
+def _set_path(s: dict, path: str, v) -> None:
+    ks = path.split(".")
+    d = s
+    for k in ks[:-1]:
+        d = d.get(k) if isinstance(d, dict) else None
+        if not isinstance(d, dict):
+            return
+    if ks[-1] in d and d[ks[-1]] not in (None, ""):
+        d[ks[-1]] = v
+
+
+def apply_asbuilt(s: dict) -> dict:
+    """แบบที่ใช้สร้างโมเดล: ความหนาผนัง/รัศมีมุมที่วัดจากของจริงแทนค่าในแบบ และการเชื่อมแผ่นพื้นที่ตรวจจริง"""
+    ab = s.get("asbuilt") or {}
+    mem = ab.get("members") or {}
+    if not mem and ab.get("weld") in (None, ""):
+        return s
+    out = copy.deepcopy(s)
+    for g, v in mem.items():
+        t, r = v.get("t"), v.get("r")
+        if t in (None, "") and r in (None, ""):
+            continue
+        for path in ASBUILT_PATHS.get(g, []):
+            cur = _get(out, path)
+            if cur in (None, "") or isinstance(cur, dict):
+                continue
+            if path.endswith(".t"):
+                if t not in (None, ""):
+                    _set_path(out, path, float(t))
+            else:
+                _set_path(out, path, sx.with_t(str(cur), None if t in (None, "") else float(t),
+                                               None if r in (None, "") else float(r)))
+    if ab.get("weld") not in (None, ""):
+        out["floor"]["weld"] = _weld({"L": s["L"], "floor": {"weld": ab["weld"]}})
+    return out
+
+
+def asbuilt_rows(s: dict) -> list:
+    """ตารางแบบ-วัดจริงของแต่ละชิ้น: [{g, label, nominal, t, r, sec, t}] (ข้อความ t สำหรับแสดง)"""
+    out = []
+    for g, v in ((s.get("asbuilt") or {}).get("members") or {}).items():
+        paths = [p for p in ASBUILT_PATHS.get(g, []) if _get(s, p) not in (None, "")]
+        if not paths:
+            continue
+        nom = _get(s, paths[0])
+        try:
+            got = apply_asbuilt({**s, "asbuilt": {"members": {g: v}}})
+            new = _get(got, paths[0])
+        except ValueError:
+            new = nom
+        lab = GROUP_LABEL.get(g, g)
+        txt = f"{lab} {nom} → {new}" if str(nom) != str(new) else f"{lab} ตามแบบ {nom}"
+        if paths[0].endswith(".t"):
+            txt = f"{lab} หนา {float(nom):g} → {float(new):g} มม." if float(nom) != float(new) else f"{lab} หนาตามแบบ {float(nom):g} มม."
+        out.append({"g": g, "label": lab, "nominal": nom, "asbuilt": new, "t_meas": v.get("t"), "r_meas": v.get("r"), "t": txt})
+    return out
+
+
+# ------------------------------------------------------------------ การปรับเทียบกับของจริง (2.12 B2/B5)
+CALIB_LABEL = {"weigh": "น้ำหนักจากใบชั่ง", "inplane": "ขอบแผ่นพื้น (ยึดแน่น/เลื่อนได้)", "mounts_k": "ความแข็งจุดยึด",
+               "weld": "การเชื่อมแผ่นพื้นกับคาน", "df": "ตัวคูณแรงกระแทก", "thickness": "ความหนาวัดจริง",
+               "fy": "กำลังครากจากใบเซอร์"}
+
+
+def calib_info(s: dict) -> dict:
+    out = {k: v for k, v in ((s or {}).get("calib") or {}).items() if k in CALIB_LABEL and isinstance(v, dict)}
+    ab = (s or {}).get("asbuilt") or {}
+    if "thickness" not in out and ab.get("members"):     # กรอกความหนาวัดจริงเองใน "ของที่ผลิตจริง" (ไม่ผ่านผลวัด)
+        out["thickness"] = {"value": "กรอกใน \"ของที่ผลิตจริง\"" + (f" คัน {ab['serial']}" if ab.get("serial") else "")}
+    return out
+
+
+def calib_list(s: dict) -> list:
+    """เรื่องที่ปรับเทียบแล้ว/ยังไม่ปรับเทียบ ของแบบนี้ (แสดงคู่กับผล)"""
+    have = calib_info(s)
+    keys = ["weigh", "df", "thickness"]
+    if s["kind"] in ("flat", "dump", "trailer") and s["floor"].get("structural", True):
+        keys[1:1] = ["inplane", "weld"]
+    if s["kind"] in ("flat", "dump") and (s.get("mounts") or {}).get("x"):
+        keys.append("mounts_k")
+    out = []
+    for k in keys:
+        c = have.get(k)
+        out.append({"k": k, "label": CALIB_LABEL[k], "done": bool(c),
+                    "text": (f"ปรับเทียบแล้ว {c.get('value', '')}".strip()
+                             + (f" — ผลวัดเลขที่ {c['no']}" if c.get("no") else "")
+                             + (f" วันที่ {c['date']}" if c.get("date") else "")) if c else "ยังไม่ปรับเทียบ"})
+    return out
+
+
+def _deps(s: dict, row: dict, factor: float) -> list:
+    """เรื่องที่ค่านี้ขึ้นอยู่ (ถ้าปรับเทียบกับของจริงแล้ว ค่านี้เชื่อถือได้มากขึ้น)"""
+    kind, key, part = s["kind"], row.get("key"), row.get("part")
+    if row.get("kind") == "rule":
+        return ["weigh"]
+    out = []
+    if part == "floor" and key in ("floor_sag", "vm") and row.get("range"):
+        out.append("inplane")
+    if part == "rail" and kind in ("flat", "dump") and (s.get("mounts") or {}).get("x") \
+            and key in ("beam", "rail_span", "rail_tip_front", "rail_tip_rear"):
+        out.append("mounts_k")
+    if part in ("floor", "cross") and key in ("vm", "beam", "floor_sag", "cross_mid") and s["floor"].get("structural", True):
+        out.append("weld")
+    if row.get("kind") == "stress" and factor > 1:
+        out.append("df")
+    if part and part in ((s.get("asbuilt") or {}).get("members") or {}):
+        out.append("thickness")                 # แสดงเฉพาะชิ้นที่วัดความหนาแล้ว (ไม่เติม "ยังไม่ปรับเทียบ" ทุกแถว)
+    return out
+
+
+def _calib_tags(s: dict, cases: list, rules: list) -> None:
+    have = calib_info(s)
+    todo = [(r, 1.0) for r in rules] + [(r, c["factor"]) for c in cases for r in c["checks"]]
+    for r, fac in todo:
+        if r["status"] == "info":
+            continue
+        deps = _deps(s, r, fac)
+        if not deps:
+            continue
+        done = [CALIB_LABEL[d] for d in deps if d in have]
+        left = [CALIB_LABEL[d] for d in deps if d not in have]
+        r["calib"] = {"done": done, "todo": left, "ok": not left,
+                      "text": " · ".join(([f"ปรับเทียบแล้ว: {', '.join(done)}"] if done else [])
+                                         + ([f"ยังไม่ปรับเทียบ: {', '.join(left)}"] if left else []))}
+
+
+def calibrate(spec: dict, weighed: dict) -> dict:
+    """ปรับเทียบน้ำหนักกับใบชั่ง (2.12 B2) — ดู measure.weigh_calibrate"""
+    from . import measure
+    return measure.weigh_calibrate(spec, weighed)
+
+
 # ------------------------------------------------------------------ สร้างโมเดล
 def build(spec: dict):
-    s = normalize(spec)
+    s_nom = normalize(spec)
+    s = apply_asbuilt(s_nom)           # ความหนา/รัศมี/การเชื่อมที่วัดจากของจริง (2.12 B6) — แบบที่กรอกคงเดิม
     kind = s["kind"]
     mats = _mats(s)
     L, W, h = s["L"], s["W"], s["mesh"]
@@ -710,7 +898,8 @@ def build(spec: dict):
         y0, y1 = max(-W / 2, yc - b / 2), min(W / 2, yc + b / 2)
         if x1 - x0 < 1 or y1 - y0 < 1:
             # วางนอกพื้นทั้งชิ้น: เดิมเส้นกริดยืดพื้นออกไปเกินจริง และน้ำหนักหายไปจากกรณีโหลดโดยไม่มีใครรู้
-            what = "ของหนักชิ้นเดียว" if name == "point" else f"พาเลทใบที่ {int(name[6:]) + 1}"
+            what = ("ของหนักชิ้นเดียว" if name == "point" else f"ของทดสอบชิ้นที่ {int(name[4:]) + 1}"
+                    if name.startswith("test") else f"พาเลทใบที่ {int(name[6:]) + 1}")
             raise ValueError(f"{what} (ศูนย์ x={xc:,.0f} y={yc:,.0f} มม.) อยู่นอกพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม."
                              " — ย้ายให้อยู่บนพื้น")
         xpts.extend([x0, x1]); ypts.extend([y0, y1])
@@ -747,6 +936,10 @@ def build(spec: dict):
     pals = s.get("pallets") or (default_pallets(s) if kind == "flat" else [])
     for i, p in enumerate(pals):
         patch(f"pallet{i}", p["kg"], float(p["x"]), float(p.get("y", 0)), float(p["a"]), float(p["b"]))
+    # ทดสอบบรรทุกจริง (2.12 B3): ของที่วางตอนทดสอบ ตามตำแหน่งและขนาดฐานจริง (ถุงทราย พาเลท แผ่นรองของชิ้นเดียว)
+    test = s.get("test") if isinstance(s.get("test"), dict) else None
+    for i, p in enumerate((test or {}).get("loads") or []):
+        patch(f"test{i}", float(p["kg"]), float(p["x"]), float(p.get("y") or 0), float(p["a"]), float(p["b"]))
     sides = s.get("sides") if s.get("sides") and float(s["sides"].get("h", 0)) > 0 else None
     post_x = []
     if sides and sides.get("post") and float(sides.get("post_pitch", 0)) > 0:
@@ -1118,7 +1311,7 @@ def build(spec: dict):
         ylines |= {J(-yi), J(yi)}
     if not stacked:
         ylines |= set(jr)
-    meta = {"spec": s, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
+    meta = {"spec": s, "spec_nominal": s_nom, "test": test, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
             "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
             "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
@@ -1178,6 +1371,18 @@ def _cases(m: Model, meta: dict):
                 floor_load(lc, kg * scale * factor, x0, x1, y0, y1)
                 lc.info["payload_kg"] += kg * scale
 
+    test = meta.get("test")
+    if test:
+        # ทดสอบบรรทุกจริง (2.12 B3): ไม่คูณตัวคูณ (gf = 1) · จุดรองรับตามที่ทดสอบ · ของตามที่วางจริง
+        # test0 = ก่อนวางของ (เกจตั้งศูนย์ตอนนี้) · test = วางของครบ — ค่าที่เกจอ่านได้ = test − test0
+        sup = "lift" if test.get("support") == "lift" else "tow" if kind == "trailer" else "rest"
+        lc = case("test0", sup, "ทดสอบจริง: ก่อนวางของ", 1.0, "น้ำหนักโครงอย่างเดียว")
+        lc.info.update(advisory=True, hidden=True)
+        lc = case("test", sup, "ทดสอบจริง: วางของครบ", 1.0, "ของทดสอบตามตำแหน่งที่วางจริง")
+        patch_load(lc, "test", 1.0)
+        lc.info.update(advisory=True, hidden=True)
+        if test.get("only"):                    # ใช้เทียบผลวัดอย่างเดียว ไม่ต้องคำนวณกรณีตัดสินแบบ
+            return
     if kind in ("dump", "flat"):
         lc = case("road", "rest", f"วิ่งบนถนน บรรทุกเต็มพิกัด (× {df:g})", df,
                   "น้ำหนักบรรทุกแผ่เต็มพื้น คูณตัวคูณแรงกระแทก")
@@ -1764,7 +1969,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
 
     _, cg = m.mass_cg()
     unsprung = float(s.get("unsprung_kg") or 0) if s["kind"] == "trailer" else 0.0
-    out = {"spec": s, "name": s.get("name", ""), "kind": s["kind"],
+    out = {"spec": meta.get("spec_nominal") or s, "name": s.get("name", ""), "kind": s["kind"],
            "mass": {"groups": [{"group": g, "label": GROUP_LABEL.get(g, g), "kg": kg}
                                for g, kg in sorted(mass.items(), key=lambda kv: -kv[1])],
                     "body_kg": body_kg, "cg_x": float(cg[0]), "cg_z": float(cg[2]),
@@ -1776,6 +1981,19 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
            "sections": {k: v.to_dict() for k, v in meta["sec"].items()},
            "model": {"nodes": len(X), "shells": len(m.shells), "beams": len(m.beams),
                      "dof": 6 * len(X), "mesh": s["mesh"]}}
+    _calib_tags(s, cases_out, out["rules"])
+    wc = calib_info(s).get("weigh")
+    if wc and wc.get("steel_kg_at_weigh") is not None:
+        # ชั่งแล้ว แก้แบบทีหลัง: น้ำหนักที่ควรชั่งได้ = ใบชั่ง + เหล็กที่เปลี่ยน (ส่วนที่ไม่อยู่ในโมเดลคงเดิม)
+        dk = out["mass"]["steel_kg"] - float(wc["steel_kg_at_weigh"])
+        out["mass"]["weigh"] = {"total": wc.get("total"), "ball": wc.get("ball"), "date": wc.get("date"),
+                                "mid": wc.get("mid"), "no": wc.get("no"), "steel_delta": float(dk)}
+    out["calib"] = calib_list(s)
+    if (s.get("asbuilt") or {}).get("members"):
+        out["asbuilt"] = asbuilt_rows(meta.get("spec_nominal") or s)
+    sn = meta.get("spec_nominal") or s
+    out["asbuilt_avail"] = {g: str(_get(sn, ps[0])) for g, ps in ASBUILT_PATHS.items()
+                            if ps and _get(sn, ps[0]) not in (None, "") and not isinstance(_get(sn, ps[0]), dict)}
     judged = [c for c in checks if c["status"] != "info"] + [r for r in out["rules"] if r["status"] != "info"]
     worst = max(judged, key=lambda c: c["util"], default=None)
     out["status"] = worst["status"] if worst else "pass"
@@ -1836,6 +2054,13 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
             elif kind == "flat":
                 t += " · ยังไม่มีข้อมูลแชสซี: คานยาวแสดงเป็นช่วง จุดยึดแข็ง – " + (chassis_text(bound["chassis"]) if bound else "แชสซีอ่อนตัว")
             out.append({"k": "mounts", "t": t})
+    ab = (s.get("asbuilt") or {})
+    if ab.get("members") or ab.get("weld") or ab.get("serial"):
+        t = "ค่าตามของที่ผลิตจริง" + (f" หมายเลข {ab['serial']}" if ab.get("serial") else "") + ": " + (
+            " · ".join(r["t"] for r in asbuilt_rows(s)) or "ยังไม่ได้กรอกความหนาที่วัด")
+        if ab.get("weld"):
+            t += f" · การเชื่อมแผ่นพื้นที่ตรวจจริง: {weld_label(_weld({'L': s['L'], 'floor': {'weld': ab['weld']}}))}"
+        out.append({"k": "asbuilt", "t": t})
     if kind == "flat" and meta.get("pallets_default"):
         n = sum(1 for p in meta["patches"] if p[0].startswith("pallet"))
         out.append({"k": "pallets", "t": f"น้ำหนักบรรทุกเป็นพาเลท 1.2 × 1.0 ม. {n} ใบ วางเรียงกลางพื้น (ตั้งต้น) — ถ้าของจริงวางต่างจากนี้ ให้กรอกพาเลทตามจริง"})
@@ -1889,7 +2114,30 @@ def axle_loads(v: dict, body_kg: float, body_cg_x: float, payload_kg: float, pay
     return out
 
 
+EST_MARGINAL = 0.95     # ข้อกำหนดน้ำหนักที่ยังไม่ได้ชั่ง: เกิน 95 % ของเกณฑ์ = ก้ำกึ่ง (น้ำหนักประมาณคลาดได้หลายเปอร์เซ็นต์)
+
+
 def _rules(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
+    """ข้อกำหนดน้ำหนัก + ที่มาของน้ำหนัก (2.12 B2): ชั่งจริง หรือ ประมาณ (ยังไม่ชั่ง)"""
+    rows = _rules_raw(s, cases, body_kg, cg_x)
+    wc = calib_info(s).get("weigh")
+    for r in rows:
+        if r["status"] == "info":
+            continue
+        if wc:
+            r["basis"] = "ชั่งจริง"
+            r["basis_note"] = (f"ชั่งจริง {float(wc.get('total') or 0):,.0f} กก."
+                               + (f" แรงกดลูกบอล {float(wc['ball']):,.0f} กก." if wc.get("ball") is not None else "")
+                               + (f" ({wc['date']})" if wc.get("date") else ""))
+        else:
+            r["basis"] = "ประมาณ (ยังไม่ชั่ง)"
+            r["basis_note"] = "น้ำหนักจากโมเดลและค่าที่กรอก ยังไม่ได้เทียบใบชั่ง"
+            if r["status"] == "pass" and r["util"] > EST_MARGINAL:
+                r["status"] = "marginal"
+    return rows
+
+
+def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
     """ข้อกำหนดน้ำหนัก: หางลาก (น้ำหนักรวม น้ำหนักเปล่า แรงกดลูกบอล) · รถ (GVM พิกัดเพลา) · กระบอกยก"""
     by = {c["key"]: c for c in cases}
     rows: list = []

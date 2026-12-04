@@ -391,6 +391,41 @@ def replace_first(base: str, new_first: str) -> str:
     return _join(out)
 
 
+def with_t(text: str, t=None, r=None) -> str:
+    """ข้อความหน้าตัดเดิม โดยเปลี่ยนความหนาผนังเป็นค่าที่วัดจากของจริง (2.12 B6 — เหล็กขาย 2.3 วัดได้ 2.0)
+
+    t = ตัวเลขเดียว (ทุกชิ้น) หรือรายการทีละชิ้นของหน้าตัดประกอบ · r = รัศมีมุมนอกที่วัดได้ (เหล็กกล่องเท่านั้น)
+    คงชนิด ขนาด การวาง (@90/@180) และระยะเยื้องของชิ้นประกอบเดิม · เรียกซ้ำด้วยค่าเดิมได้ผลเดิม"""
+    items = _split(text) if "+" in str(text) else [(str(text).strip().lower(), 0.0, 0.0)]
+    ts = list(t) if isinstance(t, (list, tuple)) else [t] * len(items)
+    out = []
+    for k, (txt, dy, dz) in enumerate(items):
+        tk = ts[k] if k < len(ts) else None
+        body_, rot, flip = _orient(" ".join(txt.replace("×", "x").replace("*", "x").split()))
+        rr = re.match(r"^(.*?)\s+r\s*([0-9.]+)$", body_)
+        rad = float(rr.group(2)) if rr else None
+        body_ = rr.group(1).strip() if rr else body_
+        m = re.match(r"^([a-z]+)\s*([0-9.x\s]+)$", body_)
+        if not m or m.group(1) not in _KINDS:
+            raise ValueError(f"ไม่รู้จักหน้าตัด '{text}'")
+        kind = m.group(1)
+        nums = [v for v in m.group(2).replace(" ", "").split("x") if v]
+        keys = _KINDS[kind][1].split()
+        if kind == "c" and len(nums) == 3:
+            keys = _KINDS["channel"][1].split()
+        if kind == "hat" and len(nums) == 4:
+            keys = keys + ["flange"]
+        if tk not in (None, "") and kind != "ibeam" and "t" in keys:
+            nums[keys.index("t")] = f"{float(tk):g}"
+        if r not in (None, "") and kind == "box":
+            rad = float(r)
+        piece = f"{kind} " + "x".join(nums) + (f" r{rad:g}" if rad is not None else "") + \
+            (" @90" if rot else "") + (" @180" if flip else "")
+        parse(piece)                                   # ความหนาที่วัดได้ต้องยังเป็นหน้าตัดที่มีจริง (ข้อความไทยถ้าไม่ใช่)
+        out.append((piece, dy, dz))
+    return _join(out) if len(out) > 1 else out[0][0]
+
+
 _KINDS = {
     "box": (box, "h b t"), "channel": (channel, "h b t"), "c": (cee, "h b lip t"),
     "hat": (hat, "h b t"), "flat": (flat, "h t"), "angle": (angle, "h b t"),

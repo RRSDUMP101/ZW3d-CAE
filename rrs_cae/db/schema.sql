@@ -195,6 +195,32 @@ CREATE TABLE IF NOT EXISTS fea_rev (
     PRIMARY KEY (model_id, rev)
 );
 
+-- ผลวัดจากของจริง (2.12): ชั่งน้ำหนัก ไดอัลเกจ ระดับ Strain gauge ความหนา แรงดันกระบอก ความเร่งขณะวิ่ง
+-- ผูกกับแบบ (model_id) และฉบับที่ใช้ตอนวัด (rev) · ผลเทียบกับโมเดลล่าสุดเก็บใน result (พิมพ์ในรายงาน)
+CREATE TABLE IF NOT EXISTS fea_measure (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id   INTEGER NOT NULL REFERENCES fea_model(id) ON DELETE CASCADE,
+    rev        INTEGER,
+    date       TEXT NOT NULL,
+    serial_no  TEXT,                    -- หมายเลขของที่ผลิต (คันที่วัด)
+    type       TEXT NOT NULL,           -- weigh_total | weigh_ball | weigh_axle | defl | level | strain | thickness | cyl_pressure | accel
+    instrument TEXT,
+    cal_cert   TEXT,                    -- ใบสอบเทียบเครื่องมือ
+    operator   TEXT,
+    load_desc  TEXT,
+    support    TEXT,                    -- rest | stands | lift | tow
+    loads      TEXT,                    -- JSON [{kg, x, y, a, b}] ของที่วางตอนทดสอบ
+    steps      TEXT,                    -- JSON ขั้นการวางของ (%)
+    points     TEXT NOT NULL,           -- JSON [{name, type, x, y, z, ref, member, face, dir, values, unload, desc}]
+    photos     TEXT,                    -- JSON รายการรูป (ชื่อไฟล์/คำอธิบาย)
+    note       TEXT,
+    result     TEXT,                    -- JSON ผลเทียบกับโมเดลครั้งล่าสุด
+    result_rev INTEGER,                 -- ฉบับของแบบที่ใช้เทียบ
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_measure_model ON fea_measure(model_id);
+
 -- ค่าตั้งของโปรแกรม (เช่น ตำแหน่งตัวแก้ CalculiX สำหรับตรวจผลซ้ำ)
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,
