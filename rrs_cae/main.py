@@ -327,6 +327,8 @@ def _fea_msg(e: Exception) -> str | None:
         if isinstance(k, str):
             return f"ค่าที่กรอกไม่ครบ: '{k}'"
         return "ค่าที่กรอกไม่ถูกต้อง — ตำแหน่งที่กรอกอาจอยู่นอกพื้นหรือนอกช่วงคานยาว ตรวจตำแหน่งในฟอร์ม"
+    if isinstance(e, TypeError) and "serializable" in str(e):     # ผลมีค่าที่เก็บไม่ได้ — ไม่ใช่ความผิดของค่าที่กรอก
+        return "คำนวณเสร็จแต่เก็บผลไม่ได้ (ข้อผิดพลาดภายในโปรแกรม ไม่ใช่ค่าที่กรอก) — แจ้งผู้ดูแลพร้อมแบบและผลวัดนี้"
     if isinstance(e, (ZeroDivisionError, IndexError, TypeError)):
         return ("ค่าที่กรอกไม่ถูกต้อง — ตรวจว่าระยะ ขนาด และน้ำหนักเป็นตัวเลขที่มากกว่าศูนย์ "
                 "และตำแหน่งทั้งหมดอยู่บนพื้น")
@@ -378,9 +380,10 @@ JOBS: dict = {}              # งานแก้แบบที่รันเ�
 
 def api_fea_advise(_q, body):
     """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
-    work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
+    with LOCK:                             # อ่านฐานข้อมูล (สต็อก วัสดุ) แล้วปล่อย — คำนวณนอก LOCK ทีละงานใต้ FEA_LOCK
+        work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
     if body.get("wait"):
-        return _fea_error(work)            # ถือ LOCK อยู่แล้ว (เรียกผ่านตัวจัดเส้นทางปกติ)
+        return _fea_job(work)
     jid = f"{int(time.time() * 1000):x}{len(JOBS):x}"
     job = JOBS[jid] = {"done": False, "progress": {"text": "เริ่มคำนวณ", "runs": 0}, "result": None, "error": None,
                        "t0": time.time()}
@@ -389,7 +392,13 @@ def api_fea_advise(_q, body):
 
     def run():
         try:
-            job["result"] = work(lambda p: job.__setitem__("progress", p))
+            if not FEA_LOCK.acquire(blocking=False):
+                job["progress"] = {"text": "รอคิว — มีงานคำนวณอื่นอยู่ (คำนวณทีละงาน)", "runs": 0}
+                FEA_LOCK.acquire()
+            try:
+                job["result"] = work(lambda p: job.__setitem__("progress", p))
+            finally:
+                FEA_LOCK.release()
         except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
             job["error"] = _fea_msg(e)
         except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
@@ -590,8 +599,17 @@ def api_fea_model_delete(q, _b):
     return {"ok": True}
 
 
+def _id(v, what="แบบ") -> int:
+    """เลขที่จากคำขอ — ไม่ใช่ตัวเลขแจ้งเป็นภาษาไทย (ไม่ใช่ข้อความ invalid literal for int())"""
+    try:
+        return int(str(v if v not in (None, "") else 0).strip())
+    except ValueError:
+        raise ApiError(f"เลขที่{what}ไม่ถูกต้อง ('{str(v)[:20]}') — ต้องเป็นตัวเลข") from None
+
+
 def api_fea_measures(q, _b):
-    return _fea_error(lambda: service.fea_measures(CON, int(q.get("id", ["0"])[0] or 0)))
+    mid = _id(q.get("id", ["0"])[0])
+    return _fea_error(lambda: service.fea_measures(CON, mid))
 
 
 def api_fea_measure_save(_q, body):
@@ -599,15 +617,18 @@ def api_fea_measure_save(_q, body):
 
 
 def api_fea_measure_delete(q, _b):
-    return _fea_error(lambda: service.fea_measure_delete(CON, int(q.get("id", ["0"])[0] or 0)))
+    mid = _id(q.get("id", ["0"])[0], "ผลวัด")
+    return _fea_error(lambda: service.fea_measure_delete(CON, mid))
 
 
 def api_fea_measure_compare(_q, body):
-    return _fea_job(lambda: service.fea_measure_compare(CON, int(body.get("id") or 0), body.get("spec"), db=LOCK))
+    mid = _id(body.get("id"), "ผลวัด")
+    return _fea_job(lambda: service.fea_measure_compare(CON, mid, body.get("spec"), db=LOCK))
 
 
 def api_fea_measure_calibrate(_q, body):
-    return _fea_job(lambda: service.fea_measure_calibrate(CON, int(body.get("id") or 0), body.get("param") or "",
+    mid = _id(body.get("id"), "ผลวัด")
+    return _fea_job(lambda: service.fea_measure_calibrate(CON, mid, body.get("param") or "",
                                                           body.get("spec"), db=LOCK))
 
 
@@ -782,7 +803,8 @@ ROUTES = {
     ("POST", "/api/backup/restore"): api_backup_restore,
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
-FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate}
+FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
+              api_fea_advise}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore}
 MAX_BACKUP = 2 * 1024 ** 3
 

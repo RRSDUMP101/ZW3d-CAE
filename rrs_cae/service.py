@@ -579,15 +579,32 @@ def _model_spec(con, mid: int, spec: dict | None) -> tuple[dict, dict]:
     return row, _fea_spec(con, spec or row["spec"])
 
 
+def _int(v, label: str) -> int:
+    try:
+        return int(str(v).strip()) if v not in (None, "") else 0
+    except ValueError:
+        raise ValueError(f"{label}ไม่ถูกต้อง ('{str(v)[:20]}') — ต้องเป็นตัวเลข") from None
+
+
 def fea_measure_save(con, data: dict) -> dict:
     """บันทึกผลวัด 1 ชุดของแบบในทะเบียน (ตรวจค่าก่อน ข้อความไทยบอกช่องที่ผิด)"""
     m = _measure_mod()
-    mid = int(data.get("model_id") or 0)
+    if not isinstance(data, dict):
+        raise ValueError("ข้อมูลผลวัดไม่ถูกต้อง — กรอกผ่านแบบฟอร์มผลวัด")
+    mid = _int(data.get("model_id"), "เลขที่แบบ")
     row, full = _model_spec(con, mid, data.get("spec"))
-    rec = m.clean(data.get("rec") or {}, full)
-    rec["rev"] = int(data.get("rev") or row["rev"])
-    rec["photos"] = [str(p)[:200] for p in (data.get("rec") or {}).get("photos") or []] or None
-    meas_id = repo.fea_measure_save(con, mid, rec, int(data.get("id") or 0) or None)
+    meas_id = _int(data.get("id"), "เลขที่ผลวัด") or None
+    if meas_id:                                  # แก้ผลวัดเดิม: ต้องเป็นของแบบนี้ (ตรวจก่อนตรวจค่า ข้อความจะได้ตรงเรื่อง)
+        old = repo.fea_measure_get(con, meas_id)
+        if not old:
+            raise ValueError("ไม่พบผลวัดที่จะแก้ (อาจถูกลบไปแล้ว) — บันทึกเป็นผลวัดใหม่")
+        if int(old["model_id"]) != mid:
+            raise ValueError("ผลวัดนี้เป็นของแบบอื่น แก้จากแบบนี้ไม่ได้ — เปิดแบบที่บันทึกผลวัดนี้ไว้")
+    raw = data.get("rec") or {}
+    rec = m.clean(raw, full)
+    rec["rev"] = _int(data.get("rev"), "ฉบับของแบบ") or row["rev"]
+    rec["photos"] = [str(p)[:200] for p in raw.get("photos") or []] or None
+    meas_id = repo.fea_measure_save(con, mid, rec, meas_id)
     con.commit()
     return {"measure": _measure_view(repo.fea_measure_get(con, meas_id))}
 

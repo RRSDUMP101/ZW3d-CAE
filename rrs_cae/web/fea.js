@@ -20,6 +20,9 @@ const FEA = (() => {
   const tagc = s => (s === "marginal" ? "warn" : s || "info");
   const tag = s => `<span class="tag ${tagc(s)}">${STL[s] || "ยังไม่วิเคราะห์"}</span>`;
   const n0 = v => (v == null || !isFinite(v) ? "—" : Math.round(v).toLocaleString());
+  // น้ำหนักที่ยอมให้: ปัดลงทีละ 10 กก. เหมือนการ์ดสรุป (ค่าที่ยอมให้ไม่ปัดขึ้น)
+  const fl10 = v => (v == null || !isFinite(v) ? "—" : (Math.floor(v / 10) * 10).toLocaleString());
+  const govTxt = g => (g === "defl" ? "พื้นยุบ" : "ความเค้นของแผ่นพื้น");
   // ร้อยละเทียบเกณฑ์ออกแบบ: ผ่าน/ก้ำกึ่งปัดลง เกินเกณฑ์ปัดขึ้น — 99.9 % ที่ผ่านไม่แสดงเป็น 100 % (ตรงกับ body.pct)
   const upct = u => (u > 1 ? Math.ceil(u * 100 - 1e-9) : Math.floor(u * 100 + 1e-9));
   const gp = (o, p) => p.split(".").reduce((a, k) => (a == null ? a : a[k]), o);
@@ -320,7 +323,7 @@ const FEA = (() => {
       <div class="row"><button class="btn sm ghost" data-fea="measrow">+ เพิ่มจุดวัด</button>
         <button class="btn" data-fea="meassave">บันทึกผลวัด</button> <button class="btn ghost" data-fea="measclose">ยกเลิก</button></div>
       <p class="note">ตำแหน่ง: x จากขอบหน้าพื้น · y จากกึ่งกลาง (ซ้ายติดลบ) · z ใส่เมื่อวัดที่คาน · ระยะยุบใส่บวกเมื่อยุบลง ·
-        Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
+        Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · เกจบนแผ่นพื้นติดกลางช่องระหว่างคาน · เกจบนคานกรอก y ตรงตำแหน่งเกจจริงบนผิวคาน · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
         "เทียบกับ" ต้องตรงกับวิธีวัด เช่น พื้นยุบวัดด้วยไม้บรรทัดพาดคานขวาง = "พื้นยุบเทียบไม้บรรทัดพาดคานขวางสองตัว"</p></div>`;
   }
   function measCmpHtml(c, M) {
@@ -332,12 +335,12 @@ const FEA = (() => {
       return `<tr class="${r.status}"><td><b>${esc(r.name)}</b></td><td>${esc(r.type_label)}${r.ref_label ? `<br><small>${esc(r.ref_label)}</small>` : ""}</td>
         <td>${esc(where)}</td><td class="num">${r.measured == null ? "—" : f(r.measured, dd)} ${esc(r.unit)}</td>
         <td class="num">${r.model == null ? "—" : f(r.model, dd)}</td><td class="num">${rng}${r.inside != null ? `<br><small>${r.inside ? "อยู่ในช่วง" : "นอกช่วง"}</small>` : ""}</td>
-        <td class="num">${r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
+        <td class="num">${r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}${r.err_lin_pct != null ? `<br><small>เทียบค่าเชิงเส้น ${r.err_lin_pct >= 0 ? "+" : ""}${f(r.err_lin_pct, 0)} %</small>` : ""}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
         ${steps || r.note || r.unload ? `<tr class="sub"><td></td><td colspan="8"><small>${[steps && "ทีละขั้น (วัด / โปรแกรม): " + steps, r.note, r.unload && r.unload.text].filter(Boolean).map(esc).join(" · ")}</small></td></tr>` : ""}`;
     }).join("");
     return `<h4>เทียบกับโมเดล — ผลวัดเลขที่ ${esc(c.no)} วันที่ ${esc(c.date)} ${tag(c.status)}</h4>
       <p class="note">${esc(c.support_label)}${c.load_kg ? ` · ของทดสอบ ${n0(c.load_kg)} กก.` : ""} · ไม่คูณตัวคูณ · เกจตั้งศูนย์ก่อนวางของ
-        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
+        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · <b>คลาด</b> = ห่างจากช่วงที่คาด (อยู่ในช่วง = 0) หรือจากค่าโปรแกรมเมื่อไม่มีช่วง · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
         ${c.from_saved ? "· เก็บผลนี้ไว้พิมพ์ในรายงานแล้ว" : "· <b>เทียบกับค่าในฟอร์มที่ยังไม่บันทึก</b> — บันทึกผลวิเคราะห์ก่อนจึงพิมพ์ในรายงานได้"}</p>
       <div class="scroll"><table class="fea-tbl meas-res"><thead><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="num">วัดได้</th>
         <th class="num">โปรแกรม</th><th class="num">ช่วงที่คาด</th><th class="num">คลาด</th><th>เกณฑ์</th><th>ผล</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -2047,9 +2050,9 @@ const FEA = (() => {
         <table class="fea-tbl"><tbody>
           <tr><td>น้ำหนักรวมบนโครง</td><td class="num">${n0(c.total_kg)} กก.</td></tr>
           ${c.reactions.map(x => `<tr><td>ลง${esc(x.label)}</td><td class="num">${n0(x.kg)} กก.</td></tr>`).join("")}
-          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)${c.max_dz_at ? `<br><small>ที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม. — วัดของจริงที่จุดนี้ เทียบกับจุดรองรับ</small>` : ""}</td><td class="num" data-fea-maxdz>${f(c.max_dz, 2)} มม.</td></tr></tbody></table>
+          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)${c.max_dz_at ? `<br><small>ที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม. — วัดของจริงที่จุดนี้ เทียบกับจุดรองรับ</small>` : ""}</td><td class="num" data-fea-maxdz>${c.max_dz_range ? `<b>คาด ${f(Math.min(...c.max_dz_range), 1)}–${f(Math.max(...c.max_dz_range), 1)} มม.</b><br><small>ค่าที่คาดว่าจะวัดได้จริงที่จุดนี้ (ขอบแผ่นยึดแน่น–เลื่อนได้) · ใช้ตัดสินค่าบน ${f(c.max_dz, 2)} มม.</small>` : `${f(c.max_dz, 2)} มม.`}</td></tr></tbody></table>
         ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
-        ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัดคือ${c.point.governs === "defl" ? "พื้นยุบ" : "ความเค้นของแผ่นพื้น"}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
+        ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     const view = `<div class="fea-view">
         <div class="fea-bar">
@@ -2085,7 +2088,7 @@ const FEA = (() => {
         <tr><td class="muted">— ส่วนที่ไม่อยู่ในโมเดล (${esc((r.mass.extra || []).map(e => `${n0(e.kg)} กก. ${e.label}${e.x0 != null ? ` ${n0(e.x0)}–${n0(e.x1)} มม.` : ""}`).join(" · ") || "ไม่มี")})</td><td class="num">${f(r.mass.lump_kg, 1)} กก.</td></tr>` : ""}
         ${r.mass.unsprung_kg ? `<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="num">${f(r.mass.unsprung_kg, 1)} กก.</td></tr>
         <tr><td><b>น้ำหนักเปล่าที่ควรชั่งได้</b></td><td class="num"><b>${f(r.mass.expected_scale_kg, 1)} กก.</b></td></tr>` : ""}
-        ${r.mass.weigh ? `<tr><td><b>ชั่งจริง</b> <small>${esc([r.mass.weigh.no, r.mass.weigh.date].filter(Boolean).join(" · "))}${r.mass.weigh.ball != null ? ` · แรงกดลูกบอล ${n0(r.mass.weigh.ball)} กก.` : ""}${r.mass.weigh.steel_delta ? ` · เหล็กเปลี่ยนจากตอนชั่ง ${r.mass.weigh.steel_delta > 0 ? "+" : ""}${f(r.mass.weigh.steel_delta, 1)} กก.` : ""}</small></td><td class="num">${f(r.mass.weigh.total, 1)} กก.</td></tr>`
+        ${r.mass.weigh ? `<tr><td><b>ชั่งจริง</b> <small>${esc([r.mass.weigh.no, r.mass.weigh.date].filter(Boolean).join(" · "))}${r.mass.weigh.ball != null ? ` · แรงกดลูกบอล ${n0(r.mass.weigh.ball)} กก.` : ""}${Math.abs(r.mass.weigh.steel_delta || 0) >= 0.5 ? ` · เหล็กเปลี่ยนจากตอนชั่ง ${r.mass.weigh.steel_delta > 0 ? "+" : ""}${f(r.mass.weigh.steel_delta, 1)} กก.` : ""}</small></td><td class="num">${f(r.mass.weigh.total, 1)} กก.</td></tr>`
           : `<tr><td colspan="2"><small class="muted">น้ำหนักเป็นค่าประมาณ (ยังไม่ชั่ง) — ชั่งของจริงแล้วบันทึกใน "ผลวัดจริง" เพื่อปรับเทียบ</small></td></tr>`}</tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · "เทียบเกณฑ์" 100 % = ถึงความเค้นที่ยอมให้ (จุดคราก ÷ ${esc(s.limits.sf)}) ยังไม่ถึงจุดคราก · ระยะยุบเป็นค่าที่น้ำหนักใช้งาน ความเค้นคูณตัวคูณแรงกระแทกแล้ว · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (สีเทาบนภาพ ค่านี้ขึ้นกับ Mesh ถ้าสงสัยให้วัดด้วย Strain gauge)

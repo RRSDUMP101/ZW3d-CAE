@@ -547,7 +547,7 @@ def fea_measure_get(con, meas_id: int) -> dict | None:
 
 def fea_measure_save(con, model_id: int, data: dict, meas_id: int | None = None) -> int:
     """บันทึกผลวัด 1 ชุด (data ผ่าน measure.clean แล้ว) — แก้ผลวัดแล้ว ผลเทียบเดิมถูกล้าง"""
-    vals = {k: (json.dumps(data.get(k), ensure_ascii=False) if k in MEASURE_JSON and data.get(k) is not None
+    vals = {k: (json.dumps(data.get(k), ensure_ascii=False, default=_jnum) if k in MEASURE_JSON and data.get(k) is not None
                 else data.get(k)) for k in MEASURE_COLS}
     if meas_id and fea_measure_get(con, meas_id):
         con.execute("UPDATE fea_measure SET " + ", ".join(f"{k}=?" for k in MEASURE_COLS)
@@ -559,9 +559,18 @@ def fea_measure_save(con, model_id: int, data: dict, meas_id: int | None = None)
                        (model_id, *vals.values(), now(), now())).lastrowid
 
 
+def _jnum(o):
+    """ค่าชนิด numpy (np.float64, np.bool_, อาร์เรย์) ที่หลุดเข้ามาในผล: แปลงเป็นชนิดของ Python ก่อนเก็บเป็น JSON"""
+    if hasattr(o, "item") and getattr(o, "ndim", 0) == 0:
+        return o.item()
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    raise TypeError(f"เก็บค่าชนิด {type(o).__name__} เป็น JSON ไม่ได้")
+
+
 def fea_measure_result(con, meas_id: int, result: dict | None, rev: int | None) -> None:
     con.execute("UPDATE fea_measure SET result=?, result_rev=? WHERE id=?",
-                (json.dumps(result, ensure_ascii=False) if result is not None else None, rev, meas_id))
+                (json.dumps(result, ensure_ascii=False, default=_jnum) if result is not None else None, rev, meas_id))
 
 
 def fea_measure_delete(con, meas_id: int) -> None:

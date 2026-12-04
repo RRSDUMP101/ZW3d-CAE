@@ -366,11 +366,37 @@ try:
        fy["rows"] and all(r_["fy_used"] > 0 and r_["status"] in ("none", "pass", "fail") for r_ in fy["rows"]))
     call(f"/api/fea/measure?id={sm['measure']['id']}", "DELETE")
     ok("ลบผลวัดได้", call(f"/api/fea/measures?id={fm['id']}")["measures"] == [])
+    # 2.12 ตรวจทาน: Strain gauge แผ่นพื้น (ค่า numpy) เทียบผ่าน API ได้ — เดิมตอบ 400 "ค่าที่กรอกไม่ถูกต้อง"
+    rs = {**rec, "type": "strain", "points": [{"name": "F1", "member": "floor", "x": 1580, "y": 468, "face": "top", "values": [80]},
+                                              {"name": "S1", "type": "defl", "ref": "bay", "x": 1580, "y": 468, "values": [6]}]}
+    ss = long_post("/api/fea/measure", {"model_id": fm["id"], "rec": rs})
+    cs = long_post("/api/fea/measure/compare", {"id": ss["measure"]["id"]})
+    saved_r = call(f"/api/fea/measures?id={fm['id']}")["measures"][0]["result"]
+    ok("ผลวัด Strain gauge แผ่นพื้น: เทียบและเก็บผลได้ (ไม่ล่ม) คลาดในช่วงที่คาด = 0",
+       len(cs["rows"]) == 2 and saved_r and saved_r["rows"][1]["inside"] in (True, False)
+       and all(r_["err_pct"] == 0.0 for r_ in cs["rows"] if r_.get("inside")), str([(r_["name"], r_["status"]) for r_ in cs["rows"]]))
+    code, msg = bad_post("/api/fea/measure", {"model_id": fm["id"], "rec": "abc"})
+    ok("ผลวัดที่ไม่ใช่ชุดข้อมูล: 400 ข้อความไทย (เดิม 500)", code == 400 and "ผลวัด" in msg, msg)
+    code, msg = bad_post("/api/fea/measure", {"model_id": fr["id"], "id": ss["measure"]["id"], "rec": rs})
+    ok("แก้ผลวัดของแบบอื่นไม่ได้ (เดิมตอบเหมือนบันทึกแล้ว)", code == 400 and "แบบอื่น" in msg, msg)
+    try:
+        call("/api/fea/measures?id=abc")
+        code, msg = 200, ""
+    except urllib.error.HTTPError as e:
+        code, msg = e.code, json.loads(e.read()).get("error", "")
+    ok("เลขที่แบบไม่ใช่ตัวเลข: ข้อความไทย (เดิม invalid literal for int())", code == 400 and "ตัวเลข" in msg, msg)
+    sd = long_post("/api/fea/measure", {"model_id": fm["id"], "rec": {**rs, "date": 20261201}})
+    ok("วันที่ 20261201 เก็บเป็น 2026-12-01", sd["measure"]["date"] == "2026-12-01", sd["measure"]["date"])
+    for m_ in call(f"/api/fea/measures?id={fm['id']}")["measures"]:
+        call(f"/api/fea/measure?id={m_['id']}", "DELETE")
 
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
     ok("บรรทุกสูงสุด: คำนวณยืนยันที่ค่านั้นแล้วผ่าน (บอกผ่านได้เฉพาะเมื่อยืนยันแล้ว)",
        cp["status_at_max"] in ("pass", "marginal") and cp["confirm_fails"] == [] and "payload_min" in cp, cp.get("status_at_max"))
+    cf = long_post("/api/fea/capacity", {"spec": {"kind": "flat", "mesh": 100}})
+    ok("บรรทุกสูงสุด พื้นเรียบ: ชื่อกรณีที่จำกัดไม่มีน้ำหนักตามพิกัด (เดิม \"ใบละ 1,000 กก.\" ข้างน้ำหนักที่หาได้)",
+       not cf["governed"] or "กก." not in cf["governed"]["case"], str(cf.get("governed")))
     ct = long_post("/api/fea/capacity", {"spec": {"kind": "trailer"}})
     ok("บรรทุกสูงสุด หางลากแบบเดิม: 0 กก. ติดแรงกดลูกบอล (เดิมบอก 590 กก. ทุกรายการผ่าน)",
        ct["payload_max"] == 0 and "ลูกบอล" in ct["governed"]["what"] and ct["status_at_max"] == "fail", str(ct["governed"]))

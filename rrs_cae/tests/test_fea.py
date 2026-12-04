@@ -1634,10 +1634,18 @@ ok("พาเลท: คานขวางรับมากกว่าแผ�
    _row(_f0, "pallet_road", "cross")["value"] > 1.6 * _row(_f0, "road", "cross")["value"],
    f'{_row(_f0, "road", "cross")["value"]:.1f} → {_row(_f0, "pallet_road", "cross")["value"]:.1f} MPa')
 _f3 = body.analyze({"kind": "flat", "floor": {"t": 3.0}}, detail=False, bounds=False)
-near("พื้น 3.0 มม.: แผ่นพื้นใต้พาเลท (ตัดสิน) 164 MPa ≈ 100 % ของเกณฑ์ (แผ่เต็มพื้น 125 MPa 77 %)",
-     _row(_f3, "pallet_road", "floor", "vm")["value"], 163.9, 2.0)
-ok("พื้น 3.0 มม. ที่ 2,000 กก.: ผลรวมเปลี่ยนเป็นไม่ผ่านเพราะกรณีพาเลท (เดิมผ่าน)", _f3["status"] == "fail"
-   and _row(_f3, "road", "floor", "vm")["status"] == "pass" and _row(_f3, "pallet_road", "floor", "vm")["status"] == "fail")
+# 2.12 ตรวจทาน: จุดตัดสินอยู่บนแนวคานขวาง x=1939 ระหว่างช่องใต้พาเลท (x 2.50) กับช่องข้าง (x 0.98)
+# เดิมใช้ตัวคูณมากสุดของสองช่อง (0.981) ได้ 163.9 MPa 100 % → ไม่ผ่าน · ตอนนี้เฉลี่ยถ่วง x (0.891) ได้ 148.9 MPa 91 % → ก้ำกึ่ง
+near("พื้น 3.0 มม.: แผ่นพื้นใต้พาเลท (ตัดสิน) 149 MPa ≈ 91 % ของเกณฑ์ (เดิม 164 MPa 100 %)",
+     _row(_f3, "pallet_road", "floor", "vm")["value"], 148.9, 2.0)
+ok("พื้น 3.0 มม. ที่ 2,000 กก.: ผลรวมก้ำกึ่งเพราะกรณีพาเลท (เดิมไม่ผ่าน)", _f3["status"] == "marginal"
+   and _row(_f3, "road", "floor", "vm")["status"] == "pass" and _row(_f3, "pallet_road", "floor", "vm")["status"] == "marginal")
+# ค่าอ้างอิง: แผ่น 3 มม. สองช่องต่อกัน (719 + 502) × 937 มม. ใน CalculiX S8R NLGEOM ขอบนอกยึดแน่น แนวคานยุบไม่ได้
+# แรงแผ่ให้ x เชิงเส้น 2.50 / 0.98 → ความเค้นที่แนวคาน ÷ ค่าเชิงเส้น = 0.782 (ขอบยึดแน่น) 0.886 (ขอบเลื่อนได้)
+_r3 = _row(_f3, "pallet_road", "floor", "vm")
+ok("พื้น 3.0 มม. พาเลท: ตัวคูณที่แนวคาน ใกล้แผ่นสองช่องใน CalculiX ไม่เกิน 3 % (ค่าบน 0.886 · ช่วง 0.782–0.886)",
+   abs(_r3["value"] / _r3["lin"] / 0.886 - 1) < 0.03 and abs(_r3["range"][0] / _r3["lin"] / 0.782 - 1) < 0.03
+   and len(_r3["nl"].get("parts") or []) == 2, f'{_r3["range"][0] / _r3["lin"]:.3f}–{_r3["value"] / _r3["lin"]:.3f}')
 _fp = body.analyze({"kind": "flat", "pallets": [{"kg": 2000, "x": 1335, "a": 1200, "b": 1000}]}, detail=False, bounds=False)
 ok("กรอกพาเลทเอง: ใช้ตามที่กรอก (1 ใบ 2,000 กก.)", any(c["key"] == "pallet_road" and "ตามที่กำหนด 1 ใบ" in c["title"]
                                                     for c in _fp["cases"]) and not any(a["k"] == "pallets" for a in _fp["assumptions"]))
@@ -1744,8 +1752,11 @@ _pts = [{"name": "C1", "x": 1220, "y": 0, "member": "cross", "ref": "supports"},
 _r10 = _synth(_fs, _pts, err=0.10, steps=(50, 100))
 _c10 = ms.compare(_fs, _r10)
 _rw = {r["name"]: r for r in _c10["rows"]}
-ok("ตารางเทียบ: ผลวัด = โมเดลเชิงเส้น +10 % → คลาด −9.1 % ทุกจุด · คาน/เกจผ่านเกณฑ์ ±15 %",
-   all(abs(r["err_pct"] + 9.09) < 0.1 for r in _c10["rows"]) and all(_rw[k]["status"] == "pass" for k in ("C1", "G1", "G2")),
+# 2.12 ตรวจทาน: แถวที่มีช่วงที่คาด (B1 พื้นยุบมาก) คิดคลาดจากขอบช่วง — คลาดจากค่าเชิงเส้นเก็บแยก (เดิมทุกแถว −9.1 % จากค่าเชิงเส้น)
+ok("ตารางเทียบ: ผลวัด = โมเดลเชิงเส้น +10 % → คลาด −9.1 % (จุดที่ไม่มีช่วง และคลาดจากค่าเชิงเส้นของพื้นยุบ) · คาน/เกจผ่านเกณฑ์ ±15 %",
+   all(abs((r["err_pct"] if r.get("lo") is None else r["err_lin_pct"]) + 9.09) < 0.1 for r in _c10["rows"])
+   and all(_rw[k]["status"] == "pass" for k in ("C1", "G1", "G2"))
+   and abs(_rw["B1"]["err_pct"] - (_rw["B1"]["hi"] - _rw["B1"]["measured"]) / _rw["B1"]["measured"] * 100) < 1e-6,
    str([(r["name"], round(r["err_pct"], 2)) for r in _c10["rows"]]))
 ok("ตารางเทียบ: ทีละขั้นการวางของ (50/100 %) และโปรแกรมเป็นเชิงเส้นตามน้ำหนัก",
    len(_rw["C1"]["steps"]) == 2 and abs(_rw["C1"]["steps"][0]["model"] * 2 - _rw["C1"]["steps"][1]["model"]) < 1e-6)
@@ -1812,6 +1823,127 @@ _c10.update(no="RRS-M-0003", date="2026-12-01", serial_no="F-001", type_label="�
 _html = rp.html(_ctr, {"rev": 1, "latest": 1, "report_no": "T-1", "date": "2026-12-02", "measures": [_c10]})
 ok("รายงาน: มีตรา \"ตรวจเทียบกับการวัดจริง เลขที่ … วันที่ …\" และตารางผลวัด",
    "ตรวจเทียบกับการวัดจริง เลขที่ RRS-M-0003" in _html and "ผลวัดจริงเทียบกับโมเดล" in _html and "ปรับเทียบ" in _html)
+
+# ------------------------------------------------------------------ 2.12 แก้จากการตรวจทาน
+print("\n[2.12-ตรวจทาน] ค่าที่วัดได้จริง: Strain gauge แผ่นพื้น กระบอกหลายตัว เกจบนหน้าตัดไม่สมมาตร ช่องแผ่นข้างเคียง")
+import json as _js                                                # noqa: E402
+_FX = body.defaults("flat")
+_XC, _YC = (1220 + 1939) / 2, 937 / 2
+_LDU = [{"kg": 2000, "x": 1335, "y": 0, "a": 2670, "b": 1874}]
+
+
+def _rec(points, support="rest", loads=None, typ="strain"):
+    return {"type": typ, "date": "2026-12-01", "support": support, "loads": loads or _LDU, "steps": [100], "points": points}
+
+
+# (1) Strain gauge กลางช่องแผ่นพื้นที่ยุบมาก: เดิม = ความเครียดเชิงเส้น × สัดส่วนความเค้นสูงสุด (ผิวบนตามขวางผิดเครื่องหมาย)
+# CalculiX S8R NLGEOM ช่องเดี่ยว 719 × 937 หนา 1.2 q = 0.00392 MPa: ผิวบน εx −69…+58 εy +50…+110 ผิวล่าง εx +80…+166 µε
+_sg = ms.compare(_FX, _rec([
+    {"name": "GxT", "member": "floor", "x": _XC, "y": _YC, "face": "top", "dir": 0, "values": [10]},
+    {"name": "GyT", "member": "floor", "x": _XC, "y": _YC, "face": "top", "dir": 90, "values": [80]},
+    {"name": "GxB", "member": "floor", "x": _XC, "y": _YC, "face": "bottom", "dir": 0, "values": [120]},
+    {"name": "Gq", "member": "floor", "x": 1300, "y": 100, "face": "top", "dir": 0, "values": [10]}]))
+_sgr = {r["name"]: r for r in _sg["rows"]}
+ok("Strain gauge กลางช่องแผ่นยุบมาก: ผิวบนตามขวางเป็นบวก (แรงดึงในแผ่น) ทั้งช่วง — เดิม −215…−133 µε",
+   _sgr["GyT"]["lo"] > 20 and _sgr["GyT"]["hi"] < 160, f'{_sgr["GyT"]["lo"]:.0f}…{_sgr["GyT"]["hi"]:.0f} µε')
+ok("Strain gauge กลางช่อง: ผิวบนตามยาวคร่อมศูนย์ ผิวล่างตามยาว 50–200 µε (เดิม −448…−276 และ +276…+450)",
+   _sgr["GxT"]["lo"] < 0 < _sgr["GxT"]["hi"] and 50 < _sgr["GxB"]["lo"] < _sgr["GxB"]["hi"] < 200,
+   f'บน {_sgr["GxT"]["lo"]:.0f}…{_sgr["GxT"]["hi"]:.0f} · ล่าง {_sgr["GxB"]["lo"]:.0f}…{_sgr["GxB"]["hi"]:.0f} µε')
+ok("Strain gauge กลางช่อง: ค่าที่ CalculiX ได้ (ล่าง 120 µε) ผ่านเกณฑ์ · คลาดคิดจากช่วง (0 %) ค่าเชิงเส้นเก็บแยก",
+   _sgr["GxB"]["status"] == "pass" and _sgr["GxB"]["err_pct"] == 0.0 and _sgr["GxB"]["err_lin_pct"] > 300)
+ok("Strain gauge ห่างกลางช่องแผ่นที่ยุบมาก: ไม่ตัดสิน (ข้อมูล) พร้อมเหตุผล", _sgr["Gq"]["status"] == "info"
+   and "กลางช่อง" in _sgr["Gq"].get("note", ""))
+try:
+    _js.dumps(_sg)
+    ok("ผลเทียบที่มี Strain gauge แผ่นพื้นบันทึกเป็น JSON ได้ (เดิม np.bool_ ทำให้ API ตอบ 400)", True)
+except TypeError as _e:
+    ok("ผลเทียบที่มี Strain gauge แผ่นพื้นบันทึกเป็น JSON ได้ (เดิม np.bool_ ทำให้ API ตอบ 400)", False, str(_e))
+if ccx:
+    _A, _BA, _T, _Q = 719.0, 937 / 719, 1.2, 0.00392
+    _xl = _Q * _A ** 4 / (plate_nl.BAY_E * _T ** 4) / plate_nl.k1(_BA)
+    _kk = _T * _T / _A / _A * 1e6
+    for _md in plate_nl.MODES:
+        with tempfile.TemporaryDirectory() as _d:
+            Path(_d, "b.inp").write_text(plate_nl.bay_inp(_A, _BA, _T, 12, _md, [_Q]))
+            subprocess.run([ccx, "b"], cwd=_d, capture_output=True, timeout=300, env={**__import__("os").environ, "OMP_NUM_THREADS": "2"})
+            _w, _top, _bot = plate_nl.bay_centre(Path(_d, "b.dat").read_text(), 12, _BA)[-1]
+        _ms_, _ml_, _bs_, _bl_ = plate_nl.centre_strain(_xl, _BA, _md)
+        _tab = [(_ms_ - _bs_) * _kk, (_ml_ - _bl_) * _kk, (_ms_ + _bs_) * _kk, (_ml_ + _bl_) * _kk]
+        _cx = [v * 1e6 for v in (*_top, *_bot)]
+        ok(f"[10] ตารางความเครียดกลางช่อง ({plate_nl.MODE_LABEL[_md]}) ตรง CalculiX NLGEOM ช่อง 719×937×1.2 (ไม่เกิน 10 µε หรือ 10 %)",
+           all(abs(a - b) <= max(10.0, 0.10 * abs(b)) for a, b in zip(_tab, _cx)),
+           f'ตาราง {[round(v) for v in _tab]} · ccx {[round(v) for v in _cx]} µε')
+
+# (2) แรงดันกระบอก: กระบอกสองตัวต่อท่อเดียวกัน = แรงดันครึ่งหนึ่ง (เดิมคิดเหมือนกระบอกเดียว 2 เท่าของจริง)
+_cyl = {}
+for _cy in ([0], [-300, 300]):
+    _sd = dict(body.defaults("dump"), mesh=50)
+    _sd["lift"] = dict(_sd["lift"], cyl_y=_cy)
+    _cyl[len(_cy)] = ms.compare(_sd, _rec([{"name": "P", "type": "cyl_pressure", "bore": 80, "values": [40]}], support="lift",
+                                           loads=[{"kg": 1800, "x": 1200, "y": 0, "a": 2400, "b": 1750}], typ="cyl_pressure"))["rows"][0]["model"]
+near("แรงดันกระบอกยก: กระบอก 2 ตัว = ครึ่งหนึ่งของกระบอกเดียว (แรงยกรวมเท่ากัน)", _cyl[2], _cyl[1] / 2, 1.0)
+
+# (3) Strain gauge บนคานยาวเหล็กฉาก (Iyz ≠ 0): ค่าขึ้นกับตำแหน่งเกจตามขวางบนผิว (สูตรดัดไม่สมมาตรเต็ม)
+_rg = {y: ms.compare(_FX, _rec([{"name": "R", "member": "rail", "x": 2300, "y": y, "face": "bottom", "values": [10]}]))["rows"][0]
+       for y in (-620, -590, -520)}
+ok("เกจคานยาวเหล็กฉาก: ค่าต่างกันตามตำแหน่ง y บนผิวล่าง และบอกช่วงค่าตลอดความกว้างผิว",
+   abs(_rg[-620]["model"] - _rg[-520]["model"]) > 10 and _rg[-590].get("face_range")
+   and min(_rg[-590]["face_range"]) - 1e-6 <= _rg[-620]["model"] <= max(_rg[-590]["face_range"]) + 1e-6
+   and "y =" in _rg[-590].get("note", ""), str({k: round(v["model"], 1) for k, v in _rg.items()}))
+
+# (4) ช่องแผ่นข้างเคียง: จุดบนแนวคานขวางใช้ตัวคูณเฉลี่ยถ่วง x ของสองช่อง (เดิมค่ามากสุดของสองช่อง → ไม่ปรับเลย)
+_mf, _mtf = body.build(_FX)
+_rf = solve(_mf)["rear"]
+_Xf = _mf.coords
+_fnl = body._floor_nl(_mtf, _rf["u"][_mtf["N"], 2], 1.0, None, nn=len(_Xf))
+_nd = int((((_Xf[:, 0] - 1220) ** 2 + (_Xf[:, 1] - 450) ** 2 + _Xf[:, 2] ** 2)).argmin())
+ok("พื้นเรียบ ของอยู่ครึ่งท้าย: จุด (1220, 450) บนแนวคานขวาง ตัวคูณตามช่องที่ยุบมาก (ราว 0.4 ไม่ใช่ 1.0)",
+   0.3 < _fnl["S"]["judged"][_nd] < 0.45 and abs(_fnl["S"]["free"][_nd] - _fnl["S"]["judged"][_nd]) < 1e-9,
+   f'{_fnl["S"]["judged"][_nd]:.3f}')
+
+# (5) ระยะยุบสูงสุด: ช่วงที่คาดว่าจะวัดได้ ณ จุดเดียวกัน (เดิมแสดงเฉพาะค่าบน)
+_fr = body.analyze(_FX, detail=False, bounds=False)
+_st = next(c for c in _fr["cases"] if c["key"] == "static")
+ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
+   _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
+   str(_st.get("max_dz_range")))
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.12")
+_rh = rp.html(_fr, {"rev": 1, "latest": 1})
+ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
+   "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
+_old = dict(_fr)
+_old.pop("program_version")
+_rho = rp.html(_old, {"rev": 1, "latest": 1})
+ok("รายงานของผลที่บันทึกก่อน 2.12: มีแถบเตือนให้วิเคราะห์ใหม่ และข้อจำกัดตามวิธีเดิม",
+   "ผลนี้คำนวณด้วยโปรแกรมรุ่นก่อน 2.12" in _rho and "วิธีของโปรแกรมรุ่นก่อน 2.12" in _rho)
+
+# (6) ขอบแผ่นพื้นอยู่ระหว่างยึดแน่นกับเลื่อนได้: ตรงกับตารางเทียบ (อยู่ในช่วง) — เดิมปฏิเสธว่าแบบกับของจริงไม่ตรงกัน
+_ri = _rec([{"name": "S", "type": "defl", "ref": "bay", "x": _XC, "y": _YC, "values": [6.0]}], typ="defl")
+_rci = ms.compare(_FX, _ri)["rows"][0]
+_cpi = ms.calibrate(_FX, _ri, "inplane")
+ok("พื้นยุบ 6 มม. อยู่กลางช่วงที่คาด: ตารางเทียบผ่าน และปรับเทียบรับว่าขอบยึดบางส่วน (ไม่ใช่แบบไม่ตรงของจริง)",
+   _rci["inside"] is True and _rci["status"] == "pass" and _cpi["ok"] and _cpi.get("partial")
+   and "inplane" not in _cpi["spec"]["floor"], f'{_rci["lo"]:.2f}–{_rci["hi"]:.2f} มม. · {_cpi.get("value") or _cpi.get("msg")}')
+
+# (7) ชั่งได้เท่าเกณฑ์พอดี: ไม่ตัดสินไม่ผ่านจากเศษทศนิยม (เดิม 1300.04 กก. "ไม่ผ่าน 101 %")
+_wl = ms.weigh_calibrate({"kind": "trailer"}, {"total": 1300, "date": "2026-12-01"})
+_wlr = {r["key"]: r for r in body.analyze(_wl["spec"], detail=False, bounds=False)["rules"]}
+ok("ชั่งหางเปล่าได้ 1,300 กก. = เกณฑ์ 1,300 กก.: น้ำหนักหางเปล่าผ่าน", _wlr["tare"]["status"] == "pass"
+   and abs(_wlr["tare"]["value"] - 1300) < 0.01, f'{_wlr["tare"]["value"]:.3f} กก. {_wlr["tare"]["status"]}')
+
+# (8) กระบะดั้มพ์ที่บันทึกด้วย Mesh 50 (ทุกแบบจากรุ่น 2.11): ความเค้นแผ่นพื้นตอนยกต่ำกว่าจริงราว 29 % ต้องเตือน
+_dm = body.analyze({"kind": "dump", "floor": {"t": 2.0}, "payload_kg": 2500, "mesh": 50}, detail=False, bounds=False)
+ok("ดั้มพ์ พื้น 2 มม. บรรทุก 2,500 กก. Mesh 50: มีคำเตือน Mesh แผ่นพื้น (ให้คำนวณซ้ำที่ 35)",
+   "floor_mesh_note" in _dm and "35" in _dm["floor_mesh_note"])
+
+# (9) ผลวัดผิดรูป: ข้อความไทย ไม่ล่ม · วันที่เก็บรูปแบบเดียว
+try:
+    ms.clean("abc", _FX)
+    ok("ผลวัดที่ไม่ใช่ชุดข้อมูล: แจ้งเป็นภาษาไทย", False)
+except ValueError as _e:
+    ok("ผลวัดที่ไม่ใช่ชุดข้อมูล: แจ้งเป็นภาษาไทย", "ผลวัด" in str(_e))
+ok("วันที่ 20261201 เก็บเป็น 2026-12-01", ms.clean({"date": 20261201, "type": "weigh_total",
+                                                   "points": [{"name": "W", "values": [400]}]}, _FX)["date"] == "2026-12-01")
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

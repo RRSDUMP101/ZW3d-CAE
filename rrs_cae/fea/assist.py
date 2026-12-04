@@ -298,7 +298,9 @@ def answers(res: dict) -> list:
     pt = by.get("point", {}).get("point")
     if pt:
         r10 = lambda v: math.floor(v / 10) * 10
-        gov = {"defl": "พื้นยุบเกินเกณฑ์", "stress": "ความเค้นของแผ่นพื้น"}.get(pt.get("governs"), "")
+        gl = {"defl": "พื้นยุบเกินเกณฑ์", "stress": "ความเค้นของแผ่นพื้น"}
+        g1, g2 = gl.get(pt.get("governs"), ""), gl.get(pt.get("governs_road") or pt.get("governs"), "")
+        gov = (f"{g1}" if g1 == g2 else f"{g1} (จอดนิ่ง) · {g2} (ขณะวิ่ง)") if g1 else ""
         detail = ("วางกลางช่องระหว่างคานซึ่งเป็นจุดที่พื้นอ่อนที่สุด หนักกว่านี้ต้องรองไม้หรือแผ่นเหล็กกระจายน้ำหนัก"
                   + (f" · ตัวจำกัดคือ{gov}" if gov else ""))
         st = "info"
@@ -461,6 +463,8 @@ def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
             break
         p_max, gov = max(0.0, p_new), g_new or gov
     title = titles.get(gov["case"], "ข้อกำหนดน้ำหนัก") if gov else ""
+    # ชื่อกรณีมีน้ำหนักตามพิกัด (เช่น "ใบละ 1,000 กก.") — ข้างตัวเลขน้ำหนักที่หาได้ ผู้ใช้อ่านเป็นน้ำหนักของจริง: ตัดออก
+    title = re.sub(r"\s*(ใบละ\s*)?[\d,]+(\.\d+)?\s*กก\.", "", title).replace("  ", " ").strip()
     worst = max(rows1.values(), key=lambda k: k["util"], default=None)
     return {"payload_max": p_max, "payload_min": math.ceil(lo / 10) * 10 if lo > 0 else 0, "rated": p1,
             "governed": ({"label": gov["label"], "what": gov["what"], "case": title} if gov else None),

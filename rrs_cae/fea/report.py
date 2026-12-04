@@ -45,6 +45,55 @@ def _checks(rows):
     return "".join(out)
 
 
+NEW_METHODS = (2, 12)     # รุ่นที่เริ่มคิดรัศมีมุม จุดยึดยุบได้ และแผ่นพื้นยุบมาก (ข้อความข้อจำกัดชุดใหม่)
+
+
+def _ver(res: dict) -> tuple:
+    """รุ่นโปรแกรมที่คำนวณผลนี้ — ผลที่บันทึกก่อน 2.12 ไม่มีเลขรุ่น = (0,)"""
+    try:
+        return tuple(int(x) for x in str(res.get("program_version") or "0").split(".")[:2])
+    except ValueError:
+        return (0,)
+
+
+def _old_banner(res: dict) -> str:
+    if _ver(res) >= NEW_METHODS:
+        return ""
+    return ('<div class="verdict marginal"><b>ผลนี้คำนวณด้วยโปรแกรมรุ่นก่อน 2.12</b> — วิธีคิดเปลี่ยนไปแล้ว '
+            '(ความเค้นมีเครื่องหมาย รัศมีมุมหน้าตัด แผ่นพื้นยุบมาก จุดยึดยุบได้) ค่าในรายงานนี้อาจต่างจากที่คำนวณใหม่มาก '
+            'ให้เปิดแบบนี้ กดวิเคราะห์ใหม่ และบันทึกก่อนใช้อ้างอิง</div>')
+
+
+def _limits(res: dict) -> str:
+    """ข้อจำกัดของการวิเคราะห์ — สร้างจากสิ่งที่โมเดลนี้คิดจริง (ไม่ใช่ข้อความตายตัว)"""
+    if _ver(res) < NEW_METHODS:               # ผลเก่า: พิมพ์ข้อจำกัดตามวิธีของรุ่นที่คำนวณ
+        return ('<p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า '
+                'การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง '
+                '(วิธีของโปรแกรมรุ่นก่อน 2.12) · แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>')
+    kind = res.get("kind") or (res.get("spec") or {}).get("kind")
+    asm = {a.get("k"): a.get("t", "") for a in res.get("assumptions") or []}
+    if kind == "trailer":
+        sup = "จุดรองรับคือหัวลาก (ลูกบอล) และชุดเพลา/หูแหนบตามที่กรอก"
+    elif asm.get("mounts"):
+        sup = "จุดรองรับ: " + asm["mounts"]
+    else:
+        sup = "จุดรองรับคิดเป็นจุดแข็ง (ไม่ยุบ)"
+    has_nl = any((k.get("nl") or k.get("range")) for c in res.get("cases") or [] for k in c.get("checks") or [])
+    out = ["ผลนี้เป็นการวิเคราะห์สถิตของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า "
+           "การโก่งเดาะของแผ่นบาง และการชน",
+           "หน้าตัดท่อและเหล็กพับคิดรัศมีมุม (ถ้าไม่ได้ระบุ r ใช้รัศมีนอก 2 เท่าความหนา ตามมาตรฐานท่อ JIS) "
+           "— ท่อในตลาดที่บางกว่าหรือมุมต่างจากนี้ ให้วัดความหนาจริงแล้วกรอกเป็นค่าของที่ผลิตจริง",
+           sup + (" (ปรับเทียบได้จากการวัดคานยาวเทียบแชสซีตอนทดสอบบรรทุก)" if kind in ("flat", "dump") else ""),
+           "การเชื่อมแผ่นพื้นกับคาน: " + asm.get("weld", "ตลอดแนว"),
+           "ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน "
+           "(ค่านี้ขึ้นกับ Mesh แสดงเป็นรายการข้อมูล ถ้าสงสัยให้วัดด้วย Strain gauge)"]
+    if has_nl:
+        out.append("แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา คิดแรงดึงในแผ่นช่วยรับจากตารางที่ปรับเทียบกับ CalculiX แบบยุบมาก "
+                   "(ช่องแผ่นเดี่ยว) แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ขอบแผ่นยึดแน่น–เลื่อนเข้าได้ ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น")
+    out.append("แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง")
+    return "<p>" + " · ".join(e(x) for x in out) + "</p>"
+
+
 def _num_or(v, d=2):
     return "—" if v is None else _n(v, d)
 
@@ -68,6 +117,8 @@ def _measures(ms: list) -> str:
             d = dd(r.get("unit"))
             rng = f'{_num_or(r.get("lo"), d)}–{_num_or(r.get("hi"), d)}' if r.get("lo") is not None else "—"
             err = f'{r["err_pct"]:+.1f} %' if r.get("err_pct") is not None else "—"
+            if r.get("err_lin_pct") is not None:      # มีช่วงที่คาด: คลาดคิดจากช่วง · คลาดจากค่าเชิงเส้นเป็นข้อมูล
+                err += f'<br><span class="note">เทียบค่าเชิงเส้น {r["err_lin_pct"]:+.0f} %</span>'
             where = " ".join(x for x in (r.get("member_label"), r.get("where"), r.get("face"),
                                          (f'ทิศ {r["dir"]:g}°' if r.get("type") == "strain" and r.get("dir") else "")) if x)
             note = " · ".join(x for x in (r.get("ref_label"), r.get("note"), (r.get("unload") or {}).get("text")) if x)
@@ -76,7 +127,7 @@ def _measures(ms: list) -> str:
                         f'<td class="r">{_num_or(r.get("model"), d)}</td><td class="r">{rng}</td><td class="r">{err}</td>'
                         f'<td>{e(r.get("tol") or "")}</td><td>{_tag(r["status"])}</td></tr>')
         out.append(f'<p>{head}</p><table><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="r">วัดได้</th>'
-                   f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด</th><th>เกณฑ์ยอมรับ</th>'
+                   f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด (จากช่วงที่คาด ถ้ามี)</th><th>เกณฑ์ยอมรับ</th>'
                    f'<th>ผล</th></tr>{"".join(rows)}</table>'
                    f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>')
     return "".join(out)
@@ -195,6 +246,9 @@ def html(res: dict, meta: dict | None = None) -> str:
                          'ต้องแก้พื้นก่อน</p>' if p.get("dead_over") else ""))
         at = c.get("max_dz_at")
         at_txt = f' ที่ x={_n(at[0])} y={_n(at[1])} มม.' if at else ""
+        rg = c.get("max_dz_range")
+        if rg:                                  # แผ่นพื้นยุบมาก: ช่วงที่คาดว่าจะวัดได้จริง ณ จุดเดียวกัน
+            at_txt += f' (ค่าที่คาดว่าจะวัดได้จริงที่จุดนี้ {_n(min(rg), 2)}–{_n(max(rg), 2)} มม. ตามขอบแผ่นยึดแน่น–เลื่อนได้)'
         cases.append(
             f'<h3>4.{i} {e(c["title"])} {_tag(c["status"])}</h3>'
             f'<p class="note">{e(c["note"])} · จุดรองรับ: {e(SUPPORT.get(c["support"], c["support"]))} · '
@@ -281,7 +335,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
 <div class="head"><div><h1>รายงานคำนวณโครงสร้าง{' <span class="t fail">ค่าตัวอย่าง</span>' if example else ""}</h1><div>{e(res["name"])}{who}</div></div>
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
-{stamp}{stale}
+{stamp}{stale}{_old_banner(res)}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
 {notes}
 
@@ -304,12 +358,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 {rules}
 {measured}
 <h2>{sec_n}. ข้อจำกัดของการวิเคราะห์</h2>
-<p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า
-การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง
-ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (ค่านี้ขึ้นกับ Mesh แสดงเป็นรายการข้อมูล ถ้าสงสัยให้วัดด้วย Strain gauge)
-· แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา คิดแรงดึงในแผ่นช่วยรับจากตารางที่ปรับเทียบกับ CalculiX แบบยุบมาก (ช่องแผ่นเดี่ยว)
-แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ขอบแผ่นยึดแน่น–เลื่อนเข้าได้ ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น
-· แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>
+{_limits(res)}
 {history}
 <div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
 </body></html>'''
