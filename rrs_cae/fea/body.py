@@ -1002,10 +1002,19 @@ def _decor(meta: dict) -> list:
     yw = max(W / 2 + w_tyre / 2 + 40.0, ry + w_tyre / 2 + 60.0)
     hx = meta["hang_x"]
     ax = float(tow["axle_x"])
-    if len(hx) == 2 and tow.get("equalizer"):            # มีโตงเตง: เพลาอยู่กลางแหนบแต่ละตับ
+    eq = len(hx) == 2 and bool(tow.get("equalizer"))
+    if eq:                                               # มีโตงเตง: เพลาอยู่กลางแหนบแต่ละตับ
         axles = [(hx[0] + ax) / 2, (ax + hx[1]) / 2]
-    else:
-        axles = [ax - (ax - hx[0]), ax + (hx[-1] - ax)] if len(hx) == 2 else [ax]
+    else:                                                # หูหน้า-หลัง 2 จุด = เพลาเดี่ยวแหนบตับเดียว
+        axles = [ax]
+    wh = tow.get("wheels") or {}
+    try:                                                 # ล้อที่อ่านจากไฟล์แบบ: ใช้ตำแหน่งและขนาดจริง ถ้าศูนย์เพลายังตรงกับที่กรอก
+        wx = [float(v) for v in wh.get("x") or []]
+        if wx and abs((wx[0] + wx[-1]) / 2 - ax) <= 5 and float(wh["z"]) + 60 < z_rail and 150 <= float(wh["r"]) <= 700:
+            axles, r_tyre, w_tyre = wx, float(wh["r"]), float(wh["w"])
+            yw, z_ax = max(float(wh["y"]), ry + w_tyre / 2 + 20.0), float(wh["z"])
+    except (KeyError, TypeError, ValueError):
+        pass
     for x in axles:
         out.append({"t": "cyl", "p": [x, -yw + w_tyre / 2, z_ax], "q": [x, yw - w_tyre / 2, z_ax], "r": 38.0, "c": "axle"})
         for sgn in (-1, 1):
@@ -1013,10 +1022,37 @@ def _decor(meta: dict) -> list:
             out.append({"t": "cyl", "p": [x, y0, z_ax], "q": [x, y0 + sgn * w_tyre, z_ax], "r": r_tyre, "c": "tyre"})
             out.append({"t": "cyl", "p": [x, y0 + sgn * (w_tyre - 30), z_ax], "q": [x, y0 + sgn * (w_tyre + 2), z_ax],
                         "r": r_tyre * 0.56, "c": "rim"})
-    for sgn in (-1, 1):                       # แหนบ: แท่งแบนใต้คานยาว
+    # แหนบแผ่นวางบนเพลา ปลายแหนบยกขึ้นเข้าหูแหนบที่ยึดใต้คานยาว · โตงเตงเป็นแผ่นกระดกที่ศูนย์ชุดเพลา
+    z_s = z_ax + 58.0                                     # กลางแหนบ (บนท่อเพลา)
+    z_e = min(z_s + 55.0, z_rail - 70.0)                  # ตาแหนบ
+    pts = sorted(hx) if len(hx) == 2 else []
+    if eq:
+        pts = sorted(pts + [ax])
+    eq_half = min(120.0, 0.25 * (pts[2] - pts[0])) if eq else 0.0
+    for sgn in (-1, 1):
+        y = sgn * ry
+        hangers = []
         for x in axles:
-            out.append({"t": "box", "p": [x - 380.0, sgn * ry, z_ax + 60.0], "q": [x + 380.0, sgn * ry, z_ax + 60.0],
-                        "w": 60.0, "h": 36.0, "c": "spring"})
+            fr = [p for p in pts if p < x - 50.0]
+            rr = [p for p in pts if p > x + 50.0]
+            a = fr[-1] if fr else x - 380.0
+            b = rr[0] if rr else x + 380.0
+            if eq and abs(a - ax) < 1:
+                a = ax + eq_half
+            if eq and abs(b - ax) < 1:
+                b = ax - eq_half
+            for e0 in (a, b):
+                if not (eq and abs(abs(e0 - ax) - eq_half) < 1):
+                    hangers.append(e0)
+            out.append({"t": "box", "p": [a, y, z_e], "q": [x, y, z_s], "w": 60.0, "h": 30.0, "c": "spring"})
+            out.append({"t": "box", "p": [x, y, z_s], "q": [b, y, z_e], "w": 60.0, "h": 30.0, "c": "spring"})
+            out.append({"t": "box", "p": [x, y, z_ax - 45.0], "q": [x, y, z_s + 20.0], "w": 76.0, "h": 70.0, "c": "hitch"})
+        for xh in sorted(set(round(v, 1) for v in hangers)):  # หูแหนบ: แผ่นคู่จากใต้คานยาวลงถึงตาแหนบ
+            out.append({"t": "box", "p": [xh, y, z_rail], "q": [xh, y, z_e - 28.0], "w": 76.0, "h": 70.0, "c": "hanger"})
+        if eq:
+            out.append({"t": "box", "p": [ax, y, z_rail], "q": [ax, y, z_e + 10.0], "w": 76.0, "h": 80.0, "c": "hanger"})
+            out.append({"t": "box", "p": [ax - eq_half - 15.0, y, z_e], "q": [ax + eq_half + 15.0, y, z_e],
+                        "w": 64.0, "h": 90.0, "c": "equalizer"})
     c = meta.get("coupling")
     if c is not None:
         zc = z_rail - meta_drawbar_h(s) / 2

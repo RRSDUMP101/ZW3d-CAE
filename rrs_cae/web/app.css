@@ -618,3 +618,4 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 @media (max-width:560px){.sys-cmp{grid-template-columns:1fr}}
 .fld:has(.sec-pick:not([hidden])){grid-template-columns:1fr}
 a{color:var(--accent)}
+.chip.pickon{background:#1565d8;color:#fff;border-color:#1565d8;font-weight:600}

@@ -10,6 +10,13 @@
   3. เลือกทางที่เพิ่มน้ำหนักน้อยที่สุด คำนวณไฟไนต์เอลิเมนต์ซ้ำเพื่อยืนยัน ถ้าไม่ดีขึ้นจริงก็ถอยไปลองทางถัดไป
   4. ถ้าน้ำหนักเกินเกณฑ์ ลดขนาดชิ้นที่ยังเหลือกำลังมาก · ถ้ายังไม่ผ่าน บอกน้ำหนักบรรทุกสูงสุดที่ผ่านได้จริง
 ไม่มีการเสนอเหล็กเกรดสูงที่ไม่มีในสต็อก
+
+ทางแก้ต้องผลิตได้จริงในโรงงาน (รุ่น 2.11 — จากการใช้งานจริงที่แบบผ่านแต่ทำไม่ได้)
+  · คงชนิดเหล็กเดิม: ท่อกล่องไม่ถูกเปลี่ยนเป็นรางพับ (รอยต่อและการรับบิดต่างกัน) · เปลี่ยนชนิดได้เมื่อชนิดเดิมไม่พอเท่านั้น
+  · ความลึกเพิ่มได้ไม่เกิน 50 มม. ทุกชิ้น รวมคานยาวและคันลาก · คานรับหัวกระบอกลึกไม่เกินคานยาวที่ต่อ
+  · ชิ้นพับต้องพับได้: หนาไม่เกินที่เครื่องพับรับได้ ขาแต่ละด้านยาวพอให้แม่พิมพ์จับ
+  · เสริมได้ชั้นเดียว (ชิ้นเดิม + ชิ้นเสริม 1 ชิ้น) ไม่ซ้อนสามชั้น
+  · คานขวางวางระยะเท่ากันทั้งพื้น ห่างไม่น้อยกว่า 250 มม. (เข้าเชื่อมได้) · การเพิ่มคานคิดค่าแรงเป็นน้ำหนักเทียบ
 """
 from __future__ import annotations
 
@@ -27,7 +34,12 @@ DEFAULT_STOCK = {
     "tubes": ["box 25x25x1.5", "box 50x50x2.3", "box 50x50x3", "box 75x38x3", "box 100x50x2.3", "box 100x50x3"],
     "grades": ["SS400"],
     "brake_len": 3000,          # ความยาวชิ้นพับสูงสุดที่เครื่องพับของโรงงานทำได้ (มม.)
+    "bend_t": 6.0,              # ความหนาสูงสุดที่เครื่องพับพับได้ (มม.)
 }
+MIN_PITCH = 250.0      # ระยะคานขวางที่แคบที่สุดที่ช่างยังเข้าเชื่อมใต้พื้นได้ (มม.)
+ADD_BEAM_KG = 4.0      # ค่าแรงตัด-ประกอบ-เชื่อมคานขวางเพิ่มหนึ่งเส้น คิดเป็นน้ำหนักเทียบ (กก.) ใช้จัดอันดับทางเลือก
+FAMILY_COST = 1.3      # เปลี่ยนชนิดเหล็ก (เช่น ตัวยู → ท่อกล่อง): ต้องแก้รอยต่อและแบบประกอบ จึงเลือกทีหลัง
+PIECE_COST = 1.15      # เชื่อมเสริมตลอดแนว: งานเชื่อมยาว จึงเลือกทีหลังการเปลี่ยนชิ้นขนาดเดียวกันเมื่อหนักพอกัน
 STOCK_T = DEFAULT_STOCK["plates"]
 BENT = {"hat", "channel", "c", "angle"}       # หน้าตัดที่โรงงานพับเองจากเหล็กแผ่น
 SHELL_PATH = {"floor": ("floor", "t"), "side": ("sides", "t"), "front": ("front", "t")}
@@ -60,6 +72,11 @@ def stock_of(stock=None) -> dict:
             else float(DEFAULT_STOCK["brake_len"])
     except (TypeError, ValueError):
         out["brake_len"] = float(DEFAULT_STOCK["brake_len"])
+    try:
+        out["bend_t"] = float((stock or {}).get("bend_t") or DEFAULT_STOCK["bend_t"]) if isinstance(stock, dict) \
+            else float(DEFAULT_STOCK["bend_t"])
+    except (TypeError, ValueError):
+        out["bend_t"] = float(DEFAULT_STOCK["bend_t"])
     out["grades"] = [g for g in dict.fromkeys(str(g).strip() for g in out["grades"]) if g in body.MATERIALS] or ["SS400"]
     return out
 
@@ -106,6 +123,39 @@ def compact(text) -> bool:
     return True
 
 
+def bendable(text, bend_t: float = 6.0) -> bool:
+    """ชิ้นพับทำได้บนเครื่องพับ: หนาไม่เกิน bend_t · ขาแต่ละด้านยาวพอให้แม่พิมพ์จับ (ราว 4–5 เท่าความหนา และไม่ต่ำกว่า 15 มม.)"""
+    try:
+        pieces = sx._split(_norm(text).replace("@90", ""))
+    except AttributeError:
+        return False
+    for piece, _, _ in pieces:
+        kind = piece.split()[0]
+        if kind not in BENT:
+            continue
+        n = [float(v) for v in piece[len(kind):].replace(" ", "").split("x") if v]
+        t = n[-1]
+        if t > bend_t + 1e-6:
+            return False
+        legs = {"hat": n[:2], "channel": [n[0], n[1] - t], "angle": n[:2], "c": [n[0], n[1], n[2]]}.get(kind, [])
+        need = [max(15.0, 4.0 * t)] * len(legs)
+        if kind == "hat":
+            need = [max(15.0, 5.0 * t), max(25.0, 6.0 * t)]
+        if kind == "c":
+            need[2] = max(10.0, 3.0 * t)
+        if any(a < b - 1e-6 for a, b in zip(legs, need)):
+            return False
+    return True
+
+
+def family(text) -> str:
+    """ชนิดเหล็กหลักของหน้าตัด (ชิ้นแรก): box · hat · channel …"""
+    try:
+        return sx._split(_norm(text).replace("@90", ""))[0][0].split()[0]
+    except (AttributeError, IndexError):
+        return ""
+
+
 def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0, length: float = 0.0) -> list:
     """ทางเลือกหน้าตัดจากสต็อกสำหรับแทนหรือเสริมชิ้นเดิม — คืน [(ข้อความหน้าตัด, วิธี)]
 
@@ -123,15 +173,15 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     pieces = sx._split(base)
     first = pieces[0][0]
     kind = first.split()[0]
-    if not rot:
-        # เสริมใต้ท้อง: ท่อในสต็อก หรือเหล็กแบนตัดจากแผ่น (วางนอน กว้างเท่าท้องชิ้นเดิม)
+    if not rot and len(pieces) == 1:
+        # เสริมใต้ท้อง: ท่อในสต็อก หรือเหล็กแบนตัดจากแผ่น (วางนอน กว้างเท่าท้องชิ้นเดิม) — ชิ้นที่เสริมแล้วไม่เสริมซ้อนอีกชั้น
         for t in tubes:
             out.append((sx.add_piece(base, t, "under"), "under"))
         wide = max(25.0, min(round(cur.b / 5) * 5, 150.0))
         for t in plates:
             if t >= 3.0:
                 out.append((sx.add_piece(base, f"flat {wide:g}x{t:g}@90", "under"), "under"))
-        if len(pieces) == 1 and kind == "box":
+        if kind == "box":
             out.append((sx.add_piece(base, first, "beside"), "beside"))
     if mode != "retrofit":
         def put(new_first):
@@ -139,26 +189,22 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
             out.append((txt + ("@90" if rot else ""), "replace"))
         for t in tubes:
             put(t)
-            if len(pieces) == 1 and not rot:
-                for t2 in tubes:                   # ท่อสองเส้นซ้อนกัน เชื่อมตลอดแนว
+            if not rot:                            # ท่อสองเส้นซ้อนกัน เชื่อมตลอดแนว (แทนชิ้นเดิมทั้งชิ้น ได้สองชิ้นเสมอ)
+                for t2 in tubes:
                     if sx.parse(t2).b <= sx.parse(t).b + 1e-6:
                         out.append((sx.add_piece(t, t2, "under"), "replace"))
-        can_bend = length <= float(stock.get("brake_len", 3000)) + 1e-6
-        if kind in BENT:                           # ชิ้นพับ (โรงงานพับชิ้นนี้อยู่แล้ว): ความหนาตามแผ่นที่มี ลึกขึ้นทีละ 10 มม.
+        if kind in BENT:                           # ชิ้นพับ (โรงงานพับชิ้นนี้อยู่แล้ว): ชนิดเดิม ความหนาตามแผ่นที่มี ลึกขึ้นทีละ 10 มม.
             nums = [float(v) for v in first[len(kind):].replace(" ", "").split("x") if v]
             for dh in range(-40, int(room) + 1, 10):
                 for t in plates:
                     if nums[0] + dh >= 40 and t >= 1.2:
                         put(_fmt(kind, [nums[0] + dh, *nums[1:-1], t]))
-        elif can_bend and len(pieces) == 1:        # รางพับจากแผ่น แทนท่อกล่อง (เฉพาะชิ้นที่สั้นพอเข้าเครื่องพับ)
-            for hh, bb in ((75, 40), (100, 50), (125, 60), (150, 65), (180, 70), (200, 75), (250, 80)):
-                for t in plates:
-                    if 3.0 <= t <= 7.0:
-                        put(_fmt("channel", [hh, bb, t]))
+        # ท่อกล่องไม่ถูกเปลี่ยนเป็นรางพับจากแผ่น: หน้าตัดเปิดรับบิดได้น้อยกว่ามาก และรอยต่อกับชิ้นข้างเคียงต้องออกแบบใหม่
+    bend_t = float(stock.get("bend_t", DEFAULT_STOCK["bend_t"]))
     seen, uniq = {old}, []
     for txt, how in out:
         txt = _norm(txt)
-        if txt not in seen and (how != "replace" or compact(txt)):
+        if txt not in seen and (how != "replace" or (compact(txt) and bendable(txt, bend_t))):
             seen.add(txt)
             uniq.append((txt, how))
     return uniq
@@ -371,12 +417,10 @@ def _room(spec: dict, path: tuple, cur) -> float:
     """ความลึกสูงสุดที่ยอมให้ของชิ้นนั้น (มม.) — คานยาวและคันลากลึกได้มาก ชิ้นใต้พื้นลึกได้จำกัด"""
     rail = _sec(spec["rails"]["sec"])
     flush = not spec["rails"].get("stacked", True)
-    if path == ("rails", "sec"):
-        return max(260.0, cur.h)
-    if path[0] == "tow":
-        return max(200.0, cur.h)
     if path in (("cross", "sec"), ("spine", "sec")) and flush and rail:
         return max(cur.h + 50.0, rail.h)
+    if path == ("lift", "cyl_sec") and rail:             # ขวางระหว่างคานยาว: ลึกเกินคานยาวต่อชนไม่ได้
+        return max(cur.h, min(cur.h + 50.0, rail.h))
     if path[0] in ("sides", "front"):
         return cur.h + 25.0
     return cur.h + 50.0
@@ -484,9 +528,17 @@ def worklist(before: dict, after: dict) -> dict:
                 q, qty, length, where, note="เชื่อมตลอดแนว" if kept else "")
     x0, x1 = _cross_x(before), _cross_x(after)
     new_x = [x for x in x1 if all(abs(x - y) > 1 for y in x0)]
+    moved = [x for x in x0 if all(abs(x - y) > 1 for y in x1)]
     if new_x and before["cross"]["sec"] == after["cross"]["sec"]:
-        add("คานขวาง/กระดูกรองพื้น", "เพิ่มคานขวาง ขนาดเดียวกับของเดิม", after["cross"]["sec"], len(new_x), float(after["W"]),
-            "แทรกที่ระยะจากหน้า " + " · ".join(f"{x:,.0f}" for x in new_x) + " มม.")
+        if moved:                                # แบบใหม่: คานขวางจัดใหม่ทั้งชุด ระยะเท่ากัน
+            gaps = [b - a for a, b in zip(x1, x1[1:])]
+            add("คานขวาง/กระดูกรองพื้น", f"วางคานขวางทั้งชุดใหม่ ห่างเท่ากันทุก {min(gaps):,.0f} มม.", after["cross"]["sec"], len(x1),
+                float(after["W"]), "ที่ระยะจากหน้า " + " · ".join(f"{x:,.0f}" for x in x1) + " มม.",
+                note=f"แทนชุดเดิม {len(x0)} เส้น — ทำจิ๊กระยะเดียว")
+            new_x = list(x1)
+        else:
+            add("คานขวาง/กระดูกรองพื้น", "เพิ่มคานขวาง ขนาดเดียวกับของเดิม", after["cross"]["sec"], len(new_x), float(after["W"]),
+                "แทรกที่ระยะจากหน้า " + " · ".join(f"{x:,.0f}" for x in new_x) + " มม.")
     L, W = float(after["L"]), float(after["W"])
     walls = [(("floor", "t"), "แผ่นพื้น", 1, L, W, "เต็มพื้น"),
              (("sides", "t"), "แผ่นฝาข้าง", 2, L, float((after.get("sides") or {}).get("h") or 0), "ซ้ายและขวา"),
@@ -587,8 +639,9 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             if not c or c.h > room + 1e-6 or c.b > max(2.1 * c0.b, 110.0) + 1e-6:
                 continue
             fz, fi = c.Zy / (c0.Zy * need_z), c.Iy / (c0.Iy * need_i)
+            cost = c.A * (FAMILY_COST if family(txt) != family(old) else 1.0) * (PIECE_COST if how != "replace" else 1.0)
             if min(fz, fi) >= 1.0:
-                good.append((c.A, txt, how))
+                good.append((cost, txt, how))
             elif (need_z > 1 and c.Zy > 1.08 * c0.Zy or need_z <= 1) and (need_i > 1 and c.Iy > 1.08 * c0.Iy or need_i <= 1) \
                     and c.A > c0.A * 0.999:
                 weak.append((-min(fz, fi), txt, how))
@@ -622,15 +675,22 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 continue
             new_x = None
             if f < 0.999:                                        # ช่องระหว่างคานขวาง: ความเค้น ∝ s² · ระยะยุบ ∝ s⁴
-                gap_ok = max(150.0, f * gmax)
-                new_x = [xs[0]]
-                for a, b in zip(xs, xs[1:]):
-                    n = max(1, math.ceil((b - a) / gap_ok - 1e-6))
-                    new_x += [round(a + (b - a) * k / n) for k in range(1, n + 1)]
-                if len(new_x) == len(xs):
+                gap_ok = f * gmax
+                if gap_ok < MIN_PITCH - 1e-6:
+                    continue                                     # ต้องถี่เกินกว่าช่างเข้าเชื่อมได้ — ใช้แผ่นหนาขึ้นแทน
+                if retro:                                        # ของที่ผลิตแล้ว: แทรกในช่องเดิม ไม่ย้ายคานที่เชื่อมแล้ว
+                    new_x = [xs[0]]
+                    for a, b in zip(xs, xs[1:]):
+                        n = max(1, math.ceil((b - a) / gap_ok - 1e-6))
+                        new_x += [round(a + (b - a) * k / n) for k in range(1, n + 1)]
+                else:                                            # แบบใหม่: จัดใหม่ทั้งชุดให้ห่างเท่ากัน (ใช้จิ๊กระยะเดียว)
+                    n = max(1, math.ceil((xs[-1] - xs[0]) / gap_ok - 1e-6))
+                    new_x = [round(xs[0] + (xs[-1] - xs[0]) * k / n) for k in range(n + 1)]
+                if len(new_x) <= len(xs) and t == t0_:
                     new_x = None
             if new_x is None and t == t0_:
                 continue
+            extra = max(0, len(new_x) - len(xs)) if new_x else 0
             add = fkg * (t / t0_ - 1.0) + (ckg * (len(new_x) / len(xs) - 1.0) if new_x else 0.0)
 
             def apply(s, t=t, new_x=new_x):
@@ -638,10 +698,10 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 if new_x:
                     s["cross"]["x"] = list(new_x)
             out.append({"key": "floor", "t": t, "x": new_x, "why": why, "apply": apply, "kg": add,
-                        "id": ("floor", t, len(new_x) if new_x else 0)})
+                        "rank": add + ADD_BEAM_KG * extra, "id": ("floor", t, len(new_x) if new_x else 0)})
             if new_x is None:
                 break                                            # หนากว่านี้ไม่จำเป็น
-        return sorted(out, key=lambda m: m["kg"])[:3]
+        return sorted(out, key=lambda m: m["rank"])[:3]
 
     def wall_moves(part, us, ud, why):
         a, b = SHELL_PATH[part]
@@ -729,9 +789,12 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                        m["why"], "เปลี่ยนแผ่นพื้นเป็น")
             if m["x"]:
                 n0_ = len(_cross_x(start))
-                gap = max(b - a for a, b in zip(m["x"], m["x"][1:]))
+                gaps = [b - a for a, b in zip(m["x"], m["x"][1:])]
+                gap = max(gaps)
+                how = (f'เพิ่มคานขวาง {len(m["x"]) - n0_} เส้น ขนาดเดิม แทรกในช่องที่กว้าง' if retro else
+                       f'วางคานขวางใหม่ทั้งชุด {len(m["x"])} เส้น ขนาดเดิม ห่างเท่ากันทุก {min(gaps):,.0f} มม.')
                 record(("cross", "x"), "จำนวนคานขวาง", f"{n0_} เส้น", f'{len(m["x"])} เส้น (ช่องกว้างสุด {gap:,.0f} มม.)',
-                       m["why"], f'เพิ่มคานขวาง {len(m["x"]) - n0_} เส้น ขนาดเดิม แทรกในช่องที่กว้าง')
+                       m["why"], how)
         else:
             record(m["key"], m["label"], m["from"], m["to"], m["why"], m["how"])
 

@@ -589,6 +589,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         guess = []
         # เพลา: อ่านจากล้อในแบบ (ชิ้นกลมตั้งอยู่ข้างหรือใต้ตู้) · แบบไม่มีหูแหนบ จึงคิดจุดรับแหนบที่แนวเพลา
         axles: list[float] = []
+        wheels: list[tuple] = []                              # (x ศูนย์, ขนาดวง, หน้ากว้าง, ห่างแนวกลาง, z ศูนย์) ใช้วาดชุดเพลาให้ตรงล้อในแบบ
         for s_ in solids:
             fc = s_["raw"].get("faces")                       # ชิ้นกลมมีจุดยอดแค่ที่ตะเข็บ — กรอบจริงต้องวัดจากผิว
             if s_["role"] == "floor" or not s_["raw"].get("ncurved") or fc is None or not len(fc["pts"]):
@@ -601,11 +602,17 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             if (400 <= dia <= 1400 and abs(dia - (z1 - z0)) <= 0.06 * dia and wid <= 0.7 * dia and z1 < 150
                     and (any(w in nm for w in WHEEL_WORDS) or abs(yc) > 0.35 * W)):
                 cx = (x0 + x1) / 2
-                if 0 < cx < L and not any(abs(cx - a_) < 80 for a_ in axles):
-                    axles.append(cx)
+                if 0 < cx < L:
+                    s_["view"] = "wheel"                      # ภาพ 3 มิติ: วาดเป็นยางสีเข้ม อยู่กลุ่มเดียวกับเพลาและแหนบ
+                    wheels.append((cx, dia, wid, abs(yc), (z0 + z1) / 2))
+                    if not any(abs(cx - a_) < 80 for a_ in axles):
+                        axles.append(cx)
         if axles:
             axles.sort()
             spec["tow"]["axle_x"] = ri((axles[0] + axles[-1]) / 2)
+            med = lambda k: float(np.median([w_[k] for w_ in wheels]))
+            spec["tow"]["wheels"] = {"x": [ri(a_) for a_ in axles], "r": ri(med(1) / 2), "w": ri(med(2)),
+                                     "y": ri(med(3)), "z": ri(med(4))}
             warnings.append(f"ตำแหน่งเพลาอ่านจากล้อในแบบ: {len(axles)} เพลาที่ {' · '.join(f'{ri(a_):,}' for a_ in axles)} มม. จากหน้าตู้")
             if len(axles) >= 2:
                 # เพลาคู่แหนบแผ่น: หูหน้า · โตงเตงกลาง · หูหลัง — แบบไม่มีหูแหนบ จึงประมาณระยะหูจากระยะเพลา (แบบจริงของ RRS: หู ±870 เพลาห่างกัน 955)

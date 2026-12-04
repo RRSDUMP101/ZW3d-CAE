@@ -333,6 +333,37 @@ ok("หางลาก: น้ำหนักเปล่าเกินเก�
 ok("หางลาก: คานยาว 5.7 ม. ไม่เสนอชิ้นพับ (ยาวเกินเครื่องพับ) ใช้ท่อในสต็อก",
    from_stock(tadv["spec"], body.normalize({"kind": "trailer"}))
    and "channel" not in tadv["spec"]["rails"]["sec"] and "hat" not in tadv["spec"]["rails"]["sec"])
+def buildable(a, base) -> list:
+    """ทางแก้ของผู้ช่วยผลิตได้จริง: ลึกขึ้นไม่เกิน 50 มม. · ท่อกล่องยังเป็นท่อกล่อง · เสริมชั้นเดียว · ชิ้นพับพับได้"""
+    bad = []
+    for path in assist.PATH_LABEL:
+        old, new = (base.get(path[0]) or {}).get(path[1]), (a["spec"].get(path[0]) or {}).get(path[1])
+        if not old or not new or assist._norm(old) == assist._norm(new):
+            continue
+        c0, c1 = sx.parse(old), sx.parse(new)
+        if c1.h > c0.h + 50 + 1e-6 or (assist.family(old) == "box" and assist.family(new) != "box") \
+                or len(sx._split(assist._norm(new).replace("@90", ""))) > max(2, len(sx._split(assist._norm(old).replace("@90", "")))) \
+                or not assist.bendable(new, STOCK["bend_t"]):
+            bad.append(f"{path}: {old} → {new}")
+    xs = a["spec"]["cross"].get("x") if a["spec"].get("cross") else None
+    if xs and xs != (base.get("cross") or {}).get("x"):
+        g = [b_ - a_ for a_, b_ in zip(xs, xs[1:])]
+        if min(g) < assist.MIN_PITCH - 1e-6 or max(g) - min(g) > 2:
+            bad.append(f"คานขวาง {xs}")
+    return bad
+
+
+for _nm, _a, _b in (("ดั้มพ์โครงบาง", adv, body.normalize(weak)), ("พื้นเรียบ", fadv, body.normalize({"kind": "flat"})),
+                    ("หางลาก", tadv, body.normalize({"kind": "trailer"}))):
+    _bad = buildable(_a, _b)
+    ok(f"{_nm}: ทางแก้ผลิตได้จริง (ชนิดเหล็กเดิม ลึกขึ้นไม่เกิน 50 มม. เสริมชั้นเดียว คานขวางห่างเท่ากัน ≥ 250 มม.)",
+       not _bad, str(_bad))
+_wf = fadv["work"]
+_cx = [r_ for r_ in _wf["rows"] if r_["part"].startswith("คานขวาง")] if _wf else []
+ok("พื้นเรียบ: ใบสั่งงานบอกการวางคานขวางทั้งชุดใหม่ พร้อมระยะทุกเส้น",
+   not fadv["spec"]["cross"].get("x") or (_cx and ("ทั้งชุด" in _cx[0]["action"] or "เพิ่ม" in _cx[0]["action"])
+                                          and _cx[0]["qty"] >= 1), str(_cx[:1]))
+
 nxt = assist.next_section("box 100x50x2.3")
 ok("ขนาดถัดไปจากสต็อกแข็งแรงกว่าเดิม", sx.parse(nxt).Zy > sx.parse("box 100x50x2.3").Zy * 1.05, nxt)
 ok("กันผนังบาง: ราง 210×70×3 ไม่ผ่าน · กล่อง 100×50×3 ผ่าน",
@@ -342,8 +373,15 @@ ok("รายการสต็อก: รับรูปแบบเก่า (
    and assist.stock_of({"tubes": ["box 60x60x3", "abc"]})["tubes"] == ["box 60x60x3"])
 long_c = [t for t, _ in assist.candidates("box 100x50x3", STOCK, "redesign", length=5700)]
 short_c = [t for t, _ in assist.candidates("box 100x50x3", STOCK, "redesign", length=1800)]
-ok("ชิ้นยาวเกินเครื่องพับ: ไม่มีทางเลือกชิ้นพับ · ชิ้นสั้น: มี",
-   not any(t.startswith("channel") for t in long_c) and any(t.startswith("channel") for t in short_c))
+ok("ท่อกล่องไม่ถูกเปลี่ยนเป็นรางพับ ทั้งชิ้นยาวและชิ้นสั้น (คงชนิดเหล็กเดิม)",
+   not any(assist.family(t) != "box" for t in long_c + short_c) and len(short_c) > 10)
+hat_c = [t for t, h in assist.candidates("hat 60x60x3", STOCK, "redesign", room=50) if h == "replace"]
+ok("ชิ้นพับ: ทางเลือกพับได้จริง (ไม่หนาเกินเครื่องพับ ขายาวพอ) และไม่ลึกขึ้นเกิน 50 มม.",
+   hat_c and all(assist.bendable(t, STOCK["bend_t"]) for t in hat_c if assist.family(t) == "hat")
+   and not any(t.startswith("hat") and float(t.split()[1].split("x")[0]) > 110 for t in hat_c)
+   and not assist.bendable("hat 40x20x7") and assist.bendable("hat 77x95x3") and not assist.bendable("channel 200x65x7"))
+ok("เสริมได้ชั้นเดียว: ชิ้นที่เสริมแล้วไม่มีทางเลือกเสริมซ้อนอีกชั้น",
+   not any(h != "replace" for _, h in assist.candidates("box 100x50x3 + flat 50x6@90 ^-53", STOCK, "redesign")))
 ok("โหมดเสริม: ทางเลือกทุกตัวคงชิ้นเดิมไว้",
    all(t.startswith("box 100x50x3 + ") for t, _ in assist.candidates("box 100x50x3", STOCK, "retrofit")))
 u = sx.parse(sx.add_piece("box 100x50x3", "box 100x50x3", "under"))
@@ -356,6 +394,13 @@ mesh = body.analyze({"kind": "trailer", "mesh": 150})["mesh"]
 ok("ข้อมูลภาพ 3 มิติ: มีรูปหน้าตัดจริงของคานทุกเส้น และชิ้นส่วนประกอบภาพของหางลาก",
    all(len(b_) == 13 and mesh["secs"][b_[8]]["rects"] for b_ in mesh["beams"])
    and sum(d["c"] == "tyre" for d in mesh["decor"]) == 4 and len(mesh["patches"]) == 2)
+_dc = {d["c"] for d in mesh["decor"]}
+_m2 = body.analyze({"kind": "trailer", "mesh": 150, "tow": {**body.defaults("trailer")["tow"], "axle_x": 2540,
+                    "wheels": {"x": [2240, 2840], "r": 325, "w": 200, "y": 1060, "z": -377}}})["mesh"]
+_ax = sorted({round(d["p"][0]) for d in _m2["decor"] if d["c"] == "tyre"})
+ok("ภาพหางลาก: มีหูแหนบ โตงเตง แหนบ · ล้อที่อ่านจากไฟล์แบบวาดตรงตำแหน่งและขนาดจริง",
+   {"hanger", "equalizer", "spring", "axle"} <= _dc and _ax == [2240, 2840]
+   and all(abs(d["r"] - 325) < 1e-6 for d in _m2["decor"] if d["c"] == "tyre"), str(_ax))
 ok("เหล็กกล่องวาดเป็นก้อนกลวง · ตัวยูวาดทีละแผ่น",
    sx.draw_rects(sx.parse("box 100x50x3")) == [[50.0, 100.0, 0.0, 0.0, 3.0, 0]]
    and len(sx.draw_rects(sx.parse("hat 60x60x3"))) == 3

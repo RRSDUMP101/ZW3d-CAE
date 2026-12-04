@@ -352,7 +352,7 @@ def fea_stock_save(con, data: dict) -> dict:
         raise ValueError("ไม่รู้จักเกรดเหล็ก: " + ", ".join(unknown) + " — เกรดที่โปรแกรมมี: " + ", ".join(known.values()))
     grades = list(dict.fromkeys(known[g.lower()] for g in grades))
     stock = assist.stock_of({"plates": plates, "tubes": data.get("tubes") or [], "grades": grades,
-                             "brake_len": data.get("brake_len")})
+                             "brake_len": data.get("brake_len"), "bend_t": data.get("bend_t")})
     repo.setting_set(con, "fea_stock", json.dumps(stock, ensure_ascii=False))
     con.commit()
     return fea_stock(con)

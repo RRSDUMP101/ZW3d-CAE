@@ -72,6 +72,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}${rev ? `&rev=${rev}` : ""}`);
     st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.cap = st.adv = st.ccx = null; keep();
+    unpick();
     if (r.opened_rev) log(`เปิดฉบับเก่า R${r.opened_rev} ของ "${r.name}" (ฉบับล่าสุดคือ R${r.rev}) — ถ้ากดบันทึกผล จะเป็นฉบับใหม่ R${r.rev + 1} โดยฉบับเดิมทุกฉบับยังอยู่ในประวัติ`, "w");
     openDoc("fea");
     await run(false);
@@ -215,6 +216,7 @@ const FEA = (() => {
       plates: ($("#stkPlates", pg).value || "").split(/[\s,;]+/).filter(Boolean),
       tubes: ($("#stkTubes", pg).value || "").split(/\n+/).map(x => x.trim()).filter(Boolean),
       brake_len: +($("#stkBrake", pg).value || 0) || null,
+      bend_t: +($("#stkBendT", pg).value || 0) || null,
       grades: ($("#stkGrades", pg).value || "").split(/[\s,;]+/).filter(Boolean),
     };
     try {
@@ -234,6 +236,8 @@ const FEA = (() => {
         <input type="text" id="stkPlates" value="${esc(k.plates.join(", "))}"></label>
         <label>ชิ้นพับยาวสุดที่เครื่องพับทำได้ (มม.)
         <input type="number" id="stkBrake" value="${esc(k.brake_len)}" step="100" min="500"></label>
+        <label>ชิ้นพับหนาสุดที่เครื่องพับทำได้ (มม.)
+        <input type="number" id="stkBendT" value="${esc(k.bend_t)}" step="0.5" min="1"></label>
         <label class="wide">เกรดเหล็กที่โรงงานมีหรือซื้อเป็นประจำ คั่นด้วยจุลภาค — แบบที่ใช้เกรดนอกรายการนี้จะถูกเตือน (เลือกได้: ${esc(Object.keys(st.mats).join(", "))})
         <input type="text" id="stkGrades" value="${esc(k.grades.join(", "))}"></label>
         <label class="wide">เหล็กกล่อง/ท่อที่มี — บรรทัดละขนาด เช่น box 100x50x3 (สูง × กว้าง × หนา)
@@ -340,6 +344,7 @@ const FEA = (() => {
       ${!st.impBase ? `<p class="note">แบบใหม่: น้ำหนักบรรทุก ค่าเผื่อ และข้อมูลรถใช้ค่าตั้งต้นของชนิดงาน แก้ได้ในฟอร์มหลังกดใช้ค่า</p>` : ""}</div>`;
   }
   async function importApply(edit) {
+    unpick();
     if (!st.imp || !st.imp.spec) return;
     const base = st.impBase && st.imp.carry ? st.impBase : "";
     if (st.impBase && !base) { toast("ยกค่าจากแบบเดิมไม่สำเร็จ — เลือก \"แบบใหม่\" หรือเลือกแบบเดิมอีกครั้ง", 6000); return; }
@@ -961,7 +966,8 @@ const FEA = (() => {
   /* สีเหล็กในโหมดรูปทรง และสีชิ้นส่วนประกอบภาพ */
   const GCOL = { floor: [178, 186, 196], side: [186, 193, 202], front: [182, 189, 198], cross: [122, 136, 152], rail: [86, 100, 118],
                  edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136] };
-  const DCOL = { tyre: [40, 42, 46], rim: [196, 200, 206], axle: [72, 78, 88], spring: [58, 62, 70], hitch: [52, 58, 66] };
+  const DCOL = { tyre: [40, 42, 46], rim: [196, 200, 206], axle: [72, 78, 88], spring: [58, 62, 70], hitch: [52, 58, 66],
+                 hanger: [96, 104, 116], equalizer: [150, 98, 40] };
   const LIGHT = (() => { const v = [-0.35, -0.45, 0.82], n = Math.hypot(...v); return v.map(x => x / n); })();
   const rgbA = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   function palA(t) {
@@ -999,7 +1005,7 @@ const FEA = (() => {
   }
 
   /* ------------------ รูปทรงจริงจากไฟล์ ZW3D (ภาพ 3 มิติหลังนำเข้าแบบ) ------------------ */
-  const CADG = { edge_front: "edge", edge_rear: "edge", long: "cadother", mount: "cadother", other: "cadother" };
+  const CADG = { edge_front: "edge", edge_rear: "edge", long: "cadother", mount: "cadother", other: "cadother", wheel: "decor" };
   const cadGroup = r => CADG[r] || r;
   const SHELLR = { floor: 1, front: 1, side: 1, tail: 1 };       // แผ่น: โหมดผลลัพธ์ใช้สีจาก Mesh ของโมเดลแทน
   const CADGREY = [172, 178, 186];
@@ -1025,9 +1031,15 @@ const FEA = (() => {
     }
     const sorted = Float32Array.from(size).sort(), b = m.box, nv = V.length / 3;
     return { id: m.id, file: m.file, m, V, RI, RE: Uint8Array.from(m.re), i0, r0, cen, size, cls, nrm, np,
-             grp: m.solids.map(x => cadGroup(x.r)), fastMin: np > 9000 ? sorted[np - 6000] : 0,
+             grp: m.solids.map(x => cadGroup(cadWheel(x) ? "wheel" : x.r)), fastMin: np > 9000 ? sorted[np - 6000] : 0,
              bb: { c: [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2], r: Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2 || 1 },
              sx: new Float32Array(nv), sy: new Float32Array(nv), key: new Float64Array(np) };
+  }
+  function cadWheel(x) {
+    if (x.r === "wheel") return true;
+    if (x.r !== "other" || !x.b) return false;
+    const b = x.b, dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
+    return dx >= 400 && dx <= 1400 && Math.abs(dx - dz) <= 0.08 * dx && dy <= 0.7 * dx && b[5] < 150;
   }
   async function cadEnsure() {
     const c = st.spec && st.spec.cad;
@@ -1108,6 +1120,46 @@ const FEA = (() => {
     } catch (e) { log(`เก็บภาพสำหรับรายงานไม่สำเร็จ (${e.message}) — รายงานฉบับนี้จะไม่มีภาพ`, "w"); }
   }
 
+  const PATH_GRP = { "floor.t": "floor", "floor.mat": "floor", "cross.sec": "cross", "cross.n": "cross", "cross.x": "cross",
+    "rails.sec": "rail", "rails.spacing": "rail", "spine.sec": "spine", "edge.sec": "edge", "edge.front": "edge", "edge.rear": "edge",
+    "inner.sec": "inner", "lower.sec": "lower", "lower.x": "lower", "sides.top": "top", "sides.post": "post", "sides.t": "side",
+    "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar",
+    "tow.axle_x": "decor", "tow.hanger_dx": "decor", "tow.equalizer": "decor" };
+  const UNDER = { cross: 1, rail: 1, spine: 1, inner: 1, lower: 1, drawbar: 1, cyl: 1, decor: 1 };
+  const DIMC = [200, 205, 212], HLC = "#1565d8";
+  function partBox(M, g) {
+    const X = M.xyz, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], mids = [];
+    const add = (p, mid) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } if (mid) mids.push(p); };
+    const node = i => [X[3 * i], X[3 * i + 1], X[3 * i + 2]];
+    if (g === "decor") for (const d of M.decor || []) { add(d.p); add(d.q); mids.push(d.p.map((a, k) => (a + d.q[k]) / 2)); }
+    M.quads.forEach(q => {
+      if (M.quad_groups[q[4]] !== g) return;
+      const a = node(q[0]), c = node(q[2]);
+      add(a); add(c); add(a.map((x, k) => (x + c[k]) / 2), true);
+    });
+    M.beams.forEach(b => {
+      if (M.beam_groups[b[2]] !== g) return;
+      const a = node(b[0]).map((x, k) => x + b[5 + k]), c = node(b[1]).map((x, k) => x + b[5 + k]);
+      add(a); add(c); add(a.map((x, k) => (x + c[k]) / 2), true);
+    });
+    if (!mids.length) return null;
+    const c = lo.map((a, k) => (a + hi[k]) / 2);
+    // หมุดชี้ชิ้นจริง: ท่อนที่อยู่ใกล้กลางกลุ่มที่สุด (กลางกลุ่มของคานขวางหลายตัวอาจเป็นช่องว่างระหว่างคาน)
+    let pin = mids[0], best = 1e18;
+    for (const m of mids) { const d = (m[0] - c[0]) ** 2 + (m[1] - c[1]) ** 2 + (m[2] - c[2]) ** 2; if (d < best) { best = d; pin = m; } }
+    return { c, r: Math.max(150, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2), pin };
+  }
+  function pickPart(path, label) {
+    const v = st.view, g = PATH_GRP[path], M = st.res && st.res.mesh, bx = g && M ? partBox(M, g) : null;
+    if (!bx) { v.pick = v.focus = null; return false; }
+    Object.assign(v, { pick: g, pickLabel: label || GL[g] || g, focus: bx, pan: [0, 0], zf: 1, anim: false,
+                       el: UNDER[g] ? -0.5 : 0.55, yaw: Math.abs(v.yaw) < 0.25 || Math.abs(v.yaw) > 1.3 ? -0.65 : v.yaw });
+    v.hide[g] = false;
+    if (g === "decor") v.hide.decor = false;
+    return true;
+  }
+  function unpick() { Object.assign(st.view, { pick: null, focus: null, zf: 1, pan: [0, 0] }); }
+
   function draw(off) {
     if (!(off instanceof HTMLCanvasElement)) off = null;
     const cv = off || $("#feaCanvas");
@@ -1127,7 +1179,7 @@ const FEA = (() => {
       M._b = { c: lo.map((a, k) => (a + hi[k]) / 2), r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 || 1 };
     }
     const CM = cadOn() ? st.cad : null, BB = CM ? CM.bb : M._b;
-    const P = prep(M), cen = BB.c;
+    const P = prep(M), foc = !off && v.pick && v.focus ? v.focus : null, cen = foc ? foc.c : BB.c;
     let umax = 0;
     for (let i = 0; i < U.length; i++) { const a = Math.abs(U[i]); if (a > umax) umax = a; }
     const full = umax > 0 ? v.amp * 0.06 * 2 * M._b.r / umax : 0;
@@ -1135,7 +1187,7 @@ const FEA = (() => {
     // โหมดรูปทรง = รูปจริงก่อนรับน้ำหนัก (ไม่ขยายการเสียรูป) เว้นแต่กำลังเล่นภาพเคลื่อนไหว
     const amp = CM ? 0 : full * (playing ? 0.5 - 0.5 * Math.cos(performance.now() / 1400 * 2 * Math.PI) : mode === "none" ? 0 : 1);
     const cyw = Math.cos(v.yaw), syw = Math.sin(v.yaw), ce = Math.cos(v.el), se = Math.sin(v.el);
-    const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / BB.r;      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
+    const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / (foc ? Math.min(BB.r, Math.max(foc.r * 1.1, BB.r / 2.4)) : BB.r);      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
     const ox = w / 2 + v.pan[0], oy = h / 2 + v.pan[1];
     // เวกเตอร์ → จอ [x, y, ความลึก] (ความลึกมาก = ไกลจากผู้มอง)
     const SV = (x, y, z) => { const xr = x * cyw - y * syw, yr = x * syw + y * cyw; return [xr * zoom, -(yr * se + z * ce) * zoom, yr * ce - z * se]; };
@@ -1158,6 +1210,9 @@ const FEA = (() => {
     const items = [];                        // [คีย์เรียง, จุด, สีเติม, สีเส้น, ความทึบ, จุดรูกลวง]
     const mk = { val: -1, x: 0, y: 0, part: "" };
     const alphaS = v.xray ? 0.3 : 1;
+    // ชิ้นที่เลือกจากต้นไม้: ชิ้นอื่นจางเป็นสีเทา ค่าสูงสุดบนภาพนับเฉพาะชิ้นที่เลือก
+    const pick = foc && !playing ? v.pick : null, dimA = 0.13;
+    const dimG = gname => !!pick && gname !== pick;
 
     if (!CM || F) M.quads.forEach((q, i) => {
       const gname = M.quad_groups[q[4]];
@@ -1166,21 +1221,23 @@ const FEA = (() => {
       const nd = SV(n[0], n[1], n[2])[2];
       const hl = lit(nd > 0 ? [-n[0], -n[1], -n[2]] : n, false);
       let c;
+      const dim = dimG(gname);
       if (F) {
         // เฉดตามค่าสูงสุดของสี่มุมในโหมดใช้กำลัง (จุดที่เกินเกณฑ์ต้องไม่ถูกเฉลี่ยให้หาย)
         const a = F.node[q[0]], b = F.node[q[1]], cc = F.node[q[2]], d = F.node[q[3]];
         c = colA(F.util ? Math.max(a, b, cc, d) : (a + b + cc + d) / 4);
-        for (let k = 0; k < 4; k++) if (F.node[q[k]] > mk.val) { mk.val = F.node[q[k]]; mk.x = px[q[k]]; mk.y = py[q[k]]; mk.part = gname; }
+        if (!dim) for (let k = 0; k < 4; k++) if (F.node[q[k]] > mk.val) { mk.val = F.node[q[k]]; mk.x = px[q[k]]; mk.y = py[q[k]]; mk.part = gname; }
       } else c = GCOL[gname] || GCOL.floor;
+      if (dim) c = DIMC;
       const fill = shade(c, kShade(hl));
       const zc = (X[3 * q[0] + 2] + X[3 * q[2] + 2]) / 2;
       items.push([(CM ? lay3(gname === "floor" ? 0 : zc < -1e-6 ? -1 : 1) : layer(zc < -1e-6)) - (pd[q[0]] + pd[q[1]] + pd[q[2]] + pd[q[3]]) / 4,
                   [px[q[0]], py[q[0]], px[q[1]], py[q[1]], px[q[2]], py[q[2]], px[q[3]], py[q[3]]],
-                  fill, fine ? ink : fill, alphaS, null, fine ? 0.35 : 1]);
+                  fill, fine ? ink : fill, dim ? dimA : alphaS, null, fine ? 0.35 : 1]);
     });
 
     // แท่งหน้าตัดสี่เหลี่ยมระหว่างสองจุด: ด้านข้าง 4 ด้าน + ปลายเปิด (วาดเฉพาะด้านที่หันเข้าหาผู้มอง)
-    function prism(A, B, exW, eyW, ezW, r, c, lay, capA, capB, bias) {
+    function prism(A, B, exW, eyW, ezW, r, c, lay, capA, capB, bias, al = alphaS, sk = null) {
       const ey = SV(eyW[0], eyW[1], eyW[2]), ez = SV(ezW[0], ezW[1], ezW[2]);
       const y0 = r[2] - r[0] / 2, y1 = r[2] + r[0] / 2, z0 = r[3] - r[1] / 2, z1 = r[3] + r[1] / 2;
       const pt = (E, y, z) => [E[0] + y * ey[0] + z * ez[0], E[1] + y * ey[1] + z * ez[1], E[2] + y * ey[2] + z * ez[2]];
@@ -1190,7 +1247,7 @@ const FEA = (() => {
         if (nd >= 0 && !v.xray) continue;
         const fill = shade(c, kShade(lit(n, false)));
         items.push([lay - (a[i][2] + a[j][2] + b[i][2] + b[j][2]) / 4 - bias, [a[i][0], a[i][1], a[j][0], a[j][1], b[j][0], b[j][1], b[i][0], b[i][1]],
-                    fill, shade(c, 0.5), alphaS, null, 0.35]);
+                    fill, sk || shade(c, 0.5), al, null, sk ? 0.9 : 0.35, sk ? 1.1 : 0]);
       }
       const ed = B[2] - A[2];
       for (const [on, E, nd, n] of [[capA, a, -ed, [-exW[0], -exW[1], -exW[2]]], [capB, b, ed, exW]]) {
@@ -1202,7 +1259,7 @@ const FEA = (() => {
           hole = [[y0 + t, z0 + t], [y1 - t, z0 + t], [y1 - t, z1 - t], [y0 + t, z1 - t]].flatMap(([y, z]) => pt(O, y, z).slice(0, 2));
         }
         items.push([lay - (E[0][2] + E[1][2] + E[2][2] + E[3][2]) / 4 - bias - 0.5, E.flatMap(q => [q[0], q[1]]),
-                    shade(c, kShade(lit(n, false)) * 1.04), shade(c, 0.5), alphaS, hole, 0.5]);
+                    shade(c, kShade(lit(n, false)) * 1.04), sk || shade(c, 0.5), al, hole, sk ? 0.9 : 0.5, sk ? 1.1 : 0]);
       }
     }
 
@@ -1211,8 +1268,9 @@ const FEA = (() => {
       if (v.hide[gname]) return;
       const o = SV(b[5], b[6], b[7]);
       const A = [px[b[0]] + o[0], py[b[0]] + o[1], pd[b[0]] + o[2]], B = [px[b[1]] + o[0], py[b[1]] + o[1], pd[b[1]] + o[2]];
-      const c = F ? colA(F.beam[i]) : (GCOL[gname] || GCOL.rail);
-      if (F && F.beam[i] > mk.val) { mk.val = F.beam[i]; mk.x = (A[0] + B[0]) / 2; mk.y = (A[1] + B[1]) / 2; mk.part = gname; }
+      const dim = dimG(gname);
+      const c = dim ? DIMC : F ? colA(F.beam[i]) : (GCOL[gname] || GCOL.rail);
+      if (F && !dim && F.beam[i] > mk.val) { mk.val = F.beam[i]; mk.x = (A[0] + B[0]) / 2; mk.y = (A[1] + B[1]) / 2; mk.part = gname; }
       if (CM) return;                        // ภาพจากไฟล์แบบวาดคานด้วยรูปทรงจริงแทน
       const k = i * 9, ax = P.ax;
       const exW = [ax[k], ax[k + 1], ax[k + 2]], eyW = [ax[k + 3], ax[k + 4], ax[k + 5]], ezW = [ax[k + 6], ax[k + 7], ax[k + 8]];
@@ -1222,18 +1280,22 @@ const FEA = (() => {
       const bias = !below && (b[5] || b[6]) ? Math.sign(o[2]) * -60 : 0;
       const rects = M.secs && M.secs[b[8]] ? M.secs[b[8]].rects : [[b[4], b[3], 0, 0, 0, 0]];
       const cap = b.length > 12 ? b[12] : 0;
-      for (const r of rects) prism(A, B, exW, eyW, ezW, r, c, layer(below), cap & 1, cap & 2, bias);
+      for (const r of rects) prism(A, B, exW, eyW, ezW, r, c, layer(below), cap & 1, cap & 2, bias, dim ? dimA : alphaS, pick && !dim ? HLC : null);
     });
 
     // ชิ้นส่วนประกอบภาพ: ล้อ เพลา แหนบ หัวลาก (ไม่อยู่ในการคำนวณ)
-    if (M.decor && !v.hide.decor && !CM) for (const d of M.decor) {
-      const c = DCOL[d.c] || DCOL.axle, A = SP(...d.p), B = SP(...d.q);
+    const cadTyre = !!CM && CM.grp.includes("decor");
+    if (M.decor && !v.hide.decor) for (const d of M.decor) {
+      if (CM && d.p[0] < 0 && d.q[0] < 0) continue;     // หัวลาก/ขาตั้งอยู่ในไฟล์แบบแล้ว
+      if (cadTyre && (d.c === "tyre" || d.c === "rim")) continue;
+      const dimD = dimG("decor"), aD = dimD ? dimA : alphaS;
+      const c = dimD ? DIMC : DCOL[d.c] || DCOL.axle, A = SP(...d.p), B = SP(...d.q);
       const exW = unit([d.q[0] - d.p[0], d.q[1] - d.p[1], d.q[2] - d.p[2]]);
       let eyW = crs([0, 0, 1], exW);
       if (Math.hypot(...eyW) < 1e-6) eyW = crs([1, 0, 0], exW);
       eyW = unit(eyW);
-      const ezW = crs(exW, eyW), lay = layer(true);
-      if (d.t === "box") { prism(A, B, exW, eyW, ezW, [d.w, d.h, 0, 0, 0, 0], c, lay, 1, 1, 0); continue; }
+      const ezW = crs(exW, eyW), lay = CM ? lay3(-1) : layer(true);
+      if (d.t === "box") { prism(A, B, exW, eyW, ezW, [d.w, d.h, 0, 0, 0, 0], c, lay, 1, 1, 0, aD, pick && !dimD ? HLC : null); continue; }
       const N = d.r > 100 ? 26 : 12, ring = [], nrm = [];
       for (let k = 0; k < N; k++) {
         const t = 2 * Math.PI * k / N, cs = Math.cos(t), sn = Math.sin(t);
@@ -1246,13 +1308,13 @@ const FEA = (() => {
         const fill = shade(c, 0.5 + 0.6 * lit(n, false));
         items.push([lay - (A[2] + B[2] + ring[k][2] + ring[k2][2]) / 2,
                     [A[0] + ring[k][0], A[1] + ring[k][1], A[0] + ring[k2][0], A[1] + ring[k2][1], B[0] + ring[k2][0], B[1] + ring[k2][1], B[0] + ring[k][0], B[1] + ring[k][1]],
-                    fill, fill, alphaS, null, 1]);
+                    fill, fill, aD, null, 1]);
       }
       const ed = B[2] - A[2];
       for (const [E, nd, n] of [[A, -ed, [-exW[0], -exW[1], -exW[2]]], [B, ed, exW]]) {
         if (nd >= 0 && !v.xray) continue;
         const fill = shade(c, 0.5 + 0.6 * lit(n, false));
-        items.push([lay - E[2] + (nd < 0 ? 0.6 : 0), ring.flatMap(q => [E[0] + q[0], E[1] + q[1]]), fill, shade(c, 0.6), alphaS, null, 0.6]);
+        items.push([lay - E[2] + (nd < 0 ? 0.6 : 0), ring.flatMap(q => [E[0] + q[0], E[1] + q[1]]), fill, shade(c, 0.6), aD, null, 0.6]);
       }
     }
 
@@ -1282,10 +1344,13 @@ const FEA = (() => {
       piece = p => {
         const si = m.ps[p], fl = m.pf[p], n = [NR[3 * p], NR[3 * p + 1], NR[3 * p + 2]];
         let c, al = alphaS;
-        if (F) {
+        const dim = dimG(CM.grp[si]);
+        if (CM.grp[si] === "decor") c = F || m.pc[p] < 0 ? DCOL.tyre : m.cols[m.pc[p]];   // ล้อในแบบ: ยางสีเข้ม ไม่จางเป็นชิ้นสีเทา
+        else if (F) {
           if (vals[p] >= 0) c = colA(F.util ? vals[p] : vals[p] / (F.max || 1));
           else { c = [198, 202, 208]; al = alphaS * 0.6; }
         } else c = m.pc[p] >= 0 ? m.cols[m.pc[p]] : (GCOL[CM.grp[si]] || CADGREY);
+        if (dim) { c = DIMC; al = dimA; }
         const two = fl & 2 ? (n[0] * syw + n[1] * cyw) * ce - n[2] * se > 0 : false;
         const fill = shade(c, kShade(lit(two ? [-n[0], -n[1], -n[2]] : n, false)));
         const ra = CM.r0[p], rb = CM.r0[p + 1];
@@ -1306,7 +1371,9 @@ const FEA = (() => {
           const s = CM.i0[r], e = CM.i0[r + 1];
           for (let k = s; k < e; k++) if (RE[k]) { const b = RI[k + 1 < e ? k + 1 : s]; g.moveTo(sx[RI[k]], sy[RI[k]]); g.lineTo(sx[b], sy[b]); }
         }
-        g.globalAlpha = al * 0.42; g.strokeStyle = shade(c, 0.42); g.lineWidth = 0.6; g.stroke();
+        if (pick && !dim) { g.globalAlpha = 0.9; g.strokeStyle = HLC; g.lineWidth = 1.1; }
+        else { g.globalAlpha = al * 0.42; g.strokeStyle = shade(c, 0.42); g.lineWidth = 0.6; }
+        g.stroke();
       };
     }
     for (const it of items) {
@@ -1316,7 +1383,7 @@ const FEA = (() => {
       for (let k = 2; k < p.length; k += 2) g.lineTo(p[k], p[k + 1]);
       g.closePath();
       g.globalAlpha = it[4]; g.fillStyle = it[2]; g.fill();
-      g.globalAlpha = it[4] * it[6]; g.strokeStyle = it[3]; g.lineWidth = it[3] === it[2] ? 1.2 : 0.6; g.stroke();
+      g.globalAlpha = it[4] * it[6]; g.strokeStyle = it[3]; g.lineWidth = it[7] || (it[3] === it[2] ? 1.2 : 0.6); g.stroke();
       if (it[5]) {                           // รูกลวงของเหล็กกล่องที่ปลายเปิด
         const q = it[5];
         g.beginPath(); g.moveTo(q[0], q[1]);
@@ -1352,9 +1419,19 @@ const FEA = (() => {
       if (i % stepS) return;
       g.beginPath(); g.moveTo(px[n], py[n]); g.lineTo(px[n] - 6, py[n] + 11); g.lineTo(px[n] + 6, py[n] + 11); g.closePath(); g.fill(); g.stroke();
     });
+    if (pick) {
+      const a = SP(...foc.pin), txt = `ชิ้นที่เลือก: ${v.pickLabel}`;
+      g.font = "600 13px 'IBM Plex Sans Thai', sans-serif";
+      const tw = g.measureText(txt).width + 16, bx = Math.min(Math.max(a[0] - tw / 2, 6), w - tw - 6), by = a[1] - 70 >= 8 ? a[1] - 70 : Math.min(a[1] + 46, h - 34);
+      g.globalAlpha = 1; g.strokeStyle = HLC; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(bx + tw / 2, by); g.stroke();
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(a[0], a[1], 6, 0, 7); g.fill(); g.lineWidth = 3; g.stroke();
+      g.fillStyle = HLC; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 24, 4) : g.rect(bx, by, tw, 24); g.fill();
+      g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "left"; g.fillText(txt, bx + 8, by + 12.5);
+    }
     // หมุดชี้จุดที่ค่าสูงสุด
     if (F && mk.val > 0 && !playing) {
-      const txt = `${F.util ? "ใช้กำลังสูงสุด" : "สูงสุด"} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
+      const txt = `${F.util ? "ใช้กำลังสูงสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif";
       const tw = g.measureText(txt).width + 14, bx = Math.min(Math.max(mk.x + 16, 6), w - tw - 6), by = Math.max(mk.y - 40, 8);
       g.strokeStyle = "#16202a"; g.lineWidth = 1.5;
@@ -1393,7 +1470,7 @@ const FEA = (() => {
     proj = { px, py, F, nn, C, X, isEnv };
     const lg = $("#feaLegend");
     if (lg) {
-      const note = CM ? `ภาพจากไฟล์ ${esc(CM.file)}${F ? " · ชิ้นสีเทา = ไม่อยู่ในโมเดลคำนวณ (คิดเป็นน้ำหนัก)" : ""}` : isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : mode === "none" && !playing ? `รูปจริงก่อนรับน้ำหนัก${M.decor && M.decor.length ? " · ล้อ เพลา แหนบ เป็นภาพประกอบ" : ""}` : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
+      const note = CM ? `ภาพจากไฟล์ ${esc(CM.file)}${F ? " · ชิ้นสีเทา = ไม่อยู่ในโมเดลคำนวณ (คิดเป็นน้ำหนัก)" : ""}${M.decor && M.decor.length && !v.hide.decor ? ` · เพลา แหนบ หูแหนบ โตงเตง${cadTyre ? "" : " ล้อ"} วาดตามตำแหน่งในฟอร์ม (ภาพประกอบ)` : ""}` : isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : mode === "none" && !playing ? `รูปจริงก่อนรับน้ำหนัก${M.decor && M.decor.length ? " · ล้อ เพลา แหนบ เป็นภาพประกอบ" : ""}` : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
       lg.innerHTML = !F ? `<small>${CM ? "รูปทรงและสีตามแบบ" : "สีเหล็กตามชิ้นส่วน"} · ${note}</small>` : F.util
         ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>85</span><span>100 %+</span></div>
            <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ · แดง = เกิน<br>${note}</small>`
@@ -1497,7 +1574,9 @@ const FEA = (() => {
         : "แม้ลดน้ำหนักบรรทุกก็ยังมีรายการที่ไม่ผ่าน"}
         ${(fb.fixed || []).map(q => `<br>· ${esc(q.what)} ${n0(q.value)} ${esc(q.unit)} เกินเกณฑ์ ${n0(q.limit)} ${esc(q.unit)} โดยไม่ขึ้นกับน้ำหนักบรรทุก — ต้องทบทวนเกณฑ์นี้หรือน้ำหนักส่วนประกอบอื่น`).join("")}</div>`;
       h += `<p class="note">ใช้เฉพาะเหล็กในสต็อก: แผ่น ${esc(a.stock.plates.join(", "))} มม. · ท่อ ${esc(a.stock.tubes.map(t => t.replace("box ", "")).join(", "))} · ไม่เปลี่ยนเกรดเหล็ก
-        · ทุกขั้นคำนวณไฟไนต์เอลิเมนต์ยืนยันแล้ว และเลือกทางที่เพิ่มน้ำหนักน้อยที่สุด · รอยเชื่อมเสริมต้องเชื่อมตลอดแนวหรือเชื่อมเว้นระยะตามที่วิศวกรกำหนด</p></div>`;
+        · ทุกขั้นคำนวณไฟไนต์เอลิเมนต์ยืนยันแล้ว และเลือกทางที่เพิ่มน้ำหนักน้อยที่สุด · รอยเชื่อมเสริมต้องเชื่อมตลอดแนวหรือเชื่อมเว้นระยะตามที่วิศวกรกำหนด
+        <br>ทางแก้ที่ผลิตได้จริง: คงชนิดเหล็กเดิม (ท่อกล่องไม่เปลี่ยนเป็นรางพับ) · ลึกขึ้นไม่เกิน 50 มม. · ชิ้นพับหนาไม่เกิน ${esc(a.stock.bend_t || 6)} มม. และยาวไม่เกิน ${n0(a.stock.brake_len || 3000)} มม.
+        · เสริมได้ชั้นเดียว · คานขวางห่างเท่ากัน ไม่ถี่กว่า 250 มม.</p></div>`;
     }
     const x = st.ccx;
     if (x && x.missing) {
@@ -1586,7 +1665,8 @@ const FEA = (() => {
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
         </div>
-        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length && !cadOn() ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
+        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
+          ${v.pick && v.focus ? `<button class="chip pickon" data-fea-unpick title="เลิกเลือกชิ้น กลับไปดูทั้งคัน">✕ ${esc(v.pickLabel)} · แสดงทั้งหมด</button>` : ""}
           <label class="chk" style="margin-left:auto"><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label></div>
         ${s.cad && r.cad_changed ? `<div class="warnbar cadnote">แก้แบบหลังนำเข้าแล้ว — ภาพจาก ZW3D ยังเป็นรูปเดิมในไฟล์ ${cadOn() ? "<b>ไม่รวมส่วนที่แก้ในโปรแกรม</b> · กด \"โมเดลคำนวณ\" เพื่อดูแบบที่ใช้ตัดสินผล" : "จึงแสดง <b>โมเดลคำนวณ</b> ซึ่งเป็นแบบที่ใช้ตัดสินผล"} · แก้ใน ZW3D แล้วนำเข้าไฟล์ใหม่เพื่อดูรูปทรงจริงของแบบที่แก้</div>`
           : s.cad && st.cadMiss === s.cad.id ? `<div class="warnbar cadnote">ไม่พบภาพแบบจาก ZW3D ในเครื่องนี้ จึงแสดงโมเดลคำนวณ — นำไฟล์ .stp เข้ามาใหม่ถ้าต้องการดูรูปทรงจริง</div>` : ""}
@@ -1643,7 +1723,13 @@ const FEA = (() => {
   function treeAct(id) {
     const m = /^fea:(\w):(.*)$/.exec(id);
     if (!m) { openDoc("fea"); return; }
-    if (m[1] === "e") setTimeout(() => editAt(m[2]), 0);       // รอให้แผงซ้ายวาดเสร็จก่อน ไม่อย่างนั้นช่องที่เลือกจะหลุดโฟกัส
+    if (m[1] === "e") {
+      const tp = TREE_PARTS.find(([p]) => p === m[2]), lab = tp ? `${tp[1]} ${gp(st.spec, tp[0]) || ""}`.trim()
+        : m[2] === "floor.t" ? `แผ่นพื้น ${st.spec.floor.t} มม.` : "";
+      if (pickPart(m[2], lab)) { openDoc("fea"); showView(); }
+      else if (st.view.pick) { unpick(); if (st.res) renderDocs(); }
+      setTimeout(() => editAt(m[2]), 0);       // รอให้แผงซ้ายวาดเสร็จก่อน ไม่อย่างนั้นช่องที่เลือกจะหลุดโฟกัส
+    }
     else if (m[1] === "c" && st.res) { st.view.case = m[2]; openDoc("fea"); showView(); }
     else if (m[1] === "m") openModel(+m[2]);
   }
@@ -1808,6 +1894,7 @@ const FEA = (() => {
     if (cs) cs.onchange = () => { st.view.case = cs.value; renderDocs(); };
     $$("[data-fea-mode]", pg).forEach(b => b.onclick = () => { setMode(b.dataset.feaMode); renderDocs(); renderRibbon(); });
     const V = { iso: [-0.65, 0.55], under: [-0.65, -0.5], side: [0, 0], top: [0, 1.5708], back: [-1.5708, 0.12] };
+    $$("[data-fea-unpick]", pg).forEach(b => b.onclick = () => { unpick(); renderDocs(); });
     $$("[data-fea-view]", pg).forEach(b => b.onclick = () => { [st.view.yaw, st.view.el] = V[b.dataset.feaView]; st.view.pan = [0, 0]; st.view.zf = 1; redraw(); });
     $$("[data-fea-part]", pg).forEach(b => b.onclick = () => { const k = b.dataset.feaPart; st.view.hide[k] = !st.view.hide[k]; b.classList.toggle("off", !!st.view.hide[k]); redraw(); });
     const an = $("[data-fea-anim]", pg);
