@@ -224,8 +224,13 @@ try:
     ok("ทะเบียนรุ่นรถมี Ford Ranger Super Duty พิกัด GVM 4,500",
        any(v["name"].startswith("Ford Ranger Super Duty") and v["gvm"] == 4500 for v in d["vehicles"]))
     sec = call("/api/fea/section?spec=" + urllib.parse.quote("c 180x70x20x3"))
-    ok("คุณสมบัติหน้าตัด C 180×70×20×3", abs(sec["A"] - 1044) < 1 and abs(sec["Zy"] - 58200) < 100,
+    # 2.12: คิดรัศมีพับด้านใน = t (เดิมมุมฉาก A 1044 · Zy 58200)
+    ok("คุณสมบัติหน้าตัด C 180×70×20×3 (มุมพับโค้ง)", abs(sec["A"] - 1020.8) < 1 and abs(sec["Zy"] - 56140) < 100,
        f"A {sec['A']:.0f} Zy {sec['Zy']:.0f}")
+    _r6 = call("/api/fea/section?spec=" + urllib.parse.quote("box 100x50x3 r4"))
+    ok("เหล็กกล่องกำหนดรัศมีมุมเอง (r4): ยังนับเป็นขนาดในสต็อก · คำเรียกบอกรัศมี",
+       _r6["stock"] is True and "รัศมี 4" in _r6["label"] and _r6["pieces"][0]["dims"].get("r") == 4.0
+       and _r6["A"] > call("/api/fea/section?spec=box%20100x50x3")["A"], _r6.get("label"))
     ok("หน้าตัดมีคำเรียกภาษาไทยและค่าแยกช่อง (ฟอร์มเลือกหน้าตัด)",
        sec["label"] == "C พับมีขอบ 180×70 ขอบ 20 หนา 3 มม." and sec["pieces"][0]["kind"] == "c"
        and sec["pieces"][0]["dims"] == {"h": 180.0, "b": 70.0, "t": 3.0, "lip": 20.0} and sec["stock"] is True, sec.get("label"))

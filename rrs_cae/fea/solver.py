@@ -31,7 +31,7 @@ def _assemble(m: Model) -> dict:
         E = b.mat["E"]
         G = E / (2 * (1 + b.mat["nu"]))
         s = b.sec
-        Kl = el.beam_k_local(L, E, G, s.A, s.Iy, s.Iz, s.J, s.Asy, s.Asz)
+        Kl = el.beam_k_local(L, E, G, s.A, s.Iy, s.Iz, s.J, s.Asy, s.Asz, getattr(s, "Iyz", 0.0))
         T = el.beam_transform(R, b.off, b.off)
         Kg = T.T @ Kl @ T
         dofs = np.r_[6 * b.n1 + np.arange(6), 6 * b.n2 + np.arange(6)]
@@ -371,6 +371,74 @@ def solve(m: Model) -> dict:
 
 
 # ------------------------------------------------------------------ ถอดผล
+def _fibres(sec) -> dict:
+    """จุดตรวจความเค้นของหน้าตัด = มุมของชิ้นสี่เหลี่ยมทุกชิ้น (วัดจากศูนย์ถ่วง) พร้อมชนิดชิ้น
+
+    เอว (ชิ้นตั้ง) รับแรงเฉือนแนวตั้ง · ปีก (ชิ้นนอน) รับแรงเฉือนแนวนอน · ก้อนมุมโค้ง (จัตุรัส) รับค่าที่มากกว่า
+    หน้าตัดที่ไม่มีชิ้นนอน (เหล็กแบน) ชิ้นตั้งรับทั้งสองทิศ และกลับกัน
+    """
+    Y, Z, web, fl = [], [], [], []
+    for w, d, cy, cz in sec.parts:
+        for sy in (-0.5, 0.5):
+            for sz in (-0.5, 0.5):
+                Y.append(cy + sy * w)
+                Z.append(cz + sz * d)
+                web.append(d > w)
+                fl.append(w > d)
+    web, fl = np.array(web), np.array(fl)
+    corner = ~web & ~fl
+    if not fl.any():
+        fl = np.ones_like(fl)
+    if not web.any():
+        web = np.ones_like(web)
+    return {"y": np.array(Y), "z": np.array(Z), "web": web, "fl": fl, "corner": corner}
+
+
+def beam_fibre_stress(s, f, cache: dict | None = None) -> float:
+    """ความเค้นรวมฟอนมิสเซสสูงสุดของคาน 1 ท่อน จากแรงที่ปลาย f (12 ค่า แกนเฉพาะที่)
+
+    แรงภายในหน้าตัด: −f ที่ปลาย 1 · +f ที่ปลาย 2 · ความเค้นตั้งฉากคิดมีเครื่องหมายที่มุมของทุกชิ้น
+    σ = N/A + a·y + b·z  โดย [[Iyz, Iy], [Iz, Iyz]]·[a, b] = [My, −Mz]  (ดัดไม่สมมาตร รวม Iyz)
+    — ผิวที่ถูกดึงจากแรงตามแนว (ทำงานร่วมกับพื้น) กับผิวที่ถูกกดจากโมเมนต์ไม่บวกกันผิดที่อีกต่อไป
+    แรงเฉือนคิดที่จุดเดียวกัน: บิด T/Wt ทุกจุด + Vz/Asz ที่เอว หรือ Vy/Asy ที่ปีก แล้วรวม √(σ² + 3τ²)
+    ท่อกลมใช้สูตรเดิม (ชิ้นสี่เหลี่ยมของท่อเป็นกล่องเทียบเท่า ไม่ใช่ผิวจริง)
+    ชิ้นซ้าย-ขวาของกระบะจริงเป็นภาพสะท้อนกัน แต่โมเดลวางหน้าตัดทิศเดียวกันทั้งสองข้าง:
+    - หน้าตัดที่ Iyz = 0 (กล่อง ตัวยู ราง): โมเมนต์ด้านข้าง Mz ไม่ได้เกิดจากหน้าตัดเอง จึงคิดเผื่อทั้งสองทิศ
+      (ภาพสะท้อน y → −y ที่รับแรงชุดเดียวกัน) เท่ากับขอบเขต |Mz| แบบเดิม — หน้าตัดสมมาตรซ้าย-ขวาได้ค่าเท่าเดิม
+    - หน้าตัดที่ Iyz ≠ 0 (ฉาก หน้าตัดประกอบเยื้องข้าง): Mz ส่วนใหญ่เกิดจากพื้นยึดไม่ให้คานเบี่ยงข้าง ซึ่งกลับทิศ
+      ไปพร้อมกับหน้าตัด การสะท้อนโดยใช้แรงชุดเดิมจึงไม่ถูก (เกินจริง 15–40 % เทียบ CalculiX) — คิดตามที่วาง
+      และคานคู่ซ้าย-ขวาในโมเดลวางทิศเดียวกัน ข้างหนึ่งจึงเป็นภาพสะท้อนของอีกข้าง ค่าสูงสุดของกลุ่มครอบทั้งสองแบบ
+    """
+    if s.kind == "pipe" or not s.parts:
+        worst = 0.0
+        for e in (0, 6):
+            sig = abs(f[e]) / s.A + abs(f[e + 4]) / s.Zy + abs(f[e + 5]) / s.Zz
+            tau = abs(f[e + 3]) / s.Wt + abs(f[e + 2]) / s.Asz + abs(f[e + 1]) / s.Asy
+            worst = max(worst, float(np.sqrt(sig * sig + 3 * tau * tau)))
+        return worst
+    key = id(s)
+    fb = cache.get(key) if cache is not None else None
+    if fb is None:
+        fb = _fibres(s)
+        if cache is not None:
+            cache[key] = fb
+    Iy, Iz, Iyz = s.Iy, s.Iz, getattr(s, "Iyz", 0.0)
+    det = Iy * Iz - Iyz * Iyz
+    worst = 0.0
+    for e, sg in ((0, -1.0), (6, 1.0)):
+        N, My, Mz = sg * f[e], sg * f[e + 4], sg * f[e + 5]
+        tq = abs(f[e + 3]) / s.Wt
+        tz, ty = abs(f[e + 2]) / s.Asz, abs(f[e + 1]) / s.Asy
+        tau = tq + np.where(fb["corner"], max(tz, ty), np.where(fb["web"], tz, 0.0) + np.where(fb["fl"], ty, 0.0))
+        for mir in ((1.0,) if Iyz else (1.0, -1.0)):
+            yz = mir * Iyz
+            a = -(Iy * Mz + yz * My) / det
+            b = (Iz * My + yz * Mz) / det
+            sig = N / s.A + a * (mir * fb["y"]) + b * fb["z"]
+            worst = max(worst, float(np.sqrt(sig * sig + 3 * tau * tau).max()))
+    return worst
+
+
 def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
     nn = asm["nn"]
     X = m.coords
@@ -383,6 +451,7 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
 
     # คาน: แรงที่ปลายในแกนเฉพาะที่ และความเค้นรวมสูงสุด
     nb = len(m.beams)
+    fibres: dict = {}
     bforce = np.zeros((nb, 12))
     bstress = np.zeros(nb)
     butil = np.zeros(nb)
@@ -394,12 +463,7 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
         bforce[i] = f
         if b.rigid:
             continue
-        s = b.sec
-        worst = 0.0
-        for e in (0, 6):
-            sig = abs(f[e]) / s.A + abs(f[e + 4]) / s.Zy + abs(f[e + 5]) / s.Zz
-            tau = abs(f[e + 3]) / s.Wt + abs(f[e + 2]) / s.Asz + abs(f[e + 1]) / s.Asy
-            worst = max(worst, float(np.sqrt(sig * sig + 3 * tau * tau)))
+        worst = beam_fibre_stress(b.sec, f, fibres)
         bstress[i] = worst
         butil[i] = worst / b.mat["fy"]
 

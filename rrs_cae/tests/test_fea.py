@@ -29,13 +29,15 @@ def ok(name, cond, extra=""):
 
 # ------------------------------------------------------------------ หน้าตัด
 print("\n[1] หน้าตัด")
+# 2.12: คิดรัศมีพับ (เดิมมุมฉาก: C 180×70×20×3 = 1044 มม.² · 5.235e6 · 58.2e3 · กล่อง 100×50×2.3 = 17.64e3 · 5.25 กก./ม.)
+# ค่าใหม่เทียบรูปโค้งจริงอีกครั้งใน [2.12-3]
 c = sx.parse("c 180x70x20x3")
-near("C 180×70×20×3 พื้นที่", c.A, 1044.0, 0.1)
-near("C 180×70×20×3 Iy", c.Iy, 5.235e6, 0.2)
-near("C 180×70×20×3 Zy", c.Zy, 58.2e3, 0.2)
+near("C 180×70×20×3 พื้นที่ (รัศมีพับใน = t)", c.A, 1020.8, 0.1)
+near("C 180×70×20×3 Iy", c.Iy, 5.052e6, 0.2)
+near("C 180×70×20×3 Zy", c.Zy, 56.14e3, 0.2)
 b = sx.parse("box 100x50x2.3")
-near("กล่อง 100×50×2.3 Zy", b.Zy, 2 * (50 * 100 ** 3 - 45.4 * 95.4 ** 3) / 12 / 100, 0.01)
-near("กล่อง 100×50×2.3 กก./ม.", b.mass_per_m(), 5.25, 0.5)
+near("กล่อง 100×50×2.3 Zy (มุมโค้ง ตาราง JIS G3466 = 17.0 ซม.³)", b.Zy, 16.97e3, 0.3)
+near("กล่อง 100×50×2.3 กก./ม. (ตาราง JIS = 5.14)", b.mass_per_m(), 5.14, 0.5)
 near("กล่องวางนอน สลับแกน", sx.parse("box 100x50x2.3@90").Iy, b.Iz, 0.001)
 try:
     sx.parse("abc 1x2")
@@ -216,7 +218,8 @@ near("ดั้มพ์: พื้นยุบระหว่างคาน �
 print("\n[7] หางลาก Ford: ตามแบบ 3 มิติ (คานแม่ 100×50×3 + ท่อขอบ 75×38×3) เทียบแบบแก้ไข")
 rail = sx.parse("box 100x50x3 + box 75x38x3 ^62.5 >44")
 near("หน้าตัดประกอบ: พื้นที่ = ผลรวมสองชิ้น", rail.A, sx.box(100, 50, 3).A + sx.box(75, 38, 3).A, 0.001)
-near("หน้าตัดประกอบ: Iy ตามทฤษฎีแกนขนาน", rail.Iy, 3.02e6, 1.0)
+_b1, _b2 = sx.box(100, 50, 3), sx.box(75, 38, 3)
+near("หน้าตัดประกอบ: Iy ตามทฤษฎีแกนขนาน", rail.Iy, _b1.Iy + _b2.Iy + _b1.A * _b2.A / (_b1.A + _b2.A) * 62.5 ** 2, 0.01)
 ok("หน้าตัดประกอบ: ลึก 150 มม. และแข็งแรงกว่าคานแม่เดี่ยวเกิน 2 เท่า", abs(rail.h - 150) < 0.01
    and rail.Zy > 2 * sx.box(100, 50, 2.3).Zy)
 t = res["trailer"]
@@ -659,9 +662,11 @@ dm, dcs = d["mesh"], {c["key"]: c for c in d["cases"]}
 for key in ("road", "lift", "point"):
     uz = np.array(dm["cases"][key]["u"]).reshape(-1, 3)[:, 2]
     near(f"ดั้มพ์ {key}: ระยะยุบบนภาพ 3 มิติ = ระยะยุบสูงสุดในตาราง (น้ำหนักใช้งาน)", float(-uz.min()), dcs[key]["max_dz"], 1.0)
-    xyz = np.array(dm["xyz"]).reshape(-1, 3)[int(uz.argmin())]
+    # จุดที่ยุบเท่ากัน (ซ้าย-ขวาสมมาตร) ถือว่าเป็นจุดสูงสุดได้ทุกจุด
+    tops = np.array(dm["xyz"]).reshape(-1, 3)[uz <= uz.min() + 1e-6 * max(1.0, -uz.min())]
     ok(f"ดั้มพ์ {key}: บอกตำแหน่ง x, y ของจุดที่ยุบมากสุด ตรงกับจุดบนภาพ",
-       abs(xyz[0] - dcs[key]["max_dz_at"][0]) < 1 and abs(xyz[1] - dcs[key]["max_dz_at"][1]) < 1, str(dcs[key]["max_dz_at"]))
+       any(abs(q[0] - dcs[key]["max_dz_at"][0]) < 1 and abs(q[1] - dcs[key]["max_dz_at"][1]) < 1 for q in tops),
+       str(dcs[key]["max_dz_at"]))
 ok("ภาพ 3 มิติ: ส่งตัวคูณของแต่ละกรณี (ความเค้นยังเป็นค่าคูณตัวคูณ)", dm["cases"]["road"]["gf"] == 1.5 and dm["cases"]["static"]["gf"] == 1.0)
 ok("ภาพ 3 มิติ: กรณีช่วยคำนวณ (น้ำหนักโครงอย่างเดียว) ไม่แสดง", "point0" not in dm["cases"] and "point0" not in dcs)
 judged_keys = [c["key"] for c in d["cases"] if not c["advisory"]]
@@ -760,8 +765,14 @@ _rail = lambda r: max(k["value"] for c in r["cases"] for k in c["checks"] if k["
 _tdrop = lambda r: next(c["trailer"]["tail_drop"] for c in r["cases"] if c["key"] == "uniform")
 _r_as = body.analyze(_old26, detail=False)
 _r_mg = body.analyze(_mg, detail=False)
-near("แบบหางลาก 2.6 เปิดใน 2.12: ความเค้นคานยาวเท่าตอนบันทึก (2.6 = 376.4 MPa · ไม่แปลง = 438)", _rail(_r_mg), 376.4, 1.0)
-near("แบบหางลาก 2.6 เปิดใน 2.12: ท้ายตกเท่าตอนบันทึก (2.6 = 48.57 มม.)", _tdrop(_r_mg), 48.57, 0.5)
+# ค่าตอนบันทึกใน 2.6 = 376.4 MPa · 48.57 มม. (มุมฉาก สูตรไม่มีเครื่องหมาย) — 2.12 ขั้น 3 คิดมุมโค้งและ Iyz
+# ค่าจึงสูงขึ้นราว 5 % / 3 % ตามหน้าตัดจริง แต่ต้องเท่ากับการคำนวณแบบเดิม "ไม่มีโตงเตง" ในรุ่นนี้พอดี
+_r_ne = body.analyze({**_old26, "tow": {**_old26["tow"], "equalizer": False}}, detail=False)
+near("แบบหางลาก 2.6 เปิดใน 2.12: ความเค้นคานยาว = แบบเดิมไม่มีโตงเตง", _rail(_r_mg), _rail(_r_ne), 0.01)
+near("แบบหางลาก 2.6 เปิดใน 2.12: ท้ายตก = แบบเดิมไม่มีโตงเตง", _tdrop(_r_mg), _tdrop(_r_ne), 0.01)
+ok("แบบหางลาก 2.6: ต่างจากค่าที่บันทึก (376.4 MPa · 48.57 มม.) เฉพาะผลของมุมโค้งและ Iyz (ไม่เกิน +8 % / +4 %)",
+   376.4 < _rail(_r_mg) < 376.4 * 1.08 and 48.57 < _tdrop(_r_mg) < 48.57 * 1.04,
+   f"{_rail(_r_mg):.1f} MPa · {_tdrop(_r_mg):.2f} มม.")
 ok("ถ้าไม่แปลง ผลเปลี่ยนเอง (+16 %) ทั้งที่แบบไม่ได้เปลี่ยน", _rail(_r_as) > 1.1 * _rail(_r_mg), f"{_rail(_r_as):.1f} MPa")
 with tempfile.TemporaryDirectory() as _tmp:
     from rrs_cae.db import repo as _repo
@@ -913,6 +924,320 @@ if ccx:
        f'RRS {_fr["floor_vm"]["rrs"]:.1f} ccx {_fr["floor_vm"]["ccx"]:.1f} MPa' if "floor_vm" in _fr else str(_fr))
 else:
     print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (ตรวจเครื่องหมายระยะเยื้อง และความเค้นแผ่นด้วย CalculiX)")
+
+print("\n[2.12-3] หน้าตัดมุมโค้ง · ผลคูณความเฉื่อย Iyz · ความเค้นมีเครื่องหมายที่มุมของชิ้น")
+
+
+# A10: คุณสมบัติหน้าตัดเทียบรูปจริง — รูปหลายเหลี่ยมที่มีส่วนโค้งละเอียด คิดแยกจาก sections.py ทั้งหมด
+def _poly(P):
+    """A, Iy (∫z²), Iz (∫y²), Iyz (∫yz) รอบศูนย์ถ่วงของรูปหลายเหลี่ยม P (n×2: y, z)"""
+    y, z = P[:, 0], P[:, 1]
+    y1, z1 = np.roll(y, -1), np.roll(z, -1)
+    c = y * z1 - y1 * z
+    A = c.sum() / 2
+    cy, cz = ((y + y1) * c).sum() / (6 * A), ((z + z1) * c).sum() / (6 * A)
+    Izz_o = ((y * y + y * y1 + y1 * y1) * c).sum() / 12
+    Iyy_o = ((z * z + z * z1 + z1 * z1) * c).sum() / 12
+    Iyz_o = ((y * z1 + 2 * y * z + 2 * y1 * z1 + y1 * z) * c).sum() / 24
+    return A, Iyy_o - A * cz * cz, Izz_o - A * cy * cy, Iyz_o - A * cy * cz
+
+
+def _arcs(pts, rc, n=60):
+    """เส้นกึ่งกลางที่มุมพับโค้งรัศมี rc"""
+    pts = [np.array(p, float) for p in pts]
+    out = [pts[0]]
+    for a, b, c_ in zip(pts, pts[1:], pts[2:]):
+        u1, u2 = (a - b) / np.linalg.norm(a - b), (c_ - b) / np.linalg.norm(c_ - b)
+        cen = b + (u1 + u2) * rc
+        a1, a2 = np.arctan2(*(b + u1 * rc - cen)[::-1]), np.arctan2(*(b + u2 * rc - cen)[::-1])
+        da = (a2 - a1 + np.pi) % (2 * np.pi) - np.pi
+        out += [cen + rc * np.array([np.cos(a1 + da * k / n), np.sin(a1 + da * k / n)]) for k in range(n + 1)]
+    return np.array(out + [pts[-1]])
+
+
+def _strip(cl, t):
+    d = np.gradient(cl, axis=0)
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    nrm = np.c_[-d[:, 1], d[:, 0]]
+    return np.vstack([cl + nrm * t / 2, (cl - nrm * t / 2)[::-1]])
+
+
+def _rrect(w, h, r, n=60):
+    q = []
+    for cy_, cz_, a0 in ((w / 2 - r, h / 2 - r, 0), (-w / 2 + r, h / 2 - r, 90), (-w / 2 + r, -h / 2 + r, 180),
+                         (w / 2 - r, -h / 2 + r, 270)):
+        q += [(cy_ + r * np.cos(np.radians(a0 + 90 * k / n)), cz_ + r * np.sin(np.radians(a0 + 90 * k / n)))
+              for k in range(n + 1)]
+    return np.array(q)
+
+
+def _box_exact(h, b, t, ro):
+    o, i = _poly(_rrect(b, h, ro)), _poly(_rrect(b - 2 * t, h - 2 * t, ro - t))
+    return tuple(x - y for x, y in zip(o, i))
+
+
+def _open_exact(pts, t):
+    A, Iy, Iz, Iyz = _poly(_strip(_arcs(pts, 1.5 * t), t))
+    return (A, Iy, Iz, Iyz) if A > 0 else (-A, -Iy, -Iz, -Iyz)
+
+
+_b23 = sx.parse("box 50x50x2.3")
+near("A10 กล่อง 50×50×2.3 พื้นที่ = ตาราง JIS G3466 (4.252 ซม.²)", _b23.A, 425.2, 0.1)
+near("A10 กล่อง 50×50×2.3 Iy = ตาราง JIS (15.86 ซม.⁴)", _b23.Iy, 15.86e4, 0.2)
+near("A10 กล่อง 50×50×2.3 Zy = ตาราง JIS (6.34 ซม.³)", _b23.Zy, 6.34e3, 0.2)
+near("A10 กล่อง 50×50×2.3 กก./ม. = ตาราง JIS (3.34)", _b23.mass_per_m(), 3.34, 0.3)
+for _t, _ex in (("box 100x50x3", _box_exact(100, 50, 3, 6)), ("box 75x38x3", _box_exact(75, 38, 3, 6)),
+                ("box 100x50x3 r4.5", _box_exact(100, 50, 3, 4.5)),
+                ("hat 60x60x3", _open_exact([(1.5, 60), (1.5, 1.5), (58.5, 1.5), (58.5, 60)], 3)),
+                ("channel 75x40x3", _open_exact([(40, 73.5), (1.5, 73.5), (1.5, 1.5), (40, 1.5)], 3)),
+                ("c 180x70x20x3", _open_exact([(68.5, 160), (68.5, 178.5), (1.5, 178.5), (1.5, 1.5), (68.5, 1.5),
+                                               (68.5, 20)], 3)),
+                ("angle 102x92x2", _open_exact([(1, 102), (1, 1), (92, 1)], 2))):
+    _s = sx.parse(_t)
+    _e = [abs(g / w - 1) * 100 for g, w in zip((_s.A, _s.Iy, _s.Iz), _ex[:3])]
+    ok(f"A10 {_t}: A, Iy, Iz ตรงรูปโค้งจริงภายใน 0.3 %", max(_e) < 0.3,
+       "คลาด A/Iy/Iz " + " / ".join(f"{v:.3f}" for v in _e) + " %")
+_an = sx.parse("angle 102x92x2")
+near("A10 เหล็กฉาก 102×92×2: Iyz ตรงรูปโค้งจริง", _an.Iyz, _open_exact([(1, 102), (1, 1), (92, 1)], 2)[3], 0.3)
+_sq = sx.parse("box 100x50x2.3 r0")
+near("A10 r0 = มุมฉาก: Zy เท่าสูตรเดิม", _sq.Zy, 2 * (50 * 100 ** 3 - 45.4 * 95.4 ** 3) / 12 / 100, 0.01)
+ok("A10 รัศมีมุม: Zy ของกล่องมุมโค้งน้อยกว่ามุมฉาก 3–9 % (r0 > ค่าตั้งต้น > r6 สำหรับหนา 2.3)",
+   _sq.Zy > sx.parse("box 100x50x2.3").Zy > sx.parse("box 100x50x2.3 r6").Zy
+   and 3 < 100 * (1 - sx.parse("box 100x50x2.3").Zy / _sq.Zy) < 9)
+_rc = 2 * 3 - 1.5
+_cl = _rrect(50 - 3, 100 - 3, _rc)
+_Am = abs(_poly(_cl)[0])
+_per = float(np.linalg.norm(np.diff(np.vstack([_cl, _cl[:1]]), axis=0), axis=1).sum())
+near("A10 ค่าบิด Bredt ของกล่องมุมโค้ง = 4·Am²·t / เส้นรอบรูป (คิดจากเส้นกึ่งกลางโค้งจริง)",
+     sx.parse("box 100x50x3").J, 4 * _Am ** 2 * 3 / _per, 0.2)
+_bad = []
+for _t in ("box 50x50x2.3 r1", "box 50x50x2.3 r30", "hat 60x60x3 r3"):
+    try:
+        sx.parse(_t)
+        _bad.append(_t)
+    except ValueError as _e:
+        ok(f"A10 รัศมีที่เป็นไปไม่ได้ '{_t}' แจ้งเป็นภาษาไทย", "รัศมี" in str(_e), str(_e)[:70])
+ok("A10 รัศมีที่เป็นไปไม่ได้ต้องไม่ผ่าน", not _bad, str(_bad))
+ok("A10 คำเรียกและค่าแยกช่องของ r: 'box 100x50x3 r6'",
+   sx.describe("box 100x50x3 r6")["pieces"][0]["dims"].get("r") == 6.0
+   and "รัศมี 6" in sx.describe("box 100x50x3 r6")["label"] and sx.parse("box 100x50x3 r8@90").Iy < sx.parse("box 100x50x3 r0").Iz
+   and abs(sx.parse("box 100x50x3 r6").A - sx.parse("box 100x50x3").A) < 1e-9)
+ok("A10 ใบสั่งงาน/ผู้ช่วยอ่านรหัสที่มี r ได้", assist.compact("box 100x50x3 r6") and assist.family("box 100x50x3 r6") == "box")
+ok("A10 รูปวาดเหล็กพับยังเป็นแผ่นตามเดิม (มุมฉาก) แม้ชิ้นคำนวณมีก้อนมุมโค้ง",
+   len(sx.draw_rects(sx.parse("hat 60x60x3"))) == 3 and len(sx.parse("hat 60x60x3").parts) == 5)
+
+# A3: Iyz ของหน้าตัดประกอบ = ทฤษฎีแกนขนาน (กล่องสองชิ้นสมมาตรในตัว)
+_r = sx.parse("box 100x50x3 + box 75x38x3 ^62.5 >44")
+_a1, _a2 = sx.box(100, 50, 3).A, sx.box(75, 38, 3).A
+near("A3 หน้าตัดประกอบ: Iyz = A1·A2/(A1+A2)·dy·dz", _r.Iyz, _a1 * _a2 / (_a1 + _a2) * 44 * 62.5, 0.01)
+ok("A3 กล่อง ตัวยู ราง: Iyz = 0 · วางนอนคง Iyz และความสูงรวม",
+   all(sx.parse(t_).Iyz == 0 for t_ in ("box 100x50x3", "hat 77x95x1.5", "channel 99x68x2", "c 180x70x20x3"))
+   and abs(sx.parse("angle 102x92x2@90").Iyz - _an.Iyz) < 1e-6
+   and abs(sx.parse("angle 102x92x2@90").z_top + sx.parse("angle 102x92x2@90").z_bot - 92) < 1e-6)
+
+
+def _cant(sec, restrain=False, Lc=3000.0, Pc=1000.0):
+    m_ = Model()
+    ns_ = [m_.node(x, 0, 0) for x in np.linspace(0, Lc, 31)]
+    for a_, b_ in zip(ns_, ns_[1:]):
+        m_.beam(a_, b_, sec, ST, "b")
+    m_.fix(ns_[0], "x y z rx ry rz")
+    if restrain:
+        for k_ in ns_[1:]:
+            m_.fix(k_, "y")
+    m_.case("tip").force(ns_[-1], fz=-Pc)
+    r_ = solver.solve(m_)["tip"]
+    return r_, ns_[-1]
+
+
+for _t in ("angle 102x92x2", "box 100x50x3 + box 75x38x3 ^62.5 >44"):
+    _s = sx.parse(_t)
+    _rr, _tip = _cant(_s)
+    _Ie = (_s.Iy * _s.Iz - _s.Iyz ** 2) / _s.Iz            # ดัดไม่สมมาตร ปลายอิสระด้านข้าง (Mz = 0)
+    _w = 1000.0 * 3000.0 ** 3 / (3 * E * _Ie)
+    near(f"A3 คานยื่นอิสระด้านข้าง {_t}: ปลายตก = PL³/(3E·(IyIz−Iyz²)/Iz)", -_rr["u"][_tip, 2], _w, 0.5)
+    near(f"A3 คานยื่นอิสระด้านข้าง {_t}: ปลายเบี่ยงข้าง = (Iyz/Iz)·ปลายตก", _rr["u"][_tip, 1], _s.Iyz / _s.Iz * _w, 0.5)
+    _My = -1000.0 * 3000.0
+    _det = _s.Iy * _s.Iz - _s.Iyz ** 2
+    _a, _b = -_s.Iyz * _My / _det, _s.Iz * _My / _det
+    _pt = [(cy + sy * w / 2, cz + sz * d / 2) for w, d, cy, cz in _s.parts for sy in (-1, 1) for sz in (-1, 1)]
+    near(f"A3 คานยื่นอิสระด้านข้าง {_t}: ความเค้นที่โคน = สูตรดัดไม่สมมาตร (ไม่ใช่ M/Zy)",
+         float(_rr["beam_stress"][0]), max(abs(_a * y + _b * z) for y, z in _pt), 0.1)
+_s = sx.parse("box 100x50x3 + box 75x38x3 ^62.5 >44")
+_rr, _tip = _cant(_s, restrain=True)
+near("A3 หน้าตัดประกอบที่พื้นยึดไม่ให้เบี่ยงข้าง: ปลายตก = PL³/3EIy (+ เฉือน)", -_rr["u"][_tip, 2],
+     1000.0 * 3000.0 ** 3 / (3 * E * _s.Iy) + 1000.0 * 3000.0 / (G * _s.Asz), 0.3)
+near("A3 หน้าตัดประกอบยึดข้าง: ความเค้นที่โคน = M/Zy", float(_rr["beam_stress"][0]), 1000.0 * 3000.0 / _s.Zy, 1.0)
+
+
+def _tbeam(Lt, Bt, tt, sec, h=75.0, q=0.01):
+    """แผ่นพื้นกับคาน 1 เส้นใต้พื้น (เยื้องลงให้ผิวบนแนบพื้น) วางบนจุดรองรับธรรมดา รับแรงดันสม่ำเสมอ"""
+    s_ = sx.parse(sec)
+    nx_ = int(np.ceil(Lt / h)); nx_ += nx_ % 2
+    ny_ = int(np.ceil(Bt / h)); ny_ += ny_ % 2
+    m_ = Model()
+    N_ = [[m_.node(x, y, 0) for y in np.linspace(-Bt / 2, Bt / 2, ny_ + 1)] for x in np.linspace(0, Lt, nx_ + 1)]
+    for i in range(nx_):
+        for j in range(ny_):
+            m_.shell(N_[i][j], N_[i + 1][j], N_[i + 1][j + 1], N_[i][j + 1], tt, ST, "floor")
+    jc_ = ny_ // 2
+    for i in range(nx_):
+        m_.beam(N_[i][jc_], N_[i + 1][jc_], s_, ST, "cross", off=(0, 0, -(tt / 2 + s_.z_top)))
+    m_.fix(N_[0][jc_], "x y z rx")
+    m_.fix(N_[-1][jc_], "y z")
+    m_.case("q").shell_traction = [(e, (0, 0, -q)) for e in range(len(m_.shells))]
+    r_ = solver.solve(m_)["q"]
+    # ทฤษฎีคานรูปตัว T (พื้นเต็มความกว้าง + คาน): ผิวล่างของคาน
+    off_ = tt / 2 + s_.z_top
+    At = s_.A + Bt * tt
+    zc_ = -off_ * s_.A / At
+    It = s_.Iy + s_.A * (off_ + zc_) ** 2 + Bt * tt ** 3 / 12 + Bt * tt * zc_ ** 2
+    Mt = q * Bt * Lt * Lt / 8
+    det_ = s_.Iy * s_.Iz - s_.Iyz ** 2           # คานเปล่าดัดไม่สมมาตร ไม่มีอะไรยึดข้าง (ขอบบนของค่าที่เป็นไปได้)
+    free_ = max(abs(-s_.Iyz * Mt / det_ * (cy + sy * w / 2) + s_.Iz * Mt / det_ * (cz + sz * d / 2))
+                for w, d, cy, cz in s_.parts for sy in (-1, 1) for sz in (-1, 1))
+    return float(r_["beam_stress"].max()), Mt * (off_ + s_.z_bot + zc_) / It, Mt * s_.z_bot / s_.Iy, free_
+
+
+for _t, _L, _B, _tf, _tol in (("hat 77x95x1.5", 1180, 533, 1.2, 8.0), ("box 50x50x2.3", 1712, 600, 3.0, 3.0)):
+    _got, _th, _bare, _ = _tbeam(_L, _B, _tf, _t)
+    near(f"A3 พื้น + {_t}: ความเค้นคาน = ทฤษฎีคานรูปตัว T ({_th:.0f} MPa · สูตรเดิม/คานเปล่า {_bare:.0f})", _got, _th, _tol)
+# เหล็กฉาก (Iyz ≠ 0) ใต้พื้นบาง 1.2 มม.: พื้นยึดข้างได้ที่ระดับพื้นเท่านั้น คานจึงบิดและเบี่ยงข้างได้บางส่วน
+# ค่าต้องอยู่ระหว่างคานรูปตัว T ที่ยึดสนิท กับฉากเปล่าที่ไม่มีอะไรยึดข้าง (CalculiX ได้ 41.7 แต่ค่าบิดของ ccx แข็งเกินจริง)
+_got, _th, _bare, _free = _tbeam(1180, 533, 1.2, "angle 102x92x2")
+ok(f"A3 พื้น 1.2 + ฉาก 102×92×2: อยู่ระหว่างคานตัว T ยึดสนิท {_th:.0f} กับฉากเปล่าอิสระ {_free:.0f} MPa",
+   _th <= _got <= _free, f"{_got:.1f} MPa")
+
+# สูตรท่อกลมคงเดิม (ชิ้นสี่เหลี่ยมของท่อเป็นกล่องเทียบเท่า ไม่ใช่ผิวจริง)
+_p = sx.parse("pipe 60.5x2.3")
+_f = np.zeros(12)
+_f[4], _f[10] = -1e6, 1e6
+near("A3 ท่อกลม 60.5×2.3 ดัดล้วน 1 kN·m: σ = M/Z (169.6 MPa)", solver.beam_fibre_stress(_p, _f), 1e6 / _p.Zy, 0.01)
+# แรงเฉือนคิดที่จุดเดียวกับความเค้นตั้งฉาก: เอวรับ Vz ปีกรับ Vy ไม่บวกยอดสองทิศที่จุดเดียว
+_bx = sx.parse("box 100x50x3")
+_f = np.zeros(12)
+_f[1], _f[2], _f[7], _f[8] = 5000.0, 5000.0, -5000.0, -5000.0
+near("A3 แรงเฉือนสองทิศในเหล็กกล่อง: √3·max(Vz/Asz, Vy/Asy) (เดิมบวกกัน)", solver.beam_fibre_stress(_bx, _f),
+     np.sqrt(3) * max(5000 / _bx.Asz, 5000 / _bx.Asy), 0.01)
+# เครื่องหมาย: แรงดึงจากการทำงานร่วมกับพื้น + โมเมนต์ที่ทำให้ผิวบนถูกกด → ผิวล่างรับ N/A + M·z_bot/Iy
+_h = sx.parse("hat 77x95x1.5")
+_f = np.zeros(12)
+_f[0], _f[6] = -12000.0, 12000.0          # N = +12 kN (ดึง)
+_f[4], _f[10] = 3.0e5, -3.0e5             # My = −0.3 kN·m ที่ปลาย 2 (ผิวบนถูกดึง/ล่างถูกกดตามเครื่องหมาย)
+_want = max(abs(12000 / _h.A - 3.0e5 * _h.z_top / _h.Iy), abs(12000 / _h.A + 3.0e5 * _h.z_bot / _h.Iy))
+near("A3 ความเค้นมีเครื่องหมาย: N/A กับ My·z/Iy รวมกันตามผิวจริง (ไม่ใช่ |N|/A + |M|/Zy)",
+     solver.beam_fibre_stress(_h, _f), _want, 0.5)
+ok("A3 ค่าเดิม |N|/A+|M|/Zy สูงกว่าค่ามีเครื่องหมายสำหรับกรณีนี้", 12000 / _h.A + 3.0e5 / _h.Zy > _want + 5)
+
+# ค่าเริ่มต้นสามแบบ (ตรึงค่าใหม่ — ดูตารางก่อน/หลังในรายงาน 2.12 ขั้น 3)
+_fl = body.analyze({"kind": "flat"}, detail=False)
+_flc = {c["key"]: c for c in _fl["cases"]}
+near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 45.1, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 91.4, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 24.3, 3.0)
+_tr = body.analyze({"kind": "trailer"}, detail=False)
+_trc = {c["key"]: c for c in _tr["cases"]}
+near("หางลาก บรรทุกเต็ม: คานแม่ (มุมโค้ง + Iyz) ความเค้นรวม", val(_trc["uniform"], "rail", "stress"), 211.7, 2.0)
+near("หางลาก บรรทุกเต็ม: ท้ายตก", max(k["value"] for k in _trc["uniform"]["checks"] if k.get("key") == "tail_drop"),
+     55.4, 2.0)
+_du = body.analyze({"kind": "dump"}, detail=False)
+_duc = {c["key"]: c for c in _du["cases"]}
+near("ดั้มพ์ ขณะวิ่ง: คานขวาง (ตัวยู 60×60×3) ความเค้นรวม", val(_duc["road"], "cross", "stress"), 25.8, 3.0)
+near("ดั้มพ์ ยกเท: คานรับกระบอก (กล่องมุมโค้ง) ความเค้นรวม", val(_duc["lift"], "cyl", "stress"), 145.7, 2.0)
+
+if ccx:
+    # CalculiX แบ่งหน้าตัดเป็นคานสี่เหลี่ยมหลายเส้นบนจุดต่อเดียวกัน — Iyz และการเยื้องติดมาเอง
+    # อ่านความเค้นตามแนวที่จุดอินทิเกรต แล้ว fit เชิงเส้นตามหน้าตัด หาค่าสูงสุดที่มุมของชิ้น (วิธีเดียวกับการตรวจทาน)
+    from rrs_cae.fea import elements as _el      # noqa: E402
+
+    def _ccx_beam_fit(m_, case_):
+        inp_ = calculix.to_inp(m_, case_, "s3")
+        names = _re.findall(r"\*ELEMENT, TYPE=B3\w+, ELSET=(\w+)", inp_)
+        eset = "*ELSET, ELSET=EBEAMS\n" + "\n".join(", ".join(names[k:k + 8]) for k in range(0, len(names), 8))
+        inp_ = inp_.replace("*STEP", eset + "\n*STEP", 1).replace("*END STEP", "*EL PRINT, ELSET=EBEAMS\nS, COORD\n*END STEP")
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "j.inp").write_text(inp_, encoding="ascii")
+            subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=900,
+                           env=dict(__import__("os").environ, OMP_NUM_THREADS="1"))
+            txt = Path(tmp, "j.dat").read_text()
+        S, C, mode = {}, {}, None
+        for line in txt.splitlines():
+            low = line.strip().lower()
+            if low.startswith("stresses"):
+                mode = "S"
+                continue
+            if low.startswith("coordinates") or "global coordinates" in low:
+                mode = "C"
+                continue
+            p_ = line.split()
+            if not (mode and p_):
+                continue
+            if "displacements" in low or "forces" in low:
+                mode = None
+                continue
+            if mode == "S" and len(p_) == 9 and p_[-1][:1].isalpha():
+                p_ = p_[:8]                      # ชื่อระบบแกน (ORIENTATION) ต่อท้ายบรรทัดความเค้น
+            try:
+                v_ = [float(x) for x in p_]
+            except ValueError:
+                continue
+            if len(v_) >= 2 and v_[1] > 8:
+                continue
+            if mode == "S" and len(v_) == 8:
+                S.setdefault(int(v_[0]), []).append(v_[2:])
+            elif mode == "C" and len(v_) == 5:
+                C.setdefault(int(v_[0]), []).append(v_[2:])
+        key = {}
+        for k_, b_ in enumerate(m_.beams):
+            if not b_.rigid and b_.sec.parts:
+                key.setdefault((b_.n1 + 1, b_.n2 + 1), k_)
+        own, cur = {}, None
+        for line in inp_.splitlines():
+            if line.startswith("*ELEMENT"):
+                cur = _re.search(r"ELSET=(\w+)", line).group(1)
+                continue
+            if line.startswith("*"):
+                cur = None
+                continue
+            if cur and cur.startswith("B_"):
+                p_ = [int(x) for x in line.split(",")]
+                if (p_[1], p_[-1]) in key:
+                    own.setdefault(key[(p_[1], p_[-1])], []).append(p_[0])
+        X_ = m_.coords
+        fit = {}
+        for k_, eids in own.items():
+            b_ = m_.beams[k_]
+            R_, L_ = _el.beam_axes(X_[b_.n1] + np.asarray(b_.off), X_[b_.n2] + np.asarray(b_.off), b_.up)
+            c0 = X_[b_.n1] + np.asarray(b_.off)
+            rows_, vals_ = [], []
+            for e in eids:
+                for sv, cv in zip(S.get(e, []), C.get(e, [])):
+                    d_ = np.asarray(cv) - c0
+                    xs_, ys_, zs_ = d_ @ R_[0], d_ @ R_[1], d_ @ R_[2]
+                    rows_.append([1.0, xs_, ys_, zs_, xs_ * ys_, xs_ * zs_])
+                    vals_.append(sv[0])
+            if len(rows_) < 6:
+                continue
+            co, *_ = np.linalg.lstsq(np.array(rows_), np.array(vals_), rcond=None)
+            fit[k_] = max(abs(co[0] + co[1] * xs_ + (co[2] + co[4] * xs_) * (cy + sy * w / 2) + (co[3] + co[5] * xs_) * (cz + sz * d / 2))
+                          for xs_ in (0.0, L_) for w, d, cy, cz in b_.sec.parts for sy in (-1, 1) for sz in (-1, 1))
+        return fit
+
+    def _rrs_normal(m_, r_, k_):
+        f_ = np.array(r_["beam_force"][k_], float)
+        f_[[1, 2, 3, 7, 8, 9]] = 0.0            # ความเค้นตั้งฉากอย่างเดียว เทียบกับ ccx
+        return solver.beam_fibre_stress(m_.beams[k_].sec, f_)
+
+    for _kind, _case, _grp, _tol in (("flat", "road", ("cross", "rail", "spine"), 6.0), ("trailer", "uniform", ("rail",), 3.0)):
+        _m3, _ = body.build({"kind": _kind})
+        _r3 = solver.solve(_m3)[_case]
+        _fit = _ccx_beam_fit(_m3, _case)
+        for _g in _grp:
+            _ks = [k for k, b_ in enumerate(_m3.beams) if b_.group == _g and not b_.rigid and k in _fit]
+            near(f"CalculiX เทียบ RRS ({_kind} {_case}): ความเค้นตั้งฉากสูงสุด {_g}",
+                 max(_rrs_normal(_m3, _r3, k) for k in _ks), max(_fit[k] for k in _ks), _tol)
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (เทียบความเค้นคานของโมเดลเต็มกับ CalculiX)")
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

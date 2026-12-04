@@ -33,8 +33,23 @@ def beam_axes(p1, p2, up=(0.0, 0.0, 1.0)) -> tuple[np.ndarray, float]:
     return np.vstack([x, y, z]), L
 
 
-def beam_k_local(L, E, G, A, Iy, Iz, J, Asy, Asz) -> np.ndarray:
-    """ความแข็งคาน 12×12 ในแกนเฉพาะที่ รวมการเสียรูปจากแรงเฉือน"""
+def beam_k_local(L, E, G, A, Iy, Iz, J, Asy, Asz, Iyz=0.0) -> np.ndarray:
+    """ความแข็งคาน 12×12 ในแกนเฉพาะที่ รวมการเสียรูปจากแรงเฉือน
+
+    หน้าตัดไม่สมมาตร (Iyz ≠ 0 เช่น เหล็กฉาก หน้าตัดประกอบที่ชิ้นเยื้องข้าง): สร้างความแข็งในแกนหลัก
+    ที่เอียง θ = ½·atan2(−2Iyz, Iy−Iz) แล้วหมุนกลับมาแกนเฉพาะที่ — ดัดแนวตั้งจะพาด้านข้างไปด้วยตามจริง
+    """
+    if abs(Iyz) > 1e-6 * max(Iy, Iz):
+        th = 0.5 * np.arctan2(-2.0 * Iyz, Iy - Iz)
+        c, s = np.cos(th), np.sin(th)
+        Iu = c * c * Iy + s * s * Iz - 2 * c * s * Iyz          # รอบแกนหลักที่หมุนจาก y
+        Iv = s * s * Iy + c * c * Iz + 2 * c * s * Iyz          # รอบแกนหลักที่หมุนจาก z
+        Asu = 1.0 / (c * c / Asy + s * s / Asz) if Asy > 0 and Asz > 0 else Asy
+        Asv = 1.0 / (s * s / Asy + c * c / Asz) if Asy > 0 and Asz > 0 else Asz
+        Kp = beam_k_local(L, E, G, A, Iu, Iv, J, Asu, Asv)
+        r = np.array([[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]])     # ส่วนประกอบแกนเฉพาะที่ → แกนหลัก
+        T = np.kron(np.eye(4), r)
+        return T.T @ Kp @ T
     K = np.zeros((12, 12))
     K[0, 0] = K[6, 6] = E * A / L
     K[0, 6] = K[6, 0] = -E * A / L

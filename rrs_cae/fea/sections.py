@@ -2,7 +2,11 @@
 
 แกนของหน้าตัด: y แนวนอน (ความกว้าง b) · z แนวตั้ง (ความลึก h)
 Iy = ความเฉื่อยรอบแกน y ใช้กับการดัดในแนวตั้ง (รับน้ำหนักบรรทุก) · Iz = ดัดด้านข้าง
-คิดจากผนังบางมุมฉาก ไม่คิดรัศมีพับ พื้นที่จึงต่างจากตารางผู้ผลิตได้ราว 2–4 %
+· Iyz = ผลคูณความเฉื่อย (ไม่เป็นศูนย์เมื่อหน้าตัดไม่สมมาตร เช่น เหล็กฉาก หน้าตัดประกอบที่ชิ้นเยื้องข้าง)
+คิดรัศมีมุม: เหล็กกล่องมุมนอก 2t มุมใน t (ตรงกับตาราง JIS G3466 เช่น 50×50×2.3 = 4.252 ซม.² 15.86 ซม.⁴)
+เขียน 'box 100x50x3 r6' เพื่อกำหนดรัศมีมุมนอกเอง (r0 = มุมฉาก เช่น กล่องเชื่อมจากแผ่น) · เหล็กพับรัศมีในเท่าความหนา
+ชิ้นสี่เหลี่ยม (parts) แบ่งตามรูปจริง: ผนังตรง + มุมโค้ง (ก้อนเล็กที่ศูนย์ถ่วงของส่วนโค้ง พื้นที่เท่ากัน)
+ค่า A, Iy, Iz, Iyz รวมจากชิ้นเหล่านี้ จึงตรงกับที่ส่งออกไป CalculiX
 """
 from __future__ import annotations
 
@@ -30,6 +34,8 @@ class Section:
     y_max: float        # ระยะจากศูนย์ถ่วงถึงผิวข้างที่ไกลสุด
     dims: dict = field(default_factory=dict)
     parts: list = field(default_factory=list)   # สี่เหลี่ยมที่ประกอบเป็นหน้าตัด (กว้าง y, สูง z, y, z) วัดจากศูนย์ถ่วง
+    Iyz: float = 0.0    # มม.⁴ ผลคูณความเฉื่อย ∫y·z dA
+    draw: list = field(default_factory=list)    # รูปสำหรับวาด (ว่าง = วาดจาก parts) [กว้าง, สูง, y, z, หนาผนัง, กลม]
 
     @property
     def Zy(self) -> float:
@@ -45,50 +51,148 @@ class Section:
 
     def to_dict(self) -> dict:
         return {"name": self.name, "kind": self.kind, "h": self.h, "b": self.b, "t": self.t,
-                "A": self.A, "Iy": self.Iy, "Iz": self.Iz, "J": self.J,
+                "A": self.A, "Iy": self.Iy, "Iz": self.Iz, "Iyz": self.Iyz, "J": self.J,
                 "Zy": self.Zy, "Zz": self.Zz, "kg_m": self.mass_per_m()}
 
 
-def _compose(name, kind, h, b, t, rects, J, Wt, dims) -> Section:
-    """rects = [(กว้าง y, สูง z, ศูนย์ y, ศูนย์ z)] วัดจากมุมล่างซ้ายของกรอบหน้าตัด"""
+def _compose(name, kind, h, b, t, rects, J, Wt, dims, shear_rects=None, draw=None) -> Section:
+    """rects = [(กว้าง y, สูง z, ศูนย์ y, ศูนย์ z)] วัดจากมุมล่างซ้ายของกรอบหน้าตัด
+
+    shear_rects = ชิ้นที่ใช้คิดพื้นที่รับแรงเฉือน (ค่าเดิมแบบมุมฉาก: เอวเต็มระหว่างปีก) ถ้าไม่ให้ใช้ rects
+    draw = สี่เหลี่ยมสำหรับวาด (กรอบเดียวกับ rects) ถ้าไม่ให้วาดจาก rects
+    """
     A = sum(w * d for w, d, _, _ in rects)
     yc = sum(w * d * cy for w, d, cy, _ in rects) / A
     zc = sum(w * d * cz for w, d, _, cz in rects) / A
     Iy = sum(w * d ** 3 / 12 + w * d * (cz - zc) ** 2 for w, d, _, cz in rects)
     Iz = sum(d * w ** 3 / 12 + w * d * (cy - yc) ** 2 for w, d, cy, _ in rects)
-    Asz = sum(w * d for w, d, _, _ in rects if d >= w) or A * 5 / 6
-    Asy = sum(w * d for w, d, _, _ in rects if w > d) or A * 5 / 6
+    Iyz = sum(w * d * (cy - yc) * (cz - zc) for w, d, cy, cz in rects)
+    sr = shear_rects or rects
+    As = sum(w * d for w, d, _, _ in sr)
+    Asz = sum(w * d for w, d, _, _ in sr if d >= w) or As * 5 / 6
+    Asy = sum(w * d for w, d, _, _ in sr if w > d) or As * 5 / 6
     top = max(cz + d / 2 for _, d, _, cz in rects)
     bot = min(cz - d / 2 for _, d, _, cz in rects)
     left = min(cy - w / 2 for w, _, cy, _ in rects)
     right = max(cy + w / 2 for w, _, cy, _ in rects)
+    if abs(Iyz) < 1e-9 * max(Iy, Iz):
+        Iyz = 0.0
     return Section(name, kind, h, b, t, A, Iy, Iz, J, Wt, Asy, Asz,
                    top - zc, zc - bot, max(yc - left, right - yc), dims,
-                   [(w, d, cy - yc, cz - zc) for w, d, cy, cz in rects])
+                   [(w, d, cy - yc, cz - zc) for w, d, cy, cz in rects], Iyz,
+                   [[w, d, cy - yc, cz - zc, 0.0, 0] for w, d, cy, cz in draw] if draw else [])
 
 
-def box(h: float, b: float, t: float, name: str | None = None) -> Section:
-    """เหล็กกล่อง h × b × t"""
-    rects = [(b, t, b / 2, t / 2), (b, t, b / 2, h - t / 2),
-             (t, h - 2 * t, t / 2, h / 2), (t, h - 2 * t, b - t / 2, h / 2)]
+def _bent(pts, t: float, rc: float, closed: bool = False) -> tuple[list, float, float]:
+    """แผ่นหนา t พับตามเส้นกึ่งกลาง pts (เส้นตั้ง/นอนเท่านั้น) รัศมีเส้นกึ่งกลางที่มุมพับ rc
+
+    คืน (ชิ้นสี่เหลี่ยม, ความยาวเส้นกึ่งกลาง, พื้นที่ที่เส้นกึ่งกลางล้อม (เฉพาะรูปปิด))
+    ผนังตรงตัดสั้นลงเท่ารัศมีที่ปลายมุมพับ · มุมโค้ง 90° (วงแหวนรัศมีใน rc−t/2 นอก rc+t/2) แทนด้วยก้อนจัตุรัส
+    พื้นที่เท่าส่วนโค้ง วางที่ศูนย์ถ่วงของส่วนโค้ง — A ตรง ค่า I ต่างจากรูปโค้งจริงไม่ถึง 0.05 %
+    มุมที่รัศมีเล็กกว่า t/2 (หรือขาสั้นเกินรับรัศมี) คิดเป็นมุมฉาก
+    """
+    P = [tuple(map(float, p)) for p in pts]
+    n = len(P)
+    segs = [(P[i], P[(i + 1) % n]) for i in range(n if closed else n - 1)]
+    seg_len = [abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in segs]
+    corners = range(n) if closed else range(1, n - 1)
+    # รัศมีที่มุมนี้รับได้: ไม่เกินครึ่งขาที่มีมุมพับสองปลาย หรือทั้งขาถ้าเป็นขาปลายอิสระ
+    def room(k):
+        both = closed or (0 < k < len(segs) - 1)
+        return seg_len[k] / 2 if both else seg_len[k]
+    def unit(p, q):          # ทิศจาก q ไป p (เส้นตั้ง/นอน)
+        dx, dy = p[0] - q[0], p[1] - q[1]
+        ln = abs(dx) + abs(dy)
+        return dx / ln, dy / ln
+
+    rv = {}
+    for v in corners:
+        k_in, k_out = (v - 1) % len(segs), v % len(segs)
+        r = min(rc, room(k_in), room(k_out))
+        rv[v] = r if r >= t / 2 + 1e-9 else 0.0
+    trim0 = [0.0] * len(segs)
+    trim1 = [0.0] * len(segs)
+    rects, length, arc_area = [], 0.0, 0.0
+    for v in corners:
+        k_in, k_out = (v - 1) % len(segs), v % len(segs)
+        cut = rv[v] if rv[v] > 0 else t / 2
+        trim1[k_in], trim0[k_out] = cut, cut
+        if rv[v] > 0:
+            r = rv[v]
+            ri, ro = r - t / 2, r + t / 2
+            vx, vy = P[v]
+            u1, u2 = unit(P[(v - 1) % n], P[v]), unit(P[(v + 1) % n], P[v])
+            area = math.pi / 4 * (ro * ro - ri * ri)
+            ybar = 4 * (ro ** 3 - ri ** 3) / (3 * math.pi * (ro * ro - ri * ri))
+            cx, cy_ = vx + (u1[0] + u2[0]) * r, vy + (u1[1] + u2[1]) * r          # ศูนย์ส่วนโค้ง
+            sq = math.sqrt(area)
+            rects.append((sq, sq, cx - (u1[0] + u2[0]) * ybar, cy_ - (u1[1] + u2[1]) * ybar))
+            length += math.pi / 2 * r
+            arc_area += (1 - math.pi / 4) * r * r          # เส้นกึ่งกลางโค้งล้อมพื้นที่น้อยกว่ามุมฉาก
+        else:
+            vx, vy = P[v]
+            rects.append((t, t, vx, vy))
+            length += t
+    for k, (a, b) in enumerate(segs):
+        ln = seg_len[k] - trim0[k] - trim1[k]
+        if ln <= 1e-9:
+            continue
+        length += ln
+        if abs(b[1] - a[1]) < 1e-12:              # ผนังนอน
+            s = 1.0 if b[0] > a[0] else -1.0
+            x0 = a[0] + s * trim0[k]
+            rects.append((ln, t, x0 + s * ln / 2, a[1]))
+        else:                                      # ผนังตั้ง
+            s = 1.0 if b[1] > a[1] else -1.0
+            y0 = a[1] + s * trim0[k]
+            rects.append((t, ln, a[0], y0 + s * ln / 2))
+    return rects, length, arc_area
+
+
+def _ro_box(h: float, b: float, t: float, r) -> float:
+    """รัศมีมุมนอกของเหล็กกล่อง: ค่าที่กำหนด หรือ 2t (ไม่เกินครึ่งด้านแคบ)"""
+    if r is None:
+        return min(2 * t, min(h, b) / 2)
+    return float(r)
+
+
+def box(h: float, b: float, t: float, name: str | None = None, r: float | None = None) -> Section:
+    """เหล็กกล่อง h × b × t · r = รัศมีมุมนอก (ไม่ให้ = 2t ตามเหล็กกล่องขึ้นรูปเย็น · 0 = มุมฉาก)"""
+    square = [(b, t, b / 2, t / 2), (b, t, b / 2, h - t / 2),
+              (t, h - 2 * t, t / 2, h / 2), (t, h - 2 * t, b - t / 2, h / 2)]
+    ro = _ro_box(h, b, t, r)
     hm, bm = h - t, b - t
-    J = 2 * t * hm ** 2 * bm ** 2 / (hm + bm)          # Bredt
-    return _compose(name or f"กล่อง {h:g}×{b:g}×{t:g}", "box", h, b, t, rects,
-                    J, 2 * hm * bm * t, {"h": h, "b": b, "t": t})
+    dims = {"h": h, "b": b, "t": t}
+    if r is not None:
+        dims["r"] = float(r)
+    nm = name or (f"กล่อง {h:g}×{b:g}×{t:g}" + (f" r{float(r):g}" if r is not None else ""))
+    if ro <= 0:
+        J = 2 * t * hm ** 2 * bm ** 2 / (hm + bm)          # Bredt มุมฉาก
+        return _compose(nm, "box", h, b, t, square, J, 2 * hm * bm * t, dims)
+    rc = ro - t / 2
+    pts = [(t / 2, t / 2), (b - t / 2, t / 2), (b - t / 2, h - t / 2), (t / 2, h - t / 2)]
+    rects, perim, _ = _bent(pts, t, rc, closed=True)
+    Am = hm * bm - (4 - math.pi) * rc * rc                # พื้นที่ที่เส้นกึ่งกลางผนังล้อม (มุมโค้ง)
+    J = 4 * Am * Am * t / perim                           # Bredt
+    return _compose(nm, "box", h, b, t, rects, J, 2 * Am * t, dims, shear_rects=square)
 
 
 def channel(h: float, b: float, t: float, lip: float = 0.0, name: str | None = None) -> Section:
-    """เหล็กราง / C พับ h × b × t (lip = ความยาวขอบพับ 0 = ไม่มี) เอวตั้ง"""
-    rects = [(t, h, t / 2, h / 2),
-             (b - t, t, t + (b - t) / 2, t / 2), (b - t, t, t + (b - t) / 2, h - t / 2)]
-    length = h + 2 * (b - t)
+    """เหล็กราง / C พับ h × b × t (lip = ความยาวขอบพับ 0 = ไม่มี) เอวตั้ง · รัศมีพับด้านใน = t"""
+    square = [(t, h, t / 2, h / 2),
+              (b - t, t, t + (b - t) / 2, t / 2), (b - t, t, t + (b - t) / 2, h - t / 2)]
     if lip > t:
-        rects += [(t, lip - t, b - t / 2, t + (lip - t) / 2),
-                  (t, lip - t, b - t / 2, h - t - (lip - t) / 2)]
-        length += 2 * (lip - t)
+        square += [(t, lip - t, b - t / 2, t + (lip - t) / 2),
+                   (t, lip - t, b - t / 2, h - t - (lip - t) / 2)]
+        pts = [(b - t / 2, h - lip), (b - t / 2, h - t / 2), (t / 2, h - t / 2), (t / 2, t / 2),
+               (b - t / 2, t / 2), (b - t / 2, lip)]
+    else:
+        pts = [(b, h - t / 2), (t / 2, h - t / 2), (t / 2, t / 2), (b, t / 2)]
+    rects, length, _ = _bent(pts, t, 1.5 * t)
     J = length * t ** 3 / 3
     nm = name or (f"C {h:g}×{b:g}×{lip:g}×{t:g}" if lip > t else f"ราง {h:g}×{b:g}×{t:g}")
-    return _compose(nm, "channel", h, b, t, rects, J, J / t, {"h": h, "b": b, "t": t, "lip": lip})
+    return _compose(nm, "channel", h, b, t, rects, J, J / t, {"h": h, "b": b, "t": t, "lip": lip},
+                    shear_rects=square, draw=square)
 
 
 def cee(h: float, b: float, lip: float, t: float, name: str | None = None) -> Section:
@@ -97,18 +201,22 @@ def cee(h: float, b: float, lip: float, t: float, name: str | None = None) -> Se
 
 
 def hat(h: float, b: float, t: float, flange: float = 0.0, name: str | None = None) -> Section:
-    """กระดูกพับตัวยู h × b × t ปากหงายขึ้นเชื่อมใต้พื้น (flange = ปีกยื่นออกข้างละ)"""
-    rects = [(b, t, flange + b / 2, t / 2),
-             (t, h - t, flange + t / 2, t + (h - t) / 2),
-             (t, h - t, flange + b - t / 2, t + (h - t) / 2)]
-    length = b + 2 * (h - t)
+    """กระดูกพับตัวยู h × b × t ปากหงายขึ้นเชื่อมใต้พื้น (flange = ปีกยื่นออกข้างละ) · รัศมีพับด้านใน = t"""
+    square = [(b, t, flange + b / 2, t / 2),
+              (t, h - t, flange + t / 2, t + (h - t) / 2),
+              (t, h - t, flange + b - t / 2, t + (h - t) / 2)]
+    f = flange
     if flange > 0:
-        rects += [(flange, t, flange / 2, h - t / 2), (flange, t, flange + b + flange / 2, h - t / 2)]
-        length += 2 * flange
+        square += [(flange, t, flange / 2, h - t / 2), (flange, t, flange + b + flange / 2, h - t / 2)]
+        pts = [(0.0, h - t / 2), (f + t / 2, h - t / 2), (f + t / 2, t / 2), (f + b - t / 2, t / 2),
+               (f + b - t / 2, h - t / 2), (2 * f + b, h - t / 2)]
+    else:
+        pts = [(t / 2, h), (t / 2, t / 2), (b - t / 2, t / 2), (b - t / 2, h)]
+    rects, length, _ = _bent(pts, t, 1.5 * t)
     J = length * t ** 3 / 3
     nm = name or (f"ตัวยูมีปีก {h:g}×{b:g}×{t:g} ปีก {flange:g}" if flange > 0 else f"ตัวยู {h:g}×{b:g}×{t:g}")
     return _compose(nm, "hat", h, b + 2 * flange, t, rects, J, J / t,
-                    {"h": h, "b": b, "t": t, "flange": flange})
+                    {"h": h, "b": b, "t": t, "flange": flange}, shear_rects=square, draw=square)
 
 
 def flat(h: float, t: float, name: str | None = None) -> Section:
@@ -123,11 +231,12 @@ def flat(h: float, t: float, name: str | None = None) -> Section:
 
 
 def angle(h: float, b: float, t: float, name: str | None = None) -> Section:
-    """เหล็กฉาก h × b × t (แกนหลักเอียงไม่ได้คิด ใช้กับชิ้นรอง)"""
-    rects = [(t, h, t / 2, h / 2), (b - t, t, t + (b - t) / 2, t / 2)]
-    J = (h + b - t) * t ** 3 / 3
+    """เหล็กฉาก h × b × t (ขาตั้งอยู่ซ้าย ขานอนอยู่ล่าง) · รัศมีด้านใน = t · คิดผลคูณความเฉื่อย Iyz"""
+    square = [(t, h, t / 2, h / 2), (b - t, t, t + (b - t) / 2, t / 2)]
+    rects, length, _ = _bent([(t / 2, h), (t / 2, t / 2), (b, t / 2)], t, 1.5 * t)
+    J = length * t ** 3 / 3
     return _compose(name or f"ฉาก {h:g}×{b:g}×{t:g}", "angle", h, b, t, rects, J, J / t,
-                    {"h": h, "b": b, "t": t})
+                    {"h": h, "b": b, "t": t}, shear_rects=square, draw=square)
 
 
 def ibeam(h: float, b: float, tw: float, tf: float, name: str | None = None) -> Section:
@@ -159,6 +268,8 @@ def draw_rects(s: Section) -> list:
     """
     if s.dims.get("draw"):
         return [list(r) for r in s.dims["draw"]]
+    if s.draw:
+        return [list(r) for r in s.draw]
     if s.kind == "box":
         return [[s.b, s.h, 0.0, 0.0, s.t, 0]]
     if s.kind == "pipe":
@@ -169,10 +280,22 @@ def draw_rects(s: Section) -> list:
 
 
 def rotated(s: Section) -> Section:
-    """วางหน้าตัดนอน (หมุน 90°) — สลับแกนตั้งกับแกนนอน"""
+    """วางหน้าตัดนอน (หมุน 90°) — สลับแกนตั้งกับแกนนอน
+
+    ชิ้นสี่เหลี่ยมสลับ y↔z (เป็นภาพสะท้อนของการหมุน ซึ่งค่า A, I, Iyz และความเค้นสูงสุดเท่ากัน)
+    ระยะถึงผิวบน/ล่างคิดจากชิ้นจริง เพื่อให้ผิวบนแนบพื้นพอดีเมื่อหน้าตัดไม่สมมาตร (ฉากวางนอน รางวางนอน)
+    """
+    parts = [(d, w, cz, cy) for w, d, cy, cz in s.parts]
+    if s.kind == "pipe" or not parts:
+        zt = zb = s.y_max
+        ym = max(s.z_top, s.z_bot)
+    else:
+        zt = max(cz + d / 2 for _, d, _, cz in parts)
+        zb = -min(cz - d / 2 for _, d, _, cz in parts)
+        ym = max(max(abs(cy - w / 2), abs(cy + w / 2)) for w, _, cy, _ in parts)
     return Section(s.name + " (นอน)", s.kind, s.b, s.h, s.t, s.A, s.Iz, s.Iy, s.J, s.Wt,
-                   s.Asz, s.Asy, s.y_max, s.y_max, max(s.z_top, s.z_bot), dict(s.dims, rot=1),
-                   [(d, w, cz, cy) for w, d, cy, cz in s.parts])
+                   s.Asz, s.Asy, zt, zb, ym, dict(s.dims, rot=1), parts, s.Iyz,
+                   [[d, w, cz, cy, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
 
 
 def compound(items: list, name: str | None = None) -> Section:
@@ -182,6 +305,9 @@ def compound(items: list, name: str | None = None) -> Section:
     zc = sum(s.A * dz for s, _, dz in items) / A
     Iy = sum(s.Iy + s.A * (dz - zc) ** 2 for s, _, dz in items)
     Iz = sum(s.Iz + s.A * (dy - yc) ** 2 for s, dy, _ in items)
+    Iyz = sum(s.Iyz + s.A * (dy - yc) * (dz - zc) for s, dy, dz in items)
+    if abs(Iyz) < 1e-9 * max(Iy, Iz):
+        Iyz = 0.0
     J = sum(s.J for s, _, _ in items)
     top = max(dz + s.z_top for s, _, dz in items)
     bot = min(dz - s.z_bot for s, _, dz in items)
@@ -194,7 +320,7 @@ def compound(items: list, name: str | None = None) -> Section:
                    items[0][0].t, A, Iy, Iz, J, J / max(s.J / s.Wt for s, _, _ in items),
                    sum(s.Asy for s, _, _ in items), sum(s.Asz for s, _, _ in items),
                    top - zc, zc - bot, max(yc - left, right - yc), {"items": len(items), "yc": yc, "zc": zc, "draw": shapes},
-                   parts)
+                   parts, Iyz)
 
 
 def _split(text: str) -> list[tuple[str, float, float]]:
@@ -280,6 +406,8 @@ def _piece(text: str) -> dict:
         size = f"{g(d['h'])}×{g(d['b'])} เอว {g(d['tw'])} ปีก {g(d['tf'])} มม."
     else:
         size = f"{g(d['h'])}×{g(d['b'])} หนา {g(d['t'])} มม." + (f" ปีก {g(d['flange'])}" if d.get("flange") else "")
+        if kind == "box" and "r" in d:
+            size += " มุมฉาก" if d["r"] == 0 else f" มุมนอกรัศมี {g(d['r'])}"
     if kind != "c":
         d.pop("lip", None)
     if not d.get("flange"):
@@ -303,6 +431,11 @@ def _sane(kind: str, d: dict, spec) -> None:
     why = None
     if kind == "box" and 2 * t >= min(d["h"], d["b"]):
         why = f"ผนังหนา {g(t)} มม. สองข้างรวมกันเท่ากับหรือเกินขนาด {g(min(d['h'], d['b']))} มม. (ถ้าเป็นแท่งตันให้ใช้ flat)"
+    elif kind == "box" and d.get("r") is not None and d["r"] != 0 \
+            and not (t - 1e-9 <= d["r"] <= min(d["h"], d["b"]) / 2 + 1e-9):
+        raise ValueError(f"หน้าตัด '{spec}' เป็นไปไม่ได้: รัศมีมุมนอก r{g(d['r'])} ต้องไม่น้อยกว่าความหนา {g(t)} มม. "
+                         f"และไม่เกินครึ่งด้านแคบ {g(min(d['h'], d['b']) / 2)} มม. "
+                         "(ไม่ใส่ r = 2 เท่าความหนาตามเหล็กกล่องทั่วไป · r0 = มุมฉาก เช่น กล่องเชื่อมจากแผ่น)")
     elif kind == "pipe" and 2 * t >= d["d"]:
         why = f"ผนังหนา {g(t)} มม. สองข้างรวมกันเท่ากับหรือเกินเส้นผ่านศูนย์กลาง {g(d['d'])} มม."
     elif kind in ("channel", "c") and (t >= d["b"] or 2 * t >= d["h"]):
@@ -333,8 +466,11 @@ def parse(spec) -> Section:
         vals = [float(spec[k]) for k in keys.split()]
         if min(vals) <= 0:
             raise ValueError(f"หน้าตัด '{spec}' มีค่าที่ไม่มากกว่าศูนย์")
-        _sane(kind, dict(zip(keys.split(), vals)), spec)
-        s = fn(*vals)
+        d = dict(zip(keys.split(), vals))
+        if kind == "box" and spec.get("r") not in (None, ""):
+            d["r"] = float(spec["r"])
+        _sane(kind, d, spec)
+        s = fn(*vals, r=d["r"]) if "r" in d else fn(*vals)
         return rotated(s) if spec.get("rot") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
     if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
@@ -345,6 +481,14 @@ def parse(spec) -> Section:
     rot = txt.endswith("@90")
     if rot:
         txt = txt[:-3].strip()
+    rr = re.match(r"^(.*?)\s+r\s*([0-9.]+)$", txt)        # รัศมีมุมนอกของเหล็กกล่อง: 'box 100x50x3 r6'
+    radius = None
+    if rr:
+        txt = rr.group(1).strip()
+        try:
+            radius = float(rr.group(2))
+        except ValueError:
+            raise ValueError(f"หน้าตัด '{spec}': รัศมีมุม r ต้องเป็นตัวเลข เช่น r6") from None
     m = re.match(r"^([a-z]+)\s*([0-9.x\s]+)$", txt)
     if not m or m.group(1) not in _KINDS:
         raise ValueError(f"ไม่รู้จักหน้าตัด '{spec}' — ตัวอย่าง: box 100x50x2.3, c 180x70x20x3, "
@@ -360,6 +504,12 @@ def parse(spec) -> Section:
         raise ValueError(f"หน้าตัด '{spec}' ต้องมี {len(keys.split())} ค่า ({keys.replace(' ', ' × ')})")
     if min(nums) <= 0:
         raise ValueError(f"หน้าตัด '{spec}' มีค่าที่ไม่มากกว่าศูนย์")
-    _sane(kind, dict(zip(keys.split(), nums)), spec)
-    s = fn(*nums)
+    d = dict(zip(keys.split(), nums))
+    if radius is not None:
+        if kind != "box":
+            raise ValueError(f"หน้าตัด '{spec}': กำหนดรัศมีมุม r ได้เฉพาะเหล็กกล่อง (box) — "
+                             "เหล็กพับคิดรัศมีด้านในเท่าความหนาให้เอง")
+        d["r"] = radius
+    _sane(kind, d, spec)
+    s = fn(*nums, r=radius) if radius is not None else fn(*nums)
     return rotated(s) if rot else s

@@ -294,7 +294,7 @@ def _section_stock(pieces: list, stock: dict) -> dict:
     for q in pieces:
         d, kind = q["dims"], q["kind"]
         if kind in ("box", "pipe"):
-            key = (kind, tuple(sorted(v for k, v in d.items() if k != "t")), d["t"])
+            key = (kind, tuple(sorted(v for k, v in d.items() if k not in ("t", "r"))), d["t"])   # รัศมีมุมที่วัดได้ไม่ใช่ขนาดใหม่
             ok = any(k == key[0] and s == key[1] and abs(t - key[2]) < 0.011 for k, s, t in tubes)
             why = "ไม่มีขนาดนี้ในรายการท่อ/เหล็กกล่อง"
         elif kind in assist.BENT or kind == "flat":

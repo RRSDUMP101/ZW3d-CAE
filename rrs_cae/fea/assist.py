@@ -97,6 +97,12 @@ def _norm(text) -> str:
     return " ".join(str(text).strip().lower().replace("×", "x").split())
 
 
+def _nums(piece: str, kind: str) -> list:
+    """ตัวเลขขนาดของชิ้นเดียว 'box 100x50x3 r6' → [100, 50, 3] (ไม่นับรัศมีมุม r)"""
+    body_ = re.sub(r"\s+r\s*[0-9.]+\s*$", "", piece.strip())[len(kind):]
+    return [float(v) for v in body_.replace(" ", "").split("x") if v]
+
+
 def _sec(text):
     try:
         return sx.parse(text)
@@ -112,7 +118,7 @@ def compact(text) -> bool:
         return False
     for piece, _, _ in pieces:
         kind = piece.split()[0]
-        n = [float(v) for v in piece[len(kind):].replace(" ", "").split("x") if v]
+        n = _nums(piece, kind)
         if kind == "box" and max(n[0], n[1]) / n[2] > 50:
             return False
         if kind == "channel" and (n[0] / n[2] > 60 or (n[1] - n[2]) / n[2] > 16):
@@ -136,7 +142,7 @@ def bendable(text, bend_t: float = 6.0) -> bool:
         kind = piece.split()[0]
         if kind not in BENT:
             continue
-        n = [float(v) for v in piece[len(kind):].replace(" ", "").split("x") if v]
+        n = _nums(piece, kind)
         t = n[2] if kind == "hat" else n[-1]                 # ตัวยูมีปีก: hat สูง×กว้าง×หนา×ปีก
         if t > bend_t + 1e-6:
             return False
@@ -197,7 +203,7 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
                     if sx.parse(t2).b <= sx.parse(t).b + 1e-6:
                         out.append((sx.add_piece(t, t2, "under"), "replace"))
         if kind in BENT:                           # ชิ้นพับ (โรงงานพับชิ้นนี้อยู่แล้ว): ชนิดเดิม ความหนาตามแผ่นที่มี ลึกขึ้นทีละ 10 มม.
-            nums = [float(v) for v in first[len(kind):].replace(" ", "").split("x") if v]
+            nums = _nums(first, kind)
             for dh in range(-40, int(room) + 1, 10):
                 for t in plates:
                     if nums[0] + dh >= 40 and t >= 1.2:
