@@ -163,6 +163,7 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
     parts.append(("ฝาหน้า", rect(s["front_t"], s["front_h"]), W, (L - s["front_t"], 0, -W / 2), *ACROSS))
     parts.append(("กล่องเครื่องมือ", box(300, 400, 2), 500, (900, -tf - h - rh - 380, W / 2 - 520), *ACROSS))
     parts.append(("แผ่นกันโคลน", rect(5, 250), 300, (400, -350, -W / 2 + 20), *ACROSS))
+    parts.extend(s.get("extra", []))             # ชิ้นเพิ่มของชุดทดสอบ: (ชื่อ, หน้าตัด, ยาว, จุดวาง, แกน z, แกน x)
 
     root_axes, kids = [w.axis()], []
     for i, (name, loops, length, origin, zdir, xdir) in enumerate(parts):

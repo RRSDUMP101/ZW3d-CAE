@@ -434,6 +434,14 @@ ok("สลับหน้า-ท้าย: ตำแหน่งคานขว�
 r4 = recognize.recognize(cad, "trailer")
 ok("เลือกชนิดงานเองได้ และเตือนค่าที่อ่านจากแบบไม่ได้", r4["spec"]["kind"] == "trailer" and r4["spec"]["tow"]["axle_x"] == 1560
    and any("เพลา" in w for w in r4["warnings"]))
+# หางลาก: คันลากที่ยื่นเลยหน้าตู้ → อ่านตำแหน่งหัวลากและจุดยึดจากแบบ (เพลาไม่มีล้อในแบบ จึงยังเป็นค่าประมาณ)
+r5 = recognize.recognize(step.read(stepgen.flat_tray({"extra": [
+    ("คันลาก", stepgen.box(100, 50, 3), 2200, (3000 - 700, -3 - 60 - 100 - 100, 25), (1, 0, 0), (0, 0, -1))]})))
+t5 = r5["spec"].get("tow") or {}
+ok("หางลาก: รู้ชนิดงานจากคันลาก และอ่านหัวลาก/จุดยึดคันลากจากแบบ", r5["info"]["kind"] == "trailer"
+   and (t5.get("coupling_x"), t5.get("attach_x"), t5.get("tongue")) == (-1500, 700, True)
+   and any("หัวลากและคันลากอ่านจากแบบ" in w_ for w_ in r5["warnings"])
+   and any("ชุดเพลาอ่านจากแบบไม่ได้" in w_ for w_ in r5["warnings"]), f'{t5} {r5["info"]["kind"]}')
 zs = sx.parse("hat 77x52.5x1.5x28.5")
 ok("หน้าตัดตัวยูมีปีกจากแบบจริงอ่านเป็นค่าหน้าตัดได้", abs(zs.b - 109.5) < 1e-9 and zs.Iy > sx.parse("hat 77x52.5x1.5").Iy)
 # หน้าตัดไม่สมมาตร (ตัว Z ปีกไม่เท่า) แทนด้วยรางปีกเท่าที่โมดูลัสหน้าตัดเท่าของจริง

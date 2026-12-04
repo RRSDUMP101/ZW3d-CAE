@@ -80,7 +80,10 @@ def transform(ax_x: int, ax_y: int, up: int, front_low: bool, up_sign: float,
 
 
 def build(solids: list, A: np.ndarray, b: np.ndarray, budget: int = 60000) -> dict | None:
-    """solids = [{"name", "role", "raw": ชิ้นจาก step.read(faces=True)}] → ข้อมูลวาดภาพ หรือ None ถ้าไม่มีผิว"""
+    """solids = [{"name", "role", "raw": ชิ้นจาก step.read(faces=True)}] → ข้อมูลวาดภาพ หรือ None ถ้าไม่มีผิว
+
+    "view" (ถ้ามี) = กลุ่มของโมเดลคำนวณที่ชิ้นนี้ตรงกับ ใช้แทน role ตอนลงสีผล เช่น คันลากของหางลาก
+    """
     P = []                     # ท่อนผิว: [ชิ้น, ธง, แนวตั้งฉาก, สี, วง, ขอบจริง, เส้นทแยง, ความกว้างโดยประมาณ]
     info, cols, col_ix = [], [], {}
     for s in solids:
@@ -89,7 +92,7 @@ def build(solids: list, A: np.ndarray, b: np.ndarray, budget: int = 60000) -> di
             continue
         pts = fc["pts"] @ A.T + b
         si = len(info)
-        info.append({"n": (s["name"] or "")[:40], "r": s["role"],
+        info.append({"n": (s["name"] or "")[:40], "r": s.get("view") or s["role"],
                      "b": [round(float(v), 1) for v in (*pts.min(axis=0), *pts.max(axis=0))]})
         rl, o, ri = fc["rings"], 0, 0
         for nring, nrm, flag, col in fc["polys"]:

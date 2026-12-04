@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -211,6 +212,7 @@ def _mass(s: dict) -> float:
 
 FRONT_WORDS = ("หน้า", "front", "หัว")
 REAR_WORDS = ("ท้าย", "หลัง", "rear", "back", "tail")
+WHEEL_WORDS = ("ล้อ", "ยาง", "wheel", "tyre", "tire")
 KIND_WORDS = {"trailer": ("หางลาก", "trailer", "เพลา", "axle", "คันลาก", "drawbar"),
               "dump": ("ดั้ม", "ดัมพ์", "ดัมป์", "dump", "กระบอก", "hoist", "tipper")}
 
@@ -260,6 +262,15 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     tf = float(main["hi"][up] - main["lo"][up])
     floor = [s for s in solids if plate(s, 100.0)[0] == up and abs((s["lo"][up] + s["hi"][up]) / 2 - level) < 6.0
              and abs((s["hi"][up] - s["lo"][up]) - tf) <= max(0.3, 0.25 * tf)]
+    # แผ่นลาย (ตีนไก่/ปั๊มนูน): ความสูงรวมลายไม่ใช่ความหนา — ใช้ระยะระหว่างผิวเรียบสองหน้าของเนื้อแผ่น ไม่งั้นพื้นแข็งและหนักเกินจริง
+    pl_m = main["planes"]
+    t_sheet = _thickness(pl_m, 12.0) if len(pl_m) else None
+    if t_sheet and t_sheet < tf - 0.25:
+        flat = pl_m[np.abs(pl_m[:, up]) > 0.999]
+        flat = flat[np.argsort(-flat[:, 4])[:2]]
+        if len(flat) == 2 and abs(abs(flat[0, 5 + up] - flat[1, 5 + up]) - t_sheet) < 0.1:
+            warnings.append(f"แผ่นพื้นเป็นแผ่นลาย: สูงรวมลาย {tf:.1f} มม. เนื้อแผ่นหนา {t_sheet:g} มม. — คำนวณด้วยความหนาเนื้อแผ่น")
+            level, tf = float(flat[0, 5 + up] + flat[1, 5 + up]) / 2, float(t_sheet)
     flo, fhi = np.min([s["lo"] for s in floor], axis=0), np.max([s["hi"] for s in floor], axis=0)
     hor = [i for i in range(3) if i != up]
     ax_x, ax_y = (hor[0], hor[1]) if fhi[hor[0]] - flo[hor[0]] >= fhi[hor[1]] - flo[hor[1]] else (hor[1], hor[0])
@@ -496,7 +507,48 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         half = spec["payload_kg"] / 2
         spec["pallets"] = [{"kg": half, "x": ri(L * 0.25), "a": 1200, "b": 1000},
                            {"kg": half, "x": ri(L * 0.75), "a": 1200, "b": 1000}]
-        warnings.append("ตำแหน่งชุดเพลา หัวลาก และคันลากอ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
+        guess = []
+        # เพลา: อ่านจากล้อในแบบ (ชิ้นกลมตั้งอยู่ข้างหรือใต้ตู้) · แบบไม่มีหูแหนบ จึงคิดจุดรับแหนบที่แนวเพลา
+        axles: list[float] = []
+        for s_ in solids:
+            fc = s_["raw"].get("faces")                       # ชิ้นกลมมีจุดยอดแค่ที่ตะเข็บ — กรอบจริงต้องวัดจากผิว
+            if s_["role"] == "floor" or not s_["raw"].get("ncurved") or fc is None or not len(fc["pts"]):
+                continue
+            bx = {"lo": fc["pts"].min(axis=0), "hi": fc["pts"].max(axis=0)}
+            (x0, x1), (z0, z1) = x_of(bx), z_of(bx)
+            dia, wid = x1 - x0, float(bx["hi"][ax_y] - bx["lo"][ax_y])
+            yc = float(bx["hi"][ax_y] + bx["lo"][ax_y]) / 2 - y_mid
+            nm = (s_["name"] or "").lower()
+            if (400 <= dia <= 1400 and abs(dia - (z1 - z0)) <= 0.06 * dia and wid <= 0.7 * dia and z1 < 150
+                    and (any(w in nm for w in WHEEL_WORDS) or abs(yc) > 0.35 * W)):
+                cx = (x0 + x1) / 2
+                if 0 < cx < L and not any(abs(cx - a_) < 80 for a_ in axles):
+                    axles.append(cx)
+        if axles:
+            axles.sort()
+            spec["tow"]["axle_x"] = ri((axles[0] + axles[-1]) / 2)
+            spec["tow"]["hanger_dx"] = ri((axles[-1] - axles[0]) / 2)
+            warnings.append(f"ตำแหน่งเพลาอ่านจากล้อในแบบ: {len(axles)} เพลาที่ {' · '.join(f'{ri(a_):,}' for a_ in axles)} มม. จากหน้าตู้"
+                            " — จุดรับแหนบคิดที่แนวเพลา แก้ได้ถ้าหูแหนบอยู่ตำแหน่งอื่น")
+        else:
+            guess.append("ชุดเพลา")
+        # คันลาก: ชิ้นใต้พื้นที่ยื่นเลยหน้าตู้ · หัวลาก = ปลายหน้าสุด · จุดยึด = ปลายที่สอดใต้ตู้
+        bars = [s_ for s_ in solids if s_["role"] != "floor" and s_["x"][0] < -400 and s_["z"][1] < 100]
+        if bars:
+            arms = [s_ for s_ in bars if s_["x"][1] > 50]
+            for s_ in bars:
+                s_["view"] = "drawbar"                        # ภาพ 3 มิติ: ลงสีผลของคันลากบนชิ้นจริง
+            spec["tow"]["coupling_x"] = ri(min(s_["x"][0] for s_ in bars))
+            if arms:
+                spec["tow"]["attach_x"] = ri(min(max(s_["x"][1] for s_ in arms), 0.4 * L))
+            spec["tow"]["tongue"] = any(abs(s_["y"][0] + s_["y"][1]) < 120 and s_["y"][1] - s_["y"][0] < 160 and s_["x"][1] > 50
+                                        for s_ in bars)
+            warnings.append(f"หัวลากและคันลากอ่านจากแบบ: หัวลากอยู่หน้าตู้ {-spec['tow']['coupling_x']:,} มม. คันลากยึดถึง "
+                            f"{spec['tow']['attach_x']:,} มม. — หน้าตัดคันลากยังเป็นค่าตั้งต้น ({spec['tow']['drawbar']}) ตรวจให้ตรงแบบ")
+        else:
+            guess.append("หัวลากและคันลาก")
+        if guess:
+            warnings.append(f"ตำแหน่ง{' '.join(guess)}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
     if not front_known:
         warnings.append("ดูไม่ออกว่าด้านไหนเป็นหน้ากระบะ — ถ้าตำแหน่งกลับหน้าหลัง ให้กด \"สลับหน้า-ท้าย\"")
     used_sec = {v for grp in (spec.get("cross"), spec.get("rails"), spec.get("spine"), spec.get("edge")) if grp
@@ -534,6 +586,12 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         g["kg"], g["x"] = round(g["kg"], 1), sorted(g["x"])
     structure = [g for g in summary if g["role"] not in ("other", "long")]
     rest = [g for g in summary if g["role"] in ("other", "long")]
+    for g in rest:                                           # แท่งตันขนาดใหญ่มักเป็นรูปย่อของเหล็กรูปพรรณ — น้ำหนักตามแบบจะเกินจริง
+        dims = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", g["sec"] or "")]
+        if g["role"] == "long" and (g["sec"] or "").startswith("flat") and len(dims) >= 2 and min(dims) >= 20 and g["kg"] >= 60:
+            warnings.append(f"ชิ้น \"{g['names'][0] if g['names'] else 'คานตามยาว'}\" ({g['n']} ชิ้น) ในแบบเป็นแท่งตัน "
+                            f"{dims[0]:g} × {dims[1]:g} มม. จึงคิดน้ำหนัก {g['kg']:,.0f} กก. — ถ้าของจริงเป็นเหล็กกล่องหรือเหล็กรูปพรรณ "
+                            f"น้ำหนักจริงจะน้อยกว่านี้ ให้ลดค่า \"น้ำหนักส่วนที่ไม่อยู่ในโมเดล\" ในฟอร์ม")
     from ..fea import sections as sx
     sec_names = {}
     for g in structure:                                      # ชื่อหน้าตัดภาษาไทย ให้ผู้ใช้อ่านง่ายกว่ารหัส
