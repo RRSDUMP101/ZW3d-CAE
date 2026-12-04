@@ -866,6 +866,14 @@ class Handler(BaseHTTPRequestHandler):
                        {"Content-Disposition": 'attachment; filename="RRSZW3D_addon.zip"'})
             return
 
+        if self.command in ("GET", "HEAD") and u.path == "/help/measure":
+            # ขั้นตอนวัดของจริงฉบับเต็ม + แบบฟอร์มจดผล — มากับโปรแกรม (web/measure_th.md) เปิดได้ทุกเครื่องที่ติดตั้ง
+            from . import mdpage
+            md = (WEB / "measure_th.md").read_text(encoding="utf-8")
+            self._send(200, mdpage.page(md, "วิธีวัดของจริงเทียบกับโปรแกรม", __version__).encode("utf-8"),
+                       "text/html; charset=utf-8")
+            return
+
         if self.command == "GET" and u.path == "/api/backup":
             with LOCK:
                 fname, data = backup_download()

@@ -21,6 +21,48 @@ MIGRATED_EXTRA_AT = ("แบบนี้บันทึกจากโปรแ�
                      "ถ้าน้ำหนักนี้เป็นผนัง ตู้ หรือฝา ให้เลือกวางรอบขอบพื้น")
 
 
+EXAMPLE_ASSUMED = {
+    "dump": [
+        {"t": "ค่าตัวอย่าง: ขนาดพื้นและความสูงฝาข้างไม่ใช่แบบจริง — แก้ให้ตรงแบบที่จะผลิต",
+         "p": ["L", "W", "sides.h"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: ความหนาพื้นและหน้าตัดคานขวาง คานยาว คานขอบ ไม่ใช่แบบจริง",
+         "p": ["floor.t", "cross.sec", "rails.sec", "edge.sec"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: ตำแหน่งบานพับท้าย หัวกระบอก และมุมกระบอก ไม่ใช่แบบจริง",
+         "p": ["lift.hinge_x", "lift.cyl_x", "lift.cyl_angle"], "k": "example"},
+        {"t": "ค่าตัวอย่าง: น้ำหนักบรรทุกพิกัดยังไม่ได้กำหนดตามงานจริง", "p": ["payload_kg"], "k": "example"},
+    ],
+}
+# ค่าตัวอย่างของปุ่ม "กระบะดั้มพ์" (เหมือนกันในรุ่น 2.11 และ 2.12 — ชุดทดสอบตรวจว่าตรงกับ body.defaults("dump"))
+# ดั้มพ์ที่บันทึกก่อน 2.12 ด้วยค่าเหล่านี้ทุกช่อง = แบบตัวอย่าง: ติดรายการ "ค่าตัวอย่าง" ให้เหมือนแบบใหม่จากหน้าจอ
+DUMP_EXAMPLE = {"L": 2400, "W": 1750, "sides.h": 400, "floor.t": 3.0, "cross.sec": "hat 60x60x3",
+                "rails.sec": "box 100x50x3.2", "edge.sec": "channel 75x40x3", "lift.hinge_x": 2250, "lift.cyl_x": 900,
+                "lift.cyl_angle": 50, "payload_kg": 1800}
+
+
+def _same(v, ex) -> bool:
+    if v is None or v == "":                           # ไม่ได้กรอก = ค่าตั้งต้น (ค่าตัวอย่าง)
+        return True
+    if isinstance(ex, str):
+        return " ".join(str(v).lower().split()) == ex
+    try:
+        return abs(float(v) - float(ex)) < 1e-6
+    except (TypeError, ValueError):
+        return False
+
+
+def is_dump_example(spec: dict) -> bool:
+    """แบบดั้มพ์นี้ใช้ค่าตัวอย่างของโปรแกรมทุกช่องที่เป็นขนาด หน้าตัด ตำแหน่งยก และน้ำหนักบรรทุก"""
+    if not isinstance(spec, dict) or spec.get("kind") != "dump":
+        return False
+    for path, ex in DUMP_EXAMPLE.items():
+        v = spec
+        for k in path.split("."):
+            v = v.get(k) if isinstance(v, dict) else None
+        if not _same(v, ex):
+            return False
+    return True
+
+
 def version_of(spec: dict) -> int:
     try:
         return int((spec or {}).get("v") or 0)
@@ -49,6 +91,11 @@ def migrate_saved(spec):
             heavy = True
         if heavy:
             notes.append({"t": MIGRATED_EXTRA_AT, "p": ["extra_at"], "k": "migrated"})
+    # ดั้มพ์ที่บันทึกก่อน 2.12 จากค่าตัวอย่างโดยไม่ได้แก้ (2.11 ยังไม่มีป้ายค่าตัวอย่าง): ติดรายการค่าตัวอย่าง
+    # ให้จอและรายงานขึ้นแถบแดง "ห้ามใช้อ้างอิงการผลิต" จนกว่าผู้ใช้จะแก้หรือยืนยันทีละเรื่อง
+    if ver < 2 and is_dump_example(out) and not any(isinstance(a, dict) and a.get("k") == "example"
+                                                    for a in out.get("assumed") or []):
+        notes.extend(dict(a) for a in EXAMPLE_ASSUMED["dump"])
     if notes:
         have = {a.get("t") for a in out.get("assumed") or [] if isinstance(a, dict)}
         out["assumed"] = list(out.get("assumed") or []) + [a for a in notes if a["t"] not in have]

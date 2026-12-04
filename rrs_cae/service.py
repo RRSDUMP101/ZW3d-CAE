@@ -149,8 +149,19 @@ CAD_KEYS = ("L", "W", "floor", "cross", "rails", "edge", "spine", "front", "side
 CAD_KEYS_NEW = ("inner", "lower")      # เพิ่มภายหลัง: นับเฉพาะเมื่อมี ลายเซ็นของแบบที่นำเข้าไว้ก่อนหน้าจึงไม่เปลี่ยน
 
 
-def cad_sig(spec: dict) -> str:
-    """ลายเซ็นของรูปทรงโครงสร้างตอนนำเข้าจากไฟล์แบบ — ใช้บอกว่าแบบถูกแก้หลังนำเข้าหรือยัง (ภาพจาก CAD จะไม่ตรงกับที่คำนวณ)"""
+# ค่าตั้งต้นที่รุ่นหลังเติมให้ในหมวดรูปทรง (normalize) — แบบที่นำเข้าก่อนมีค่านี้ ลายเซ็นตอนนำเข้าไม่มีค่านี้
+# floor.weld = "continuous" เพิ่มใน 2.12: แบบที่นำเข้าใน 2.11 ไม่ได้แก้อะไรต้องไม่ขึ้นว่า "แก้แบบหลังนำเข้าแล้ว"
+SIG_LATER_DEFAULTS = (("weld", "continuous"),)
+
+
+def cad_changed(spec: dict, sig: str) -> bool:
+    """แบบถูกแก้หลังนำเข้าหรือไม่ — เทียบได้ทั้งลายเซ็นของรุ่นนี้ และของรุ่นก่อนที่ยังไม่มีค่าตั้งต้นที่เพิ่มทีหลัง"""
+    return sig not in (cad_sig(spec), cad_sig(spec, legacy=True))
+
+
+def cad_sig(spec: dict, legacy: bool = False) -> str:
+    """ลายเซ็นของรูปทรงโครงสร้างตอนนำเข้าจากไฟล์แบบ — ใช้บอกว่าแบบถูกแก้หลังนำเข้าหรือยัง (ภาพจาก CAD จะไม่ตรงกับที่คำนวณ)
+    legacy = ลายเซ็นแบบรุ่นก่อน 2.12 (ไม่นับค่าตั้งต้นใน SIG_LATER_DEFAULTS)"""
     import hashlib
     import json
     try:
@@ -163,7 +174,8 @@ def cad_sig(spec: dict) -> str:
         if isinstance(v, (int, float)):
             return round(float(v), 4)
         if isinstance(v, dict):                 # structural = True เป็นค่าตั้งต้น ฟอร์มเติมให้เอง ไม่ถือว่าแก้แบบ
-            return {k: canon(x) for k, x in v.items() if not (k == "structural" and x is True)}
+            return {k: canon(x) for k, x in v.items() if not (k == "structural" and x is True)
+                    and not (legacy and (k, x) in SIG_LATER_DEFAULTS)}
         if isinstance(v, (list, tuple)):
             return [canon(x) for x in v]
         return str(v)
@@ -191,7 +203,7 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     res["answers"] = assist.answers(res)
     cad = res["spec"].get("cad")
     if isinstance(cad, dict) and cad.get("sig"):
-        res["cad_changed"] = cad_sig(res["spec"]) != cad["sig"]
+        res["cad_changed"] = cad_changed(res["spec"], cad["sig"])
     res["pending"] = fea_pending(res)
     res["example"] = _fea_body().is_example(res["spec"])       # ค่าตัวอย่างของโปรแกรม: รายงานต้องประทับว่าห้ามใช้ผลิต
     with db:
@@ -258,6 +270,22 @@ def fea_offstock(con, res: dict) -> list:
     return sorted(g for g in (res.get("materials") or {}) if g not in have)
 
 
+NEW_METHODS = (2, 12)     # รุ่นที่วิธีคิดเปลี่ยน (รัศมีมุม จุดยึดยุบได้ แผ่นพื้นยุบมาก) — ผลที่บันทึกก่อนนี้ต้องวิเคราะห์ใหม่ก่อนใช้
+
+
+def fea_prog_version(sm: dict | None) -> tuple:
+    """รุ่นโปรแกรมที่คำนวณผลที่บันทึกไว้ — ผลที่บันทึกก่อน 2.12 ไม่มีเลขรุ่น = (0,)"""
+    try:
+        return tuple(int(x) for x in str((sm or {}).get("program_version") or "0").split(".")[:2])
+    except ValueError:
+        return (0,)
+
+
+def fea_old_method(sm: dict | None) -> bool:
+    """ผลที่บันทึกนี้คำนวณด้วยวิธีของโปรแกรมรุ่นก่อน 2.12 (ทะเบียนแบบ ประวัติ และการเทียบต้องบอก ไม่ใช่เฉพาะรายงาน)"""
+    return bool(sm) and fea_prog_version(sm) < NEW_METHODS
+
+
 def fea_models(con) -> list[dict]:
     out = []
     for r in repo.fea_models(con):
@@ -270,7 +298,8 @@ def fea_models(con) -> list[dict]:
                     "payload_kg": r["spec"].get("payload_kg"),
                     "body_kg": (sm.get("mass") or {}).get("body_kg"),
                     "min_sf": (sm.get("min_sf") or {}).get("value"),
-                    "worst": sm.get("worst")})
+                    "worst": sm.get("worst"), "old_method": fea_old_method(sm),
+                    "program_version": sm.get("program_version")})
     return out
 
 

@@ -25,6 +25,17 @@ const FEA = (() => {
   const govTxt = g => (g === "defl" ? "พื้นยุบ" : "ความเค้นของแผ่นพื้น");
   // ร้อยละเทียบเกณฑ์ออกแบบ: ผ่าน/ก้ำกึ่งปัดลง เกินเกณฑ์ปัดขึ้น — 99.9 % ที่ผ่านไม่แสดงเป็น 100 % (ตรงกับ body.pct)
   const upct = u => (u > 1 ? Math.ceil(u * 100 - 1e-9) : Math.floor(u * 100 + 1e-9));
+  // ระยะยุบที่จุดยุบมากสุด: แผ่นพื้นยุบมาก = ช่วง [ขอบแผ่นยึดแน่น, เลื่อนได้] · ปรับเทียบขอบแผ่นแล้ว = ค่าของขอบที่ปรับเทียบ
+  const EDGE = { held: "ขอบแผ่นยึดแน่น", free: "ขอบแผ่นเลื่อนได้" };
+  function dzTxt(rng, v, mode, judged) {
+    if (!rng) return `${f(v, 2)} มม.`;
+    const lo = Math.min(...rng), hi = Math.max(...rng);
+    if (mode && EDGE[mode]) return `<b>คาด ${f(v, 1)} มม.</b><br><small>${EDGE[mode]} (ปรับเทียบแล้ว) · ช่วงทั้งสองแบบ ${f(lo, 1)}–${f(hi, 1)} มม.</small>`;
+    return `<b>คาด ${f(lo, 1)}–${f(hi, 1)} มม.</b><br><small>ขอบแผ่นยึดแน่น–เลื่อนได้${judged ? ` · ใช้ตัดสินค่าบน ${f(v, 2)} มม.` : ""}</small>`;
+  }
+  // ส่วนที่ไม่อยู่ในโมเดล: วางที่ไหน ช่วง x และศูนย์ถ่วงจากใบชั่ง (ชื่อทั่วไปซ้ำกับหัวแถว จึงบอกที่วางแทน)
+  const extraTxt = e => `${n0(e.kg)} กก. ${/ส่วนที่ไม่อยู่ในโมเดล/.test(e.label || "") ? (e.at_label || "") : e.label}`
+    + `${e.x0 != null ? ` x ${n0(e.x0)}–${n0(e.x1)} มม.` : ""}${e.cx != null ? ` ศูนย์ถ่วง x=${n0(e.cx)} มม. (จากใบชั่ง)` : ""}`;
   const gp = (o, p) => p.split(".").reduce((a, k) => (a == null ? a : a[k]), o);
   function setp(o, p, v) {
     const ks = p.split(".");
@@ -255,6 +266,8 @@ const FEA = (() => {
   }
   /* ---------------- ผลวัดจริง (2.12 B1–B5): บันทึก เทียบกับโมเดล และปรับเทียบทีละเรื่อง ---------------- */
   const MP_KEYS = ["name", "type", "x", "y", "z", "member", "ref", "face", "dir", "values", "unload", "bore", "desc"];
+  const MP_NUM = ["x", "y", "z", "dir", "unload", "bore"];
+  const MP_LBL = { x: "x", y: "y", z: "z", dir: "ทิศ°", unload: "หลังเอาของออก", bore: "ลูกสูบ มม." };
   const mpBlank = i => Object.fromEntries(MP_KEYS.map(k => [k, k === "name" ? `P${i + 1}` : ""]));
   function measBlank() {
     return { id: null, type: "defl", date: new Date().toISOString().slice(0, 10), serial_no: "", instrument: "", cal_cert: "",
@@ -269,7 +282,7 @@ const FEA = (() => {
              steps: (m.steps || [100]).join(" "),
              points: (m.points || []).map(p => ({ ...mpBlank(0), ...Object.fromEntries(MP_KEYS.map(k => [k, nstr(p[k])])),
                                                   type: p.type === m.type ? "" : p.type, values: (p.values || []).join(" "),
-                                                  dir: p.dir ? String(p.dir) : "" })) };
+                                                  dir: (p.dir_set || p.dir) ? String(p.dir) : "" })) };
   }
   async function measOpen() {
     const keepCmp = st.meas && st.meas.cmp, keepEdit = st.meas && st.meas.edit;
@@ -323,7 +336,8 @@ const FEA = (() => {
       <div class="row"><button class="btn sm ghost" data-fea="measrow">+ เพิ่มจุดวัด</button>
         <button class="btn" data-fea="meassave">บันทึกผลวัด</button> <button class="btn ghost" data-fea="measclose">ยกเลิก</button></div>
       <p class="note">ตำแหน่ง: x จากขอบหน้าพื้น · y จากกึ่งกลาง (ซ้ายติดลบ) · z ใส่เมื่อวัดที่คาน · ระยะยุบใส่บวกเมื่อยุบลง ·
-        Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · เกจบนแผ่นพื้นติดกลางช่องระหว่างคาน · เกจบนคานกรอก y ตรงตำแหน่งเกจจริงบนผิวคาน · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
+        Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · เกจบนแผ่นพื้นติดกลางช่องระหว่างคาน · เกจบนคานติดตามแนวคาน (ทิศเว้นว่างได้) ตำแหน่งบนความกว้างผิว: คานยาวกรอก y · คานขวางกรอก x ตรงตำแหน่งจริง ·
+        ระยะยุบตั้งเกจเป็นศูนย์ตอนตัวรถเปล่าก่อนวางของ · ตำแหน่งกรอกแบบมีจุลภาคได้ (1,594) · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
         "เทียบกับ" ต้องตรงกับวิธีวัด เช่น พื้นยุบวัดด้วยไม้บรรทัดพาดคานขวาง = "พื้นยุบเทียบไม้บรรทัดพาดคานขวางสองตัว"</p></div>`;
   }
   function measCmpHtml(c, M) {
@@ -335,12 +349,12 @@ const FEA = (() => {
       return `<tr class="${r.status}"><td><b>${esc(r.name)}</b></td><td>${esc(r.type_label)}${r.ref_label ? `<br><small>${esc(r.ref_label)}</small>` : ""}</td>
         <td>${esc(where)}</td><td class="num">${r.measured == null ? "—" : f(r.measured, dd)} ${esc(r.unit)}</td>
         <td class="num">${r.model == null ? "—" : f(r.model, dd)}</td><td class="num">${rng}${r.inside != null ? `<br><small>${r.inside ? "อยู่ในช่วง" : "นอกช่วง"}</small>` : ""}</td>
-        <td class="num">${r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}${r.err_lin_pct != null ? `<br><small>เทียบค่าเชิงเส้น ${r.err_lin_pct >= 0 ? "+" : ""}${f(r.err_lin_pct, 0)} %</small>` : ""}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
+        <td class="num">${r.err_in_unit && r.err_abs != null ? `${r.err_abs >= 0 ? "+" : ""}${f(r.err_abs, dd)} ${esc(r.unit)}` : r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}${r.err_lin_pct != null ? `<br><small>เทียบค่าเชิงเส้น ${r.err_lin_pct >= 0 ? "+" : ""}${f(r.err_lin_pct, 0)} %</small>` : ""}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
         ${steps || r.note || r.unload ? `<tr class="sub"><td></td><td colspan="8"><small>${[steps && "ทีละขั้น (วัด / โปรแกรม): " + steps, r.note, r.unload && r.unload.text].filter(Boolean).map(esc).join(" · ")}</small></td></tr>` : ""}`;
     }).join("");
     return `<h4>เทียบกับโมเดล — ผลวัดเลขที่ ${esc(c.no)} วันที่ ${esc(c.date)} ${tag(c.status)}</h4>
       <p class="note">${esc(c.support_label)}${c.load_kg ? ` · ของทดสอบ ${n0(c.load_kg)} กก.` : ""} · ไม่คูณตัวคูณ · เกจตั้งศูนย์ก่อนวางของ
-        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · <b>คลาด</b> = ห่างจากช่วงที่คาด (อยู่ในช่วง = 0) หรือจากค่าโปรแกรมเมื่อไม่มีช่วง · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
+        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · <b>คลาด</b> = โปรแกรม − วัดได้ (บวก = โปรแกรมสูงกว่า) คิดจากขอบช่วงที่คาดที่ใกล้สุด (อยู่ในช่วง = 0) หรือจากค่าโปรแกรมเมื่อไม่มีช่วง · เกณฑ์เป็นค่าคงที่ (เช่น ลูกบอล ±10 กก.) บอกคลาดเป็นหน่วยเดียวกับเกณฑ์ · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
         ${c.from_saved ? "· เก็บผลนี้ไว้พิมพ์ในรายงานแล้ว" : "· <b>เทียบกับค่าในฟอร์มที่ยังไม่บันทึก</b> — บันทึกผลวิเคราะห์ก่อนจึงพิมพ์ในรายงานได้"}</p>
       <div class="scroll"><table class="fea-tbl meas-res"><thead><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="num">วัดได้</th>
         <th class="num">โปรแกรม</th><th class="num">ช่วงที่คาด</th><th class="num">คลาด</th><th>เกณฑ์</th><th>ผล</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -348,7 +362,11 @@ const FEA = (() => {
   }
   function measCalHtml(x) {
     if (!x) return "";
-    const ba = x.before && x.after && x.before.rms_pct != null ? ` · ค่าคลาดเฉลี่ย ${f(x.before.rms_pct, 1)} % → ${f(x.after.rms_pct, 1)} %`
+    const ba = x.param === "inplane" && x.before && x.after && x.before.mode
+      ? ` · ค่าคลาดเฉลี่ยเทียบค่า${EDGE[x.before.mode]} ${f(x.before.rms_pct, 1)} % → เทียบค่า${EDGE[x.after.mode]} ${f(x.after.rms_pct, 1)} %`
+        + (x.same ? ` · <b>ค่าที่ใช้ตัดสินไม่เปลี่ยน</b> (ตัดสินที่${EDGE[x.after.mode]}อยู่แล้ว)` : "")
+        + `<br><small>ค่าคลาดนี้เทียบค่าเดี่ยวของขอบแต่ละแบบ — ช่อง "คลาด" ในตารางเทียบคิดจากช่วงที่คาด (อยู่ในช่วง = 0 %) จึงต่างกันได้</small>`
+      : x.before && x.after && x.before.rms_pct != null ? ` · ค่าคลาดเฉลี่ย ${f(x.before.rms_pct, 1)} % → ${f(x.after.rms_pct, 1)} %`
       : x.after && x.after.rms_pct != null ? ` · ค่าคลาดเฉลี่ยหลังปรับ ${f(x.after.rms_pct, 1)} %` : "";
     const wt = x.param === "weigh" && x.ok ? ` · น้ำหนักในโมเดล ${n0(x.total_before)} → ${n0(x.total_after)} กก.${x.ball_after != null ? ` · แรงกดลูกบอล ${n0(x.ball_before)} → ${n0(x.ball_after)} กก.` : ""}` : "";
     const cand = x.candidates ? `<br><small>ค่าคลาดเฉลี่ยของแต่ละทางเลือก: ${Object.entries(x.candidates).map(([k, v]) => `${esc(k)} ${f(v, 1)} %`).join(" · ")}</small>` : "";
@@ -379,7 +397,8 @@ const FEA = (() => {
     else h += `<div class="row"><button class="btn" data-fea="measnew">+ เพิ่มผลวัด</button>
       <button class="btn ghost" data-fea="measfy" title="เทียบกำลังครากที่ใช้คำนวณกับใบเซอร์ในทะเบียน">ตรวจกำลังครากจากใบเซอร์</button>
       <button class="btn ghost" data-fea="measclose">ปิด</button>
-      <a href="#" data-help-open="measure" title="ขั้นตอนวัด เครื่องมือ การเลือก &quot;เทียบกับ&quot; และเกณฑ์ยอมรับ">วิธีวัดของจริง</a></div>`;
+      <a href="#" data-help-open="measure" title="ขั้นตอนวัด เครื่องมือ การเลือก &quot;เทียบกับ&quot; และเกณฑ์ยอมรับ">วิธีวัดของจริง</a>
+      · <a href="/help/measure" target="_blank" rel="noopener" title="ขั้นตอนเต็ม เครื่องมือ และแบบฟอร์มจดผลหน้างาน">ขั้นตอนเต็มและแบบฟอร์มจดผล (พิมพ์ได้)</a></div>`;
     if (S.fy) h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>วัสดุ</th><th class="num">หนา</th><th class="num">ใช้คำนวณ</th><th class="num">ใบเซอร์ต่ำสุด</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${S.fy.rows.map(q => `<tr class="${q.status === "fail" ? "fail" : ""}"><td>${esc(q.label)}</td><td>${esc(q.mat)}</td><td class="num">${q.t == null ? "—" : f(q.t, 1)}</td>
         <td class="num">${n0(q.fy_used)} MPa</td><td class="num">${q.fy_cert == null ? "—" : n0(q.fy_cert) + " MPa"}</td><td>${q.status === "none" ? `<span class="tag warn">ไม่มีใบเซอร์</span> ` : q.status === "fail" ? `<span class="tag fail">ต่ำกว่า</span> ` : ""}${esc(q.text)}</td></tr>`).join("")}</tbody></table></div>`;
@@ -451,6 +470,12 @@ const FEA = (() => {
     const pts = e.points.filter(p => (p.values || "").trim() || (p.x || "").trim()).map(p => {
       const q = {};
       MP_KEYS.forEach(k => { if (p[k] !== "" && p[k] != null) q[k] = p[k]; });
+      // ตำแหน่ง/ทิศ/ลูกสูบ: อ่านแบบเดียวกับช่องอื่น — "1,594" ตามที่ตารางผลแสดง = 1594
+      MP_NUM.forEach(k => {
+        if (q[k] == null || String(q[k]).trim() === "") { delete q[k]; return; }
+        const r = pnum(String(q[k]));
+        if (r.err) bad.push(`จุด ${p.name} ช่อง ${MP_LBL[k]}: ${r.err}`); else if (!r.empty) q[k] = r.v;
+      });
       q.values = nums(p.values, `จุด ${p.name}`);
       return q;
     });
@@ -2051,7 +2076,10 @@ const FEA = (() => {
         <table class="fea-tbl"><tbody>
           <tr><td>น้ำหนักรวมบนโครง</td><td class="num">${n0(c.total_kg)} กก.</td></tr>
           ${c.reactions.map(x => `<tr><td>ลง${esc(x.label)}</td><td class="num">${n0(x.kg)} กก.</td></tr>`).join("")}
-          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)${c.max_dz_at ? `<br><small>ที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม. — วัดของจริงที่จุดนี้ เทียบกับจุดรองรับ</small>` : ""}</td><td class="num" data-fea-maxdz>${c.max_dz_range ? `<b>คาด ${f(Math.min(...c.max_dz_range), 1)}–${f(Math.max(...c.max_dz_range), 1)} มม.</b><br><small>ค่าที่คาดว่าจะวัดได้จริงที่จุดนี้ (ขอบแผ่นยึดแน่น–เลื่อนได้) · ใช้ตัดสินค่าบน ${f(c.max_dz, 2)} มม.</small>` : `${f(c.max_dz, 2)} มม.`}</td></tr></tbody></table>
+          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน รวมน้ำหนักตัวรถเอง)${c.max_dz_at ? `<br><small>ที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม. เทียบพื้นที่ไม่ขยับ</small>` : ""}</td><td class="num" data-fea-maxdz>${dzTxt(c.max_dz_range, c.max_dz, c.max_dz_mode, true)}</td></tr>
+          ${c.max_dz_live != null && c.max_dz_at ? `<tr class="gauge"><td><b>ไดอัลเกจที่จุดนี้ควรอ่านได้</b><br><small>วัดของจริงที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม.: <b>ตั้งเกจเป็นศูนย์ตอนตัวรถเปล่า</b> (ยังไม่วางของ) ขาเกจยึดพื้นโรงงาน แล้ววางของ —
+            เกจอ่านเฉพาะส่วนที่ของทำให้ยุบเพิ่ม ไม่รวมที่ยุบจากน้ำหนักตัวรถเอง · ตรงกับค่าโปรแกรมในตารางเทียบผลวัด ("เทียบพื้น/โครงวัดที่ไม่ขยับ")</small></td>
+            <td class="num" data-fea-maxdz-live>${dzTxt(c.max_dz_live_range, c.max_dz_live, c.max_dz_mode, false)}</td></tr>` : ""}</tbody></table>
         ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
@@ -2086,7 +2114,7 @@ const FEA = (() => {
         ${r.mass.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${f(g.kg, 1)} กก.</td></tr>`).join("")}
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr>
         ${r.mass.steel_kg != null ? `<tr><td class="muted">— เหล็กที่คิดกำลัง</td><td class="num">${f(r.mass.steel_kg, 1)} กก.</td></tr>
-        <tr><td class="muted">— ส่วนที่ไม่อยู่ในโมเดล (${esc((r.mass.extra || []).map(e => `${n0(e.kg)} กก. ${e.label}${e.x0 != null ? ` ${n0(e.x0)}–${n0(e.x1)} มม.` : ""}`).join(" · ") || "ไม่มี")})</td><td class="num">${f(r.mass.lump_kg, 1)} กก.</td></tr>` : ""}
+        <tr><td class="muted">— ส่วนที่ไม่อยู่ในโมเดล (${esc((r.mass.extra || []).map(extraTxt).join(" · ") || "ไม่มี")})</td><td class="num">${f(r.mass.lump_kg, 1)} กก.</td></tr>` : ""}
         ${r.mass.unsprung_kg ? `<tr><td>ล้อ เพลา แหนบ (ไม่ลงบนโครง)</td><td class="num">${f(r.mass.unsprung_kg, 1)} กก.</td></tr>
         <tr><td><b>น้ำหนักเปล่าที่ควรชั่งได้</b></td><td class="num"><b>${f(r.mass.expected_scale_kg, 1)} กก.</b></td></tr>` : ""}
         ${r.mass.weigh ? `<tr><td><b>ชั่งจริง</b> <small>${esc([r.mass.weigh.no, r.mass.weigh.date].filter(Boolean).join(" · "))}${r.mass.weigh.ball != null ? ` · แรงกดลูกบอล ${n0(r.mass.weigh.ball)} กก.` : ""}${Math.abs(r.mass.weigh.steel_delta || 0) >= 0.5 ? ` · เหล็กเปลี่ยนจากตอนชั่ง ${r.mass.weigh.steel_delta > 0 ? "+" : ""}${f(r.mass.weigh.steel_delta, 1)} กก.` : ""}</small></td><td class="num">${f(r.mass.weigh.total, 1)} กก.</td></tr>`
@@ -2205,11 +2233,13 @@ const FEA = (() => {
   }
 
   const dt = t => esc(String(t || "").slice(0, 16).replace("T", " "));
+  // ผลที่บันทึกด้วยโปรแกรมรุ่นก่อน 2.12: ตัวเลขในทะเบียน/ประวัติ/การเทียบเป็นวิธีคิดเดิม (รายงานพิมพ์แถบเดียวกัน)
+  const OLDTAG = `<span class="tag warn" title="ผลที่บันทึกนี้คำนวณด้วยโปรแกรมรุ่นก่อน 2.12 ซึ่งวิธีคิดเปลี่ยนแล้ว — SF และผลอาจต่างจากที่คำนวณใหม่ เปิดแบบ กดวิเคราะห์ใหม่ และบันทึก ก่อนใช้อ้างอิง">คำนวณด้วยรุ่นก่อน 2.12 — วิเคราะห์ใหม่</span>`;
   function revsHtml(m) {
     const rows = st.revRows[m.id];
     if (!rows) return `<p class="note">กำลังโหลดประวัติ…</p>`;
     return `<table class="fea-tbl"><thead><tr><th>เลขรายงาน</th><th>บันทึกเมื่อ</th><th>ผล</th><th class="num">SF ต่ำสุด</th><th class="num">โครง (กก.)</th><th class="num">บรรทุก (กก.)</th><th></th></tr></thead><tbody>
-      ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}</td>
+      ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}${v.old_method ? ` ${OLDTAG}` : ""}</td>
         <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
           ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
@@ -2232,7 +2262,8 @@ const FEA = (() => {
     const c = st.cmp;
     if (c) {
       const pct = u => (u == null ? "—" : `${upct(u)} %`), cl = s_ => (s_ === "fail" ? "fail" : s_ === "marginal" ? "warn" : "");
-      h += `<p><b>ก</b> = ${esc(c.a.name)} · ${esc(c.a.report_no)} (${dt(c.a.saved_at)}) &nbsp;→&nbsp; <b>ข</b> = ${esc(c.b.name)} · ${esc(c.b.report_no)} (${dt(c.b.saved_at)})</p>
+      h += `<p><b>ก</b> = ${esc(c.a.name)} · ${esc(c.a.report_no)} (${dt(c.a.saved_at)})${c.a.old_method ? ` ${OLDTAG}` : ""} &nbsp;→&nbsp; <b>ข</b> = ${esc(c.b.name)} · ${esc(c.b.report_no)} (${dt(c.b.saved_at)})${c.b.old_method ? ` ${OLDTAG}` : ""}</p>
+        ${c.version_note ? `<div class="warnbar">${esc(c.version_note)}</div>` : ""}
         <h4>ผล</h4><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ก</th><th>ข</th><th class="num">เปลี่ยน</th></tr></thead><tbody>
           ${c.results.map(x => `<tr class="${x.a !== x.b ? "chg" : ""}"><td>${esc(x.label)}</td><td>${esc(x.a)}</td><td><b>${esc(x.b)}</b></td><td class="num">${esc(x.d || "")}</td></tr>`).join("")}</tbody></table>
         <h4>ค่าที่ต่างกัน ${c.spec.length} รายการ</h4>
@@ -2255,7 +2286,7 @@ const FEA = (() => {
   function docModels() {
     const rows = st.models.map(m => `<tr><td><b>${esc(m.name)}</b>${m.customer ? `<br><small>ลูกค้า ${esc(m.customer)}</small>` : ""}</td><td>${KIND[m.kind] || m.kind}</td>
       <td class="num">${n0(m.payload_kg)}</td><td class="num">${n0(m.body_kg)}</td><td class="num">${m.min_sf ? f(m.min_sf, 2) : "—"}</td>
-      <td>${tag(m.status)}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
+      <td>${tag(m.status)}${m.old_method ? ` ${OLDTAG}` : ""}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
       <td><button class="btn sm" data-fea-open="${m.id}">เปิด</button>
         <a class="btn sm ghost" href="/api/fea/report?id=${m.id}" target="_blank">รายงาน</a>
         <button class="btn sm ghost ${st.revOpen === m.id ? "on" : ""}" data-fea-revs="${m.id}" title="ฉบับที่เคยบันทึกทั้งหมดของแบบนี้: เปิดดู พิมพ์รายงาน หรือเทียบกับฉบับล่าสุด">ประวัติ (${m.rev})</button>

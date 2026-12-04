@@ -566,6 +566,12 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .meas-res tr.pass td{background:var(--pass-soft)}
 .meas-res tr.fail td{background:var(--fail-soft)}
 .meas-res tr.sub td{background:none;padding-top:0;color:var(--ink-3)}
+/* ข้อความยาว (ทีละขั้น หน้าตัดไม่สมมาตร) ขึ้นบรรทัดใหม่ — ตารางกว้างไม่เกินจอ ช่อง "ผล" เห็นที่ 1366 px */
+.meas-res{width:100%}
+.meas-res td{white-space:normal;overflow-wrap:anywhere}
+.meas-res td.num{white-space:nowrap}
+.meas-res td:nth-child(2){min-width:9em}
+.fea-tbl tr.gauge td{background:var(--accent-soft)}
 .fea-tbl small.calib{display:block;color:var(--ink-3);font-size:11px}
 .fea-tbl small.calib.todo{color:var(--amber)}
 @media (max-width:640px){.stk{grid-template-columns:1fr}}

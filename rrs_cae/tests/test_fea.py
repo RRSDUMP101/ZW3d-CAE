@@ -1473,7 +1473,7 @@ for _bad, _w in (({"extra_at": "roof"}, "ไม่รู้จัก"), ({"extra
 # A9.4 แยกน้ำหนัก: เหล็กที่คิดกำลัง · ส่วนที่ไม่อยู่ในโมเดล · ล้อเพลา · น้ำหนักที่ควรชั่งได้
 _m = _ta["ring"]["mass"]
 ok("แยกน้ำหนักในผล: เหล็ก + ส่วนที่ไม่อยู่ในโมเดล = น้ำหนักโครง · + ล้อเพลา = ที่ควรชั่งได้",
-   abs(_m["steel_kg"] + _m["lump_kg"] - _m["body_kg"]) < 0.01 and _m["lump_kg"] == 511.0 and _m["unsprung_kg"] == 250.0
+   abs(_m["steel_kg"] + _m["lump_kg"] - _m["body_kg"]) < 0.01 and abs(_m["lump_kg"] - 511.0) < 0.01 and _m["unsprung_kg"] == 250.0
    and abs(_m["expected_scale_kg"] - _m["body_kg"] - 250.0) < 0.01, f'{_m["steel_kg"]:.1f} + {_m["lump_kg"]:.1f} + {_m["unsprung_kg"]:.0f}')
 ok("ดั้มพ์ไม่มีล้อเพลาในน้ำหนักที่ควรชั่ง", body.analyze({"kind": "dump", "mesh": 100}, detail=False)["mass"]["unsprung_kg"] == 0.0)
 # แบบพื้นเรียบ/หางลากที่บันทึกก่อน 2.12: คงวางแผ่ทั่วพื้น ผลเท่าเดิม
@@ -1944,6 +1944,104 @@ except ValueError as _e:
     ok("ผลวัดที่ไม่ใช่ชุดข้อมูล: แจ้งเป็นภาษาไทย", "ผลวัด" in str(_e))
 ok("วันที่ 20261201 เก็บเป็น 2026-12-01", ms.clean({"date": 20261201, "type": "weigh_total",
                                                    "points": [{"name": "W", "values": [400]}]}, _FX)["date"] == "2026-12-01")
+
+# ------------------------------------------------------------------ 2.12 แก้จากการตรวจรับ (ขั้น 10)
+print("\n[2.12-ตรวจรับ] ใบชั่ง การเชื่อม ตัวเลขมีจุลภาค ไดอัลเกจตั้งศูนย์ตอนเปล่า เกจบนคาน แบบรุ่นก่อน")
+# (1) ใบชั่ง: ลูกบอล "ก่อนปรับ" ต้องมาจากแบบปัจจุบันชุดเดียวกับน้ำหนักรวม "ก่อนปรับ" (เดิมคิดจากโมเดลที่ไม่มีส่วนเพิ่ม)
+_wb = ms.weigh_calibrate({"kind": "trailer"}, {"total": 1350, "ball": 60})
+ok("ใบชั่งหางลาก: ลูกบอลก่อนปรับ = ค่าของแบบปัจจุบัน (−35.4 กก. เท่าตารางเทียบ) น้ำหนักรวมก่อนปรับ 1,290.5 กก.",
+   abs(_wb["ball_before"] - _W0["B"]) < 0.06 and abs(_wb["ball_before"] + 35.4) < 0.06 and abs(_wb["total_before"] - 1290.5) < 0.06,
+   f'{_wb["ball_before"]} / {_W0["B"]:.2f} กก. · {_wb["total_before"]} กก.')
+ok("ตารางเทียบ: คลาดของลูกบอลเป็นกก. (โปรแกรม − วัดได้) ไม่ใช่ %", _Ww["B"]["err_in_unit"] is True
+   and abs(_Ww["B"]["err_abs"] - (_Ww["B"]["model"] - _Ww["B"]["measured"])) < 1e-9 and _Ww["W"]["err_in_unit"] is False,
+   f'{_Ww["B"]["err_abs"]:.1f} กก.')
+# (2) การเชื่อม: ผลวัดที่เข้าเกณฑ์ได้หลายแบบ = แยกไม่ได้ (ไม่เปลี่ยนค่า) · จุดที่การเชื่อมไม่มีผลไม่เสนอปรับ
+_cwc = ms.calibrate(_fs, _synth(_fs, _pts[:3], err=0.03), "weld", mid=9)
+ok("การเชื่อมแผ่นพื้น: ผลวัดจากแผ่นเชื่อมตลอดแนว (เข้าเกณฑ์ได้หลายแบบ) → \"แยกไม่ได้\" ไม่เปลี่ยนค่า",
+   not _cwc["ok"] and _cwc.get("tie") and "แยกไม่ได้" in _cwc["msg"] and "spec" not in _cwc, _cwc.get("msg", "")[:80])
+ok("ผลวัดท้ายตกเทียบเส้นหัวลาก–เพลา/เทียบพื้น: ไม่เสนอปรับเทียบการเชื่อม",
+   "weld" not in ms.params_for({"kind": "trailer"}, {"points": [{"type": "level", "ref": "tow_line", "x": 5700, "y": 0},
+                                                                 {"type": "defl", "ref": "ground", "x": 3000, "y": 0}]}))
+# (3) ตัวเลขที่คัดลอกจากตารางผล (มีจุลภาคหลักพัน) กรอกได้ · ข้อความผิดมีช่องว่างหลังชื่อช่อง
+_cc = ms.clean({"type": "defl", "date": "2026-12-01", "points": [{"name": "X", "x": "1,594", "y": "-450", "values": ["4.5"]}]}, _FX)
+ok("ผลวัด: x = '1,594' รับได้ = 1594", _cc["points"][0]["x"] == 1594 and _cc["points"][0]["y"] == -450)
+try:
+    ms.clean({"type": "defl", "date": "2026-12-01", "points": [{"name": "X", "x": "abc", "y": 0, "values": [1]}]}, _FX)
+    ok("ผลวัด: x ผิดบอกชื่อช่อง", False)
+except ValueError as _e:
+    ok("ผลวัด: x ผิดบอกชื่อช่อง (\"x ต้องเป็นตัวเลข\")", "x ต้องเป็นตัวเลข" in str(_e), str(_e))
+# (4) ไดอัลเกจตั้งศูนย์ตอนเปล่า: ค่าบนจอ = ค่าโปรแกรมในตารางเทียบ (เฉพาะน้ำหนักบรรทุก)
+_nf = body.normalize(_FX)
+_cg = ms.compare(_FX, {"type": "defl", "date": "2026-12-01", "support": "rest", "steps": [100],
+                       "loads": [{"kg": _nf["payload_kg"], "x": _nf["L"] / 2, "y": 0, "a": _nf["L"], "b": _nf["W"]}],
+                       "points": [{"name": "D", "x": _st["max_dz_at"][0], "y": _st["max_dz_at"][1], "ref": "ground", "values": [5]}]})["rows"][0]
+ok("พื้นเรียบ จอดนิ่ง: แถวไดอัลเกจ (ไม่รวมน้ำหนักตัวรถ) = ช่วงในตารางเทียบ · น้อยกว่าระยะยุบรวมน้ำหนักตัวรถ",
+   abs(_st["max_dz_live_range"][0] - _cg["lo"]) < 0.01 and abs(_st["max_dz_live_range"][1] - _cg["hi"]) < 0.01
+   and _st["max_dz_live"] < _st["max_dz"], f'{_st["max_dz_live_range"]} / {_cg["lo"]:.2f}–{_cg["hi"]:.2f} มม.')
+_tu = next(c for c in res["trailer"]["cases"] if c["key"] == "uniform")
+_nt = body.normalize({"kind": "trailer"})
+_ct = {r["name"]: r for r in ms.compare({"kind": "trailer"}, {
+    "type": "defl", "date": "2026-12-01", "support": "tow", "steps": [100],
+    "loads": [{"kg": _nt["payload_kg"], "x": _nt["L"] / 2, "y": 0, "a": _nt["L"], "b": _nt["W"]}],
+    "points": [{"name": "D", "x": _tu["max_dz_at"][0], "y": _tu["max_dz_at"][1], "ref": "ground", "values": [40]},
+               {"name": "T", "type": "level", "x": _nt["L"], "y": 0, "ref": "tow_line", "values": [40]}]})["rows"]}
+ok("หางลาก บรรทุกเต็ม: ไดอัลเกจ = ตารางเทียบ (ราว 42 มม.) · กล้องระดับท้ายตก = ตารางเทียบ (ราว 44 มม. ค่าในตาราง 57.3 รวมน้ำหนักหาง)",
+   abs(_tu["max_dz_live"] - _ct["D"]["model"]) < 0.01 and abs(_tu["trailer"]["tail_drop_live"] - _ct["T"]["model"]) < 0.01
+   and 40 < _tu["max_dz_live"] < 45 and 42 < _tu["trailer"]["tail_drop_live"] < 46 < _tu["trailer"]["tail_drop"],
+   f'{_tu["max_dz_live"]:.2f}/{_ct["D"]["model"]:.2f} · {_tu["trailer"]["tail_drop_live"]:.2f}/{_ct["T"]["model"]:.2f} มม.')
+ok("หางลาก ท้ายตก: บอกว่ากล้องระดับกลางท้ายพื้นควรอ่านได้เท่าไร",
+   any(k.get("key") == "tail_drop" and "กล้องระดับ" in (k.get("sub") or "") for k in _tu["checks"]))
+# (5) Strain gauge บนคาน: แนวที่ใช้บอกตำแหน่งข้ามผิว (คานขวาง = x) · ทิศเกจไม่ตามแนวคาน = ข้อมูล
+_gx = ms.compare(_FX, _rec([{"name": "G", "member": "cross", "x": 1220, "y": 300, "face": "bottom", "values": [10]},
+                            {"name": "R90", "member": "rail", "x": 2300, "y": -590, "face": "bottom", "dir": 90, "values": [10]},
+                            {"name": "R5", "member": "rail", "x": 2300, "y": -590, "face": "bottom", "dir": 5, "values": [10]},
+                            {"name": "C0", "member": "cross", "x": 1220, "y": 0, "face": "bottom", "dir": 0, "values": [10]},
+                            {"name": "C0s", "member": "cross", "x": 1220, "y": 0, "face": "bottom", "dir": "0", "values": [10]},
+                            {"name": "Cb", "member": "cross", "x": 1220, "y": 0, "face": "bottom", "dir": "", "values": [10]}]))
+_gr = {r["name"]: r for r in _gx["rows"]}
+ok("เกจคานขวางหน้าตัดไม่สมมาตร: ข้อความบอกให้กรอก x (ผิวกว้างตามแนว x) ไม่ใช่ y",
+   "กรอก x ของเกจ" in _gr["G"].get("note", "") and "กรอก y" not in _gr["G"].get("note", ""), _gr["G"].get("note", "")[:90])
+ok("เกจคานยาวติดขวางแนวคาน (90°): ไม่ตัดสิน (ข้อมูล) · 5° ยังตัดสิน",
+   _gr["R90"]["status"] == "info" and _gr["R90"]["err_pct"] is None and "ไม่ตรงแนว" in _gr["R90"]["note"]
+   and _gr["R5"]["status"] != "info")
+ok("เกจคานขวางกรอกทิศ 0° (ตามแนวยาวรถ = ขวางคาน): ไม่ตัดสิน · เว้นว่าง = ตามแนวคาน ยังตัดสิน",
+   _gr["C0"]["status"] == "info" and _gr["C0s"]["status"] == "info" and "ไม่ตรงแนว" in _gr["C0"]["note"]
+   and _gr["Cb"]["status"] != "info", [_gr[k]["status"] for k in ("C0", "C0s", "Cb")])
+# (6) ปรับเทียบขอบแผ่นพื้น: บอกแบบก่อน/หลัง
+ok("ปรับเทียบขอบแผ่นพื้น: ก่อน/หลังบอกแบบขอบ", _ci["free"]["before"].get("mode") and _ci["free"]["after"].get("mode") == "free",
+   f'{_ci["free"]["before"]} → {_ci["free"]["after"]}')
+# (7) แบบรุ่นก่อน: ดั้มพ์ค่าตัวอย่างที่บันทึกจาก 2.11 ติดรายการค่าตัวอย่าง · ค่าตัวอย่างตรงกับปุ่ม "กระบะดั้มพ์"
+_dd = body.defaults("dump")
+ok("ค่าตัวอย่างดั้มพ์ใน specver ตรงกับค่าตั้งต้นของปุ่ม \"กระบะดั้มพ์\"", specver.is_dump_example(_dd)
+   and specver.is_dump_example(body.normalize({"kind": "dump"})))
+_dmig = specver.migrate_saved({"kind": "dump", "mesh": 50})
+_dedit = specver.migrate_saved({"kind": "dump", "mesh": 50, "L": 3000})
+ok("ดั้มพ์ค่าตัวอย่างที่บันทึกก่อน 2.12: มีรายการค่าตัวอย่าง (แถบแดง) · ที่แก้ขนาดแล้วไม่ติด",
+   sum(a.get("k") == "example" for a in _dmig.get("assumed", [])) == len(specver.EXAMPLE_ASSUMED["dump"])
+   and body.is_example(_dmig)
+   and not any(a.get("k") == "example" for a in _dedit.get("assumed", [])))
+
+# (8) แบบที่นำเข้า STEP ด้วย 2.11: ลายเซ็นรูปทรงที่เก็บไว้ (คิดด้วย 2.11 จาก git 462a76d) ไม่ถือว่าแบบถูกแก้หลังนำเข้า
+from rrs_cae import service as _sv   # noqa: E402
+_S211 = {"flat": "a555dac646a3", "trailer": "f002d020a7e3", "dump": "bd09fb23f49e"}
+_sgm = {k: specver.migrate_saved({"kind": k}) for k in _S211}
+ok("แบบนำเข้า STEP จาก 2.11 (ทุกชนิด): ไม่ขึ้น \"แบบเปลี่ยนหลังนำเข้า\" หลังเปิดด้วย 2.12 (ภาพจาก ZW3D ยังแสดง)",
+   all(not _sv.cad_changed(_sgm[k], v) for k, v in _S211.items()), str({k: _sv.cad_sig(_sgm[k], legacy=True) for k in _S211}))
+ok("แบบนำเข้าจาก 2.11 ที่แก้การเชื่อมแผ่นพื้นแล้ว: ขึ้นว่าแบบเปลี่ยน",
+   all(_sv.cad_changed({**_sgm[k], "floor": {**(_sgm[k].get("floor") or {}), "weld": "none"}}, v) for k, v in _S211.items()))
+ok("ผลที่บันทึกก่อน 2.12 = วิธีเดิม (ป้ายในรายการแบบ ประวัติ ตารางเทียบ) · 2.12 ไม่ใช่",
+   _sv.fea_old_method({"status": "pass"}) and _sv.fea_old_method({"program_version": "2.11"})
+   and not _sv.fea_old_method({"program_version": "2.12"}) and not _sv.fea_old_method(None))
+# (9) ขั้นตอนวัดของจริงมากับโปรแกรม: สำเนาใน web ตรงกับ docs และแปลงเป็นหน้า HTML ได้
+from rrs_cae import mdpage as _mdp   # noqa: E402
+_mdd = Path(__file__).resolve().parents[2] / "docs" / "MEASURE_TH.md"
+_mdw = Path(__file__).resolve().parents[1] / "web" / "measure_th.md"
+ok("web/measure_th.md (ที่ติดไปกับไฟล์โปรแกรม) ตรงกับ docs/MEASURE_TH.md ทุกตัวอักษร",
+   _mdw.read_bytes() == _mdd.read_bytes() if _mdd.exists() else _mdw.exists())
+_mh = _mdp.page(_mdw.read_text(encoding="utf-8"), "ขั้นตอนวัด", "2.12")
+ok("หน้าขั้นตอนวัด: มีหัวข้อ ตาราง และไม่มีลิงก์ไปไฟล์ .md ที่ไม่ได้ติดไปกับโปรแกรม",
+   _mh.count("<h2>") >= 3 and "<table>" in _mh and ".md\"" not in _mh and _mh.count("<ul>") + _mh.count("<ol>") ==
+   _mh.count("</ul>") + _mh.count("</ol>"))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

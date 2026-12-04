@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 import math
+import re
 import time
 
 import numpy as np
@@ -65,7 +66,21 @@ def _txt(v, n=200) -> str:
     return str(v or "").strip()[:n]
 
 
+_THOUSANDS = re.compile(r"^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$")
+
+
+def _thou(v):
+    """'1,594' (จุลภาคหลักพันแบบที่ตารางผลแสดง) → '1594' · ค่าอื่นคืนตามเดิม ('1,5' ทศนิยมจุลภาคยังไม่รับ)"""
+    if isinstance(v, str):
+        t = v.strip().replace(" ", "")
+        if _THOUSANDS.match(t):
+            return t.replace(",", "")
+    return v
+
+
 def _numv(v, label, lo=None, hi=None, need=True):
+    """ตัวเลขที่กรอก — รับจุลภาคหลักพันแบบที่ตารางผลแสดง"""
+    v = _thou(v)
     return body._num({"v": v}, "v", label, lo=lo, hi=hi, unit="", need=need)
 
 
@@ -128,7 +143,7 @@ def clean(rec: dict, spec: dict) -> dict:
         q = {"name": name, "type": pt, "desc": _txt(p.get("desc"))}
         for k in ("x", "y", "z"):
             v = p.get(k)
-            q[k] = None if v in (None, "") else _numv(v, tag + k)
+            q[k] = None if v in (None, "") else _numv(v, tag + k + " ")
         if pt in NEED_XY and (q["x"] is None or q["y"] is None):
             raise ValueError(f"{tag}ต้องกรอกตำแหน่ง x (จากหน้าพื้น) และ y (จากกึ่งกลาง) มม.")
         if q["x"] is not None and not (x_lo <= q["x"] <= L + 200):
@@ -157,13 +172,15 @@ def clean(rec: dict, spec: dict) -> dict:
                 raise ValueError(f"{tag}ผิวที่ติดเกจต้องเป็น top (บน) หรือ bottom (ล่าง)")
         q["face"] = face
         q["dir"] = _numv(p.get("dir") or 0, tag + "ทิศเกจ (องศาจากแนวยาว)", lo=-180, hi=180)
+        # เว้นว่าง ≠ กรอก 0° — เกจ 0° (ตามแนวยาวรถ) บนคานขวางต้องถูกทักว่าไม่ตรงแนวคาน
+        q["dir_set"] = str(p.get("dir") if p.get("dir") is not None else "").strip() != ""
         if pt == "cyl_pressure":
             q["bore"] = _numv(p.get("bore"), tag + "ขนาดลูกสูบ (มม.)", lo=10, hi=500)
         vals = p.get("values")
         if isinstance(vals, (int, float, str)):
             vals = [vals]
         try:
-            vals = [float(v) for v in (vals or []) if v not in (None, "")]
+            vals = [float(_thou(v)) for v in (vals or []) if v not in (None, "")]
         except (TypeError, ValueError):
             raise ValueError(f"{tag}ค่าที่วัดได้ต้องเป็นตัวเลข") from None
         if not vals or not all(math.isfinite(v) for v in vals):
@@ -383,7 +400,16 @@ class _Eval:
         yr = float(((q - cen) * np.array([1.0, 1.0, 0.0])) @ R[1])     # y เกจเทียบศูนย์ถ่วง ในแกนหน้าตัด
         if ext:
             yr = min(max(yr, ext[0]), ext[1])
+        self._last_axes = (R, cen)
         return k, xi, zf, yr, ext
+
+    def beam_axis_deg(self, p) -> float:
+        """ทิศแนวคานที่ติดเกจ องศาจากแนวยาวรถ (0–180)"""
+        k, _ = self._beam_at(p)
+        b = self.c["m"].beams[k]
+        X = self.c["X"]
+        a, c = X[b.n1] + np.asarray(b.off), X[b.n2] + np.asarray(b.off)
+        return math.degrees(math.atan2(float(c[1] - a[1]), float(c[0] - a[0]))) % 180.0
 
     @staticmethod
     def _sig(s, F, y, z):
@@ -401,14 +427,21 @@ class _Eval:
         F = -(1 - xi) * f[0:6] + xi * f[6:12]             # แรงภายในหน้าตัดที่ตำแหน่งเกจ (เส้นตรงระหว่างปลาย)
         return self._sig(b.sec, F, yr if y is None else y, zf) / b.mat["E"] * 1e6
 
-    def beam_face_range(self, p, k) -> tuple | None:
-        """ค่าตลอดความกว้างผิวที่ติดเกจ (หน้าตัดไม่สมมาตร ค่าต่างกันมากตามตำแหน่งเกจ) — (ต่ำ, สูง, y เกจ, ขอบซ้าย, ขอบขวา)"""
+    def beam_face_range(self, p, k) -> dict | None:
+        """ค่าตลอดความกว้างผิวที่ติดเกจ (หน้าตัดไม่สมมาตร ค่าต่างกันมากตามตำแหน่งเกจ)
+
+        คืน {lo, hi, ax, at, e0, e1}: ax = พิกัดของรถที่ความกว้างผิวนี้วางตาม ("x" เมื่อคานวางตามขวาง เช่น คานขวาง ·
+        "y" เมื่อคานวางตามยาว) · at = พิกัดนั้นที่โปรแกรมคิดว่าเกจอยู่ · e0–e1 = ขอบผิวในพิกัดเดียวกัน (มม. ของรถ)"""
         _, _, _, yr, ext = self._face(p)
         if not ext:
             return None
+        R, cen = self._last_axes
         r0, r1 = self.c["r0"], self.c["r1"]
         v = [k * (self._beam_strain(p, r1, y) - self._beam_strain(p, r0, y)) for y in ext]
-        return min(v), max(v), yr, ext[0], ext[1]
+        i = 0 if abs(float(R[1][0])) >= abs(float(R[1][1])) else 1        # แกนหน้าตัด y ตรงกับพิกัด x หรือ y ของรถ
+        at = lambda yy: float(cen[i] + yy * R[1][i])
+        e = sorted((at(ext[0]), at(ext[1])))
+        return {"lo": min(v), "hi": max(v), "ax": "xy"[i], "at": at(yr), "e0": e[0], "e1": e[1]}
 
     def _shell_tensors(self, p, r):
         """ความเครียดผิวบน ผิวล่าง ของแผ่นพื้นที่ตำแหน่งเกจ เป็นเทนเซอร์ 2×2 ในแกน x (ตามยาว) y (ตามขวาง)"""
@@ -574,7 +607,9 @@ def _judge(typ: str, member: str, meas: float, lin: float, lo: float | None, hi:
     unit = TYPES[typ]["unit"]
     tol = (f"±{rel * 100:g} %" if rel else "") + (f" (อย่างน้อย ±{ab:g} {unit})" if rel and ab else "") \
         + (f"±{ab:g} {unit}" if not rel else "")
-    return {"status": "pass" if dev <= allowed else "fail", "tol": tol.strip(), "dev": dev, "allowed": allowed}
+    # เกณฑ์เป็นค่าคงที่ (แรงกดลูกบอล หรือค่าที่วัดได้น้อยจนค่าต่ำสุดคุม): บอกค่าคลาดเป็นหน่วยเดียวกับเกณฑ์ ไม่ใช่ร้อยละ
+    return {"status": "pass" if dev <= allowed else "fail", "tol": tol.strip(), "dev": dev, "allowed": allowed,
+            "abs": bool(ab and rel * abs(meas) < ab)}
 
 
 def err_pct(meas: float, lin: float, lo: float | None, hi: float | None) -> float | None:
@@ -621,18 +656,30 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
         lo_, hi_ = (lo, hi) if has_rng else (None, None)
         j = _judge(typ, p["member"], meas, lin, lo_, hi_)
         # ค่าที่เก็บเป็นชนิดของ Python เท่านั้น (ค่าจาก numpy บันทึกเป็น JSON ไม่ได้)
+        ref_ = (lo if meas < lo else hi if meas > hi else meas) if has_rng else lin
         row.update(measured=meas, model=lin, lo=lo_, hi=hi_,
                    err_pct=err_pct(meas, lin, lo_, hi_),
+                   err_abs=float(ref_ - meas), err_in_unit=bool(j.get("abs")),
                    err_lin_pct=(float((lin - meas) / meas * 100) if has_rng and abs(meas) > 1e-12 else None),
                    inside=bool(lo - 1e-9 <= meas <= hi + 1e-9) if has_rng else None,
                    status=j["status"], tol=j["tol"])
         if typ == "strain" and p["member"] not in ("", "floor"):
             fr = ev.beam_face_range(p, 1.0)
-            if fr and fr[1] - fr[0] > max(5.0, 0.1 * abs(lin)):
-                row["face_range"] = [float(fr[0]), float(fr[1])]
-                row["note"] = (f"หน้าตัดไม่สมมาตร: ค่าตลอดความกว้าง{FACES.get(p['face'], 'ผิว')} {fr[0]:,.0f} ถึง {fr[1]:,.0f} µε "
-                               f"ตามตำแหน่งเกจ — โปรแกรมคิดที่ y = {fr[2]:+.0f} มม. จากแนวศูนย์ถ่วงคาน "
-                               f"(ผิวกว้างจาก {fr[3]:+.0f} ถึง {fr[4]:+.0f} มม.) กรอก y ของเกจให้ตรงตำแหน่งจริง")
+            if fr and fr["hi"] - fr["lo"] > max(5.0, 0.1 * abs(lin)):
+                ax = fr["ax"]
+                row["face_range"] = [float(fr["lo"]), float(fr["hi"])]
+                row["note"] = (f"หน้าตัดไม่สมมาตร: ค่าตลอดความกว้าง{FACES.get(p['face'], 'ผิว')} {fr['lo']:,.0f} ถึง {fr['hi']:,.0f} µε "
+                               f"ตามตำแหน่งเกจ — ผิวนี้กว้างตามแนว {ax} ของรถ (จาก {ax} = {fr['e0']:,.0f} ถึง {fr['e1']:,.0f} มม.) "
+                               f"โปรแกรมคิดว่าเกจอยู่ที่ {ax} = {fr['at']:,.0f} มม. กรอก {ax} ของเกจให้ตรงตำแหน่งจริงบนผิวคาน")
+            # เกจบนคานเทียบความเครียดตามแนวคานเท่านั้น: ทิศที่กรอกต่างจากแนวคานมาก = ค่าที่อ่านไม่ใช่ปริมาณเดียวกัน
+            ang = ev.beam_axis_deg(p)
+            dd = abs((float(p["dir"]) - ang + 90.0) % 180.0 - 90.0)
+            if p.get("dir_set", bool(p["dir"])) and dd > 15.0:
+                row.update(status="info", err_pct=None)
+                row["note"] = ((row.get("note", "") + " · ") if row.get("note") else "") + (
+                    f"ทิศเกจ {p['dir']:g}° ไม่ตรงแนว{row['member_label'] or 'คาน'} (คานวางที่ {ang:.0f}° จากแนวยาวรถ) "
+                    "— เกจบนคานโปรแกรมเทียบได้เฉพาะความเครียดตามแนวคาน จึงไม่ตัดสินจุดนี้ ให้ติดเกจตามแนวคาน "
+                    f"แล้วกรอกทิศ {ang:.0f}° หรือเว้นว่าง")
         if typ == "accel":
             row["note"] = (f"ตัวคูณแรงกระแทกจากการวัด 1 + {meas:g} = {1 + meas:.2f} · ที่ใช้คำนวณ {s['df']:g}"
                            + ("" if j["status"] == "pass" else " — ต่ำกว่าที่วัดได้ ให้ปรับเทียบ"))
@@ -758,10 +805,13 @@ def weigh_calibrate(spec: dict, weighed: dict) -> dict:
             warn.append("วางส่วนที่ไม่อยู่ในโมเดลให้ศูนย์ถ่วงตามใบชั่งได้ไม่ถึง (น้ำหนักทุกจุดต้องไม่ติดลบ) "
                         "— ให้ระบุน้ำหนักชิ้นใหญ่ (ผนังหน้า ประตูท้าย) ในรายการน้ำหนักเพิ่มเฉพาะจุด")
         patch["extra_x"] = round(cx, 1)
-        out.update(extra_x=round(cx, 1), ball_before=round(q0["ball"], 1), ball_after=round(q1["ball"], 1))
+        out.update(extra_x=round(cx, 1), ball_after=round(q1["ball"], 1))
     q2 = _quick({**s, **patch})
+    qs = _quick(s)                                   # "ก่อนปรับ" = แบบปัจจุบัน (รวมส่วนเพิ่มเดิม) — ทั้งน้ำหนักรวมและลูกบอล
     out["total_after"] = round(q2["model_kg"] + uns, 1)
-    out["total_before"] = round(_quick(s)["model_kg"] + uns, 1)
+    out["total_before"] = round(qs["model_kg"] + uns, 1)
+    if "ball_after" in out:
+        out["ball_before"] = round(qs["ball"], 1)
     prov = _prov(weighed, f"{extra:,.0f} กก." + (f" ศูนย์ถ่วง x={cx:,.0f} มม." if cx is not None else ""),
                  weighed.get("mid"), {"total": total, "ball": ball, "steel_kg_at_weigh": round(q0["steel_kg"], 3)})
     out["spec"] = _with_calib(s, "weigh", prov, patch)
@@ -788,13 +838,24 @@ def params_for(spec: dict, rec: dict) -> list:
         out.append("inplane")
     if "mount" in refs and rec.get("support") != "stands":
         out.append("mounts_k")
-    if ts & {"defl", "level", "strain"} and s["floor"].get("structural", True):
+    if any(_weld_point(p) for p in rec.get("points") or []) and s["floor"].get("structural", True):
         out.append("weld")
     if "accel" in ts:
         out.append("df")
     if "thickness" in ts:
         out.append("thickness")
     return out
+
+
+def _weld_point(p: dict) -> bool:
+    """จุดวัดที่ไวต่อการเชื่อมแผ่นพื้นกับคาน: Strain gauge · ระยะยุบของคานขวาง · พื้นยุบเทียบไม้บรรทัดพาดคานขวาง
+    ไม่ใช้ระยะยุบรวมของทั้งคัน (ท้ายตกเทียบเส้นหัวลาก–เพลา เทียบพื้น ที่ไม่ได้อยู่บนคานขวาง) และจุดยึด — การเชื่อมเปลี่ยนค่าเหล่านี้น้อยกว่าเกณฑ์"""
+    t = p.get("type")
+    if t == "strain":
+        return True
+    if t in ("defl", "level"):
+        return p.get("ref") == "bay" or (p.get("member") == "cross" and p.get("ref") != "mount")
+    return False
 
 
 def _err_rms(rows: list) -> float | None:
@@ -900,7 +961,7 @@ def _cal_inplane(s: dict, rec: dict, mid) -> dict:
     cand = {plate_nl.MODE_LABEL[md]: round(100 * math.sqrt(sum(e * e for e in v) / len(v)), 1) for md, v in err.items()}
     # ก่อนปรับ = ค่าที่ใช้ตัดสินอยู่ตอนนี้ (ขอบที่ปรับเทียบไว้ หรือค่าบน = เลื่อนได้) ไม่ใช่ค่าเชิงเส้น
     cur = plate_nl.judged_mode(s) or "free"
-    before = {"rms_pct": cand[plate_nl.MODE_LABEL[cur]]}
+    before = {"rms_pct": cand[plate_nl.MODE_LABEL[cur]], "mode": cur}
     bad = [f"{r['name']} วัด {r['m']:.2f} มม. ช่วงที่คาด {r['lo']:.2f}–{r['hi']:.2f} มม." for r in rows if r["dev"] > r["allowed"]]
     if bad:
         return _refuse("inplane", "พื้นยุบที่วัดได้อยู่นอกช่วงที่โปรแกรมคาด (ขอบแผ่นยึดแน่น–เลื่อนได้) เกินเกณฑ์ ±15 % — "
@@ -912,8 +973,9 @@ def _cal_inplane(s: dict, rec: dict, mid) -> dict:
         best = "held" if fit["held"] else "free"
         txt = plate_nl.MODE_LABEL[best]
         rms = math.sqrt(sum(e * e for e in err[best]) / len(err[best]))
-        return {"ok": True, "param": "inplane", "value": txt, "warn": [],
-                "before": before, "after": {"rms_pct": round(100 * rms, 1)}, "candidates": cand,
+        # ค่าคลาดก่อน/หลัง = เทียบค่าเดี่ยวของขอบแต่ละแบบ (ไม่ใช่ช่อง "คลาด" ของตารางเทียบ ที่คิดจากช่วงที่คาด)
+        return {"ok": True, "param": "inplane", "value": txt, "warn": [], "same": best == cur,
+                "before": before, "after": {"rms_pct": round(100 * rms, 1), "mode": best}, "candidates": cand,
                 "spec": _with_calib(s, "inplane", _prov(rec, txt, mid), {"floor": {"inplane": best}})}
     # อยู่ระหว่างสองแบบ (หรือใกล้ทั้งสองแบบจนแยกไม่ได้): ขอบยึดบางส่วน — ตรงกับโมเดล ไม่เปลี่ยนแบบที่ใช้ตัดสิน
     fr = [(r["m"] - r["held"]) / (r["free"] - r["held"]) for r in rows if abs(r["free"] - r["held"]) > 1e-9]
@@ -979,6 +1041,9 @@ def _weld_short(w) -> str:
 
 
 def _cal_weld(s: dict, rec: dict, mid) -> dict:
+    """การเชื่อมแผ่นพื้นจากจุดวัดที่ไวต่อการเชื่อม — เลือกได้เมื่อมีแบบเดียวที่ทุกจุดอยู่ในเกณฑ์ยอมรับ
+    ถ้าหลายแบบอยู่ในเกณฑ์ทุกจุด ผลวัดแยกไม่ได้ภายในความคลาดเคลื่อนของการวัด = บอก "แยกไม่ได้" ไม่เปลี่ยนค่า"""
+    names = {p["name"] for p in rec["points"] if _weld_point(p)}
     cands = list(WELD_TRY)
     cur = s["floor"].get("weld")
     if isinstance(cur, dict) and cur not in cands:
@@ -989,22 +1054,22 @@ def _cal_weld(s: dict, rec: dict, mid) -> dict:
             c = compare(s, rec, _run(s, rec, {"floor": {"weld": w}}))
         except ValueError:
             continue
-        rows = _rows_for(c, lambda r: r["type"] in ("defl", "level", "strain") and r["ref"] != "mount")
+        rows = _rows_for(c, lambda r: r["name"] in names)
         if rows:
             res.append((w, _err_rms(rows) or 0.0, sum(r["status"] == "fail" for r in rows), len(rows)))
     if not res:
-        return _refuse("weld", "ไม่มีจุดวัดระยะยุบ/ความเครียดที่ใช้เทียบได้")
-    best = min(res, key=lambda t: (t[2], t[1]))
+        return _refuse("weld", "ไม่มีจุดวัดที่ไวต่อการเชื่อม (Strain gauge · ระยะยุบคานขวาง · พื้นยุบเทียบไม้บรรทัด) ที่ใช้เทียบได้")
     tab = {_weld_short(w): round(e, 1) for w, e, _, _ in res}
-    if best[2]:
+    ok_ = sorted((t for t in res if t[2] == 0), key=lambda t: t[1])
+    if not ok_:
         return _refuse("weld", "ไม่มีแบบการเชื่อมใด (ตลอดแนว เป็นช่วง ไม่เชื่อม) ที่ทำให้ทุกจุดอยู่ในเกณฑ์ — "
                        "ตรวจหน้าตัดคาน ความหนาแผ่น จุดรองรับ และของที่วางตอนทดสอบ", candidates=tab)
-    tie = [w for w, e, nf, _ in res if nf == 0 and abs(e - best[1]) <= 0.05]
-    if len(tie) > 1:                      # ทุกจุดอยู่ในช่วงที่คาดของหลายแบบเท่ากัน: ผลวัดชุดนี้บอกไม่ได้ว่าเป็นแบบไหน
-        return {"ok": False, "param": "weld", "mismatch": False, "candidates": tab,
-                "msg": ("ผลวัดชุดนี้แยกแบบการเชื่อมไม่ได้ — " + " · ".join(_weld_short(w) for w in tie)
-                        + " ให้ผลอยู่ในเกณฑ์เท่ากัน จึงไม่เปลี่ยนค่าเดิม · ให้ติดเกจที่ผิวบนและล่างของคานขวางกลางช่วง "
-                          "หรือวัดคานขวางแอ่นเทียบจุดรองรับ ซึ่งต่างกันชัดตามแบบการเชื่อม")}
+    if len(ok_) > 1:                      # หลายแบบอยู่ในเกณฑ์ยอมรับทุกจุด: ผลวัดชุดนี้บอกไม่ได้ว่าเป็นแบบไหน
+        return {"ok": False, "param": "weld", "mismatch": False, "candidates": tab, "tie": True,
+                "msg": ("แยกไม่ได้ — " + " · ".join(_weld_short(t[0]) for t in ok_)
+                        + " ให้ผลอยู่ในเกณฑ์ยอมรับทุกจุด (ต่างกันน้อยกว่าความคลาดเคลื่อนที่ยอมให้ของการวัด) จึงไม่เปลี่ยนค่าเดิม "
+                          "· ให้ติดเกจที่ผิวบนและล่างของคานขวางกลางช่วง หรือวัดคานขวางแอ่นเทียบจุดรองรับ ซึ่งต่างกันชัดตามแบบการเชื่อม")}
+    best = ok_[0]
     txt = body.weld_label(best[0])
     warn = []
     if best[1] > 100 * TOL["defl"][0]:

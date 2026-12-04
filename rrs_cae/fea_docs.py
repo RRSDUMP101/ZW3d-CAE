@@ -108,7 +108,8 @@ def _brief(sm: dict | None) -> dict:
     w = sm.get("worst") or {}
     return {"min_sf": (sm.get("min_sf") or {}).get("value"), "body_kg": (sm.get("mass") or {}).get("body_kg"),
             "payload_kg": (sm.get("spec") or {}).get("payload_kg"), "pending": len(sm.get("pending") or []),
-            "worst": f'{w.get("label", "")} — {w.get("what", "")} {pct(float(w.get("util") or 0))} %' if w else ""}
+            "worst": f'{w.get("label", "")} — {w.get("what", "")} {pct(float(w.get("util") or 0))} %' if w else "",
+            "old_method": service.fea_old_method(sm) if sm else False, "program_version": sm.get("program_version")}
 
 
 def revs(con, mid: int | None = None, light: bool = False) -> list[dict]:
@@ -133,7 +134,9 @@ def compare(con, a: dict, b: dict) -> dict:
     ra, rb = rev_get(con, int(a["id"]), a.get("rev")), rev_get(con, int(b["id"]), b.get("rev"))
     sa, sb = ra["summary"] or {}, rb["summary"] or {}
     head = lambda r: {"id": r["id"], "rev": r["rev"], "name": r["name"], "report_no": r["report_no"],
-                      "saved_at": r["saved_at"], "status": r["status"]}
+                      "saved_at": r["saved_at"], "status": r["status"],
+                      "old_method": service.fea_old_method(r["summary"]),
+                      "program_version": (r["summary"] or {}).get("program_version") or "ก่อน 2.12"}
     ba, bb = _brief(sa), _brief(sb)
     num = lambda v, d=0: "—" if v is None else f"{float(v):,.{d}f}"
     fails = lambda s: len({(k["case"], k["label"], k["what"]) for k in _judged(s) if k["status"] == "fail"})
@@ -160,8 +163,18 @@ def compare(con, a: dict, b: dict) -> dict:
         checks.append({"case": title.get(key[0], "ข้อกำหนดน้ำหนัก"), "label": z["label"], "what": what,
                        "a": x and x["util"], "b": y and y["util"], "sa": x and x["status"], "sb": y and y["status"]})
     checks.sort(key=lambda c: -max(c["a"] or 0, c["b"] or 0))
-    return {"a": head(ra), "b": head(rb), "spec": spec_diff(ra["spec"], rb["spec"]), "results": results,
-            "checks": checks[:30], "more": max(0, len(checks) - 30)}
+    ha, hb = head(ra), head(rb)
+    results.append({"label": "คำนวณด้วยโปรแกรมรุ่น", "a": ha["program_version"], "b": hb["program_version"]})
+    vnote = ""
+    if ha["old_method"] or hb["old_method"]:
+        old = " และ ".join(k for k, h in (("ก", ha), ("ข", hb)) if h["old_method"])
+        vnote = (f"ฉบับ {old} คำนวณด้วยโปรแกรมรุ่นก่อน 2.12 (วิธีคิดเดิม) — ผลต่างกันได้แม้ค่าที่กรอกเหมือนกัน "
+                 "เพราะวิธีคิดของโปรแกรมเปลี่ยน ไม่ใช่เพราะแบบเปลี่ยน · เปิดฉบับนั้น วิเคราะห์ใหม่ และบันทึก ก่อนใช้อ้างอิง")
+    elif ha["program_version"] != hb["program_version"]:
+        vnote = (f"ก และ ข คำนวณด้วยโปรแกรมต่างรุ่น ({ha['program_version']} → {hb['program_version']}) "
+                 "— ผลที่ต่างกันอาจมาจากโปรแกรม ไม่ใช่จากแบบ")
+    return {"a": ha, "b": hb, "spec": spec_diff(ra["spec"], rb["spec"]), "results": results,
+            "checks": checks[:30], "more": max(0, len(checks) - 30), "version_note": vnote}
 
 
 def _judged(sm: dict) -> list:

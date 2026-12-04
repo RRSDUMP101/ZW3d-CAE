@@ -45,6 +45,16 @@ const Sys = (() => {
     return el;
   }
 
+  // รุ่น a เก่ากว่า b หรือไม่ (เทียบทีละตัวเลข "2.9" < "2.12")
+  function verLt(a, b) {
+    if (!a) return false;
+    const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] || 0, y = pb[i] || 0;
+      if (x !== y) return x < y;
+    }
+    return false;
+  }
   function notices() {
     const n = A.notice;
     if (n) {
@@ -56,7 +66,9 @@ const Sys = (() => {
       else if (n.kind === "fresh") html = `<b>เครื่องนี้เพิ่งเริ่มใช้ RRS CAE</b><br>ตอนนี้เป็นข้อมูลตั้งต้น
         ถ้าเคยใช้บนเครื่องอื่นหรือมีโฟลเดอร์รุ่นเก่า ย้ายข้อมูลมาได้ที่ <a href="#" data-sys="restore">ไฟล์ › กู้คืนหรือย้ายข้อมูล</a>`;
       else if (n.kind === "updated") html = `<b>ตอนนี้เป็นรุ่น ${esc(n.to)}</b>${n.from ? ` (เดิมรุ่น ${esc(n.from)})` : ""}
-        ${n.backup ? "<br>สำรองข้อมูลก่อนอัปเดตไว้ให้แล้ว กู้คืนได้ที่ <a href=\"#\" data-sys=\"backup\">ไฟล์ › สำรองข้อมูล</a>" : ""}`;
+        ${n.backup ? "<br>สำรองข้อมูลก่อนอัปเดตไว้ให้แล้ว กู้คืนได้ที่ <a href=\"#\" data-sys=\"backup\">ไฟล์ › สำรองข้อมูล</a>" : ""}
+        ${verLt(n.from, "2.12") && !verLt(n.to, "2.12") ? `<br><b>ผลวิเคราะห์โครงสร้าง (FEA) ที่บันทึกไว้ก่อนอัปเดต คำนวณด้วยวิธีเดิม</b> — ในทะเบียนแบบมีป้าย "คำนวณด้วยรุ่นก่อน 2.12"
+          ให้เปิดแบบนั้น กดวิเคราะห์ใหม่ และบันทึก ก่อนใช้อ้างอิงการผลิต` : ""}`;
       if (html) bar("sysNotice", "info", html + closed, () => post("/api/app/ack", { id: n.id }).catch(() => {}));
     }
     (A.found || []).slice(0, 2).forEach((f, i) => {

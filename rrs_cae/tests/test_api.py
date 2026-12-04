@@ -517,6 +517,10 @@ try:
        and any(d["path"] == "floor.mat" and d["b"] == "S700MC" for d in cp["spec"]), str([d["path"] for d in cp["spec"]]))
     ok("เทียบสองฉบับ: บอกผลที่เปลี่ยนและการใช้กำลังรายรายการ", cp["results"][0]["label"] == "ผลรวม" and len(cp["checks"]) > 3
        and cp["a"]["report_no"].endswith("-R1") and cp["b"]["report_no"].endswith("-R2"))
+    ok("เทียบสองฉบับที่คำนวณด้วย 2.12: ไม่มีป้ายวิธีเดิม · รายการแบบบอกรุ่นโปรแกรมที่คำนวณ",
+       not cp.get("version_note") and cp["a"].get("old_method") is False and cp["b"].get("old_method") is False
+       and next(m for m in call("/api/fea/models")["models"] if m["id"] == mid).get("old_method") is False,
+       str((cp.get("version_note"), cp["a"].get("program_version"))))
     ok("เทียบสองฉบับ: รายการเดียวกันจับคู่เป็นแถวเดียว (ไม่มีแถวที่ฝั่งหนึ่งว่าง)",
        all(x["a"] is not None and x["b"] is not None for x in cp["checks"]),
        str([x["what"] for x in cp["checks"] if x["a"] is None or x["b"] is None][:3]))
@@ -557,6 +561,9 @@ try:
     ok("ลบแบบแล้วประวัติฉบับหายไปด้วย", not call(f"/api/fea/revs?id={mid}")["revs"])
     ok("ลบแบบทดสอบได้", all(m["id"] != fr["id"] for m in call("/api/fea/models")["models"]))
 
+    hm = call("/help/measure", raw=True).decode("utf-8")
+    ok("ขั้นตอนวัดของจริงเปิดจากโปรแกรมได้ (/help/measure ไม่ต้องมีโฟลเดอร์ docs)",
+       "<h1>" in hm and "<table>" in hm and "ไดอัลเกจ" in hm and "พิมพ์" in hm)
     print("\n[FEA 2.12] ค่าตัวอย่าง · ค่าที่เป็นไปไม่ได้ · หน้าจอไม่ค้างระหว่างคำนวณ")
     exs = [a for a in d["spec"].get("assumed", []) if a.get("k") == "example"]
     ok("แบบใหม่จากค่าตั้งต้นดั้มพ์: ขนาด หน้าตัด ตำแหน่งกระบอก และน้ำหนักบรรทุก ติดป้ายค่าตัวอย่าง", len(exs) == 4, str(len(exs)))

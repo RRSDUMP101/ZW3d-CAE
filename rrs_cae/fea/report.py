@@ -116,7 +116,9 @@ def _measures(ms: list) -> str:
         for r in m.get("rows") or []:
             d = dd(r.get("unit"))
             rng = f'{_num_or(r.get("lo"), d)}–{_num_or(r.get("hi"), d)}' if r.get("lo") is not None else "—"
-            err = f'{r["err_pct"]:+.1f} %' if r.get("err_pct") is not None else "—"
+            err = (f'{r["err_abs"]:+,.{d}f} {e(r.get("unit", ""))}'
+                   if r.get("err_in_unit") and r.get("err_abs") is not None
+                   else f'{r["err_pct"]:+.1f} %' if r.get("err_pct") is not None else "—")
             if r.get("err_lin_pct") is not None:      # มีช่วงที่คาด: คลาดคิดจากช่วง · คลาดจากค่าเชิงเส้นเป็นข้อมูล
                 err += f'<br><span class="note">เทียบค่าเชิงเส้น {r["err_lin_pct"]:+.0f} %</span>'
             where = " ".join(x for x in (r.get("member_label"), r.get("where"), r.get("face"),
@@ -127,7 +129,7 @@ def _measures(ms: list) -> str:
                         f'<td class="r">{_num_or(r.get("model"), d)}</td><td class="r">{rng}</td><td class="r">{err}</td>'
                         f'<td>{e(r.get("tol") or "")}</td><td>{_tag(r["status"])}</td></tr>')
         out.append(f'<p>{head}</p><table><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="r">วัดได้</th>'
-                   f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด (จากช่วงที่คาด ถ้ามี)</th><th>เกณฑ์ยอมรับ</th>'
+                   f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด (โปรแกรม − วัดได้ จากช่วงที่คาด ถ้ามี)</th><th>เกณฑ์ยอมรับ</th>'
                    f'<th>ผล</th></tr>{"".join(rows)}</table>'
                    f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>')
     return "".join(out)
@@ -212,7 +214,10 @@ def html(res: dict, meta: dict | None = None) -> str:
     ms = res["mass"]
     mass_tail = ""                     # 2.12: แยกเหล็กที่คิดกำลัง · ส่วนที่ไม่อยู่ในโมเดล (วางที่ไหน) · ล้อเพลา · น้ำหนักที่ควรชั่งได้
     if ms.get("steel_kg") is not None:
-        where = " · ".join(f'{_n(x["kg"])} กก. {x["label"]}' + (f' {_n(x["x0"])}–{_n(x["x1"])} มม.' if x.get("x0") is not None else "")
+        where = " · ".join(f'{_n(x["kg"])} กก. '
+                           + (x.get("at_label") or "" if "ส่วนที่ไม่อยู่ในโมเดล" in str(x.get("label")) else str(x.get("label")))
+                           + (f' x {_n(x["x0"])}–{_n(x["x1"])} มม.' if x.get("x0") is not None else "")
+                           + (f' ศูนย์ถ่วง x={_n(x["cx"])} มม. (จากใบชั่ง)' if x.get("cx") is not None else "")
                            for x in ms.get("extra") or [])
         mass_tail += (f'<tr><td>— เหล็กที่คิดกำลัง</td><td class="r">{_n(ms["steel_kg"], 1)}</td></tr>'
                       f'<tr><td>— ส่วนที่ไม่อยู่ในโมเดล ({e(where or "ไม่มี")})</td><td class="r">{_n(ms["lump_kg"], 1)}</td></tr>')
@@ -246,13 +251,24 @@ def html(res: dict, meta: dict | None = None) -> str:
                          'ต้องแก้พื้นก่อน</p>' if p.get("dead_over") else ""))
         at = c.get("max_dz_at")
         at_txt = f' ที่ x={_n(at[0])} y={_n(at[1])} มม.' if at else ""
+        edge = {"held": "ขอบแผ่นยึดแน่น", "free": "ขอบแผ่นเลื่อนได้"}.get(c.get("max_dz_mode") or "")
+
+        def _dz(rg, v):
+            if not rg:
+                return f'{_n(v, 2)} มม.'
+            if edge:                            # ปรับเทียบขอบแผ่นแล้ว: ค่าของขอบที่ปรับเทียบ
+                return f'{_n(v, 2)} มม. ({edge} ปรับเทียบแล้ว · ช่วงทั้งสองแบบ {_n(min(rg), 2)}–{_n(max(rg), 2)} มม.)'
+            return f'{_n(min(rg), 2)}–{_n(max(rg), 2)} มม. (ขอบแผ่นยึดแน่น–เลื่อนได้)'
         rg = c.get("max_dz_range")
         if rg:                                  # แผ่นพื้นยุบมาก: ช่วงที่คาดว่าจะวัดได้จริง ณ จุดเดียวกัน
-            at_txt += f' (ค่าที่คาดว่าจะวัดได้จริงที่จุดนี้ {_n(min(rg), 2)}–{_n(max(rg), 2)} มม. ตามขอบแผ่นยึดแน่น–เลื่อนได้)'
+            at_txt += f' คาด {_dz(rg, c["max_dz"])}'
+        if c.get("max_dz_live") is not None and at:
+            at_txt += (f' · <b>ไดอัลเกจที่จุดนี้ (ตั้งศูนย์ตอนตัวรถเปล่า แล้ววางของ — เฉพาะส่วนที่ของทำให้ยุบเพิ่ม) '
+                       f'ควรอ่านได้ {_dz(c.get("max_dz_live_range"), c["max_dz_live"])}</b>')
         cases.append(
             f'<h3>4.{i} {e(c["title"])} {_tag(c["status"])}</h3>'
             f'<p class="note">{e(c["note"])} · จุดรองรับ: {e(SUPPORT.get(c["support"], c["support"]))} · '
-            f'น้ำหนักรวมบนโครง {_n(c["total_kg"])} กก. · ระยะยุบสูงสุดที่น้ำหนักใช้งาน (เทียบจุดรองรับ) '
+            f'น้ำหนักรวมบนโครง {_n(c["total_kg"])} กก. · ระยะยุบสูงสุดที่น้ำหนักใช้งาน รวมน้ำหนักตัวรถเอง (เทียบพื้นที่ไม่ขยับ) '
             f'{_n(c["max_dz"], 2)} มม.{at_txt}</p>'
             f'<p class="note">แรงที่จุดรองรับ (ไม่คูณตัวคูณ): {reac}</p>{extra}{_checks(c["checks"])}')
 

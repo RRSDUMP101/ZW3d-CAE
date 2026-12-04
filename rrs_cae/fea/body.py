@@ -173,17 +173,7 @@ def defaults(kind: str = "dump") -> dict:
 # ค่าตั้งต้นที่เป็นตัวอย่างล้วน (ไม่ได้มาจากแบบจริง): ติดไปกับแบบใหม่ที่หน้าจอขอค่าตั้งต้น (main.api_fea_defaults เท่านั้น)
 # อยู่ในรายการ "ยังตรวจไม่ครบ" และรายงานพิมพ์ "ค่าตัวอย่าง ห้ามใช้อ้างอิงการผลิต" จนกว่าผู้ใช้จะแก้ค่าหรือยืนยันทีละเรื่อง
 # ห้ามใส่ใน defaults(): normalize เติมค่าตั้งต้นให้ทุกแบบ รายการจะกลับมาเองหลังผู้ใช้ยืนยันแล้ว และติดไปกับแบบเก่าทุกแบบ
-EXAMPLE_ASSUMED = {
-    "dump": [
-        {"t": "ค่าตัวอย่าง: ขนาดพื้นและความสูงฝาข้างไม่ใช่แบบจริง — แก้ให้ตรงแบบที่จะผลิต",
-         "p": ["L", "W", "sides.h"], "k": "example"},
-        {"t": "ค่าตัวอย่าง: ความหนาพื้นและหน้าตัดคานขวาง คานยาว คานขอบ ไม่ใช่แบบจริง",
-         "p": ["floor.t", "cross.sec", "rails.sec", "edge.sec"], "k": "example"},
-        {"t": "ค่าตัวอย่าง: ตำแหน่งบานพับท้าย หัวกระบอก และมุมกระบอก ไม่ใช่แบบจริง",
-         "p": ["lift.hinge_x", "lift.cyl_x", "lift.cyl_angle"], "k": "example"},
-        {"t": "ค่าตัวอย่าง: น้ำหนักบรรทุกพิกัดยังไม่ได้กำหนดตามงานจริง", "p": ["payload_kg"], "k": "example"},
-    ],
-}
+from .specver import EXAMPLE_ASSUMED  # noqa: E402,F401  (ค่าตัวอย่าง: อยู่ใน specver ให้แปลงแบบดั้มพ์เก่าได้โดยไม่ใช้ numpy)
 EXAMPLE_STAMP = "ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต"
 COARSE_MESH = 75.0      # Mesh หยาบกว่านี้ ความเค้นคานต่ำกว่าค่าที่ลู่เข้าแล้วราว 14–22 % (ตรวจกับกระบะดั้มพ์ Mesh 100–150)
 # Mesh หยาบกว่านี้ ความเค้นแผ่นพื้นต่ำกว่าค่าที่ลู่เข้าแล้วเกิน 10 % (หางลาก Mesh 75 เทียบ 40: ต่ำกว่า 12–16 % · 50 เทียบ 40: 7 %)
@@ -600,7 +590,8 @@ def _place_extra(m: Model, s: dict, N, xs, ys, area_n, RN, jr) -> list[dict]:
             cx = xb + c * var
         for n, v in w.items():
             m.extra_mass.append((n, kg / 1000 * v / tot))
-        row = {"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w)}
+        row = {"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w),
+               "at_label": EXTRA_AT[at]}
         if cx is not None:
             row.update(cx=round(cx, 1), clamped=clamped)
         out.append(row)
@@ -1462,6 +1453,10 @@ def _cases(m: Model, meta: dict):
                   "ให้เห็นผลของการวางของผิดตำแหน่ง ไม่ใช้ตัดสินแบบ")
         uniform(lc, pay, 1.0, x0=L / 2)
         lc.info["advisory"] = True
+    # น้ำหนักโครงอย่างเดียว ต่อการรองรับแต่ละแบบ (ไม่แสดง): โรงงานตั้งศูนย์ไดอัลเกจตอนตัวรถเปล่า เกจจึงอ่านได้ = กรณี − ค่านี้
+    for sup in dict.fromkeys(lc.support for lc in m.cases if not lc.info.get("hidden")):
+        lc = case(f"dead_{sup}", sup, "น้ำหนักโครงอย่างเดียว (ค่าที่เกจตั้งศูนย์ตอนเปล่าอ่านได้)", 1.0)
+        lc.info.update(advisory=True, hidden=True)
 
 
 # ------------------------------------------------------------------ วิเคราะห์และสรุปผล
@@ -1774,6 +1769,17 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
     meta["link_zone"] = zone
     mode = plate_nl.judged_mode(s)
     nl_on = len(cm_i) > 1 and meta["floor_structural"]
+    dead_nl: dict = {}
+
+    def _dead(sup):
+        """ผลน้ำหนักโครงอย่างเดียวของการรองรับนี้ + ส่วนแผ่นพื้นยุบมาก (เกจตั้งศูนย์ตอนตัวรถเปล่า)"""
+        r_ = res.get(f"dead_{sup}")
+        if r_ is None:
+            return None, None
+        if sup not in dead_nl:
+            dead_nl[sup] = _floor_nl(meta, r_["u"][N, 2], 1.0, mode, stress=False, nn=len(X)) if nl_on else None
+        return r_, dead_nl[sup]
+
     for lc in m.cases:
         if lc.info.get("hidden"):                    # กรณีช่วยคำนวณ (น้ำหนักโครงอย่างเดียว) ไม่แสดง
             continue
@@ -1890,7 +1896,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                 row.update(lin=bs["lin"], range=[bs["held"], bs["free"]])
                 row["sub"] = (f"ค่าที่คาดว่าจะวัดได้จริง {bs['held']:.1f}–{bs['free']:.1f} มม."
                               f" ({plate_nl.MODE_LABEL['held']}–{plate_nl.MODE_LABEL['free']}"
-                              f" · {'ตัดสินตามที่ปรับเทียบ' if mode else 'ตัดสินที่ค่าบน'})"
+                              f" · {f'ปรับเทียบแล้ว ตัดสินที่{plate_nl.MODE_LABEL[mode]} {bs[mode]:.1f} มม.' if mode in ('held', 'free') else 'ตัดสินที่ค่าบน'})"
                               f" · ค่าเชิงเส้น (ปลอดภัยไว้ก่อน) {bs['lin']:.1f} มม.")
         if cm_i:                                       # คานขวาง: ปลายยื่น และกลางช่วงระหว่างคานยาว
             a, b = jr
@@ -1907,7 +1913,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                     over / lim["cantilever_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl", "cross_tip")
         # คานยาว: เทียบเส้นตรงระหว่างจุดรองรับ
         ref_x = sorted({round(X[n, 0], 1) for n in sup["labels"]}) if sup["discrete"] else []
-        tail_drop = None
+        tail_drop = tail_live = None
         if len(ref_x) >= 2:
             ir0, ir1 = meta["ir"]
             rx = xs[ir0:ir1 + 1]
@@ -1919,8 +1925,25 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                 chord = wc + (wa - wc) * (rx - xc_) / (xa - xc_)
                 rel = rw - chord
                 tail_drop = float(-rel[-1]) / lc.info["gf"]
-                add("rail", "ท้ายตก เทียบเส้นตรงหัวลาก–เพลา", abs(rel[-1]),
-                    float((s.get("rules") or {}).get("tail_drop", 20.0)), "มม.", f"x={rx[-1]:.0f}", "defl", "tail_drop")
+                tr = add("rail", "ท้ายตก เทียบเส้นตรงหัวลาก–เพลา", abs(rel[-1]),
+                         float((s.get("rules") or {}).get("tail_drop", 20.0)), "มม.", f"x={rx[-1]:.0f}", "defl", "tail_drop")
+                # ที่กล้องระดับอ่านได้: กลางท้ายพื้น (x = ความยาวพื้น y = 0) อ่านก่อนและหลังวางของ (ตั้งศูนย์ตอนหางเปล่า)
+                # ปริมาณเดียวกับตารางเทียบผลวัด "ท้ายตกเทียบเส้นหัวลาก–เพลา" — ค่าในแถวคิดที่ปลายคานยาว รวมน้ำหนักหางเอง
+                r_dead, f0 = _dead(lc.support)
+                if r_dead is not None and lc.info["payload_kg"] > 0 and gf == 1.0:
+                    nt = int(N[-1, int(np.abs(ys).argmin())])
+
+                    def _tail(uu, fz):
+                        rw_ = np.mean([[uu[meta["RN"][j][i], 2] for i in range(ir0, ir1 + 1)] for j in jr], axis=0)
+                        wa_, wc_ = float(np.interp(xa, rx, rw_)), float(uu[meta["coupling"], 2])
+                        xt = float(X[nt, 0])
+                        return -(float(uu[nt, 2]) + (float(fz["dz"][nt]) if fz else 0.0)
+                                 - (wc_ + (wa_ - wc_) * (xt - xc_) / (xa - xc_)))
+                    tdl = _tail(u, fnl) - _tail(r_dead["u"], f0)
+                    tail_live = tdl
+                    tr["sub"] = (f"กล้องระดับที่กลางท้ายพื้น (x {float(X[nt, 0]):,.0f} y 0) อ่านก่อนและหลังวางของ "
+                                 f"(ตั้งศูนย์ตอนหางเปล่า) ควรได้ราว {tdl:.1f} มม. — ค่าในแถวนี้คิดที่ปลายคานยาว "
+                                 "และรวมท้ายตกจากน้ำหนักหางเอง")
             else:
                 x0_, x1_ = ref_x[0], ref_x[-1]
                 w0, w1 = float(np.interp(x0_, rx, rw)), float(np.interp(x1_, rx, rw))
@@ -1964,6 +1987,16 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
             ud = ud.copy()
             ud[:, 2] += fnl["dz"]
         n_dz = int(ud[:, 2].argmin())                  # จุดที่ยุบมากที่สุด: บอกตำแหน่งให้วัดของจริงที่จุดเดียวกัน
+        # ค่าที่ไดอัลเกจอ่านได้ที่จุดเดียวกัน (2.12 ตรวจรับ): ตั้งศูนย์ตอนตัวรถเปล่า แล้ววางของ = ยุบเฉพาะส่วนที่ของทำให้เพิ่ม
+        # เทียบพื้นที่ไม่ขยับ — ปริมาณเดียวกับค่าโปรแกรมในตารางเทียบผลวัด (measure: ค่าวางของ − ค่าก่อนวาง)
+        live = live_rng = None
+        r_dead, f0 = _dead(lc.support)
+        if r_dead is not None and lc.info["payload_kg"] > 0:
+            w0 = float(r_dead["u"][n_dz, 2]) + (float(f0["dz"][n_dz]) if f0 else 0.0)
+            live = float(-(ud[n_dz, 2] - w0))
+            if fnl and fnl["sag"] and any(abs(fnl["dz_modes"][md][n_dz]) > 1e-9 for md in plate_nl.MODES):
+                live_rng = [float(-(u[n_dz, 2] / gf + fnl["dz_modes"][md][n_dz] - float(r_dead["u"][n_dz, 2])
+                                   - (float(f0["dz_modes"][md][n_dz]) if f0 else 0.0))) for md in plate_nl.MODES]
         info = {"key": lc.name, "title": lc.title, "note": lc.info["note"], "support": lc.support,
                 "factor": gf, "payload_kg": lc.info["payload_kg"], "advisory": advisory,
                 "total_kg": total_kg / gf,
@@ -1975,6 +2008,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                 "max_dz_range": ([float(-(u[n_dz, 2] / gf + fnl["dz_modes"][md][n_dz])) for md in plate_nl.MODES]
                                  if fnl and fnl["sag"] and any(abs(fnl["dz_modes"][md][n_dz]) > 1e-9 for md in plate_nl.MODES)
                                  else None),
+                "max_dz_mode": mode if (fnl and fnl["sag"]) else None,       # ขอบแผ่นที่ปรับเทียบแล้ว (None = ตัดสินที่ค่าบน)
+                "max_dz_live": live, "max_dz_live_range": live_rng,
                 "unbalance": r["unbalance"], "checks": rows}
         if s["kind"] == "trailer":
             ball = reac.get("หัวลาก (ลูกบอล)", 0.0) / G * 1000 / gf
@@ -1983,7 +2018,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
             gross = info["total_kg"] + float(s.get("unsprung_kg", 0))
             info["trailer"] = {"ball_kg": ball, "gross_kg": gross,
                                "ball_pct": 100 * ball / gross if gross else 0.0,
-                               "axle_kg": gross - ball, "tail_drop": tail_drop}
+                               "axle_kg": gross - ball, "tail_drop": tail_drop, "tail_drop_live": tail_live}
         worst = max((c for c in rows if c["status"] != "info"), key=lambda c: c["util"], default=None)
         if lc.name == "point" and "point0" in res:
             pa = _point_allow(meta, m, r, res["point0"], mask, lim, gf)
