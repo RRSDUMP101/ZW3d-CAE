@@ -256,6 +256,12 @@ try:
     ok("แบบที่บันทึกอยู่ในทะเบียน", any(m["id"] == fr["id"] and m["status"] == fr["status"] for m in ms))
     rep = call(f"/api/fea/report?id={fr['id']}", raw=True).decode("utf-8")
     ok("รายงานคำนวณมีเลขที่และผลตรวจ", fr["report_no"] in rep and "กรณีโหลด" in rep and "วิศวกรผู้รับรอง" in rep)
+    ok("รายงานบอกเทียบเกณฑ์ออกแบบ ร้อยละของจุดคราก และตำแหน่งที่ยุบมากสุด",
+       "เทียบเกณฑ์ออกแบบ" in rep and "ของจุดคราก" in rep and "ระยะยุบสูงสุดที่น้ำหนักใช้งาน" in rep)
+    pc = next(c for c in fr["cases"] if c["key"] == "point")
+    ok("ของหนักชิ้นเดียว: บอกน้ำหนักจอดนิ่ง ขณะวิ่ง และตัวจำกัด", pc["point"]["governs"] in ("defl", "stress")
+       and pc["point"]["allow_kg"] <= pc["point"]["allow_static_kg"] + 1e-6
+       and "point0" not in fr["mesh"]["cases"], str(pc["point"].get("by")))
     try:
         call("/api/fea/run", "POST", {"spec": {"kind": "dump", "cross": {"sec": "zzz 1x2"}}})
         ok("หน้าตัดผิดต้องตอบ 400 พร้อมข้อความ", False)
@@ -313,6 +319,11 @@ try:
 
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
+    ok("บรรทุกสูงสุด: คำนวณยืนยันที่ค่านั้นแล้วผ่าน (บอกผ่านได้เฉพาะเมื่อยืนยันแล้ว)",
+       cp["status_at_max"] in ("pass", "marginal") and cp["confirm_fails"] == [] and "payload_min" in cp, cp.get("status_at_max"))
+    ct = long_post("/api/fea/capacity", {"spec": {"kind": "trailer"}})
+    ok("บรรทุกสูงสุด หางลากแบบเดิม: 0 กก. ติดแรงกดลูกบอล (เดิมบอก 590 กก. ทุกรายการผ่าน)",
+       ct["payload_max"] == 0 and "ลูกบอล" in ct["governed"]["what"] and ct["status_at_max"] == "fail", str(ct["governed"]))
     weak = {"kind": "dump", "mesh": 100, "payload_kg": 3000, "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}
     av = long_post("/api/fea/advise", {"spec": weak, "wait": True})
     ok("ผู้ช่วยแก้แบบคืนรายการเปลี่ยนและสเปกใหม่", av["after"]["status"] != "fail" and av["changes"]
@@ -430,6 +441,9 @@ try:
        and any(d["path"] == "floor.mat" and d["b"] == "S700MC" for d in cp["spec"]), str([d["path"] for d in cp["spec"]]))
     ok("เทียบสองฉบับ: บอกผลที่เปลี่ยนและการใช้กำลังรายรายการ", cp["results"][0]["label"] == "ผลรวม" and len(cp["checks"]) > 3
        and cp["a"]["report_no"].endswith("-R1") and cp["b"]["report_no"].endswith("-R2"))
+    ok("เทียบสองฉบับ: รายการเดียวกันจับคู่เป็นแถวเดียว (ไม่มีแถวที่ฝั่งหนึ่งว่าง)",
+       all(x["a"] is not None and x["b"] is not None for x in cp["checks"]),
+       str([x["what"] for x in cp["checks"] if x["a"] is None or x["b"] is None][:3]))
     sv3 = long_post("/api/fea/run", {"id": mid, "save": True, "detail": False,
                                      "spec": {**fr["spec"], "customer": "บริษัท ทดสอบ จำกัด", "so_no": "SO-6912-001", "by": "ผู้ทดสอบ"}})
     ok("ชื่อลูกค้า เลขที่งาน และผู้คำนวณ เก็บไปกับแบบ", sv3["saved"] and sv3["spec"]["customer"] == "บริษัท ทดสอบ จำกัด"

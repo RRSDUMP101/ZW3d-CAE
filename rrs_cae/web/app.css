@@ -531,7 +531,7 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
   font-size:11.5px;cursor:pointer;line-height:18px}
 .chip.off{border-color:var(--line);background:transparent;color:var(--ink-3);text-decoration:line-through}
 .fea-bar .seg button:disabled{opacity:.4;cursor:not-allowed}
-.fea-legend .bar.util{background:linear-gradient(90deg,rgb(46,158,91) 0%,rgb(120,190,80) 43%,rgb(240,196,50) 61%,rgb(226,83,46) 71%,rgb(150,18,40) 100%)}
+.fea-legend .bar.util{background:linear-gradient(90deg,rgb(46,158,91) 0%,rgb(120,190,80) 43%,rgb(240,196,50) 64%,rgb(226,83,46) 71%,rgb(150,18,40) 100%)}
 .fea-side{min-width:0}
 .fea-side table{table-layout:fixed;width:100%}
 .fea-side th:last-child,.fea-side td:last-child{width:104px}

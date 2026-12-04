@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from html import escape as e
 
+from .body import pct
+
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
 SUPPORT = {"rest": "นั่งบนเฟรมล่าง/จุดยึดกับแชสซี", "lift": "บานพับท้าย + หัวกระบอก",
@@ -22,15 +24,17 @@ def _tag(st):
 
 def _checks(rows):
     out = ['<table><tr><th>ชิ้นส่วน</th><th>รายการตรวจ</th><th class="r">ค่าที่ได้</th>'
-           '<th class="r">เกณฑ์</th><th class="r">ใช้ไป</th><th>ผล</th><th>ตำแหน่ง</th></tr>']
+           '<th class="r">เกณฑ์</th><th class="r">เทียบเกณฑ์ออกแบบ</th><th>ผล</th><th>ตำแหน่ง</th></tr>']
     for c in rows:
         d = 2 if c["unit"] == "มม." else 1
         lim = f'{_n(c["limit"], d)} {e(c["unit"])}' if c["limit"] else "—"
         if c.get("lower") is not None:
             lim = f'{_n(c["lower"], d)}–{lim}'
-        util = f'{c["util"] * 100:.0f} %' if c["limit"] and c["status"] != "info" else "—"
+        util = f'{pct(c["util"])} %' if c["limit"] and c["status"] != "info" else "—"
+        fy = (f'<br><span class="note">= {pct(c["value"] / c["fy"])} % ของจุดคราก</span>'
+              if c.get("fy") and c.get("kind") == "stress" else "")
         out.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["what"])}</td>'
-                   f'<td class="r">{_n(c["value"], d)} {e(c["unit"])}</td><td class="r">{lim}</td>'
+                   f'<td class="r">{_n(c["value"], d)} {e(c["unit"])}{fy}</td><td class="r">{lim}</td>'
                    f'<td class="r">{util}</td><td>{_tag(c["status"])}</td><td>{e(c["where"])}</td></tr>')
     out.append("</table>")
     return "".join(out)
@@ -106,13 +110,20 @@ def html(res: dict, meta: dict | None = None) -> str:
                      f'({t["ball_pct"]:.1f} %) · ลงชุดเพลา {_n(t["axle_kg"])} กก.</p>')
         if c.get("point"):
             p = c["point"]
+            gov = {"defl": "พื้นยุบ", "stress": "ความเค้นของแผ่นพื้น"}.get(p.get("governs"), "")
             extra += (f'<p>ของชิ้นเดียวบนพื้นที่ {_n(p["a"])} × {_n(p["b"])} มม. กลางช่องคาน: '
                       f'พื้นรับได้ไม่เกิน <b>{_n(p["allow_static_kg"])} กก.</b> (จอดนิ่ง) '
-                      f'หรือ {_n(p["allow_kg"])} กก. เมื่อคิดแรงกระแทกขณะวิ่ง</p>')
+                      f'หรือ {_n(p["allow_kg"])} กก. เมื่อคิดแรงกระแทกขณะวิ่ง'
+                      + (f' · ตัวจำกัดคือ{gov} (รวมน้ำหนักพื้นและโครงเองแล้ว)' if gov else "") + '</p>'
+                      + ('<p class="note"><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขข้างบนคิดเฉพาะส่วนที่ของชิ้นนี้เพิ่มขึ้น '
+                         'ต้องแก้พื้นก่อน</p>' if p.get("dead_over") else ""))
+        at = c.get("max_dz_at")
+        at_txt = f' ที่ x={_n(at[0])} y={_n(at[1])} มม.' if at else ""
         cases.append(
             f'<h3>4.{i} {e(c["title"])} {_tag(c["status"])}</h3>'
             f'<p class="note">{e(c["note"])} · จุดรองรับ: {e(SUPPORT.get(c["support"], c["support"]))} · '
-            f'น้ำหนักรวมบนโครง {_n(c["total_kg"])} กก. · ระยะยุบสูงสุด {_n(c["max_dz"], 2)} มม.</p>'
+            f'น้ำหนักรวมบนโครง {_n(c["total_kg"])} กก. · ระยะยุบสูงสุดที่น้ำหนักใช้งาน (เทียบจุดรองรับ) '
+            f'{_n(c["max_dz"], 2)} มม.{at_txt}</p>'
             f'<p class="note">แรงที่จุดรองรับ (ไม่คูณตัวคูณ): {reac}</p>{extra}{_checks(c["checks"])}')
 
     rules = f'<h2>5. ข้อกำหนดน้ำหนัก</h2>{_checks(res["rules"])}' if res["rules"] else ""
@@ -120,7 +131,7 @@ def html(res: dict, meta: dict | None = None) -> str:
     sf_txt = (f'ค่าความปลอดภัยต่ำสุดเทียบกำลังคราก <b>{sf["value"]:.2f}</b> ที่{e(sf["label"])} '
               f'ในกรณี "{e(sf["title"])}" (เกณฑ์ ≥ {sf["required"]:g})') if sf else ""
     w = res.get("worst")
-    worst = (f'รายการที่ใช้กำลังมากที่สุด: {e(w["label"])} — {e(w["what"])} {w["util"] * 100:.0f} % ของเกณฑ์'
+    worst = (f'รายการที่ใกล้เกณฑ์มากที่สุด: {e(w["label"])} — {e(w["what"])} {pct(w["util"])} % ของเกณฑ์ออกแบบ'
              if w else "")
     mdl = res["model"]
     answers = ""

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 import time
 
 from . import body
@@ -248,8 +249,7 @@ def answers(res: dict) -> list:
             out.append({"key": key, "q": q, "status": "info", "a": none, "detail": ""})
             return
         title = by[w["case"]]["title"] if w["case"] in by else "ข้อกำหนดน้ำหนัก"
-        pct = w["util"] * 100
-        detail = f'{w["label"]}: {w["what"]} ใช้ไป {pct:.0f} % ของเกณฑ์ (กรณี{title})'
+        detail = f'{w["label"]}: {w["what"]} {body.pct(w["util"])} % ของเกณฑ์ออกแบบ (กรณี{title})'
         st = w["status"]
         text = ok if st == "pass" else (ok + " แต่เหลือเผื่อน้อย" if st == "marginal" else bad)
         out.append({"key": key, "q": q, "status": st, "a": text, "detail": detail, "part": w["part"],
@@ -284,72 +284,172 @@ def answers(res: dict) -> list:
             out[-1]["detail"] += f' · รถรับน้ำหนักบรรทุกได้สูงสุด {info["value"]:,.0f} กก.'
     pt = by.get("point", {}).get("point")
     if pt:
-        out.append({"key": "point", "q": "ของหนักชิ้นเดียววางบนพื้นได้หนักเท่าไร", "status": "info",
-                    "a": f'ไม่เกิน {math.floor(pt["allow_static_kg"] / 10) * 10:,.0f} กก. '
+        r10 = lambda v: math.floor(v / 10) * 10
+        gov = {"defl": "พื้นยุบเกินเกณฑ์", "stress": "ความเค้นของแผ่นพื้น"}.get(pt.get("governs"), "")
+        detail = ("วางกลางช่องระหว่างคานซึ่งเป็นจุดที่พื้นอ่อนที่สุด หนักกว่านี้ต้องรองไม้หรือแผ่นเหล็กกระจายน้ำหนัก"
+                  + (f" · ตัวจำกัดคือ{gov}" if gov else ""))
+        st = "info"
+        if pt.get("dead_over"):
+            st = "marginal"
+            detail = ("พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ (น้ำหนักพื้นและโครงเอง) — ตัวเลขนี้คิดเฉพาะส่วนที่ของชิ้นนี้เพิ่มขึ้น "
+                      "ต้องแก้พื้นก่อน · " + detail)
+        out.append({"key": "point", "q": "ของหนักชิ้นเดียววางบนพื้นได้หนักเท่าไร", "status": st,
+                    "a": f'จอดนิ่งไม่เกิน {r10(pt["allow_static_kg"]):,.0f} กก. · ขณะวิ่งไม่เกิน {r10(pt["allow_kg"]):,.0f} กก. '
                          f'บนพื้นที่ {pt["a"]:.0f} × {pt["b"]:.0f} มม.',
-                    "detail": "วางกลางช่องระหว่างคานซึ่งเป็นจุดที่พื้นอ่อนที่สุด หนักกว่านี้ต้องรองไม้หรือแผ่นเหล็กกระจายน้ำหนัก"})
+                    "detail": detail, "case": "point"})
     return out
 
 
 # ------------------------------------------------------------------ น้ำหนักบรรทุกสูงสุด
-def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
-    """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 3 รอบแล้วประมาณเชิงเส้น
+# ผลที่บันทึกจากรุ่นก่อน 2.12 ไม่มี key: เดาจากข้อความรายการ (ขึ้นต้นด้วย) ให้ตรงกับ key ของรุ่นใหม่
+_OLD_KEYS = (("ความเค้นฟอนมิสเซส", "vm"), ("ความเค้นรวม", "beam"), ("พื้นยุบระหว่างคานขวาง", "floor_sag"),
+             ("คานขวางแอ่นระหว่างคานยาว", "cross_mid"), ("ปลายคานขวางตก", "cross_tip"), ("ท้ายตก", "tail_drop"),
+             ("คานยาวแอ่นระหว่างจุดรองรับ", "rail_span"), ("ขอบบนฝาข้างเบ่งออก", "side_bulge"),
+             ("น้ำหนักหางเปล่า", "tare"), ("น้ำหนักรวมบรรทุกเต็มพิกัด", "gross"), ("แรงกดลูกบอล — หางเปล่า", "ball_empty"),
+             ("แรงกดลูกบอล — บรรทุกเต็ม", "ball_uniform"), ("แรงกดลูกบอล — พาเลท", "ball_pallet"),
+             ("แรงกระบอกที่ต้องใช้ — เริ่มยกดั้มพ์", "cyl_lift"), ("แรงกระบอกที่ต้องใช้ — เริ่มยก ของกอง", "cyl_lift_rear"),
+             ("น้ำหนักรวมรถ (GVM)", "gvm"), ("น้ำหนักลงเพลาหน้า", "gawr_f"), ("น้ำหนักลงเพลาหลัง", "gawr_r"))
 
+
+def check_key(k: dict) -> tuple:
+    """กุญแจคงที่ของรายการตรวจ (กรณี, ชิ้นส่วน, ชนิดรายการ) — ข้อความ "what" มีระยะช่วงที่เปลี่ยนตามแบบ
+    (เช่น "พื้นยุบระหว่างคานขวาง (ช่วง 719 มม.)" → 327 มม. เมื่อเพิ่มคานขวาง) จึงใช้จับคู่ก่อน-หลังไม่ได้"""
+    key = k.get("key")
+    if not key:
+        what = str(k.get("what", ""))
+        key = next((v for pre, v in _OLD_KEYS if what.startswith(pre)), None)
+        if what.startswith("ปลายคานยาวตก"):
+            key = "rail_tip_front" if _xy(k.get("where", ""))[0] < 500 else "rail_tip_rear"
+        if key is None:
+            key = re.sub(r"\s*\([^)]*\d[^)]*\)", "", what).strip()
+    return (k.get("case"), k.get("part"), key)
+
+
+def _band(ra: dict, pa: float, rb: dict, pb: float) -> tuple:
+    """ช่วงน้ำหนักบรรทุกที่ข้อมีขีดล่าง (แรงกดลูกบอล %) ผ่าน — แรงลงลูกบอล (กก.) และน้ำหนักรวม (กก.) เป็นเส้นตรงกับ
+    น้ำหนักบรรทุก แต่ร้อยละไม่เป็นเส้นตรง จึงหาจาก กก. ทั้งสองค่าแล้วแก้อสมการ ล่าง·รวม ≤ 100·ลูกบอล ≤ บน·รวม
+
+    คืน (ต่ำสุด, สูงสุด, ข้อที่กำหนดค่าต่ำสุด, ข้อที่กำหนดค่าสูงสุด, [ข้อที่ไม่ผ่านไม่ว่าบรรทุกเท่าไร])"""
+    lo, hi, glo, ghi, stuck = 0.0, math.inf, None, None, []
+    ca, cb = {c["key"]: c for c in ra["cases"]}, {c["key"]: c for c in rb["cases"]}
+    for k in ra["rules"]:
+        src = k.get("src")
+        if k.get("lower") is None or k["status"] == "info" or src not in ca or src not in cb \
+                or "trailer" not in ca[src] or "trailer" not in cb[src]:
+            continue
+        ta, tb = ca[src]["trailer"], cb[src]["trailer"]
+        b1 = (ta["ball_kg"] - tb["ball_kg"]) / (pa - pb)
+        g1 = (ta["gross_kg"] - tb["gross_kg"]) / (pa - pb)
+        b0, g0 = ta["ball_kg"] - b1 * pa, ta["gross_kg"] - g1 * pa
+        for c, sgn in ((float(k["lower"]), 1.0), (float(k["limit"]), -1.0)):
+            A, B = sgn * (100 * b1 - c * g1), sgn * (100 * b0 - c * g0)      # ต้องได้ A·p + B ≥ 0
+            if abs(A) < 1e-9 * max(1.0, abs(B)):
+                if B < -1e-6:
+                    stuck.append(k)
+                continue
+            p = -B / A
+            if A > 0 and p > lo:
+                lo, glo = p, k
+            elif A < 0 and p < hi:
+                hi, ghi = p, k
+    return lo, hi, glo, ghi, stuck
+
+
+def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
+    """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 2-3 รอบแล้วประมาณเชิงเส้น แล้วคำนวณยืนยันที่ค่าที่ได้
+
+    แรงกดลูกบอลของหางลากมีทั้งขีดล่างและขีดบน: หาช่วงน้ำหนักบรรทุกที่ผ่าน (payload_min–payload_max)
     ignore_fixed: ข้ามรายการที่เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก (เช่น น้ำหนักเปล่า) แล้วรายงานแยกใน "fixed"
+    status_at_max: ผลจากการคำนวณยืนยันที่ payload_max (ไม่นับรายการใน fixed)
     """
     t0 = time.time()
     base = body.normalize(spec)
     p1 = float(base["payload_kg"]) or 1000.0
+    state = {"runs": 0}
 
     def run(p):
+        state["runs"] += 1
         r = body.analyze(_scaled(spec, p, p1), detail=False)
-        return {(k["case"], k["part"], k["what"], k["kind"]): k for k in _judged(r)}, r
+        return {(*check_key(k), k["kind"]): k for k in _judged(r)}, r
 
     rows1, r1 = run(p1)
-    rows2, _ = run(p1 / 2)
+    rows2, r2 = run(p1 / 2)
     fixed: dict = {}
+    titles = {c["key"]: c["title"] for c in r1["cases"]}
 
     def estimate(a_rows, pa, b_rows, pb):
         best, gov = math.inf, None
         for key, k in a_rows.items():
-            if key not in b_rows or k.get("lower") is not None:
+            if key not in b_rows or k.get("lower") is not None:      # ข้อที่มีขีดล่าง: คิดใน _band
                 continue
             ua, ub = k["util"], b_rows[key]["util"]
             slope = (ua - ub) / (pa - pb)
             if slope <= 1e-12:
-                if ua > 1.0005:
+                if ua > body.FAIL_AT:
                     if not ignore_fixed:
                         return 0.0, k           # เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก
-                    fixed[(k["part"], k["what"])] = k
+                    fixed[key[:3]] = k
                 continue
             p = pa + (1.0 - ua) / slope
             if p < best:
                 best, gov = p, k
         return best, gov
 
+    lo, hi, glo, ghi, stuck = _band(r1, p1, r2, p1 / 2)
     p_est, gov = estimate(rows1, p1, rows2, p1 / 2)
-    runs = 2
     if gov is not None and 0 < p_est < math.inf and abs(p_est - p1) > 0.02 * p1:
         rows3, _ = run(p_est)                    # ปรับซ้ำใกล้คำตอบ เพราะความเค้นรวมไม่เป็นเส้นตรงพอดี
-        runs = 3
         near, pn = (rows1, p1) if abs(p1 - p_est) < abs(p1 / 2 - p_est) else (rows2, p1 / 2)
         p_est, gov = estimate(rows3, p_est, near, pn)
-    p_max = 0.0 if not math.isfinite(p_est) and gov is None else max(0.0, p_est)
-    if not math.isfinite(p_max):
-        p_max = 0.0
-    title = next((c["title"] for c in r1["cases"] if gov and c["key"] == gov["case"]), "ข้อกำหนดน้ำหนัก")
+    if p_est == 0.0 and gov is not None and gov["util"] > body.FAIL_AT and not ignore_fixed:
+        p_max = 0.0                              # เกินเกณฑ์อยู่แล้วโดยไม่ขึ้นกับน้ำหนักบรรทุก
+    else:
+        p_max = max(0.0, p_est) if math.isfinite(p_est) else (0.0 if gov is None and not math.isfinite(hi) else math.inf)
+        for k in stuck:                          # แรงกดลูกบอลไม่ผ่านไม่ว่าบรรทุกเท่าไร (เช่น หางเปล่า)
+            if ignore_fixed:
+                fixed[check_key(k)] = k
+            else:
+                p_max, gov = 0.0, k
+        if p_max > 0 and hi < p_max:
+            p_max, gov = max(0.0, hi), ghi
+        if p_max > 0 and lo > p_max:             # ช่วงที่แรงกดลูกบอลผ่าน ไม่ทับกับช่วงที่โครงรับได้
+            p_max, gov = 0.0, glo
+        if not math.isfinite(p_max):
+            p_max = 0.0
+    p_max = math.floor(p_max / 10) * 10
+    # คำนวณยืนยันที่น้ำหนักบรรทุกที่ได้ — บอกว่า "ทุกรายการยังผ่าน" ได้ก็ต่อเมื่อรอบยืนยันผ่านจริง
+    status_at_max, confirm = "fail", []
+    for _ in range(2):
+        if p_max <= 0:
+            break
+        rows_c, rc = run(p_max)
+        judged = [k for key, k in rows_c.items() if key[:3] not in fixed]
+        bad = [k for k in judged if k["status"] == "fail"]
+        status_at_max = "fail" if bad else ("marginal" if any(k["status"] == "marginal" for k in judged) else "pass")
+        confirm = [{"label": k["label"], "what": k["what"], "case": titles.get(k["case"], "ข้อกำหนดน้ำหนัก"),
+                    "util": k["util"]} for k in sorted(bad, key=lambda k: -k["util"])[:5]]
+        if not bad:
+            break
+        near, pn = (rows1, p1) if abs(p1 - p_max) < abs(p1 / 2 - p_max) else (rows2, p1 / 2)
+        p_new, g_new = estimate(rows_c, p_max, near, pn)
+        p_new = math.floor(min(p_new, hi, p_max - 10) / 10) * 10 if math.isfinite(p_new) else p_max - 10
+        if p_new < lo:
+            break
+        p_max, gov = max(0.0, p_new), g_new or gov
+    title = titles.get(gov["case"], "ข้อกำหนดน้ำหนัก") if gov else ""
     worst = max(rows1.values(), key=lambda k: k["util"], default=None)
-    return {"payload_max": math.floor(p_max / 10) * 10, "rated": p1,
+    return {"payload_max": p_max, "payload_min": math.ceil(lo / 10) * 10 if lo > 0 else 0, "rated": p1,
             "governed": ({"label": gov["label"], "what": gov["what"], "case": title} if gov else None),
             "rated_util": worst["util"] if worst else 0.0, "rated_status": r1["status"],
+            "status_at_max": status_at_max if p_max > 0 else "fail", "confirm_fails": confirm,
             "fixed": [{"label": k["label"], "what": k["what"], "value": k["value"], "limit": k["limit"],
                        "unit": k["unit"]} for k in fixed.values()],
-            "runs": runs, "seconds": round(time.time() - t0, 1)}
+            "runs": state["runs"], "seconds": round(time.time() - t0, 1)}
 
 
 def _scaled(spec: dict, payload: float, rated: float) -> dict:
-    """สเปกเดิมที่เปลี่ยนน้ำหนักบรรทุก (พาเลทของหางลากปรับตามสัดส่วน)"""
-    s = copy.deepcopy(spec)
+    """สเปกเดิมที่เปลี่ยนน้ำหนักบรรทุก (พาเลทของหางลากปรับตามสัดส่วน — รวมพาเลทตั้งต้นที่ไม่ได้กรอกมา)"""
+    s = body.normalize(copy.deepcopy(spec))
     s["payload_kg"] = payload
     if s.get("pallets") and rated > 0:
         for p in s["pallets"]:
@@ -498,8 +598,24 @@ def _members(spec: dict, path: tuple) -> tuple[int, float, str]:
     return 1, _length(spec, path), ""
 
 
-def _pieces(text) -> list[str]:
-    return [t for t, _dy, _dz in sx._split(str(text))] if "+" in str(text) else [" ".join(str(text).lower().split())]
+def _pieces(text) -> list[tuple[str, float, float]]:
+    """ชิ้นของหน้าตัด [(ข้อความ, dy, dz)] — ตำแหน่งเยื้องเป็นส่วนหนึ่งของชิ้น (ชิ้นขนาดเดียวกันคนละตำแหน่ง = คนละชิ้น)"""
+    t = str(text)
+    if "+" not in t:
+        return [(_norm(t), 0.0, 0.0)]
+    return [(_norm(p), round(dy, 2), round(dz, 2)) for p, dy, dz in sx._split(t)]
+
+
+def _pos(dy: float, dz: float) -> str:
+    """ตำแหน่งของชิ้นในหน้าตัดประกอบ เทียบศูนย์ชิ้นหลัก (ชิ้นแรก) — ให้ช่างเชื่อมตรงที่โปรแกรมคำนวณ"""
+    out = []
+    if dz < -1e-6:
+        out.append(f"ศูนย์ชิ้นต่ำกว่าศูนย์ชิ้นหลัก {-dz:g} มม.")
+    elif dz > 1e-6:
+        out.append(f"ศูนย์ชิ้นสูงกว่าศูนย์ชิ้นหลัก {dz:g} มม.")
+    if abs(dy) > 1e-6:
+        out.append(f"เยื้องข้างจากศูนย์ชิ้นหลัก {abs(dy):g} มม. (ดูรูปหน้าตัดในโปรแกรม)")
+    return " · ".join(out) or "ชิ้นหลัก"
 
 
 def worklist(before: dict, after: dict) -> dict:
@@ -509,13 +625,16 @@ def worklist(before: dict, after: dict) -> dict:
     """
     rows = []
 
-    def add(part, action, sec, qty, length, where, kg_m=None, kg=None, note=""):
-        c = _sec(sec) if kg_m is None and kg is None and sec else None
+    def add(part, action, sec, qty, length, where, kg_m=None, kg=None, note="", full=None):
+        c = _sec(sec) if kg_m is None and sec else None
         kg_m = c.A * RHO * 1000 if c else kg_m
         total = qty * length / 1000
-        rows.append({"part": part, "action": action, "sec": (sx.describe(sec)["label"] if c else sec) or "", "code": sec if c else "",
-                     "qty": qty, "len": round(length), "total_m": round(total, 2),
-                     "kg": round(kg if kg is not None else (kg_m or 0) * total, 1), "where": where, "note": note})
+        row = {"part": part, "action": action, "sec": (sx.describe(sec)["label"] if c else sec) or "", "code": sec if c else "",
+               "qty": qty, "len": round(length), "total_m": round(total, 2),
+               "kg": round(kg if kg is not None else (kg_m or 0) * total, 1), "where": where, "note": note}
+        if full and "+" in str(full):            # รหัสหน้าตัดประกอบทั้งชุดตามที่โปรแกรมคำนวณ
+            row["full"] = str(full)
+        rows.append(row)
 
     for path, label in PATH_LABEL.items():
         old = (before.get(path[0]) or {}).get(path[1])
@@ -524,13 +643,32 @@ def worklist(before: dict, after: dict) -> dict:
             continue
         qty, length, where = _members(after, path)
         po, pn = _pieces(old) if old else [], _pieces(new)
-        kept = old and all(q in pn for q in po) and len(pn) > len(po)
-        added = list(pn)
-        for q in po if kept else []:
-            added.remove(q)
-        for q in added:
-            add(label, "เชื่อมเสริมเข้ากับชิ้นเดิม (ไม่รื้อของเดิม)" if kept else ("เปลี่ยนชิ้นเดิมเป็น" if old else "เพิ่มชิ้นใหม่"),
-                q, qty, length, where, note="เชื่อมตลอดแนว" if kept else "")
+        kept = bool(old) and all(q in pn for q in po) and len(pn) > len(po)
+        if kept or len(pn) == 1 and len(po) <= 1:
+            # เสริมชิ้นใหม่เข้ากับของเดิมที่คงไว้ทั้งหมด · หรือหน้าตัดชิ้นเดียวเปลี่ยนเป็นชิ้นเดียว
+            rest = list(po)
+            for q in pn:
+                if q in rest:
+                    rest.remove(q)
+                    continue
+                add(label, "เชื่อมเสริมเข้ากับชิ้นเดิม (ไม่รื้อของเดิม)" if kept else ("เปลี่ยนชิ้นเดิมเป็น" if old else "เพิ่มชิ้นใหม่"),
+                    q[0], qty, length, where + (f" · {_pos(q[1], q[2])}" if len(pn) > 1 else ""),
+                    note="เชื่อมตลอดแนว" if kept else "", full=new)
+            continue
+        # หน้าตัดประกอบที่เปลี่ยน: ทีละชิ้นพร้อมตำแหน่ง · ชิ้นเดิมที่อยู่ตำแหน่งเดิมไม่ต้องสั่งเหล็ก · ชิ้นเดิมที่ไม่ใช้แล้วบอกให้ถอด
+        rest = list(po)
+        for i, q in enumerate(pn, 1):
+            pos = f"{where} · {_pos(q[1], q[2])}"
+            if q in rest:
+                rest.remove(q)
+                add(label, f"คงชิ้นเดิม — ชิ้นที่ {i}/{len(pn)} ของหน้าตัดใหม่" if len(pn) > 1 else "คงชิ้นเดิม", q[0], qty, length, pos, kg=0.0,
+                    note="ไม่ต้องสั่งเหล็กเพิ่ม", full=new)
+            else:
+                add(label, f"หน้าตัดใหม่ ชิ้นที่ {i}/{len(pn)}" if len(pn) > 1 else "เปลี่ยนชิ้นเดิมเป็น", q[0], qty, length, pos,
+                    note="เชื่อมตลอดแนวกับชิ้นอื่นของหน้าตัด" if len(pn) > 1 else "", full=new)
+        for q in rest:
+            add(label, "ไม่ใช้แล้ว — ถอดออก", q[0], qty, length, f"{where} · ของเดิม: {_pos(q[1], q[2])}", kg=0.0,
+                note="ไม่นับเป็นเหล็กที่ต้องสั่ง", full=new)
     x0, x1 = _cross_x(before), _cross_x(after)
     new_x = [x for x in x1 if all(abs(x - y) > 1 for y in x0)]
     moved = [x for x in x0 if all(abs(x - y) > 1 for y in x1)]
@@ -943,7 +1081,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 notes.append(f'{k["what"]} เกินเกณฑ์ {k["value"] - k["limit"]:,.0f} {k["unit"]} — เหล็กในสต็อกทำให้เบากว่านี้ไม่ได้ '
                              f'โดยที่โครงยังผ่าน ต้องลดน้ำหนักบรรทุกพิกัด หรือลดอุปกรณ์/ส่วนประกอบอื่นบนโครง')
         else:
-            notes.append(f'{k["label"]}: {k["what"]} ยังเกิน ({k["util"] * 100:.0f} %) — ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว '
+            notes.append(f'{k["label"]}: {k["what"]} ยังเกิน ({body.pct(k["util"])} %) — ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว '
                          f'ยังไม่พอภายในความลึกที่ยอมให้')
     fallback = None
     if left:
@@ -953,7 +1091,8 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             cap = capacity({**cur, **({"materials": mats} if mats else {})}, ignore_fixed=True)
             state["runs"] += cap["runs"]
             fallback = {"payload_max": cap["payload_max"], "rated": cap["rated"], "governed": cap["governed"],
-                        "fixed": cap["fixed"]}
+                        "fixed": cap["fixed"], "payload_min": cap["payload_min"],
+                        "status_at_max": cap["status_at_max"], "confirm_fails": cap["confirm_fails"]}
         except ValueError:
             fallback = None
 

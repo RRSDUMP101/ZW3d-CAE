@@ -91,11 +91,12 @@ def spec_diff(a: dict, b: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- ประวัติฉบับ
 def _brief(sm: dict | None) -> dict:
+    from .fea.body import pct              # ปัดแบบเดียวกับหน้าผล: ผ่านปัดลง ไม่ผ่านปัดขึ้น
     sm = sm or {}
     w = sm.get("worst") or {}
     return {"min_sf": (sm.get("min_sf") or {}).get("value"), "body_kg": (sm.get("mass") or {}).get("body_kg"),
             "payload_kg": (sm.get("spec") or {}).get("payload_kg"), "pending": len(sm.get("pending") or []),
-            "worst": f'{w.get("label", "")} — {w.get("what", "")} {float(w.get("util") or 0) * 100:.0f} %' if w else ""}
+            "worst": f'{w.get("label", "")} — {w.get("what", "")} {pct(float(w.get("util") or 0))} %' if w else ""}
 
 
 def revs(con, mid: int | None = None, light: bool = False) -> list[dict]:
@@ -133,14 +134,18 @@ def compare(con, a: dict, b: dict) -> dict:
                 "d": _delta(ba["payload_kg"], bb["payload_kg"], 0)},
                {"label": "รายการที่ไม่ผ่าน", "a": str(fails(sa)), "b": str(fails(sb))},
                {"label": "เรื่องที่ยังตรวจไม่ครบ", "a": str(ba["pending"]), "b": str(bb["pending"])},
-               {"label": "รายการที่ใช้กำลังมากที่สุด", "a": ba["worst"] or "—", "b": bb["worst"] or "—"}]
-    ka = {(k["case"], k["label"], k["what"]): k for k in _judged(sa)}
-    kb = {(k["case"], k["label"], k["what"]): k for k in _judged(sb)}
+               {"label": "รายการที่ใกล้เกณฑ์มากที่สุด", "a": ba["worst"] or "—", "b": bb["worst"] or "—"}]
+    # จับคู่ด้วยกุญแจคงที่ (กรณี, ชิ้นส่วน, ชนิดรายการ) — ข้อความรายการมีระยะช่วงที่เปลี่ยนเมื่อแก้แบบ (เช่น เพิ่มคานขวาง)
+    from .fea.assist import check_key
+    ka = {check_key(k): k for k in _judged(sa)}
+    kb = {check_key(k): k for k in _judged(sb)}
     title = {c["key"]: c["title"] for s in (sa, sb) for c in s.get("cases") or []}
     checks = []
     for key in set(ka) | set(kb):
         x, y = ka.get(key), kb.get(key)
-        checks.append({"case": title.get(key[0], "ข้อกำหนดน้ำหนัก"), "label": key[1], "what": key[2],
+        z = y or x
+        what = z["what"] if not (x and y) or x["what"] == y["what"] else f'{x["what"]} → {y["what"]}'
+        checks.append({"case": title.get(key[0], "ข้อกำหนดน้ำหนัก"), "label": z["label"], "what": what,
                        "a": x and x["util"], "b": y and y["util"], "sa": x and x["status"], "sb": y and y["status"]})
     checks.sort(key=lambda c: -max(c["a"] or 0, c["b"] or 0))
     return {"a": head(ra), "b": head(rb), "spec": spec_diff(ra["spec"], rb["spec"]), "results": results,

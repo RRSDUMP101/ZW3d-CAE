@@ -652,6 +652,84 @@ _fl = next(r for r in _w["rows"] if r["part"] == "แผ่นพื้น")
 ok("ใบสั่งงาน: แผ่นพื้นบอกขนาดแผ่นและน้ำหนัก", abs(_fl["kg"] - 2400 * 1750 * 4 * 7.85e-6) < 0.2 and "4" in _fl["sec"]
       and abs(_w["total_kg"] - sum(r["kg"] for r in _w["rows"])) < 0.2, str(_fl))
 
+# ------------------------------------------------------------------ 2.12 ค่าที่แสดงต้องเท่ากับค่าที่คำนวณ
+print("\n[2.12] ค่าที่แสดงบนจอ = ค่าที่คำนวณ (น้ำหนักใช้งาน) · ของหนักชิ้นเดียว · บรรทุกสูงสุด · ใบสั่งงาน")
+d = res["dump"]
+dm, dcs = d["mesh"], {c["key"]: c for c in d["cases"]}
+for key in ("road", "lift", "point"):
+    uz = np.array(dm["cases"][key]["u"]).reshape(-1, 3)[:, 2]
+    near(f"ดั้มพ์ {key}: ระยะยุบบนภาพ 3 มิติ = ระยะยุบสูงสุดในตาราง (น้ำหนักใช้งาน)", float(-uz.min()), dcs[key]["max_dz"], 1.0)
+    xyz = np.array(dm["xyz"]).reshape(-1, 3)[int(uz.argmin())]
+    ok(f"ดั้มพ์ {key}: บอกตำแหน่ง x, y ของจุดที่ยุบมากสุด ตรงกับจุดบนภาพ",
+       abs(xyz[0] - dcs[key]["max_dz_at"][0]) < 1 and abs(xyz[1] - dcs[key]["max_dz_at"][1]) < 1, str(dcs[key]["max_dz_at"]))
+ok("ภาพ 3 มิติ: ส่งตัวคูณของแต่ละกรณี (ความเค้นยังเป็นค่าคูณตัวคูณ)", dm["cases"]["road"]["gf"] == 1.5 and dm["cases"]["static"]["gf"] == 1.0)
+ok("ภาพ 3 มิติ: กรณีช่วยคำนวณ (น้ำหนักโครงอย่างเดียว) ไม่แสดง", "point0" not in dm["cases"] and "point0" not in dcs)
+judged_keys = [c["key"] for c in d["cases"] if not c["advisory"]]
+env_bs = np.max([dm["cases"][k]["beam_stress"] for k in judged_keys], axis=0)
+ok("ภาพรวมทุกกรณี: ความเค้นคาน = ค่าสูงสุดรายชิ้นจากกรณีที่ใช้ตัดสิน",
+   len(dm["env"]["beam_stress"]) == len(dm["beams"]) and np.allclose(dm["env"]["beam_stress"], env_bs, atol=0.011))
+ok("ภาพรวมทุกกรณี: มีความเค้นแผ่นรายจุดให้เมาส์ชี้", len(dm["env"]["vm"]) == d["model"]["nodes"])
+hot_ok = all(dm["cases"][k]["nu"][n] == 0 and dm["cases"][k]["vm"][n] > 0 for k in dm["cases"] for n in dm["cases"][k]["hot"])
+ok("จุดรองรับที่ไม่นำมาตัดสิน: ส่งรายการให้ภาพบอกว่า 'ไม่นำมาตัดสิน' (ไม่ใช่ 0 %)", hot_ok)
+# A6 ของหนักชิ้นเดียว: ซ้อนผลน้ำหนักโครง + ชิ้นหนัก แล้วยืนยันด้วยการคำนวณซ้ำที่ค่าที่ได้ (เดิม 356 กก. → ยืนยันแล้วยุบ 150 %)
+pt = dcs["point"]["point"]
+spt = body.normalize({"kind": "dump"})
+spt["point"] = {**spt["point"], "kg": pt["allow_static_kg"]}
+rp = next(c for c in body.analyze(spt, detail=False)["cases"] if c["key"] == "point")
+u_sag = next(k["util"] for k in rp["checks"] if k.get("key") == "floor_sag")
+u_vm = next(k["util"] for k in rp["checks"] if k.get("key") == "vm" and k["part"] == "floor") / rp["factor"]
+ok("ของหนักชิ้นเดียว (ดั้มพ์): ที่น้ำหนักที่โปรแกรมบอก พื้นยุบไม่เกินเกณฑ์ (≤ 1.01) และไม่เผื่อเกินไป (≥ 0.97)",
+   0.97 <= u_sag <= 1.01 and u_vm <= 1.01, f'{pt["allow_static_kg"]:.1f} กก. → ยุบ {u_sag:.3f} ความเค้นจอดนิ่ง {u_vm:.3f}')
+ok("ของหนักชิ้นเดียว (ดั้มพ์): บอกตัวจำกัด (พื้นยุบ) และน้ำหนักขณะวิ่งไม่มากกว่าตอนจอด",
+   pt["governs"] == "defl" and pt["allow_kg"] <= pt["allow_static_kg"] + 1e-6 and not pt["dead_over"], str(pt.get("by")))
+fpt = next(c for c in res["flat"]["cases"] if c["key"] == "point")["point"]
+ok("ของหนักชิ้นเดียว (พื้นเรียบ 1.2 มม.): พื้นยุบเกินเกณฑ์แม้ไม่มีของ ต้องแจ้งแยก",
+   fpt["dead_over"] and fpt["dead_util"]["defl"] > 1, str(fpt["dead_util"]))
+fa = {a["key"]: a for a in assist.answers(res["flat"])}
+ok("คำตอบของหนักชิ้นเดียว: บอกทั้งจอดนิ่งและขณะวิ่ง และเตือนเมื่อพื้นเกินเกณฑ์แม้ไม่มีของ",
+   "จอดนิ่ง" in fa["point"]["a"] and "ขณะวิ่ง" in fa["point"]["a"] and fa["point"]["status"] == "marginal"
+   and "แม้ยังไม่มีของ" in fa["point"]["detail"], fa["point"]["a"])
+# A7 น้ำหนักบรรทุกสูงสุดต้องคิดแรงกดลูกบอล และยืนยันด้วยการคำนวณ (เดิม: หางลาก 590 กก. "ทุกรายการผ่าน" ที่จริงไม่ผ่าน)
+ct = assist.capacity({"kind": "trailer"})
+ok("บรรทุกสูงสุด หางลากแบบเดิม: 0 กก. ติดแรงกดลูกบอล ไม่บอกว่าผ่าน",
+   ct["payload_max"] == 0 and "ลูกบอล" in ct["governed"]["what"] and ct["status_at_max"] == "fail", str(ct["governed"]))
+tball = {"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"}, "floor": {"t": 4, "mat": "AL5052_H32"},
+         "tow": {"axle_x": 3180}, "rules": {"ball_min": 8.0}}
+cb = assist.capacity(tball)
+r_at = body.analyze(assist._scaled(tball, cb["payload_max"], cb["rated"]), detail=False)
+r_over = body.analyze(assist._scaled(tball, cb["payload_max"] + 20, cb["rated"]), detail=False)
+ball = lambda r: [k["status"] for k in r["rules"] if "ลูกบอล" in k["what"]]
+ok("บรรทุกสูงสุด หางลากแรงกดลูกบอลขั้นต่ำ 8 %: ติดแรงกดลูกบอล ที่ค่านั้นผ่าน เกินไป 20 กก. ไม่ผ่าน",
+   "ลูกบอล" in cb["governed"]["what"] and cb["status_at_max"] != "fail" and r_at["status"] != "fail"
+   and "fail" in ball(r_over), f'{cb["payload_max"]} กก. {cb["status_at_max"]}')
+# C7 ร้อยละกับสถานะใช้เกณฑ์เดียวกัน
+ok("ร้อยละที่แสดง: 99.79 % ที่ผ่าน = 99 % · เกินไป 0.03 % = 101 % · 29 % = 29 %",
+   body.pct(0.9979) == 99 and body.pct(1.0003) == 101 and body.pct(0.29) == 29 and body.pct(1.0) == 100)
+_rr = []
+body._rule_row(_rr, "ทดสอบ", 1300.4, 1300, "กก.")
+ok("ข้อกำหนดน้ำหนักใช้เกณฑ์ไม่ผ่านเดียวกับผลตรวจ (เกิน 100 % = ไม่ผ่าน)", _rr[0]["status"] == "fail" and body._status(0.9) == "marginal")
+# C8 กุญแจคงที่: เพิ่มคานขวางแล้วช่วงพื้นเปลี่ยน ยังจับคู่ก่อน-หลังได้
+r5 = body.analyze({"kind": "flat", "mesh": 100}, detail=False)
+r8 = body.analyze({"kind": "flat", "mesh": 100, "cross": {"x": None, "pitch": 300}}, detail=False)
+k5 = {assist.check_key(k): k for c in r5["cases"] for k in c["checks"]}
+k8 = {assist.check_key(k): k for c in r8["cases"] for k in c["checks"]}
+fk = ("road", "floor", "floor_sag")
+ok("เทียบสองฉบับ: พื้นยุบก่อน-หลังเพิ่มคานขวางจับคู่เป็นรายการเดียว", fk in k5 and fk in k8
+   and k5[fk]["what"] != k8[fk]["what"], f'{k5.get(fk, {}).get("what")} → {k8.get(fk, {}).get("what")}')
+old_row = {kk: v for kk, v in k5[fk].items() if kk != "key"}
+ok("ผลที่บันทึกจากรุ่นก่อน (ไม่มี key) ได้กุญแจเดียวกับรุ่นใหม่", assist.check_key(old_row) == fk)
+# C9 ใบสั่งงาน: หน้าตัดประกอบเปลี่ยน — ทีละชิ้นพร้อมตำแหน่ง ไม่ซ้ำ ไม่สั่งเหล็กที่ไม่ใช้
+_tb = body.normalize(body.defaults("trailer"))
+_ta = copy.deepcopy(_tb)
+_ta["rails"]["sec"] = "box 100x50x3 + box 100x50x3 ^-100"
+_tw = [r for r in _as.worklist(_tb, _ta)["rows"] if r["part"] == "คานยาว"]
+_kg1 = sx.box(100, 50, 3).A * 7.85e-6 * 2 * 5700
+ok("ใบสั่งงาน หน้าตัดประกอบ: ชิ้นหลักคงเดิม (0 กก.) ชิ้นใหม่บอกตำแหน่งใต้ 100 มม. ท่อขอบเดิมบอกว่าไม่ใช้แล้ว",
+   len(_tw) == 3 and _tw[0]["kg"] == 0 and "คงชิ้นเดิม" in _tw[0]["action"]
+   and "ชิ้นที่ 2/2" in _tw[1]["action"] and "ต่ำกว่า" in _tw[1]["where"] and "100" in _tw[1]["where"]
+   and abs(_tw[1]["kg"] - _kg1) < 0.2 and "ไม่ใช้แล้ว" in _tw[2]["action"] and _tw[2]["kg"] == 0
+   and "75" in _tw[2]["sec"], str([(r["action"], r["kg"]) for r in _tw]))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

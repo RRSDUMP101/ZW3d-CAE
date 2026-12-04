@@ -20,6 +20,8 @@ const FEA = (() => {
   const tagc = s => (s === "marginal" ? "warn" : s || "info");
   const tag = s => `<span class="tag ${tagc(s)}">${STL[s] || "ยังไม่วิเคราะห์"}</span>`;
   const n0 = v => (v == null || !isFinite(v) ? "—" : Math.round(v).toLocaleString());
+  // ร้อยละเทียบเกณฑ์ออกแบบ: ผ่าน/ก้ำกึ่งปัดลง เกินเกณฑ์ปัดขึ้น — 99.9 % ที่ผ่านไม่แสดงเป็น 100 % (ตรงกับ body.pct)
+  const upct = u => (u > 1 ? Math.ceil(u * 100 - 1e-9) : Math.floor(u * 100 + 1e-9));
   const gp = (o, p) => p.split(".").reduce((a, k) => (a == null ? a : a[k]), o);
   function setp(o, p, v) {
     const ks = p.split(".");
@@ -152,7 +154,7 @@ const FEA = (() => {
       const w = r.worst;
       const tm = r.timing ? ` (สร้าง ${r.timing.build} · แก้สมการ ${r.timing.solve} · สรุป ${r.timing.post})` : "";
       log(`FEA ${r.name}: ${STL[r.status]} · ${n0(r.model.dof)} องศาอิสระ · ${r.seconds} วินาที${tm}`
-        + (w ? ` · หนักสุด ${w.label} ${w.what} ${(w.util * 100).toFixed(0)} %` : "")
+        + (w ? ` · ใกล้เกณฑ์สุด ${w.label} ${w.what} ${upct(w.util)} %` : "")
         + (save ? ` · บันทึกเป็น ${r.report_no}` : ""), r.status === "pass" ? "o" : r.status === "fail" ? "e" : "w");
       good = true;
     } catch (e) {
@@ -174,7 +176,8 @@ const FEA = (() => {
   }
   const capacity = () => assist("กำลังหาน้ำหนักบรรทุกสูงสุด…", async () => {
     st.cap = await post("/api/fea/capacity", { spec: st.spec });
-    log(`น้ำหนักบรรทุกสูงสุดของแบบนี้ ≈ ${n0(st.cap.payload_max)} กก.` + (st.cap.governed ? ` · จำกัดโดย ${st.cap.governed.label}` : ""), "o");
+    log(`น้ำหนักบรรทุกสูงสุดของแบบนี้ ≈ ${n0(st.cap.payload_max)} กก.` + (st.cap.governed ? ` · จำกัดโดย ${st.cap.governed.label} ${st.cap.governed.what}` : "")
+      + ` · คำนวณยืนยันแล้ว: ${STL[st.cap.status_at_max] || "—"}`, st.cap.status_at_max === "fail" ? "w" : "o");
   });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const MODE_TH = { redesign: "ยังไม่ผลิต เปลี่ยนขนาดได้", retrofit: "ผลิตแล้ว เสริมอย่างเดียว" };
@@ -506,9 +509,9 @@ const FEA = (() => {
         { label: "สต็อกเหล็ก", icon: "material", ic: "steel", tip: "รายการเหล็กที่มีในสต็อก ซึ่งผู้ช่วยแก้แบบเลือกใช้ได้", run: stockOpen },
         { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
-        { label: "ใช้กำลัง %", icon: "matrix", ic: "green", tip: "สีเขียว-เหลือง-แดง ตามสัดส่วนที่ใช้ไปเทียบเกณฑ์", run: mode("util"), on: () => st.view.mode === "util" },
-        { label: "ความเค้น", icon: "stress", tip: "สีตามความเค้น (MPa)", run: mode("stress"), on: () => st.view.mode === "stress" },
-        { label: "ระยะยุบ", icon: "disp", ic: "blue", tip: "สีตามระยะเคลื่อนตัว (มม.)", run: mode("disp"), on: () => st.view.mode === "disp" },
+        { label: "เทียบเกณฑ์ %", icon: "matrix", ic: "green", tip: "สีเขียว-เหลือง-แดง: ความเค้นเทียบเกณฑ์ออกแบบ (ความเค้นที่ยอมให้ = จุดคราก ÷ ค่าความปลอดภัย) · 100 % ยังไม่ถึงจุดคราก", run: mode("util"), on: () => st.view.mode === "util" },
+        { label: "ความเค้น", icon: "stress", tip: "สีตามความเค้น (MPa) ที่น้ำหนักคูณตัวคูณแรงกระแทกของกรณีนั้น", run: mode("stress"), on: () => st.view.mode === "stress" },
+        { label: "ระยะยุบ", icon: "disp", ic: "blue", tip: "สีตามระยะยุบลง (มม.) ที่น้ำหนักใช้งานจริง ไม่คูณตัวคูณ — ค่าเดียวกับตารางผล", run: mode("disp"), on: () => st.view.mode === "disp" },
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "รูปทรงอย่างเดียว", run: mode("none"), on: () => st.view.mode === "none" }] },
       { name: "เอกสาร", btns: [
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
@@ -923,7 +926,8 @@ const FEA = (() => {
 
   /* --------------------------- ภาพ 3 มิติ --------------------------- */
   const STOPS = [[43, 95, 217], [25, 182, 201], [95, 208, 104], [242, 212, 61], [226, 59, 46]];
-  const USTOPS = [[0, [46, 158, 91]], [0.6, [120, 190, 80]], [0.85, [240, 196, 50]], [1.0, [226, 83, 46]], [1.4, [150, 18, 40]]];
+  // เหลืองที่ 90 % = เกณฑ์ "ก้ำกึ่ง" เดียวกับผลตรวจ · แดงเกิน 100 %
+  const USTOPS = [[0, [46, 158, 91]], [0.6, [120, 190, 80]], [0.9, [240, 196, 50]], [1.0, [226, 83, 46]], [1.4, [150, 18, 40]]];
   const rgb = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
   function pal(t) {
     t = Math.max(0, Math.min(1, t)) * (STOPS.length - 1);
@@ -941,27 +945,29 @@ const FEA = (() => {
 
   function caseData(M) {
     if (st.view.case !== ENV) return M.cases[st.view.case];
-    if (!M._env) M._env = { u: new Float32Array(M.xyz.length), vm: null, beam_stress: null, nu: M.env.nu, bu: M.env.bu };
+    if (!M._env) M._env = { u: new Float32Array(M.xyz.length), vm: M.env.vm || null, beam_stress: M.env.beam_stress || null,
+                            nu: M.env.nu, bu: M.env.bu, hot: M.env.hot || [], env: true };
     return M._env;
   }
   function fieldOf(M, C, mode) {
     const nn = M.xyz.length / 3;
-    if (mode === "util") return { node: C.nu, beam: C.bu, max: 1, unit: "%", title: "ใช้กำลังไปเทียบเกณฑ์", util: true };
+    if (mode === "util") return { node: C.nu, beam: C.bu, max: 1, unit: "%", title: "เทียบเกณฑ์ออกแบบ", util: true };
     if (mode === "stress") {
       let mx = 0;
       for (const x of C.vm) if (x > mx) mx = x;
       for (const x of C.beam_stress) if (x > mx) mx = x;
-      return { node: C.vm, beam: C.beam_stress, max: mx, unit: "MPa", title: "ความเค้น" };
+      return { node: C.vm, beam: C.beam_stress, max: mx, unit: "MPa", title: C.gf && C.gf !== 1 ? `ความเค้น ที่น้ำหนัก ×${C.gf}` : "ความเค้น" };
     }
     if (mode === "disp") {
+      // ระยะยุบลงในแนวดิ่ง ที่น้ำหนักใช้งาน (ค่าจากโปรแกรมหารตัวคูณแล้ว) — ตรงกับ "ระยะยุบสูงสุด" ในตาราง
       const d = new Float32Array(nn);
       let mx = 0;
-      for (let i = 0; i < nn; i++) { d[i] = Math.hypot(C.u[3 * i], C.u[3 * i + 1], C.u[3 * i + 2]); if (d[i] > mx) mx = d[i]; }
-      return { node: d, beam: M.beams.map(b => (d[b[0]] + d[b[1]]) / 2), max: mx, unit: "มม.", title: "ระยะเคลื่อนตัว" };
+      for (let i = 0; i < nn; i++) { d[i] = Math.max(0, -C.u[3 * i + 2]); if (d[i] > mx) mx = d[i]; }
+      return { node: d, beam: M.beams.map(b => Math.max(d[b[0]], d[b[1]])), max: mx, unit: "มม.", title: "ระยะยุบ (น้ำหนักใช้งาน)", disp: true };
     }
     return null;
   }
-  const fmtVal = (F, x) => (F.util ? `${Math.round(x * 100)} %` : `${f(x, F.max < 10 ? 2 : 0)} ${F.unit}`);
+  const fmtVal = (F, x) => (F.util ? `${upct(x)} %` : `${f(x, F.max < 10 || F.disp ? 2 : 0)} ${F.unit}`);
 
   /* สีเหล็กในโหมดรูปทรง และสีชิ้นส่วนประกอบภาพ */
   const GCOL = { floor: [178, 186, 196], side: [186, 193, 202], front: [182, 189, 198], cross: [122, 136, 152], rail: [86, 100, 118],
@@ -1280,12 +1286,14 @@ const FEA = (() => {
       }
     }
 
+    const bseg = [];                          // ท่อนคานบนจอ ให้เมาส์ชี้แล้วอ่านค่าของคานได้
     M.beams.forEach((b, i) => {
       const gname = M.beam_groups[b[2]];
       if (v.hide[gname]) return;
       const o = SV(b[5], b[6], b[7]);
       const A = [px[b[0]] + o[0], py[b[0]] + o[1], pd[b[0]] + o[2]], B = [px[b[1]] + o[0], py[b[1]] + o[1], pd[b[1]] + o[2]];
       const dim = dimG(gname) || (!!pick && foc.sub && !foc.bs.has(i));
+      if (!dim) bseg.push([A[0], A[1], B[0], B[1], i]);
       const c = dim ? DIMC : F ? colA(F.beam[i]) : (GCOL[gname] || GCOL.rail);
       if (F && !dim && F.beam[i] > mk.val) { mk.val = F.beam[i]; mk.x = (A[0] + B[0]) / 2; mk.y = (A[1] + B[1]) / 2; mk.part = gname; }
       if (CM && !(pickBeam && !dim)) return;  // ภาพจากไฟล์แบบวาดคานด้วยรูปทรงจริงแทน
@@ -1448,7 +1456,7 @@ const FEA = (() => {
     }
     // หมุดชี้จุดที่ค่าสูงสุด
     if (F && mk.val > 0 && !playing) {
-      const txt = `${F.util ? "ใช้กำลังสูงสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
+      const txt = `${F.util ? "เทียบเกณฑ์สูงสุด" : F.disp ? "ยุบมากสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif";
       const tw = g.measureText(txt).width + 14, bx = Math.min(Math.max(mk.x + 16, 6), w - tw - 6), by = Math.max(mk.y - 40, 8);
       g.strokeStyle = "#16202a"; g.lineWidth = 1.5;
@@ -1467,7 +1475,7 @@ const FEA = (() => {
       let row = 0;
       govs.slice(0, 3).forEach(k => {
         const red = k.status === "fail", col = red ? "#b3261e" : "#9a6a00";
-        const txt = `${red ? "ไม่ผ่าน" : "ก้ำกึ่ง"}: ${k.label} — ${k.what} ${Math.round(k.util * 100)} %`;
+        const txt = `${red ? "ไม่ผ่าน" : "ก้ำกึ่ง"}: ${k.label} — ${k.what} ${upct(k.util)} %`;
         const tw = g.measureText(txt).width + 14;
         const mx = /x=(-?[\d.]+)/.exec(k.where || ""), my = /y=(-?[\d.]+)/.exec(k.where || "");
         let bx = 10, by = 10 + 26 * row;
@@ -1484,17 +1492,52 @@ const FEA = (() => {
       });
     }
     if (off) return;
-    proj = { px, py, F, nn, C, X, isEnv };
+    proj = { px, py, F, nn, C, X, isEnv, bseg, M };
     const lg = $("#feaLegend");
     if (lg) {
       const note = CM ? `ภาพจากไฟล์ ${esc(CM.file)}${F ? " · ชิ้นสีเทา = ไม่อยู่ในโมเดลคำนวณ (คิดเป็นน้ำหนัก)" : ""}${M.decor && M.decor.length && !v.hide.decor ? ` · เพลา แหนบ หูแหนบ โตงเตง${cadTyre ? "" : " ล้อ"} วาดตามตำแหน่งในฟอร์ม (ภาพประกอบ)` : ""}` : isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : mode === "none" && !playing ? `รูปจริงก่อนรับน้ำหนัก${M.decor && M.decor.length ? " · ล้อ เพลา แหนบ เป็นภาพประกอบ" : ""}` : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
       lg.innerHTML = !F ? `<small>${CM ? "รูปทรงและสีตามแบบ" : "สีเหล็กตามชิ้นส่วน"} · ${note}</small>` : F.util
-        ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>85</span><span>100 %+</span></div>
-           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ · แดง = เกิน<br>${note}</small>`
+        ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>90</span><span>100 %+</span></div>
+           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ (ก้ำกึ่ง) · แดง = เกินเกณฑ์ออกแบบ (ยังไม่ถึงจุดคราก)<br>${note}</small>`
         : `<b>${F.title} (${F.unit})</b><div class="bar"></div>
-           <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 ? 2 : 0)}</span><span>${f(F.max, F.max < 10 ? 2 : 0)}</span></div><small>${note}</small>`;
+           <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 || F.disp ? 2 : 0)}</span><span>${f(F.max, F.max < 10 || F.disp ? 2 : 0)}</span></div><small>${F.disp ? "ยุบลงเทียบจุดรองรับ ไม่คูณตัวคูณแรงกระแทก · " : ""}${note}</small>`;
     }
     if (playing) redraw();
+  }
+
+  /* ค่าใต้เมาส์: จุดต่อของแผ่น (ภายใน 12 px) และคานที่ใกล้ที่สุด (ภายใน 12 px) — ค่าที่หนักกว่าแสดงก่อน
+     ระยะยุบเป็นค่าที่น้ำหนักใช้งาน (ตรงกับตาราง) · ความเค้นเป็นค่าที่น้ำหนักคูณตัวคูณของกรณีนั้น */
+  function probeHtml(mx, my) {
+    if (!proj) return "";
+    const C = proj.C, X = proj.X, M = proj.M, sf = (M && M.sf) || 1.5;
+    let best = -1, bd = 144;
+    for (let i = 0; i < proj.nn; i++) { const d = (proj.px[i] - mx) ** 2 + (proj.py[i] - my) ** 2; if (d < bd) { bd = d; best = i; } }
+    let bb = -1, bdb = 144;
+    for (const [ax, ay, bx, by, i] of proj.bseg || []) {
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      const t = L2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
+      const d = (ax + t * dx - mx) ** 2 + (ay + t * dy - my) ** 2;
+      if (d < bdb) { bdb = d; bb = i; }
+    }
+    if (best < 0 && bb < 0) return "";
+    const gfx = C.gf && C.gf !== 1 ? ` (×${C.gf})` : "";
+    const items = [];
+    if (bb >= 0 && C.bu && C.bu.length) {
+      const u = C.bu[bb], gname = M.beam_groups[M.beams[bb][2]];
+      items.push([u, `<b>${esc(GL[gname] || gname)}</b>: เทียบเกณฑ์ ${upct(u)} %`
+        + (C.beam_stress ? ` · ${f(C.beam_stress[bb], 1)} MPa${gfx} (${upct(u / sf)} % ของจุดคราก)` : "")]);
+    }
+    if (best >= 0) {
+      if (!C._hot) C._hot = new Set(C.hot || []);
+      const vm = C.vm ? C.vm[best] : 0, masked = C._hot.has(best) && vm > 0;
+      if (masked) items.push([-1, `แผ่น: ความเค้น ${f(vm, 1)} MPa${gfx} <i>(จุดรองรับ ไม่นำมาตัดสิน)</i>`]);
+      else if (vm > 0 || C.nu[best] > 0) items.push([C.nu[best], `แผ่น: เทียบเกณฑ์ ${upct(C.nu[best])} %` + (C.vm ? ` · ${f(vm, 1)} MPa${gfx}` : "")]);
+    }
+    items.sort((a, b) => b[0] - a[0]);
+    const n = best >= 0 ? best : M.beams[bb][0];
+    const head = `x ${f(X[3 * n], 0)} · y ${f(X[3 * n + 1], 0)} · z ${f(X[3 * n + 2], 0)}`;
+    const dz = proj.isEnv || best < 0 ? "" : `<br>ยุบ ${f(Math.max(0, -C.u[3 * best + 2]), 2)} มม. (น้ำหนักใช้งาน)`;
+    return head + items.map(t => "<br>" + t[1]).join("") + dz;
   }
 
   function wireCanvas(cv) {
@@ -1515,13 +1558,12 @@ const FEA = (() => {
       const pr = $("#feaProbe");
       if (!proj || !pr) return;
       const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      let best = -1, bd = 144;
-      for (let i = 0; i < proj.nn; i++) { const d = (proj.px[i] - mx) ** 2 + (proj.py[i] - my) ** 2; if (d < bd) { bd = d; best = i; } }
-      if (best < 0) { pr.hidden = true; return; }
-      const C = proj.C, X = proj.X;
-      pr.hidden = false; pr.style.left = (mx + 14) + "px"; pr.style.top = (my + 10) + "px";
-      pr.innerHTML = `x ${f(X[3 * best], 0)} · y ${f(X[3 * best + 1], 0)} · z ${f(X[3 * best + 2], 0)}<br>ใช้กำลัง ${Math.round(C.nu[best] * 100)} %`
-        + (proj.isEnv ? "" : ` · ความเค้น ${f(C.vm[best], 1)} MPa · ยุบ ${f(-C.u[3 * best + 2], 2)} มม.`);
+      const html = probeHtml(mx, my);
+      if (!html) { pr.hidden = true; return; }
+      pr.hidden = false; pr.innerHTML = html;
+      const pw = pr.offsetWidth, ph = pr.offsetHeight;      // ใกล้ขอบขวา/ล่าง: ย้ายป้ายไปอีกด้านของเมาส์ ไม่ให้ตกขอบภาพ
+      pr.style.left = (mx + 14 + pw > r.width ? Math.max(4, mx - 14 - pw) : mx + 14) + "px";
+      pr.style.top = (my + 10 + ph > r.height ? Math.max(4, my - 10 - ph) : my + 10) + "px";
     });
     cv.addEventListener("pointerleave", () => { const pr = $("#feaProbe"); if (pr) pr.hidden = true; });
     let wt = 0;
@@ -1536,12 +1578,13 @@ const FEA = (() => {
   function checksTable(rows) {
     if (!rows.length) return `<div class="empty">ไม่มีรายการตรวจ</div>`;
     return `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>รายการตรวจ</th><th class="num">ค่าที่ได้</th>
-      <th class="num">เกณฑ์</th><th>ใช้ไป</th><th>ผล</th></tr></thead><tbody>${rows.map(c => {
+      <th class="num">เกณฑ์</th><th title="ค่าที่ได้ ÷ เกณฑ์ออกแบบ · ความเค้น: เกณฑ์ = จุดคราก ÷ ค่าความปลอดภัย">เทียบเกณฑ์</th><th>ผล</th></tr></thead><tbody>${rows.map(c => {
       const d = c.unit === "มม." ? 2 : c.unit === "%" ? 1 : 0;
-      const pct = c.limit && c.status !== "info" ? Math.round(c.util * 100) : null;
+      const pct = c.limit && c.status !== "info" ? upct(c.util) : null;
+      const fy = c.kind === "stress" && c.fy ? `<br><small title="ความเค้น ÷ จุดคราก (ไม่หารค่าความปลอดภัย)">= ${upct(c.value / c.fy)} % ของจุดคราก</small>` : "";
       const lim = c.limit ? `${c.lower != null ? f(c.lower, d) + "–" : ""}${f(c.limit, d)} ${esc(c.unit)}` : "—";
       return `<tr title="${esc(c.where || "")}"><td>${esc(c.label)}</td><td>${esc(c.what)}${c.kind === "rule" && c.where ? ` <small>(${esc(c.where)})</small>` : ""}</td>
-        <td class="num">${f(c.value, d)} ${esc(c.unit)}</td><td class="num">${lim}</td>
+        <td class="num">${f(c.value, d)} ${esc(c.unit)}${fy}</td><td class="num">${lim}</td>
         <td>${pct == null ? "—" : `<div class="ubar ${tagc(c.status)}"><i style="width:${Math.min(100, pct)}%"></i><span>${pct}%</span></div>`}</td>
         <td>${tag(c.status)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -1568,10 +1611,14 @@ const FEA = (() => {
     h += stockHtml();
     const c = st.cap;
     if (c) {
-      h += c.payload_max > 0
-        ? `<div class="infobar">แบบนี้บรรทุกได้สูงสุดประมาณ <b>${n0(c.payload_max)} กก.</b> โดยทุกรายการตรวจยังผ่าน (พิกัดที่ตั้งไว้ ${n0(c.rated)} กก.)
-           ${c.governed ? ` · ตัวจำกัดคือ ${esc(c.governed.label)} — ${esc(c.governed.what)} ในกรณี${esc(c.governed.case)}` : ""}</div>`
-        : `<div class="failbar">แบบนี้ยังไม่ผ่านแม้ลดน้ำหนักบรรทุก${c.governed ? ` — ติดที่ ${esc(c.governed.label)}: ${esc(c.governed.what)}` : ""} ให้กด "แก้แบบให้ผ่าน"</div>`;
+      const gov = c.governed ? ` · ตัวจำกัดคือ ${esc(c.governed.label)} — ${esc(c.governed.what)} ในกรณี${esc(c.governed.case)}` : "";
+      const band = c.payload_min > 0 ? ` · ต้องบรรทุกอย่างน้อย ${n0(c.payload_min)} กก. แรงกดลูกบอลจึงไม่น้อยเกินไป` : "";
+      const bad = (c.confirm_fails || []).map(q => `<br>· ${esc(q.label)} — ${esc(q.what)} (${esc(q.case)}) ${upct(q.util)} %`).join("");
+      h += !(c.payload_max > 0)
+        ? `<div class="failbar">แบบนี้ยังไม่ผ่านแม้ลดน้ำหนักบรรทุก${c.governed ? ` — ติดที่ ${esc(c.governed.label)}: ${esc(c.governed.what)}` : ""} ให้กด "แก้แบบให้ผ่าน"</div>`
+        : c.status_at_max === "fail"
+          ? `<div class="warnbar">ประมาณได้ ${n0(c.payload_max)} กก. แต่คำนวณยืนยันที่ค่านี้แล้ว <b>ยังมีรายการไม่ผ่าน</b> — ยังใช้ตัวเลขนี้ไม่ได้${bad}${gov}</div>`
+          : `<div class="infobar">แบบนี้บรรทุกได้สูงสุดประมาณ <b>${n0(c.payload_max)} กก.</b> คำนวณยืนยันที่ค่านี้แล้ว ทุกรายการตรวจยังผ่าน${c.status_at_max === "marginal" ? " (รายการที่จำกัดใกล้เต็มเกณฑ์)" : ""} (พิกัดที่ตั้งไว้ ${n0(c.rated)} กก.)${band}${gov}</div>`;
     }
     const a = st.adv;
     if (a) {
@@ -1586,8 +1633,9 @@ const FEA = (() => {
           ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${f(a.after.min_sf, 2)}` : ""} · คำนวณยืนยัน ${a.runs} รอบ ${a.seconds} วินาที</p>
           ${workHtml(a)}<button class="btn" data-fea="apply">ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>`;
       if (a.notes.length) h += `<div class="warnbar">ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้:<ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
-      if (fb) h += `<div class="infobar">${fb.payload_max > 0
-        ? `ทางที่เป็นไปได้: ใช้แบบที่แก้แล้วนี้ และลดน้ำหนักบรรทุกพิกัดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> รายการที่ขึ้นกับน้ำหนักบรรทุกจะผ่านทั้งหมด${fb.governed ? ` (ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)})` : ""}`
+      if (fb) h += `<div class="infobar">${fb.payload_max > 0 && fb.status_at_max !== "fail"
+        ? `ทางที่เป็นไปได้: ใช้แบบที่แก้แล้วนี้ และลดน้ำหนักบรรทุกพิกัดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> คำนวณยืนยันแล้ว รายการที่ขึ้นกับน้ำหนักบรรทุกผ่านทั้งหมด${fb.payload_min > 0 ? ` (ต้องบรรทุกอย่างน้อย ${n0(fb.payload_min)} กก.)` : ""}${fb.governed ? ` (ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)})` : ""}`
+        : fb.payload_max > 0 ? `ลดน้ำหนักบรรทุกเหลือ ${n0(fb.payload_max)} กก. แล้วคำนวณยืนยัน ยังมีรายการไม่ผ่าน`
         : "แม้ลดน้ำหนักบรรทุกก็ยังมีรายการที่ไม่ผ่าน"}
         ${(fb.fixed || []).map(q => `<br>· ${esc(q.what)} ${n0(q.value)} ${esc(q.unit)} เกินเกณฑ์ ${n0(q.limit)} ${esc(q.unit)} โดยไม่ขึ้นกับน้ำหนักบรรทุก — ต้องทบทวนเกณฑ์นี้หรือน้ำหนักส่วนประกอบอื่น`).join("")}</div>`;
       h += `<p class="note">ใช้เฉพาะเหล็กในสต็อก: แผ่น ${esc(a.stock.plates.join(", "))} มม. · ท่อ ${esc(a.stock.tubes.map(t => t.replace("box ", "")).join(", "))} · ไม่เปลี่ยนเกรดเหล็ก
@@ -1648,7 +1696,7 @@ const FEA = (() => {
       + (pend.length ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>
         <ul>${pend.map((q, i) => `<li>${esc(q.text)} <span class="pend-btns">${q.p && q.p.length ? `<button class="btn sm ghost" data-fea-fix="${esc(q.p[0])}">แก้ค่า</button>` : ""}${q.key === "assumed" ? `<button class="btn sm ghost" data-fea-pend="${i}" title="ยืนยันว่าค่าตั้งต้นนี้ตรงกับของจริงแล้ว">ค่านี้ถูกแล้ว</button>` : ""}</span></li>`).join("")}</ul></div>` : "");
     const stats = `<div class="stats">
-      <div class="stat ${r.status}"><b style="font-family:var(--sans)">${STL[r.status]}</b><small>${w ? `${esc(w.label)}: ${esc(w.what)} ${(w.util * 100).toFixed(0)} %` : "ผลรวม"}</small></div>
+      <div class="stat ${r.status}"><b style="font-family:var(--sans)">${STL[r.status]}</b><small>${w ? `${esc(w.label)}: ${esc(w.what)} ${upct(w.util)} % ของเกณฑ์` : "ผลรวม"}</small></div>
       <div class="stat ${sf ? (sf.value >= sf.required ? "pass" : "fail") : ""}"><b>${sf ? f(sf.value, 2) : "—"}</b><small>ค่าความปลอดภัยต่ำสุด (เกณฑ์ ≥ ${s.limits.sf})${sf ? ` · ${esc(sf.label)}` : ""}</small></div>
       <div class="stat"><b>${n0(r.mass.body_kg)} กก.</b><small>น้ำหนักโครงสร้างในโมเดล</small></div>
       <div class="stat"><b>${n0(s.payload_kg)} กก.</b><small>น้ำหนักบรรทุกพิกัดที่ตรวจ</small></div></div>`;
@@ -1657,25 +1705,25 @@ const FEA = (() => {
       .sort((a, b) => b.util - a.util).slice(0, 6);
     const side = isEnv
       ? `<h3>ภาพรวมทุกกรณี ${tag(r.status)}</h3>
-         <p class="note">ภาพแสดงค่าที่หนักที่สุดของแต่ละจุดจากทุกกรณีโหลดที่ใช้ตัดสิน หมุดชี้จุดที่ใช้กำลังมากที่สุด · สีบนภาพคือความเค้น — ถ้าแบบไม่ผ่านเพราะระยะยุบหรือข้อกำหนดน้ำหนัก จะมีป้ายสีแดงบอกบนภาพ</p>
-         <table class="fea-tbl"><thead><tr><th>6 รายการที่ใช้กำลังมากสุด</th><th>ใช้ไป</th></tr></thead><tbody>
+         <p class="note">ภาพแสดงค่าที่หนักที่สุดของแต่ละจุดจากทุกกรณีโหลดที่ใช้ตัดสิน หมุดชี้จุดที่ใกล้เกณฑ์มากที่สุด · สีบนภาพคือความเค้นเทียบเกณฑ์ออกแบบ (100 % ยังไม่ถึงจุดคราก) — ถ้าแบบไม่ผ่านเพราะระยะยุบหรือข้อกำหนดน้ำหนัก จะมีป้ายสีแดงบอกบนภาพ</p>
+         <table class="fea-tbl"><thead><tr><th>6 รายการที่ใกล้เกณฑ์มากสุด</th><th>เทียบเกณฑ์</th></tr></thead><tbody>
          ${top.map(k => `<tr class="pick" ${k.case !== "rules" ? `data-fea-pick="${k.case}"` : ""}><td>${esc(k.label)} — ${esc(k.what)}<br><small>${esc(k.title)}</small></td>
-           <td><div class="ubar ${tagc(k.status)}"><i style="width:${Math.min(100, Math.round(k.util * 100))}%"></i><span>${Math.round(k.util * 100)}%</span></div></td></tr>`).join("")}
+           <td><div class="ubar ${tagc(k.status)}"><i style="width:${Math.min(100, upct(k.util))}%"></i><span>${upct(k.util)}%</span></div></td></tr>`).join("")}
          </tbody></table>`
       : `<h3>${esc(c.title)} ${tag(c.status)}</h3>
         <p class="note">${esc(c.note)} · จุดรองรับ: ${SUP[c.support] || c.support}</p>
         <table class="fea-tbl"><tbody>
           <tr><td>น้ำหนักรวมบนโครง</td><td class="num">${n0(c.total_kg)} กก.</td></tr>
           ${c.reactions.map(x => `<tr><td>ลง${esc(x.label)}</td><td class="num">${n0(x.kg)} กก.</td></tr>`).join("")}
-          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)</td><td class="num">${f(c.max_dz, 2)} มม.</td></tr></tbody></table>
+          <tr><td>ระยะยุบสูงสุด (น้ำหนักใช้งาน)${c.max_dz_at ? `<br><small>ที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม. — วัดของจริงที่จุดนี้ เทียบกับจุดรองรับ</small>` : ""}</td><td class="num" data-fea-maxdz>${f(c.max_dz, 2)} มม.</td></tr></tbody></table>
         ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
-        ${c.point ? `<div class="infobar">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. เมื่อคิดแรงกระแทก)</div>` : ""}
+        ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${n0(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${n0(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัดคือ${c.point.governs === "defl" ? "พื้นยุบ" : "ความเค้นของแผ่นพื้น"}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     const view = `<div class="fea-view">
         <div class="fea-bar">
-          <select data-fea-case title="กรณีโหลด"><option value="${ENV}" ${isEnv ? "selected" : ""}>ภาพรวมทุกกรณี — จุดที่ใช้กำลังมากสุด</option>
+          <select data-fea-case title="กรณีโหลด"><option value="${ENV}" ${isEnv ? "selected" : ""}>ภาพรวมทุกกรณี — จุดที่ใกล้เกณฑ์มากสุด</option>
             ${r.cases.map(x => `<option value="${x.key}" ${!isEnv && x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
-          <span class="seg">${[["util", "ใช้กำลัง %"], ["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
+          <span class="seg">${[["util", "เทียบเกณฑ์ %"], ["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
           <span class="seg">${[["iso", "เฉียง"], ["under", "ใต้ท้อง"], ["side", "ข้าง"], ["top", "บน"], ["back", "ท้าย"]].map(([k, l]) => `<button data-fea-view="${k}">${l}</button>`).join("")}</span>
           <span class="seg"><button data-fea-anim class="${v.anim ? "on" : ""}" ${isEnv ? "disabled" : ""} title="เล่นภาพการเสียรูป">${v.anim ? "■ หยุด" : "▶ เล่น"}</button></span>
           ${cadHas() ? `<span class="seg" title="ภาพจากไฟล์ ZW3D = รูปทรงจริงทุกชิ้นในแบบ · โมเดลคำนวณ = โครงที่โปรแกรมใช้คำนวณ">${[[1, "แบบจาก ZW3D"], [0, "โมเดลคำนวณ"]].map(([k, l]) => `<button data-fea-cad="${k}" class="${cadOn() === !!k ? "on" : ""}">${l}</button>`).join("")}</span>` : ""}
@@ -1693,15 +1741,15 @@ const FEA = (() => {
     const over = `${c ? `<div class="pg-sec"><h3>ผลตรวจกรณี: ${esc(c.title)}</h3>${checksTable(c.checks)}</div>` : ""}
       ${r.rules.length ? `<div class="pg-sec"><h3>ข้อกำหนดน้ำหนัก</h3>${checksTable(r.rules)}</div>` : ""}
       <div class="pg-sec"><h3>สรุปทุกกรณีโหลด</h3><div class="scroll"><table class="fea-tbl"><thead><tr><th>กรณี</th><th>จุดรองรับ</th>
-        <th class="num">ตัวคูณ</th><th class="num">ยุบสูงสุด</th><th>รายการที่หนักสุด</th><th>ผล</th></tr></thead><tbody>
+        <th class="num">ตัวคูณ</th><th class="num">ยุบสูงสุด (น้ำหนักใช้งาน)</th><th>รายการที่ใกล้เกณฑ์สุด</th><th>ผล</th></tr></thead><tbody>
         ${r.cases.map(x => `<tr class="pick ${c && x.key === c.key ? "here" : ""}" data-fea-pick="${x.key}"><td>${esc(x.title)}</td><td>${SUP[x.support] || x.support}</td>
           <td class="num">${x.factor}</td><td class="num">${f(x.max_dz, 2)} มม.</td>
-          <td>${x.worst ? `${esc(x.worst.label)} — ${esc(x.worst.what)} ${(x.worst.util * 100).toFixed(0)} %` : "—"}</td><td>${tag(x.status)}</td></tr>`).join("")}
+          <td>${x.worst ? `${esc(x.worst.label)} — ${esc(x.worst.what)} ${upct(x.worst.util)} %` : "—"}</td><td>${tag(x.status)}</td></tr>`).join("")}
         </tbody></table></div></div>
       <div class="pg-sec"><h3>น้ำหนักโครงสร้างในโมเดล</h3><div class="scroll"><table class="fea-tbl" style="max-width:420px"><tbody>
         ${r.mass.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${f(g.kg, 1)} กก.</td></tr>`).join("")}
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
-      <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
+      <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · "เทียบเกณฑ์" 100 % = ถึงความเค้นที่ยอมให้ (จุดคราก ÷ ${esc(s.limits.sf)}) ยังไม่ถึงจุดคราก · ระยะยุบเป็นค่าที่น้ำหนักใช้งาน ความเค้นคูณตัวคูณแรงกระแทกแล้ว · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
         · ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
     // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
     return head + impHtml() + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
@@ -1762,7 +1810,7 @@ const FEA = (() => {
 
   /* ใบสั่งงานช่างจากคำแนะนำของผู้ช่วย: สิ่งที่ต้องทำ รายการตัดเหล็ก และผังตำแหน่งคานขวาง */
   const workTable = w => `<table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>งานที่ทำ</th><th>เหล็กที่ใช้</th><th class="num">จำนวน</th><th class="num">ยาวท่อนละ (มม.)</th><th class="num">รวม (ม.)</th><th class="num">กก.</th><th>ตำแหน่ง</th></tr></thead><tbody>
-    ${w.rows.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.action)}${x.note ? `<br><small>${esc(x.note)}</small>` : ""}</td><td><b>${esc(x.sec)}</b>${x.code ? `<br><code>${esc(x.code)}</code>` : ""}</td>
+    ${w.rows.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.action)}${x.note ? `<br><small>${esc(x.note)}</small>` : ""}</td><td><b>${esc(x.sec)}</b>${x.code ? `<br><code>${esc(x.code)}</code>` : ""}${x.full ? `<br><small>หน้าตัดทั้งชุด: <code>${esc(x.full)}</code></small>` : ""}</td>
       <td class="num">${x.qty}</td><td class="num">${n0(x.len)}</td><td class="num">${f(x.total_m, 2)}</td><td class="num">${f(x.kg, 1)}</td><td>${esc(x.where)}</td></tr>`).join("")}
     ${w.moves.map(t => `<tr><td colspan="8">${esc(t)}</td></tr>`).join("")}</tbody></table>`;
   const WORK_NOTE = `ความยาวเป็นความยาวในโมเดล ยังไม่หักหรือเผื่อรอยต่อ — วัดจากงานจริงก่อนตัด · ระยะ "จากหน้า" วัดจากขอบหน้าของพื้น`;
@@ -1839,14 +1887,14 @@ const FEA = (() => {
         <button class="btn" data-fea="cmprun">เทียบ</button></div>`;
     const c = st.cmp;
     if (c) {
-      const pct = u => (u == null ? "—" : `${(u * 100).toFixed(0)} %`), cl = s_ => (s_ === "fail" ? "fail" : s_ === "marginal" ? "warn" : "");
+      const pct = u => (u == null ? "—" : `${upct(u)} %`), cl = s_ => (s_ === "fail" ? "fail" : s_ === "marginal" ? "warn" : "");
       h += `<p><b>ก</b> = ${esc(c.a.name)} · ${esc(c.a.report_no)} (${dt(c.a.saved_at)}) &nbsp;→&nbsp; <b>ข</b> = ${esc(c.b.name)} · ${esc(c.b.report_no)} (${dt(c.b.saved_at)})</p>
         <h4>ผล</h4><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ก</th><th>ข</th><th class="num">เปลี่ยน</th></tr></thead><tbody>
           ${c.results.map(x => `<tr class="${x.a !== x.b ? "chg" : ""}"><td>${esc(x.label)}</td><td>${esc(x.a)}</td><td><b>${esc(x.b)}</b></td><td class="num">${esc(x.d || "")}</td></tr>`).join("")}</tbody></table>
         <h4>ค่าที่ต่างกัน ${c.spec.length} รายการ</h4>
         ${c.spec.length ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>รายการ</th><th>ก</th><th>ข</th></tr></thead><tbody>
           ${c.spec.map(x => `<tr class="chg"><td>${esc(x.label)}</td><td>${esc(x.a)}</td><td><b>${esc(x.b)}</b></td></tr>`).join("")}</tbody></table></div>` : `<p class="note">ค่าที่กรอกเหมือนกันทุกรายการ</p>`}
-        <details><summary>การใช้กำลังเทียบเกณฑ์ รายรายการ (${c.checks.length} รายการที่ใช้กำลังมากที่สุด${c.more ? ` จากทั้งหมด ${c.checks.length + c.more}` : ""})</summary>
+        <details><summary>เทียบเกณฑ์ออกแบบ รายรายการ (${c.checks.length} รายการที่ใกล้เกณฑ์มากที่สุด${c.more ? ` จากทั้งหมด ${c.checks.length + c.more}` : ""})</summary>
           <div class="scroll"><table class="fea-tbl"><thead><tr><th>กรณี</th><th>ชิ้นส่วน</th><th>รายการตรวจ</th><th class="num">ก</th><th class="num">ข</th></tr></thead><tbody>
           ${c.checks.map(x => `<tr><td>${esc(x.case)}</td><td>${esc(x.label)}</td><td>${esc(x.what)}</td><td class="num ${cl(x.sa)}">${pct(x.a)}</td><td class="num ${cl(x.sb)}"><b>${pct(x.b)}</b></td></tr>`).join("")}</tbody></table></div></details>`;
     }
@@ -1934,5 +1982,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw };
+  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw, _proj: () => proj };
 })();
