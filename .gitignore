@@ -7,3 +7,6 @@ dist/
 *.spec
 rrs_cae/data/*.log
 rrs_cae/data/cad/
+rrs_cae/_build.py
+rrs_cae/data/backups/
+rrs_cae/data/install.json

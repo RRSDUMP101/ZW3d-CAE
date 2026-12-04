@@ -241,6 +241,8 @@ input[type=radio],input[type=checkbox]{width:auto}
 :root[data-theme="dark"] .btn{color:var(--accent-ink)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn{color:var(--accent-ink)}}
 .btn.ghost{background:var(--surface);color:var(--accent);border-color:var(--line)}
+:root[data-theme="dark"] .btn.ghost{color:var(--accent)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.ghost{color:var(--accent)}}
 .btn.sm{padding:1px 7px;font-size:11.5px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -483,3 +485,51 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .pg-head .unsaved{color:var(--amber)}
 .imp-opts.solid{background:var(--amber-soft);border-left:3px solid var(--amber);padding:6px 10px;margin:6px 0;flex-wrap:wrap}
 .imp-opts.solid small{flex-basis:100%;color:var(--ink-2)}
+
+/* ===================== โปรแกรมและข้อมูล (รุ่น สำรอง กู้คืน) ===================== */
+.db-state{cursor:pointer}
+.db-state:hover{text-decoration:underline}
+.sys-bars{position:fixed;top:36px;right:10px;z-index:55;display:flex;flex-direction:column;gap:8px;
+  width:min(440px,calc(100vw - 20px));max-height:calc(100vh - 80px);overflow-y:auto}
+.sys-bar{display:flex;gap:8px;align-items:flex-start;background:var(--surface);border:1px solid var(--line);
+  border-left:4px solid var(--accent);box-shadow:0 4px 16px rgba(0,0,0,.18);padding:9px 10px;font-size:12.5px;line-height:1.55;border-radius:2px}
+.sys-bar.warn{border-left-color:var(--amber)}
+.sys-bar .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.sys-bar .x,.sys-head .x{background:none;border:0;color:var(--ink-2);cursor:pointer;font-size:14px;padding:2px 6px;border-radius:3px}
+.sys-bar .x:hover,.sys-head .x:hover{background:var(--surface-3);color:var(--ink)}
+.sys-bar .btn{margin-top:5px}
+.sys-bar code,.sys-dlg code{font-family:var(--mono);font-size:11.5px;background:var(--surface-3);padding:0 4px;border-radius:2px;overflow-wrap:anywhere}
+.sys-dlg{border:1px solid var(--line);border-radius:4px;padding:0;background:var(--surface);color:var(--ink);
+  width:min(760px,calc(100vw - 24px));max-height:calc(100vh - 40px);box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.sys-dlg[open]{display:flex;flex-direction:column}
+.sys-dlg::backdrop{background:rgba(10,16,24,.45)}
+.sys-head{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line-2);margin:0}
+.sys-head h2{font-size:15px;margin:0}
+.sys-body{overflow-y:auto;padding:4px 16px 16px;font-size:13px;line-height:1.6}
+.sys-body section{padding:10px 0 12px;border-bottom:1px solid var(--line-2)}
+.sys-body section:last-child{border-bottom:0}
+.sys-body h3{font-size:13.5px;margin:0 0 6px;color:var(--accent)}
+.sys-body h4{font-size:12.5px;margin:10px 0 4px}
+.sys-body p{margin:5px 0}
+.sys-body .mut,.sys-bar .mut{color:var(--ink-2);font-size:12px}
+.sys-body .btn{text-decoration:none;display:inline-block}
+.sys-body .tag{display:inline-block;padding:0 7px;border-radius:9px;background:var(--surface-3);font-size:12px;font-weight:600}
+.sys-body .tag.ok{background:var(--pass-soft,#DDF2E3);color:var(--pass)}
+.sys-body .tag.warn{background:var(--amber-soft);color:var(--amber)}
+.sys-how{margin:6px 0 0;padding-left:20px;color:var(--ink-2);font-size:12.5px}
+.sys-row{display:flex;gap:6px;flex-wrap:wrap}
+.sys-row input{flex:1;min-width:220px;font-family:var(--mono);font-size:12px;padding:5px 7px;border:1px solid var(--line);
+  border-radius:3px;background:var(--surface);color:var(--ink)}
+.sys-scroll{overflow-x:auto}
+.sys-t{border-collapse:collapse;width:100%;font-size:12px}
+.sys-t th,.sys-t td{text-align:left;padding:4px 8px 4px 0;border-bottom:1px solid var(--line-2);vertical-align:top}
+.sys-t th{color:var(--ink-2);font-weight:600}
+.sys-t td:first-child,.sys-t td:last-child{white-space:nowrap}
+.sys-cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.sys-cmp>div{border:1px solid var(--line);border-radius:3px;padding:6px 10px;min-width:0}
+.sys-cmp h4{margin-top:2px}
+.infobar.ok{border-left-color:var(--pass)}
+.sys-stale{position:fixed;inset:0;z-index:90;background:rgba(10,16,24,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+.sys-stale>div{background:var(--surface);color:var(--ink);border-radius:4px;padding:20px 24px;max-width:460px;text-align:center}
+.sys-stale h2{font-size:17px;margin:0 0 8px}
+@media (max-width:560px){.sys-cmp{grid-template-columns:1fr}}

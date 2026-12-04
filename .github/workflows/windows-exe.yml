@@ -49,6 +49,9 @@ jobs:
       - name: ทดสอบแพ็กเกจ ZW3D 2027 (ซอร์ส)
         run: python -m rrs_cae.tests.test_zw3d
 
+      - name: ทดสอบย้ายข้อมูล สำรอง กู้คืน และการเปิดทับรุ่นเก่า (ซอร์ส)
+        run: python -m rrs_cae.tests.test_system
+
       - name: คืนข้อมูลตั้งต้นที่ชุดทดสอบแก้ไป
         run: |
           git checkout -- rrs_cae/data
@@ -68,27 +71,26 @@ jobs:
           RRS_CAE_EXE: ${{ github.workspace }}\rrs_cae\dist\RRS_CAE.exe
         run: python -m rrs_cae.tests.test_persist
 
-      - name: ตรวจว่า .exe เก็บข้อมูลไว้ข้างไฟล์ ไม่ใช่โฟลเดอร์ชั่วคราว
+      - name: ตรวจว่า .exe เก็บข้อมูลไว้ที่โฟลเดอร์ข้อมูลของผู้ใช้ ไม่ใช่ข้างไฟล์หรือโฟลเดอร์ชั่วคราว
         shell: pwsh
         run: |
-          $db = "rrs_cae/dist/data/rrs.db"
+          $db = "$env:LOCALAPPDATA\RRS CAE\rrs.db"
           if (!(Test-Path $db)) { throw "ไม่พบ $db" }
+          if (Test-Path rrs_cae/dist/data) { throw "ยังมีโฟลเดอร์ data ข้างไฟล์ .exe" }
           Get-Item rrs_cae/dist/RRS_CAE.exe, $db | Format-Table Name, Length, LastWriteTime
 
-      - name: แทนข้อมูลที่ทดสอบแก้ไปด้วยข้อมูลตั้งต้น ก่อนแพ็กให้ดาวน์โหลด
-        shell: pwsh
-        run: |
-          Remove-Item rrs_cae/dist/data -Recurse -Force
-          git checkout -- rrs_cae/data
-          git clean -fdxq rrs_cae/data
-          Copy-Item rrs_cae/data rrs_cae/dist/data -Recurse
+      - name: ทดสอบย้ายข้อมูลจากโฟลเดอร์ data รุ่นเก่า สำรอง กู้คืน และการเปิดทับรุ่นเก่า กับไฟล์ .exe
+        env:
+          RRS_CAE_EXE: ${{ github.workspace }}\rrs_cae\dist\RRS_CAE.exe
+        run: python -m rrs_cae.tests.test_system
 
       - name: สร้างตัวติดตั้ง RRS_CAE_Setup.exe (Inno Setup)
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc /Qp "/DAppVersion=1.0.${{ github.run_number }}" rrs_cae\installer\RRS_CAE.iss
+          $ver = python -c "import rrs_cae; print(rrs_cae.__version__)"
+          & $iscc /Qp "/DAppVersion=$ver.${{ github.run_number }}" rrs_cae\installer\RRS_CAE.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: ติดตั้งจริงแบบเงียบ แล้วทดสอบโปรแกรมที่ติดตั้ง
@@ -98,12 +100,35 @@ jobs:
           $p = Start-Process rrs_cae\dist\RRS_CAE_Setup.exe -Wait -PassThru `
                  -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`""
           if ($p.ExitCode) { throw "ติดตั้งไม่สำเร็จ exit $($p.ExitCode)" }
-          foreach ($f in "RRS_CAE.exe", "data\rrs.db", "unins000.exe") {
+          foreach ($f in "RRS_CAE.exe", "unins000.exe") {
             if (!(Test-Path "$dir\$f")) { throw "ไม่พบ $f หลังติดตั้ง" }
           }
+          if (Test-Path "$dir\data") { throw "ตัวติดตั้งไม่ควรวางโฟลเดอร์ data ข้างไฟล์โปรแกรมแล้ว" }
           $env:RRS_CAE_EXE = "$dir\RRS_CAE.exe"
           python -m rrs_cae.tests.test_persist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: ติดตั้งทับขณะที่โปรแกรมยังเปิดค้างอยู่ (ตัวติดตั้งต้องปิดให้เองและข้อมูลต้องอยู่ครบ)
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\RRS CAE"
+          $state = { (Invoke-WebRequest http://127.0.0.1:8742/api/state -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json }
+          Start-Process "$dir\RRS_CAE.exe" -ArgumentList '--no-browser' -WindowStyle Hidden
+          $before = $null
+          foreach ($i in 1..120) { try { $before = & $state; break } catch { Start-Sleep -Milliseconds 500 } }
+          if (!$before) { throw "โปรแกรมที่ติดตั้งไว้เปิดไม่ขึ้น" }
+          $p = Start-Process rrs_cae\dist\RRS_CAE_Setup.exe -Wait -PassThru `
+                 -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`""
+          if ($p.ExitCode) { throw "ติดตั้งทับไม่สำเร็จ exit $($p.ExitCode)" }
+          $still = $true
+          foreach ($i in 1..20) { try { & $state | Out-Null; Start-Sleep -Milliseconds 500 } catch { $still = $false; break } }
+          if ($still) { throw "โปรแกรมตัวเดิมยังรันอยู่หลังติดตั้งทับ" }
+          Start-Process "$dir\RRS_CAE.exe" -ArgumentList '--no-browser' -WindowStyle Hidden
+          $after = $null
+          foreach ($i in 1..120) { try { $after = & $state; break } catch { Start-Sleep -Milliseconds 500 } }
+          if (!$after -or $after.heat_count -ne $before.heat_count) { throw "ข้อมูลหลังติดตั้งทับไม่ตรงกับก่อนติดตั้ง" }
+          "รุ่น $($after.version) · $($after.heat_count) Heat หลังติดตั้งทับ"
+          Invoke-WebRequest http://127.0.0.1:8742/api/shutdown -Method POST -ContentType 'application/json' -Body '{}' -UseBasicParsing | Out-Null
 
       - name: แพ็กแบบพกพา (ไม่ต้องติดตั้ง)
         shell: pwsh
@@ -111,7 +136,7 @@ jobs:
           $stage = "$env:RUNNER_TEMP\portable\RRS_CAE"
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item rrs_cae/dist/RRS_CAE.exe $stage
-          Copy-Item rrs_cae/dist/data "$stage\data" -Recurse
+          Copy-Item rrs_cae/installer/README_portable.txt "$stage\README.txt"
           Compress-Archive -Path $stage -DestinationPath rrs_cae/dist/RRS_CAE_portable.zip -Force
           Get-Item rrs_cae/dist/RRS_CAE_Setup.exe, rrs_cae/dist/RRS_CAE_portable.zip | Format-Table Name, Length
 
@@ -155,6 +180,7 @@ jobs:
           python -m rrs_cae.tests.test_api
           python -m rrs_cae.tests.test_persist
           python -m rrs_cae.tests.test_launch
+          python -m rrs_cae.tests.test_system
 
       - name: คืนข้อมูลตั้งต้นที่ชุดทดสอบแก้ไป
         run: |
@@ -180,6 +206,7 @@ jobs:
         run: |
           python -m rrs_cae.tests.test_api
           python -m rrs_cae.tests.test_persist
+          python -m rrs_cae.tests.test_system
 
       - name: ตรวจไฟล์ .dmg
         run: |
@@ -212,6 +239,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: rrs-cae-windows
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: RRS_CAE-*
@@ -220,13 +249,23 @@ jobs:
 
       - name: ปล่อย RRS_CAE_Setup.exe ใน Releases
         run: |
-          cat > notes.md <<'EOF'
+          VER=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' rrs_cae/__init__.py)
+          BUILD=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)
+          # บรรทัด rrs-cae: คือสิ่งที่โปรแกรมอ่านเพื่อบอกผู้ใช้ว่ามีรุ่นใหม่ (เมนู ไฟล์ › รุ่นโปรแกรมและอัปเดต)
+          {
+            echo "**รุ่น $VER** · สร้างเมื่อ $BUILD (UTC) · commit ${GITHUB_SHA::7}"
+            echo "เทียบกับรุ่นที่เครื่องใช้อยู่ได้ที่เมนู **ไฟล์ › รุ่นโปรแกรมและอัปเดต** ในโปรแกรม"
+            echo
+            echo "<!-- rrs-cae: {\"version\": \"$VER\", \"build\": \"$BUILD\"} -->"
+            echo
+          } > notes.md
+          cat >> notes.md <<'EOF'
           ## ดาวน์โหลด
 
           | ไฟล์ | ใช้เมื่อ |
           |---|---|
           | **RRS_CAE_Setup.exe** | ติดตั้งบน PC (แนะนำ) — มีไอคอนใน Start Menu และบน Desktop ไม่ต้องใช้สิทธิ์ admin |
-          | RRS_CAE_portable.zip | ไม่อยากติดตั้ง — แตก zip แล้วดับเบิลคลิก `RRS_CAE.exe` (ต้องเก็บโฟลเดอร์ `data` ไว้ข้างกัน) |
+          | RRS_CAE_portable.zip | ไม่อยากติดตั้ง — แตก zip ไว้ที่ไหนก็ได้ แล้วดับเบิลคลิก `RRS_CAE.exe` |
           | **RRS_CAE_macOS_AppleSilicon.dmg** | Mac ชิป M1/M2/M3/M4 ขึ้นไป (เมนู Apple › About This Mac › Chip: Apple …) |
           | RRS_CAE_macOS_Intel.dmg | Mac ชิป Intel (เมนู Apple › About This Mac › Processor: Intel …) |
 
@@ -238,7 +277,17 @@ jobs:
           4. เปิด **RRS CAE** จาก Start Menu หรือ Desktop — เบราว์เซอร์จะเปิดหน้า `http://127.0.0.1:8742/` เอง
           5. ปิดโปรแกรมด้วยการปิดหน้าต่างสีดำ (console) หรือเมนู **ไฟล์ › ปิดโปรแกรม**
 
-          ใบเซอร์และ Study ที่บันทึกเก็บในโฟลเดอร์ `data` ของที่ติดตั้ง ติดตั้งรุ่นใหม่ทับหรือถอนการติดตั้งก็ไม่ลบข้อมูลนี้
+          ## อัปเดตจากรุ่นเก่า
+
+          ติดตั้งทับ หรือแตก zip ใหม่ไว้ที่ไหนก็ได้ แล้วเปิดโปรแกรม — ไม่ต้องปิดรุ่นเก่าก่อน รุ่นใหม่ปิดให้เอง
+          ข้อมูล (ใบเซอร์ Study แบบ FEA รุ่นรถ) เก็บที่ `%LOCALAPPDATA%\RRS CAE` แยกจากไฟล์โปรแกรม
+          ติดตั้งทับ ย้ายโฟลเดอร์โปรแกรม หรือถอนการติดตั้งก็ไม่ลบข้อมูลนี้
+
+          มาจากรุ่น 2.7 ลงไป (ข้อมูลอยู่ในโฟลเดอร์ `data` ข้าง `RRS_CAE.exe`):
+          ติดตั้งทับที่เดิม หรือวาง `RRS_CAE.exe` ใหม่ลงโฟลเดอร์เดิม โปรแกรมจะคัดลอกข้อมูลไปที่ใหม่ให้เองตอนเปิดครั้งแรก
+          ถ้าแตก zip ไว้คนละโฟลเดอร์ ให้ใช้เมนู **ไฟล์ › กู้คืนหรือย้ายข้อมูล** แล้ววางที่อยู่โฟลเดอร์เก่า
+
+          สำรองข้อมูลและย้ายไปเครื่องอื่น: เมนู **ไฟล์ › สำรองข้อมูล**
 
           ## ติดตั้งบน Mac
 
@@ -259,7 +308,7 @@ jobs:
           echo "สร้างจาก commit ${GITHUB_SHA::7} (branch \`${GITHUB_REF_NAME}\`)" >> notes.md
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" --target "$GITHUB_SHA" --latest \
-            --title "RRS CAE สำหรับ Windows และ macOS" --notes-file notes.md \
+            --title "RRS CAE $VER · Windows และ macOS" --notes-file notes.md \
             dist/RRS_CAE_Setup.exe dist/RRS_CAE_portable.zip \
             dist/RRS_CAE_macOS_AppleSilicon.dmg dist/RRS_CAE_macOS_Intel.dmg
 

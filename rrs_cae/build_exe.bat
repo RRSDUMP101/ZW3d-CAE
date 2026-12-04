@@ -1,6 +1,7 @@
 @echo off
 REM แพ็กเป็นไฟล์เดียวสำหรับ Windows — รันบนเครื่องที่มี Python 3.11 ขึ้นไปและ pip แล้ว
-REM ได้ dist\RRS_CAE.exe กับ dist\data\ (ฐานข้อมูลและใบเซอร์) ต้องวางไว้คู่กันเสมอ
+REM ได้ dist\RRS_CAE.exe ไฟล์เดียว ข้อมูลตั้งต้นอยู่ในตัว ข้อมูลผู้ใช้เก็บที่ %%LOCALAPPDATA%%\RRS CAE
+REM ถ้าเคยรันจากซอร์สจนโฟลเดอร์ data เปลี่ยน ให้ git checkout -- data ก่อนสร้าง
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
@@ -8,22 +9,23 @@ cd /d "%~dp0"
 python -m pip install --upgrade pyinstaller pdfplumber numpy
 if errorlevel 1 goto fail
 
+python stamp_build.py
+if errorlevel 1 goto fail
+
 python -m PyInstaller --noconfirm --clean --onefile --name RRS_CAE ^
   --paths .. ^
   --add-data "web;rrs_cae/web" ^
   --add-data "db/schema.sql;rrs_cae/db" ^
   --add-data "zw3d_addon;rrs_cae/zw3d_addon" ^
+  --add-data "data;rrs_cae/starter_data" ^
   --collect-all pdfplumber ^
   --collect-all pdfminer ^
   run.py
 if errorlevel 1 goto fail
 
-REM ข้อมูลตั้งต้น คัดลอกเฉพาะครั้งแรก ไม่ทับฐานข้อมูลที่ใช้งานอยู่
-if not exist "dist\data\rrs.db" xcopy /E /I /Y /Q "data" "dist\data" >nul
-
 echo.
-echo เสร็จแล้ว: dist\RRS_CAE.exe และโฟลเดอร์ dist\data
-echo ย้ายไปเครื่องอื่นให้คัดลอก RRS_CAE.exe กับโฟลเดอร์ data ไปด้วยกัน
+echo เสร็จแล้ว: dist\RRS_CAE.exe
+echo ย้ายข้อมูลไปเครื่องอื่นด้วยเมนู ไฟล์ - สำรองข้อมูล แล้วกู้คืนที่เครื่องใหม่
 if not defined CI pause
 exit /b 0
 

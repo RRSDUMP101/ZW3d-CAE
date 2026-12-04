@@ -17,18 +17,20 @@ import subprocess
 import sys
 import time
 import threading
+import urllib.request
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__
+from . import BUILD, __version__
 from .calc import chemistry
 from .db import repo
 from .export import files as ex
 from .export import zw3d as zx
 from . import service
+from . import system
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
@@ -65,6 +67,7 @@ def api_state(_q, _b):
         "grades": [g["name"] for g in repo.grades_all(CON)],
         "zw3d_last": _zw3d_last(),
         "version": __version__,
+        "build": BUILD,
     }
 
 
@@ -554,6 +557,70 @@ def api_shutdown(_q, _b):
     return {"ok": True}
 
 
+# ------------------------------------------------- ตัวโปรแกรม สำรอง กู้คืน
+def api_app(_q, _b):
+    return system.info(CON)
+
+
+def api_app_ack(_q, body):
+    system.ack(str(body.get("id") or ""))
+    return {"ok": True}
+
+
+def api_app_dismiss(_q, body):
+    system.dismiss(str(body.get("path") or ""))
+    return {"ok": True}
+
+
+def api_app_open_data(_q, _b):
+    system.open_data_dir()
+    return {"ok": True}
+
+
+def api_backup_stage(_q, body):
+    """เลือกชุดที่จะกู้คืนจากไฟล์สำรองในเครื่อง หรือจากที่อยู่โฟลเดอร์ที่ผู้ใช้วางมา — ยังไม่แตะข้อมูลปัจจุบัน"""
+    if body.get("file"):
+        return system.stage_backup(str(body["file"]))
+    return system.stage_path(str(body.get("path") or ""))
+
+
+def api_backup_restore(_q, body):
+    out = system.restore(CON, str(body.get("token") or ""))
+    IMPORTS.clear()
+    return out
+
+
+def backup_download() -> tuple[str, bytes]:
+    name = f"RRS_CAE_backup_{time.strftime('%Y%m%d_%H%M')}.zip"
+    tmp = system.STAGE / f"dl_{time.time_ns()}.zip"
+    try:
+        system.backup_write(CON, tmp, True, "manual")
+        return name, tmp.read_bytes()
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def backup_upload(name: str, stream, n: int) -> dict:
+    """รับไฟล์ zip ลงดิสก์เป็นช่วง ๆ (ไฟล์สำรองที่มีภาพ 3 มิติอาจใหญ่หลายร้อย MB) แล้วเตรียมไว้ให้ยืนยัน"""
+    system.STAGE.mkdir(parents=True, exist_ok=True)
+    tmp = system.STAGE / f"up_{time.time_ns()}.zip"
+    try:
+        with open(tmp, "wb") as out:
+            left = n
+            while left > 0:
+                chunk = stream.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                out.write(chunk)
+                left -= len(chunk)
+        if left:
+            raise ApiError("รับไฟล์มาไม่ครบ ลองส่งใหม่")
+        with LOCK:
+            return system.stage_zip(tmp, Path(name).name or "backup.zip")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/heats"): api_heats,
@@ -594,7 +661,16 @@ ROUTES = {
     ("POST", "/api/vehicle"): api_vehicle_save,
     ("DELETE", "/api/vehicle"): api_vehicle_delete,
     ("POST", "/api/shutdown"): api_shutdown,
+    ("GET", "/api/app"): api_app,
+    ("POST", "/api/app/ack"): api_app_ack,
+    ("POST", "/api/app/dismiss"): api_app_dismiss,
+    ("POST", "/api/app/open-data"): api_app_open_data,
+    ("POST", "/api/backup/stage"): api_backup_stage,
+    ("POST", "/api/backup/restore"): api_backup_restore,
 }
+# คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
+JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore}
+MAX_BACKUP = 2 * 1024 ** 3
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -610,6 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-RRS-Version", f"{__version__}+{BUILD}")   # หน้าเว็บใช้รู้ว่าโปรแกรมถูกเปลี่ยนรุ่นใต้เท้า
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -651,6 +728,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("ไม่พบซอร์สโค้ด add-on ในโปรแกรมนี้", 404)
             self._send(200, zw3d_addon_zip(), "application/zip",
                        {"Content-Disposition": 'attachment; filename="RRSZW3D_addon.zip"'})
+            return
+
+        if self.command == "GET" and u.path == "/api/backup":
+            with LOCK:
+                fname, data = backup_download()
+            self._send(200, data, "application/zip", {"Content-Disposition": f'attachment; filename="{fname}"'})
+            return
+
+        if self.command == "POST" and u.path == "/api/backup/upload":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BACKUP:
+                raise ApiError("ไฟล์ใหญ่เกิน 2 GB", 413)
+            self._json(backup_upload(q.get("name", ["backup.zip"])[0], self.rfile, n))
+            return
+
+        if self.command == "GET" and u.path == "/api/update":
+            # ออกเน็ตนอก LOCK หน้าจออื่นยังใช้งานได้ระหว่างรอ
+            self._json(system.update_check(force=q.get("force", [""])[0] == "1"))
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/report":
@@ -703,9 +798,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "ไม่พบปลายทางนี้"}, 404)
             return
 
-        if fn is api_shutdown and not (self.headers.get("Content-Type") or "").startswith(
+        if fn in JSON_ONLY and not (self.headers.get("Content-Type") or "").startswith(
                 "application/json"):
-            # ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) และเว็บอื่นสั่งปิดโปรแกรมผ่านฟอร์มไม่ได้
             raise ApiError("ต้องส่งเป็น JSON", 415)
         body = self._read_body() if self.command in ("POST", "PATCH") else {}
         with LOCK:
@@ -716,6 +810,8 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch()
         except ApiError as e:
             self._json({"error": e.msg}, e.code)
+        except system.Refuse as e:
+            self._json({"error": str(e)}, 400)
         except Exception as e:                       # noqa: BLE001
             import traceback
             if "--verbose" in sys.argv:
@@ -730,6 +826,7 @@ def build():
     repo.seed()
     CON = repo.connect()
     repo.init(CON)
+    system.boot(CON)
     return CON
 
 
@@ -741,15 +838,92 @@ def _running() -> bool:
         return False
 
 
+# คุยกับตัวที่รันอยู่บนเครื่องเดียวกัน — ต้องไม่ผ่านพร็อกซีที่ตั้งไว้ในเครื่อง
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _peer(url: str) -> dict | None:
+    """รุ่นของ RRS CAE ที่ถือพอร์ตอยู่ — None = ไม่ตอบหรือไม่ใช่ RRS CAE"""
+    try:
+        with _LOCAL.open(url + "api/state", timeout=5) as r:
+            j = json.loads(r.read())
+        return {"version": str(j["version"]), "build": str(j.get("build") or "")} if j.get("version") else None
+    except Exception:                                # noqa: BLE001
+        return None
+
+
+def _stop_peer(url: str) -> bool:
+    """สั่งตัวที่รันอยู่ให้ปิด แล้วรอจนพอร์ตว่าง"""
+    try:
+        req = urllib.request.Request(url + "api/shutdown", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json"})
+        _LOCAL.open(req, timeout=5).read()
+    except Exception:                                # noqa: BLE001
+        return False
+    for _ in range(80):
+        if not _running():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _alert(msg: str) -> None:
+    print(msg)
+    if sys.platform == "win32" and "--no-browser" not in sys.argv:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "RRS CAE", 0x30)
+        except Exception:                            # noqa: BLE001
+            pass
+
+
+def _handover(url: str) -> str:
+    """พอร์ตมีคนถืออยู่: รุ่นนี้ใหม่กว่าก็ปิดตัวเก่าแล้วเปิดแทน ไม่อย่างนั้นใช้ตัวที่รันอยู่ต่อ
+
+    เดิมเปิดไฟล์รุ่นใหม่ขณะที่รุ่นเก่ายังค้างรัน จะได้หน้าเว็บของรุ่นเก่ากลับมาโดยไม่มีอะไรบอก
+    คืน "free" = พอร์ตว่างแล้ว · "" = ใช้ตัวที่รันอยู่ (เปิดหน้าเว็บตาม URL ที่ได้จาก _peer_url)
+    """
+    peer = _peer(url)
+    if peer and system.is_newer((__version__, BUILD), (peer["version"], peer["build"])):
+        print(f"พบ RRS CAE รุ่น {peer['version']} ค้างรันอยู่ — ปิดเพื่อเปิดรุ่น {__version__} แทน")
+        if _stop_peer(url):
+            system.REPLACED = peer["version"]
+            return "free"
+        _alert(f"RRS CAE รุ่น {peer['version']} ยังเปิดค้างอยู่และสั่งปิดจากรุ่นใหม่ไม่ได้\n\n"
+               "ปิดหน้าต่างสีดำของ RRS CAE ทุกหน้าต่าง (หรือเมนู ไฟล์ › ปิดโปรแกรม ในหน้าเว็บ) "
+               f"แล้วเปิดรุ่น {__version__} อีกครั้ง")
+        return "stuck"
+    if peer is None:
+        print(f"พอร์ต {PORT} มีโปรแกรมอื่นใช้อยู่ หรือ RRS CAE ที่เปิดไว้ไม่ตอบ")
+    return ""
+
+
+def _open_url(url: str) -> str:
+    """ถ้าไฟล์ที่ดับเบิลคลิกเก่ากว่าตัวที่รันอยู่ ให้หน้าเว็บบอกผู้ใช้ว่ากำลังใช้รุ่นไหน"""
+    peer = _peer(url)
+    if peer and system.is_newer((peer["version"], peer["build"]), (__version__, BUILD)):
+        return f"{url}?older={__version__}"
+    return url
+
+
 def _launch(url: str) -> int:
     """แอป macOS: เปิดเซิร์ฟเวอร์เป็นโปรเซสเบื้องหลังแล้วเปิดเบราว์เซอร์ ตัวเรียกจบทันที
 
     ถ้าแอปค้างรันอยู่เอง macOS จะไม่เปิดซ้ำเมื่อคลิกไอคอนอีกครั้ง หน้าเว็บที่ปิดไปแล้วจะเปิดกลับไม่ได้
     แยกเซิร์ฟเวอร์ออกไปจึงคลิกไอคอนเมื่อไรก็ได้หน้าเว็บ ปิดโปรแกรมที่เมนูไฟล์ › ปิดโปรแกรม
     """
+    target = url
+    if _running():
+        state = _handover(url)
+        if state == "stuck":
+            return 1
+        if not state:
+            target = _open_url(url)
     if not _running():
         cmd = [sys.executable] + ([] if getattr(sys, "frozen", False)
                                   else ["-m", "rrs_cae.main"]) + ["--serve"]
+        if system.REPLACED:
+            cmd.append(f"--replaced={system.REPLACED}")
         repo.DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(repo.DATA_DIR / "rrs_cae.log", "ab") as log:
             subprocess.Popen(cmd, cwd=HERE.parent, stdin=subprocess.DEVNULL, stdout=log,
@@ -761,8 +935,15 @@ def _launch(url: str) -> int:
         else:
             print("เซิร์ฟเวอร์ไม่ขึ้น ดู", repo.DATA_DIR / "rrs_cae.log")
             return 1
-    webbrowser.open(url)
+    webbrowser.open(target)
     return 0
+
+
+def _bind():
+    try:
+        return Server((HOST, PORT), Handler)
+    except OSError:
+        return None
 
 
 def main():
@@ -775,21 +956,32 @@ def main():
             pass
     url = f"http://{HOST}:{PORT}/"
     background = "--serve" in sys.argv
+    for a in sys.argv:
+        if a.startswith("--replaced="):
+            system.REPLACED = a.split("=", 1)[1]
     if "--detach" in sys.argv or (getattr(sys, "frozen", False) and sys.platform == "darwin"
                                   and not background and "--no-browser" not in sys.argv):
         sys.exit(_launch(url))
     browser = not background and "--no-browser" not in sys.argv
-    try:
-        SRV = Server((HOST, PORT), Handler)
-    except OSError:
-        # เปิดโปรแกรมซ้ำ (เช่นดับเบิลคลิกไอคอนอีกครั้ง) — ตัวที่รันอยู่แล้วใช้พอร์ตนี้ แค่เปิดหน้าเว็บให้
-        print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
-        if browser:
-            webbrowser.open(url)
-        return
+    SRV = _bind()
+    if SRV is None:
+        # เปิดโปรแกรมซ้ำ (เช่นดับเบิลคลิกไอคอนอีกครั้ง) หรือเปิดรุ่นใหม่ขณะที่รุ่นเก่ายังค้างรันอยู่
+        state = _handover(url)
+        if state == "free":
+            for _ in range(40):
+                SRV = _bind()
+                if SRV:
+                    break
+                time.sleep(0.25)
+        if SRV is None:
+            if state != "stuck":
+                print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
+                if browser:
+                    webbrowser.open(_open_url(url))
+            return
     build()
-    print(f"RRS CAE  —  {url}")
-    print("ฐานข้อมูล:", repo.DB_PATH)
+    print(f"RRS CAE {__version__}  —  {url}")
+    print("ข้อมูล:", repo.DATA_DIR)
     print("ปิดโปรแกรมด้วย Ctrl+C หรือเมนูไฟล์ › ปิดโปรแกรม")
     if browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

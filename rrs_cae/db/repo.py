@@ -14,11 +14,16 @@ from . import grades
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _data_dir() -> Path:
-    """โฟลเดอร์ข้อมูล — ตอนรันจาก .exe ต้องอยู่ข้างไฟล์ .exe
+def _exe_dir() -> Path:
+    return Path(sys.executable).resolve().parent
 
-    PyInstaller แบบไฟล์เดียวแตกโค้ดไว้ในโฟลเดอร์ชั่วคราวที่ถูกลบทุกครั้งที่ปิดโปรแกรม
-    ถ้าเก็บข้อมูลไว้ข้างโค้ด ใบเซอร์และ Study ที่บันทึกจะหายหมด
+
+def _data_dir() -> Path:
+    """โฟลเดอร์ข้อมูล — ที่เดียวต่อผู้ใช้หนึ่งคนบนเครื่อง ไม่ผูกกับโฟลเดอร์ที่วางไฟล์โปรแกรม
+
+    รุ่น 2.7 ลงไปเก็บไว้ในโฟลเดอร์ data ข้าง RRS_CAE.exe: ดาวน์โหลดรุ่นใหม่ไปแตกอีกโฟลเดอร์ก็ได้ทะเบียนว่าง
+    แตก zip ทับโฟลเดอร์เดิมก็โดนข้อมูลตั้งต้นทับ ตั้งแต่ 2.8 จึงแยกข้อมูลออกจากตัวโปรแกรม
+    (โค้ดใน .exe แตกไว้ในโฟลเดอร์ชั่วคราวที่ถูกลบทุกครั้งที่ปิด เก็บข้อมูลข้างโค้ดไม่ได้อยู่แล้ว)
     """
     if os.environ.get("RRS_CAE_DATA"):
         return Path(os.environ["RRS_CAE_DATA"]).expanduser().resolve()
@@ -26,7 +31,10 @@ def _data_dir() -> Path:
         if sys.platform == "darwin":
             # แอป .app ถูกเซ็นไว้และ Gatekeeper อาจย้ายไปรันในโฟลเดอร์อ่านอย่างเดียว เขียนข้างตัวแอปไม่ได้
             return Path.home() / "Library" / "Application Support" / "RRS CAE"
-        return Path(sys.executable).resolve().parent / "data"
+        if sys.platform == "win32":
+            base = os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+            return Path(base) / "RRS CAE"
+        return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "RRS CAE"
     return ROOT / "data"
 
 
@@ -34,8 +42,11 @@ DATA_DIR = _data_dir()
 DB_PATH = DATA_DIR / "rrs.db"
 CERT_DIR = DATA_DIR / "certs"
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"
-# ข้อมูลตั้งต้นที่แพ็กมากับแอป macOS (build_mac.sh) — คัดลอกไปโฟลเดอร์ข้อมูลเฉพาะครั้งแรก
+# ข้อมูลตั้งต้นที่แพ็กมากับโปรแกรม (build_exe.bat / build_mac.sh) — คัดลอกไปโฟลเดอร์ข้อมูลเฉพาะครั้งแรก
 SEED_DIR = ROOT / "starter_data"
+# โฟลเดอร์ย่อยที่เป็นข้อมูลของผู้ใช้ (นอกจาก rrs.db) — ccx และ backups สร้างใหม่ได้ ไม่ต้องย้าย
+DATA_SUBDIRS = ("certs", "cad", "exports")
+MOVED_NOTE = "ข้อมูลย้ายแล้ว_อ่านก่อน.txt"
 
 JSON_FIELDS = ("specimens", "products")
 
@@ -44,12 +55,83 @@ def now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def seed() -> bool:
-    """เปิดแอปครั้งแรกบนเครื่องใหม่: คัดลอกข้อมูลตั้งต้นที่แพ็กมา ไม่ทับฐานข้อมูลที่มีอยู่"""
-    if DB_PATH.exists() or not (SEED_DIR / "rrs.db").is_file():
-        return False
-    shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True)
-    return True
+def legacy_dirs() -> list[Path]:
+    """โฟลเดอร์ data ของรุ่น 2.7 ลงไป: ข้างไฟล์โปรแกรม และที่ตัวติดตั้งเคยวางไว้"""
+    out = [Path(x) for x in os.environ.get("RRS_CAE_LEGACY", "").split(os.pathsep) if x]
+    if getattr(sys, "frozen", False) and sys.platform != "darwin":
+        out.append(_exe_dir() / "data")
+        if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+            out.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "RRS CAE" / "data")
+    seen, res = set(), []
+    for d in out:
+        try:
+            d = d.expanduser().resolve()
+        except OSError:
+            continue
+        if d != DATA_DIR and d not in seen:
+            seen.add(d)
+            res.append(d)
+    return res
+
+
+def copy_db(src: Path, dst: Path) -> None:
+    """คัดลอกฐานข้อมูลแบบได้ภาพนิ่งที่ครบ แม้โปรแกรมรุ่นเก่ายังเปิดไฟล์นั้นอยู่ (มีข้อมูลค้างใน -wal)"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        s = sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)
+        try:
+            d = sqlite3.connect(dst)
+            try:
+                s.backup(d)
+            finally:
+                d.close()
+        finally:
+            s.close()
+    except sqlite3.Error:
+        # โฟลเดอร์อ่านอย่างเดียว (แผ่น CD, ไดรฟ์ที่ล็อก) เปิดแบบ WAL ไม่ได้ — คัดลอกไฟล์ตรง ๆ
+        for ext in ("", "-wal", "-shm"):
+            f = Path(str(src) + ext)
+            if f.is_file():
+                shutil.copy2(f, str(dst) + ext)
+
+
+def copy_data(src: Path, dst: Path) -> None:
+    """คัดลอกข้อมูลผู้ใช้ทั้งชุดจากโฟลเดอร์ข้อมูลหนึ่งไปอีกโฟลเดอร์ ไม่ลบต้นทาง"""
+    dst.mkdir(parents=True, exist_ok=True)
+    for sub in DATA_SUBDIRS:
+        if (src / sub).is_dir():
+            shutil.copytree(src / sub, dst / sub, dirs_exist_ok=True)
+    copy_db(src / "rrs.db", dst / "rrs.db")
+
+
+SEEDED: dict | None = None      # เปิดครั้งนี้เพิ่งสร้างโฟลเดอร์ข้อมูล: {"origin": "seed" | "migrated", "from": พาธ}
+
+
+def seed() -> dict | None:
+    """เปิดครั้งแรกบนเครื่องนี้: ย้ายข้อมูลจากรุ่นเก่าถ้ามี ไม่มีจึงใช้ข้อมูลตั้งต้นที่แพ็กมา ไม่ทับฐานข้อมูลที่มีอยู่"""
+    global SEEDED
+    if DB_PATH.exists():
+        return None
+    for d in legacy_dirs():
+        if (d / "rrs.db").is_file():
+            copy_data(d, DATA_DIR)
+            try:
+                (d / MOVED_NOTE).write_text(
+                    "RRS CAE รุ่น 2.8 ขึ้นไปเก็บข้อมูลไว้ที่เดียวต่อเครื่อง ไม่อยู่ข้างไฟล์โปรแกรมแล้ว\n"
+                    f"ข้อมูลในโฟลเดอร์นี้ถูกคัดลอกไปที่\n  {DATA_DIR}\nเมื่อ {now()}\n\n"
+                    "โฟลเดอร์นี้เป็นสำเนาเก่า โปรแกรมไม่ใช้แล้ว เก็บไว้เป็นสำรองหรือลบได้\n"
+                    "อย่าเปิด RRS_CAE.exe รุ่นเก่าอีก เพราะจะบันทึกลงสำเนาเก่านี้ ไม่ใช่ข้อมูลจริง\n",
+                    encoding="utf-8")
+            except OSError:
+                pass
+            SEEDED = {"origin": "migrated", "from": str(d)}
+            return SEEDED
+    if (SEED_DIR / "rrs.db").is_file():
+        shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
+            "backups", "ccx", "install.json", "*.log", "*.db-wal", "*.db-shm"))
+        SEEDED = {"origin": "seed", "from": ""}
+        return SEEDED
+    return None
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:

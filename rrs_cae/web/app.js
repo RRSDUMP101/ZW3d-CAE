@@ -19,6 +19,7 @@ const studyName = (t, s) => `Floor_t${+t}_S${+s}`;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  Sys.sawVersion(r.headers.get("X-RRS-Version"));
   let j = null;
   try { j = await r.json(); } catch (e) { /* ไม่ใช่ JSON */ }
   if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
@@ -1217,6 +1218,8 @@ function renderStatus() {
     ? `<b>${esc(fs.name || "RRS FEA")}</b> <span>· วิเคราะห์โครงสร้าง · RRS CAE</span>`
     : `<b>${esc(studyName(ev.thk, ev.span))}</b> <span>· ${esc(S.body.name || "")} · RRS CAE Simulation</span>`;
   $("#dbState").textContent = `รุ่น ${S.version || "?"} · ฐานข้อมูลในเครื่อง · ${S.heat_count} Heat · ${STUDIES.length} Study`;
+  $("#dbState").title = "คลิกเพื่อดูรุ่นโปรแกรม ที่เก็บข้อมูล และสำรองข้อมูล";
+  $("#dbState").onclick = () => Sys.open("version");
   document.title = `${studyName(ev.thk, ev.span)} — RRS CAE`;
 }
 
@@ -1275,7 +1278,10 @@ function fileMenu() {
     ["csv", "ดาวน์โหลด mill_certs.csv", dl("/api/export/certs")],
     null,
     ["refresh", "โหลดข้อมูลใหม่", () => refresh().then(() => log("โหลดข้อมูลใหม่แล้ว"))],
-    ["help", "เกี่ยวกับโปรแกรม", () => log("RRS CAE — ทะเบียนวัสดุและค่าตั้งต้น CAE สำหรับ ZW3D Simulation · ไม่คำนวณ FEA แทน ZW3D และไม่แก้ไฟล์ .Z3")],
+    null,
+    ["export", "สำรองข้อมูล", () => Sys.open("backup")],
+    ["import", "กู้คืนหรือย้ายข้อมูล", () => Sys.open("restore")],
+    ["help", "รุ่นโปรแกรมและอัปเดต", () => Sys.open("version")],
     null,
     ["power", "ปิดโปรแกรม", shutdown],
   ];
@@ -1363,7 +1369,8 @@ function bindChrome() {
   prompt_(IDLE_PROMPT);
   refresh().then(() => FEA.init()).then(() => {
     openDoc("fea");
-    if (!S.heat_count) log("ทะเบียนใบเซอร์ว่าง — ถ้าใช้แบบพกพา ให้แตกไฟล์ zip ทั้งโฟลเดอร์ก่อนเปิด ไฟล์ RRS_CAE.exe ต้องอยู่คู่กับโฟลเดอร์ data (การวิเคราะห์ FEA ใช้ได้ตามปกติ)", "w");
+    Sys.boot();
+    if (!S.heat_count) log("ทะเบียนใบเซอร์ว่าง — ถ้ามีข้อมูลจากเครื่องอื่นหรือรุ่นเก่า ย้ายมาได้ที่เมนู ไฟล์ › กู้คืนหรือย้ายข้อมูล (การวิเคราะห์ FEA ใช้ได้ตามปกติ)", "w");
     log(`เชื่อมต่อฐานข้อมูลแล้ว · ${S.heat_count} Heat · ${STUDIES.length} Study`, "o");
     const bad = HEATS.filter(h => h.ce_check.ok === false || h.spec_check.ok === false);
     if (bad.length) log(`มี ${bad.length} Heat ที่ต้องตรวจ: ${bad.map(h => h.heat_no).join(", ")}`, "w");
