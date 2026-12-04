@@ -358,6 +358,13 @@ for _nm, _a, _b in (("ดั้มพ์โครงบาง", adv, body.normal
     _bad = buildable(_a, _b)
     ok(f"{_nm}: ทางแก้ผลิตได้จริง (ชนิดเหล็กเดิม ลึกขึ้นไม่เกิน 50 มม. เสริมชั้นเดียว คานขวางห่างเท่ากัน ≥ 250 มม.)",
        not _bad, str(_bad))
+_rt = assist.advise({"kind": "dump", "mesh": 100, "floor": {"t": 1.5}}, mode="retrofit", max_runs=10)
+_rx = _rt["spec"]["cross"].get("x") if _rt["spec"] else None
+_g0 = body._cross_positions(body.normalize({"kind": "dump"}))
+ok("โหมดเสริม: คานที่แทรกไม่ถี่กว่า 175 มม. และไม่ย้ายคานเดิม",
+   not _rx or (all(any(abs(x - y) < 1 for y in _rx) for x in _g0)
+               and all(b_ - a_ >= assist.RETRO_MIN_PITCH - 1 or any(abs(a_ - y) < 1 for y in _g0) and any(abs(b_ - y) < 1 for y in _g0)
+                       for a_, b_ in zip(_rx, _rx[1:]))), str(_rx))
 _wf = fadv["work"]
 _cx = [r_ for r_ in _wf["rows"] if r_["part"].startswith("คานขวาง")] if _wf else []
 ok("พื้นเรียบ: ใบสั่งงานบอกการวางคานขวางทั้งชุดใหม่ พร้อมระยะทุกเส้น",

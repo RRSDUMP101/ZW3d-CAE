@@ -1007,12 +1007,15 @@ def _decor(meta: dict) -> list:
         axles = [(hx[0] + ax) / 2, (ax + hx[1]) / 2]
     else:                                                # หูหน้า-หลัง 2 จุด = เพลาเดี่ยวแหนบตับเดียว
         axles = [ax]
-    wh = tow.get("wheels") or {}
+    wh = tow.get("wheels")
+    wh = wh if isinstance(wh, dict) else {}
+    meta["decor_cad"] = False
     try:                                                 # ล้อที่อ่านจากไฟล์แบบ: ใช้ตำแหน่งและขนาดจริง ถ้าศูนย์เพลายังตรงกับที่กรอก
         wx = [float(v) for v in wh.get("x") or []]
         if wx and abs((wx[0] + wx[-1]) / 2 - ax) <= 5 and float(wh["z"]) + 60 < z_rail and 150 <= float(wh["r"]) <= 700:
             axles, r_tyre, w_tyre = wx, float(wh["r"]), float(wh["w"])
             yw, z_ax = max(float(wh["y"]), ry + w_tyre / 2 + 20.0), float(wh["z"])
+            meta["decor_cad"] = True
     except (KeyError, TypeError, ValueError):
         pass
     for x in axles:
@@ -1028,6 +1031,9 @@ def _decor(meta: dict) -> list:
     pts = sorted(hx) if len(hx) == 2 else []
     if eq:
         pts = sorted(pts + [ax])
+    if len(pts) >= 2 and len(axles) > len(pts) - 1:      # เพลามากกว่าช่วงแหนบ (เช่น ล้อในไฟล์ 2 เพลา แต่ไม่ได้ติ๊กโตงเตง): หูกลางระหว่างเพลา
+        pts = sorted([pts[0]] + [(a + b) / 2 for a, b in zip(axles, axles[1:])] + [pts[-1]])
+        eq = False
     eq_half = min(120.0, 0.25 * (pts[2] - pts[0])) if eq else 0.0
     for sgn in (-1, 1):
         y = sgn * ry
@@ -1104,6 +1110,7 @@ def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict) -> dict:
         "decor": _decor(meta),
         "cases": {},
     }
+    out["decor_cad"] = bool(meta.get("decor_cad"))        # ชุดเพลาวาดตรงล้อในไฟล์แบบ (ไม่ตรง = ภาพจากไฟล์ซ่อนล้อในไฟล์ ใช้ล้อตามฟอร์ม)
     kb = np.array([k for k, _ in beams], int)
     allow = {g: next(sh.mat["fy"] for sh in m.shells if sh.group == g) / sf for g in gl}
     env_n, env_b = np.zeros(len(X)), np.zeros(len(kb))
