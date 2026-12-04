@@ -145,6 +145,31 @@ def fea_report_no(mid: int | None, rev: int | None) -> str:
     return f"RRS-FEA-{int(mid):04d}-R{int(rev or 1)}" if mid else "ยังไม่ได้บันทึก"
 
 
+CAD_KEYS = ("L", "W", "floor", "cross", "rails", "edge", "spine", "front", "sides", "tail", "mounts")
+
+
+def cad_sig(spec: dict) -> str:
+    """ลายเซ็นของรูปทรงโครงสร้างตอนนำเข้าจากไฟล์แบบ — ใช้บอกว่าแบบถูกแก้หลังนำเข้าหรือยัง (ภาพจาก CAD จะไม่ตรงกับที่คำนวณ)"""
+    import hashlib
+    import json
+    try:
+        s = _fea_body().normalize({k: v for k, v in (spec or {}).items() if k not in ("cad", "materials")})
+    except (ValueError, KeyError, TypeError):
+        return ""
+    def canon(v):                               # ตัวเลขผ่านเบราว์เซอร์แล้ว 2.0 กลายเป็น 2 — เทียบเป็นทศนิยมเสมอ
+        if isinstance(v, bool) or v is None or isinstance(v, str):
+            return v
+        if isinstance(v, (int, float)):
+            return round(float(v), 4)
+        if isinstance(v, dict):
+            return {k: canon(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [canon(x) for x in v]
+        return str(v)
+    text = json.dumps(canon({k: s.get(k) for k in CAD_KEYS}), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
 def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True) -> dict:
     """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง"""
     spec = {k: v for k, v in (spec or {}).items() if k != "materials"}
@@ -152,6 +177,9 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     res["spec"].pop("materials", None)
     from .fea import assist
     res["answers"] = assist.answers(res)
+    cad = res["spec"].get("cad")
+    if isinstance(cad, dict) and cad.get("sig"):
+        res["cad_changed"] = cad_sig(res["spec"]) != cad["sig"]
     res["id"], res["rev"] = mid, None
     if save:
         summary = {k: v for k, v in res.items() if k != "mesh"}

@@ -6,3 +6,4 @@ build/
 dist/
 *.spec
 rrs_cae/data/*.log
+rrs_cae/data/cad/

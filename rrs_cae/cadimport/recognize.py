@@ -234,7 +234,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             continue
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         solids.append({"name": raw["name"], "path": raw["path"], "lo": lo, "hi": hi, "planes": raw["planes"],
-                       "t": _thickness(raw["planes"]), "role": "other", "sec": None, "note": ""})
+                       "t": _thickness(raw["planes"]), "role": "other", "sec": None, "note": "", "raw": raw})
     if not solids:
         raise RecognizeError("ไม่พบชิ้นงานในไฟล์")
     warnings: list[str] = []
@@ -541,7 +541,19 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             sec_names[g["sec"]] = sx.parse(g["sec"]).name if g["sec"] else ""
         except ValueError:
             pass
+    # ---- 7. รูปทรงจริงสำหรับภาพ 3 มิติ (เมื่ออ่านไฟล์แบบพร้อมผิว)
+    view = None
+    if any("faces" in s["raw"] for s in solids):
+        from . import mesh
+        A, b = mesh.transform(ax_x, ax_y, up, front_low, up_sign, float(flo[ax_x]), float(fhi[ax_x]), float(y_mid), level)
+        try:
+            view = mesh.build(solids, A, b)
+        except (KeyError, IndexError, ValueError, TypeError, ZeroDivisionError):
+            view = None                         # ภาพเป็นของแถม — เตรียมไม่ได้ก็ยังใช้ค่าโครงสร้างได้
+        if view:
+            view.update({"L": round(L, 1), "W": round(W, 1), "tf": round(tf, 2)})
     return {"spec": spec, "groups": structure, "others": rest[:40], "warnings": warnings, "sec_names": sec_names,
+            "mesh": view,
             "info": {"solids": len(solids), "L": round(L, 1), "W": round(W, 1), "floor_t": round(tf, 2),
                      "up": ("+" if up_sign > 0 else "-") + "XYZ"[up], "length_axis": "XYZ"[ax_x],
                      "front_known": bool(front_known), "flip": bool(flip), "kind": kind,

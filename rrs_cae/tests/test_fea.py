@@ -451,6 +451,53 @@ ziy = 2 * 100 ** 3 / 12 + 200 * (50 - zc) ** 2 + 108 * (1 - zc) ** 2 + 72 * (99 
 ok("ตัว Z: อ่านความหนาและบอกว่าแทนด้วยรางเทียบเท่า", zsol["t"] == 2.0 and zr["sec"].startswith("channel 100x")
    and "ตัว Z" in zr["note"], f'{zr["sec"]} — {zr["note"]}')
 near("ตัว Z: โมดูลัสหน้าตัดของรางเทียบเท่า เท่าของจริง", sx.parse(zr["sec"]).Zy, ziy / max(zc, 100 - zc), 4.0)
+# ภาพ 3 มิติจากรูปทรงจริงในไฟล์แบบ (ผิวของทุกชิ้น → ท่อนผิวในพิกัดโมเดล)
+from rrs_cae.cadimport import mesh as cadmesh   # noqa: E402
+
+cadf = step.read(stepgen.flat_tray(), faces=True)
+ok("อ่านผิวเพิ่มแล้วข้อมูลที่ใช้จำแนกไม่เปลี่ยน", "faces" not in cad["solids"][0] and all(
+    np.array_equal(a_["pts"], b_["pts"]) and np.array_equal(a_["planes"], b_["planes"])
+    for a_, b_ in zip(cad["solids"], cadf["solids"])))
+ff = cadf["solids"][0]["faces"]
+fvol, fo = 0.0, 0
+for (nring, fn, _flag, _col), m_ in zip(ff["polys"], ff["rings"]):
+    fq = ff["pts"][fo:fo + m_]
+    fo += m_
+    fr = np.roll(fq, -1, axis=0)
+    fvol += float(fq[0] @ np.asarray(fn)) * float(np.linalg.norm(np.cross(fq, fr).sum(axis=0))) / 6
+ok("ผิวแผ่นพื้นครบ 6 ด้าน หันออกนอกชิ้นงาน", len(ff["polys"]) == 6 and sum(ff["rings"]) == len(ff["pts"]) == 24
+   and all(p_[0] == 1 for p_ in ff["polys"]))
+near("ปริมาตรจากผิวของแผ่นพื้น (ทิศผิวถูก → ค่าบวกเท่าของจริง)", fvol, 3000 * 1800 * 3, 0.001)
+rv = recognize.recognize(cadf)
+vm = rv["mesh"]
+vs = {s_["n"]: s_["b"] for s_ in vm["solids"]}
+ok("ไม่ได้ขออ่านผิว ก็ไม่มีภาพแบบ และค่าโครงสร้างเท่าเดิม", rc["mesh"] is None and rv["spec"] == rc["spec"])
+ok("ภาพแบบอยู่ในพิกัดเดียวกับโมเดลคำนวณ (พื้นที่ z=0 ฝาหน้าที่ x=0)", vs["พื้น"] == [0.0, -900.0, -1.5, 3000.0, 900.0, 1.5]
+   and vs["ฝาหน้า"] == [0.0, -900.0, 1.5, 2.0, 900.0, 401.5] and (vm["L"], vm["W"], vm["tf"]) == (3000, 1800, 3.0),
+   f'{vs["พื้น"]} {vs["ฝาหน้า"]}')
+ok("ภาพแบบมีทุกชิ้นรวมชิ้นที่ไม่ใช่โครงสร้าง พร้อมบทบาท", len(vm["solids"]) == 18
+   and {s_["r"] for s_ in vm["solids"]} >= {"floor", "cross", "rail", "edge", "mount", "front", "other"})
+vv = np.asarray(vm["v"]).reshape(-1, 3)
+vo, vmax = 0, 0.0
+for n_ in vm["rl"]:
+    ve = np.sort(np.ptp(vv[vm["ri"][vo:vo + n_]], axis=0))
+    if ve[1] >= cadmesh.MIN_WIDTH:              # ขอบความหนาแผ่น (แคบ) ไม่ต้องตัด
+        vmax = max(vmax, float(ve[2]))
+    vo += n_
+ok("ผิวยาวถูกตัดเป็นท่อนสั้น และดัชนีจุดครบ", vmax <= cadmesh.MAX_PIECE * 1.3 + 1e-6 and vo == len(vm["ri"]) == len(vm["re"])
+   and len(vm["ps"]) == vm["pieces"] == len(vm["rn"]) and len(vm["pn"]) == 3 * vm["pieces"] and vm["dropped"] == 0,
+   f'ท่อนยาวสุด {vmax:.0f} มม. · {vm["pieces"]} ท่อน')
+vtop = sum(1 for k_ in range(vm["pieces"]) if vm["solids"][vm["ps"][k_]]["r"] == "floor" and vm["pn"][3 * k_ + 2] == 100)
+ok("ผิวบนของแผ่นพื้นหันขึ้น (แนวตั้งฉากตามพิกัดโมเดล)", vtop >= 3000 * 1800 / (cadmesh.MAX_PIECE * 1.3) ** 2, f"{vtop} ท่อน")
+vf = recognize.recognize(cadf, "flat", flip=True)["mesh"]
+ok("สลับหน้า-ท้าย: ภาพแบบกลับด้านตามค่าโครงสร้าง", {s_["n"]: s_["b"] for s_ in vf["solids"]}["ฝาหน้า"][0] == 2998.0
+   and vf["box"][2] == vm["box"][2])
+tA, tb = cadmesh.transform(0, 2, 1, False, -1.0, 100.0, 3100.0, 40.0, 7.0)
+ok("การย้ายพิกัดเป็นการหมุนล้วน ไม่กลับซ้ายขวา", abs(float(np.linalg.det(tA)) - 1) < 1e-12
+   and np.allclose(tA @ np.array([3100.0, 7.0, 40.0]) + tb, 0))
+vb = cadmesh.build([{"name": s_["name"], "role": "other", "raw": s_} for s_ in cadf["solids"]], np.eye(3), np.zeros(3), budget=300)
+ok("แบบที่ผิวเยอะเกินงบ: ตัดผิวเล็กที่มองไม่เห็นออกก่อน", 0 < vb["pieces"] < vm["pieces"] and vb["dropped"] == vm["pieces"] - vb["pieces"],
+   f'{vm["pieces"]} → {vb["pieces"]}')
 try:
     step.read(b"this is not a step file")
     ok("ไฟล์ที่ไม่ใช่ STEP ต้องถูกปฏิเสธ", False)

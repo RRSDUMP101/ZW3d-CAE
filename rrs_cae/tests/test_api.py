@@ -319,6 +319,25 @@ try:
        and ag["file"] == "กระบะทดสอบ.stp")
     fi = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100}})
     ok("วิเคราะห์ค่าที่นำเข้าได้", fi["status"] in ("pass", "marginal", "fail") and fi["model"]["nodes"] > 300, fi["status"])
+    # ภาพ 3 มิติจากรูปทรงจริงในไฟล์ที่นำเข้า
+    cd = im["spec"].get("cad") or {}
+    cm = call(f"/api/fea/cad?id={cd.get('id')}")
+    ok("ผลนำเข้าแนบภาพแบบจากไฟล์ และเรียกดูได้", cd.get("file") == "กระบะทดสอบ.stp" and cd["solids"] == 18
+       and cm["pieces"] == cd["pieces"] == len(cm["ps"]) and cm["id"] == cd["id"] and "mesh" not in im, str(cd))
+    ok("สลับหน้า-ท้ายได้ภาพแบบอีกชุด", ag["spec"]["cad"]["id"] != cd["id"]
+       and call(f"/api/fea/cad?id={ag['spec']['cad']['id']}")["pieces"] == cd["pieces"])
+    ok("วิเคราะห์ค่าที่นำเข้า: ภาพแบบยังตรงกับที่คำนวณ", fi.get("cad_changed") is False and fi["spec"]["cad"]["id"] == cd["id"])
+    f2 = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100, "L": float(im["spec"]["L"]), "payload": {"kg": 1500}}})
+    ok("เปลี่ยนน้ำหนักบรรทุกหรือรูปแบบตัวเลข ไม่นับว่าแก้แบบ", f2.get("cad_changed") is False)
+    f3 = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100, "cross": {**im["spec"]["cross"], "sec": "hat 80x50x3x20"}}})
+    ok("แก้โครงสร้างหลังนำเข้า: แจ้งว่าภาพแบบไม่ตรงกับที่คำนวณแล้ว", f3.get("cad_changed") is True)
+    ok("แบบที่ไม่ได้นำเข้าจากไฟล์ไม่มีสถานะภาพแบบ", "cad_changed" not in long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100}}))
+    for bad in ("000000000000-flat", "../rrs", ""):
+        try:
+            call(f"/api/fea/cad?id={urllib.parse.quote(bad)}")
+            ok(f"ภาพแบบที่ไม่มี ({bad or 'ว่าง'}) ต้องแจ้งไม่พบ", False)
+        except urllib.error.HTTPError as e:
+            ok(f"ภาพแบบที่ไม่มี ({bad or 'ว่าง'}) ต้องแจ้งไม่พบ", e.code in (400, 404))
     for nm, word in (("พื้นเรียบ.Z3", "Export"), ("หางลาก.igs", "IGES"), ("notes.stp", "STEP")):
         try:
             cad_upload(nm, b"not a cad file")

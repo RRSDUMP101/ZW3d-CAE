@@ -4,10 +4,13 @@
   * ชิ้นงานทึบ (MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS) และผิว (SHELL_BASED_SURFACE_MODEL)
   * จุดยอดของแต่ละชิ้น และผิวระนาบ (ทิศตั้งฉาก ตำแหน่ง พื้นที่) — พอสำหรับหาขนาด ความหนา และรูปหน้าตัด
   * โครงสร้างชุดประกอบ (NEXT_ASSEMBLY_USAGE_OCCURRENCE) พร้อมตำแหน่งวางของแต่ละชิ้น และชื่อชิ้นงาน
-ไม่ได้อ่านผิวโค้งอิสระ สี หรือเลเยอร์
+  * เมื่อขอ faces=True: รูปหลายเหลี่ยมของทุกผิว (ผิวระนาบพร้อมรูเจาะ · ผิวทรงกระบอกแบ่งเป็นแถบ · ผิวโค้งอื่นใช้ขอบผิว)
+    และสีที่ตั้งไว้ใน CAD — ใช้วาดภาพ 3 มิติให้เหมือนแบบจริง
+ไม่ได้อ่านเลเยอร์ และไม่ได้คำนวณผิวโค้งอิสระอย่างละเอียด
 """
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -53,14 +56,47 @@ def _frame(loc, axis, ref) -> np.ndarray:
             x = np.cross([1.0, 0.0, 0.0], z)
     x = x / np.linalg.norm(x)
     m = np.eye(4)
-    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x, np.cross(z, x), z, np.asarray(loc, float)
+    y = (z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0])
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x, y, z, np.asarray(loc, float)
     return m
 
 
-def read(data: bytes | str) -> dict:
+def _newell(q: np.ndarray) -> np.ndarray:
+    """เวกเตอร์พื้นที่ของวงจุด (ทิศ = แนวตั้งฉากตามการเวียน ขนาด = พื้นที่)"""
+    r = np.roll(q, -1, axis=0)
+    return 0.5 * np.array([float((q[:, 1] * r[:, 2] - q[:, 2] * r[:, 1]).sum()),
+                           float((q[:, 2] * r[:, 0] - q[:, 0] * r[:, 2]).sum()),
+                           float((q[:, 0] * r[:, 1] - q[:, 1] * r[:, 0]).sum())])
+
+
+def _try_faces(solid: dict, faces_of, *args) -> None:
+    """ผิวสำหรับวาดภาพเป็นของแถม — ชิ้นที่ผิวอ่านไม่ได้ให้ข้ามภาพของชิ้นนั้น ไม่ให้การนำเข้าทั้งไฟล์ล้ม"""
+    try:
+        solid["faces"] = faces_of(*args)
+    except (KeyError, IndexError, ValueError, TypeError, ZeroDivisionError, FloatingPointError):
+        pass
+
+
+# ชนิดข้อมูลที่อ่าน — ทำดัชนีตำแหน่งครั้งเดียว แล้วอ่านทีละชนิดจากดัชนี (เร็วกว่าไล่ทั้งไฟล์ซ้ำทุกชนิดหลายเท่า)
+_TYPES = ("CARTESIAN_POINT", "DIRECTION", "AXIS2_PLACEMENT_3D", "VERTEX_POINT", "EDGE_CURVE", "ORIENTED_EDGE", "EDGE_LOOP",
+          "FACE_OUTER_BOUND", "FACE_BOUND", "ADVANCED_FACE", "FACE_SURFACE", "PLANE", "CLOSED_SHELL", "OPEN_SHELL",
+          "MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "SHELL_BASED_SURFACE_MODEL", "ADVANCED_BREP_SHAPE_REPRESENTATION",
+          "MANIFOLD_SURFACE_SHAPE_REPRESENTATION", "FACETED_BREP_SHAPE_REPRESENTATION", "SHAPE_REPRESENTATION",
+          "SHAPE_REPRESENTATION_RELATIONSHIP", "PRODUCT", "PRODUCT_DEFINITION_FORMATION",
+          "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE", "PRODUCT_DEFINITION", "PRODUCT_DEFINITION_SHAPE",
+          "SHAPE_DEFINITION_REPRESENTATION", "NEXT_ASSEMBLY_USAGE_OCCURRENCE", "ITEM_DEFINED_TRANSFORMATION",
+          "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+_FACE_TYPES = ("CIRCLE", "CYLINDRICAL_SURFACE", "B_SPLINE_CURVE_WITH_KNOTS", "SURFACE_CURVE", "SEAM_CURVE", "TRIMMED_CURVE",
+               "PRESENTATION_STYLE_ASSIGNMENT", "SURFACE_STYLE_USAGE", "SURFACE_SIDE_STYLE", "SURFACE_STYLE_FILL_AREA",
+               "FILL_AREA_STYLE", "FILL_AREA_STYLE_COLOUR", "COLOUR_RGB", "STYLED_ITEM", "OVER_RIDING_STYLED_ITEM")
+
+
+def read(data: bytes | str, faces: bool = False) -> dict:
     """อ่านไฟล์ STEP คืน {"solids": [...], "unit": มม.ต่อหน่วยไฟล์, "names": จำนวนชื่อ}
 
     แต่ละ solid = {"name", "path", "pts" (N×3 พิกัดรวม มม.), "planes" (M×14: nx ny nz d พื้นที่ · ศูนย์กลาง xyz · กรอบต่ำสุด xyz · กรอบสูงสุด xyz), "ncurved", "surface"}
+    faces=True เพิ่ม "faces" = {"pts" (K×3 มม.), "rings" [จำนวนจุดของแต่ละวง], "polys" [(จำนวนวง, แนวตั้งฉากชี้ออก, ธง, สี)]}
+    ธง: 1 = ผิวโค้ง (ไม่ตีเส้นขอบ) · 2 = ไม่รู้ด้านนอก (วาดทั้งสองด้าน)
     """
     text = data.decode("latin-1") if isinstance(data, (bytes, bytearray)) else data
     if "ISO-10303-21" not in text[:400]:
@@ -68,8 +104,21 @@ def read(data: bytes | str) -> dict:
     i0 = text.find("DATA;")
     text = text[i0:] if i0 >= 0 else text
 
+    index: dict[str, list] = {}
+    names = sorted(_TYPES + (_FACE_TYPES if faces else ()), key=len, reverse=True)
+    for mt in re.finditer(r"#(\d+)\s*=\s*(" + "|".join(names) + r")\s*\(\s*", text):
+        index.setdefault(mt.group(2), []).append((mt.group(1), mt.end()))
+
     def find(typ: str, pat: str):
-        return re.findall(r"#(\d+)\s*=\s*(?:" + typ + r")\s*\(\s*" + pat, text)
+        """รายการ (เลขที่, กลุ่มที่จับได้…) ของข้อมูลชนิด typ (คั่นหลายชนิดด้วย |) ที่ส่วนในวงเล็บตรงกับ pat"""
+        match = re.compile(pat).match
+        out = []
+        for t in typ.split("|"):
+            for k, pos in index.get(t, ()):
+                mm = match(text, pos)
+                if mm:
+                    out.append((k, *mm.groups()))
+        return out
 
     # หน่วยความยาว (ZW3D ส่งออกเป็น มม. · เผื่อไฟล์จากโปรแกรมอื่น)
     unit = 1.0
@@ -102,18 +151,59 @@ def read(data: bytes | str) -> dict:
     for k, loc, ax, rf in find("AXIS2_PLACEMENT_3D", _S + _R + r"\s*,\s*(#\d+|\$)\s*,\s*(#\d+|\$)"):
         AX[int(k)] = (int(loc), None if ax == "$" else int(ax[1:]), None if rf == "$" else int(rf[1:]))
 
+    frames: dict[int, np.ndarray] = {}
+
     def frame(aid: int) -> np.ndarray:
-        loc, ax, rf = AX[aid]
-        return _frame(P[loc], Dv.get(ax) if ax else None, Dv.get(rf) if rf else None)
+        if aid not in frames:
+            loc, ax, rf = AX[aid]
+            frames[aid] = _frame(P[loc], Dv.get(ax) if ax else None, Dv.get(rf) if rf else None)
+        return frames[aid]
 
     VP = {int(k): int(v) for k, v in find("VERTEX_POINT", _S + _R)}
-    EC = {int(k): (int(a), int(b)) for k, a, b in find("EDGE_CURVE", _S + _R + _R)}
+    EC = {int(k): (int(a), int(b), int(c), sn == "T") for k, a, b, c, sn in
+          find("EDGE_CURVE", _S + _R + _R + _R + r"\s*,\s*\.([TF])\.")}
+    if not EC:                                  # ไฟล์ที่เขียนขอบแบบย่อ
+        EC = {int(k): (int(a), int(b), -1, True) for k, a, b in find("EDGE_CURVE", _S + _R + _R)}
     OE = {int(k): (int(e), o == "T") for k, e, o in
           find("ORIENTED_EDGE", _S + r"\s*,\s*\*\s*,\s*\*" + _R + r"\s*,\s*\.([TF])\.")}
     LOOP = {int(k): _ids(v) for k, v in find("EDGE_LOOP", _S + r"\s*,\s*\(([^)]*)\)")}
     BOUND = {int(k): int(v) for k, v in find("FACE_OUTER_BOUND|FACE_BOUND", _S + _R)}
     FACE = {int(k): (_ids(b), int(s)) for k, b, s in
             find("ADVANCED_FACE|FACE_SURFACE", _S + r"\s*,\s*\(([^)]*)\)" + _R)}
+    num = r"\s*,\s*([-+0-9.Ee]+)"
+    if faces:                                   # ข้อมูลเพิ่มสำหรับวาดภาพ: ทิศของผิวและขอบ เส้นโค้ง ทรงกระบอก สี
+        BREV = {int(k) for k, _v in find("FACE_OUTER_BOUND|FACE_BOUND", _S + _R + r"\s*,\s*\.F\.")}
+        OUTER = {int(k) for k, _v in find("FACE_OUTER_BOUND", _S + _R)}
+        FREV = {int(k) for k, _b, _s in find("ADVANCED_FACE|FACE_SURFACE", _S + r"\s*,\s*\(([^)]*)\)" + _R + r"\s*,\s*\.F\.")}
+        CIRC = {int(k): (int(a), float(r)) for k, a, r in find("CIRCLE", _S + _R + num)}
+        CYL = {int(k): (int(a), float(r)) for k, a, r in find("CYLINDRICAL_SURFACE", _S + _R + num)}
+        BSP = {int(k): _ids(v) for k, v in find("B_SPLINE_CURVE_WITH_KNOTS", _S + r"\s*,\s*\d+\s*,\s*\(([^)]*)\)")}
+        WRAP = {int(k): int(v) for k, v in find("SURFACE_CURVE|SEAM_CURVE|TRIMMED_CURVE", _S + _R)}
+        sref = {int(k): _ids(v) for k, v in find(
+            "PRESENTATION_STYLE_ASSIGNMENT|SURFACE_STYLE_USAGE|SURFACE_SIDE_STYLE|SURFACE_STYLE_FILL_AREA|"
+            "FILL_AREA_STYLE|FILL_AREA_STYLE_COLOUR", r"([^;]*)\)\s*;")}
+        RGB = {int(k): (float(r), float(g), float(b)) for k, r, g, b in find("COLOUR_RGB", _S + num + num + num)}
+        col_cache: dict[int, tuple | None] = {}
+
+        def colour(i: int, depth: int = 0):
+            if i in RGB:
+                return RGB[i]
+            if i in col_cache or depth > 8:
+                return col_cache.get(i)
+            col_cache[i] = None
+            for j in sref.get(i, ()):
+                c = colour(j, depth + 1)
+                if c:
+                    col_cache[i] = c
+                    break
+            return col_cache[i]
+        COL = {}
+        for _k, styles, item in find("STYLED_ITEM|OVER_RIDING_STYLED_ITEM", _S + r"\s*,\s*\(([^)]*)\)" + _R):
+            for j in _ids(styles):
+                c = colour(j)
+                if c:
+                    COL[int(item)] = c
+                    break
     PLANE = {int(k): int(v) for k, v in find("PLANE", _S + _R)}
     SHELL = {int(k): _ids(v) for k, v in find("CLOSED_SHELL|OPEN_SHELL", _S + r"\s*,\s*\(([^)]*)\)")}
     BREP = {int(k): ([int(v)], False) for k, v in find("MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS", _S + _R)}
@@ -132,7 +222,7 @@ def read(data: bytes | str) -> dict:
         link.setdefault(int(b), set()).add(int(a))
     PROD = {int(k): _name(nm[1:-1]) for k, nm in find("PRODUCT", "(" + _S + r")\s*,")}
     PDF = {int(k): int(v) for k, v in
-           find(r"PRODUCT_DEFINITION_FORMATION(?:_WITH_SPECIFIED_SOURCE)?", _S + r"\s*,\s*" + _S + _R)}
+           find("PRODUCT_DEFINITION_FORMATION|PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE", _S + r"\s*,\s*" + _S + _R)}
     PD = {int(k): int(v) for k, v in find("PRODUCT_DEFINITION", _S + r"\s*,\s*" + _S + _R)}
     PDS = {int(k): int(v) for k, v in find("PRODUCT_DEFINITION_SHAPE", _S + r"\s*,\s*" + _S + _R)}
     SDR = [(int(a), int(b)) for _k, a, b in find("SHAPE_DEFINITION_REPRESENTATION", r"#(\d+)" + _R)]
@@ -207,7 +297,7 @@ def read(data: bytes | str) -> dict:
                         e = OE.get(oe)
                         if not e or e[0] not in EC:
                             continue
-                        v1, v2 = EC[e[0]]
+                        v1, v2 = EC[e[0]][:2]
                         pid = VP.get(v1 if e[1] else v2)
                         if pid in P:
                             pts[pid] = P[pid]
@@ -227,7 +317,7 @@ def read(data: bytes | str) -> dict:
                     for k, ring in enumerate(polys):         # พื้นที่ = ขอบนอก − รูเจาะ (เส้นโค้งคิดเป็นคอร์ด)
                         if len(ring) >= 3:
                             q = np.asarray(ring)
-                            a = abs(float(np.cross(q, np.roll(q, -1, axis=0)).sum(axis=0) @ n)) / 2
+                            a = abs(float(_newell(q) @ n))
                             area += a if k == 0 else -a
                             if k == 0:
                                 lo, hi = q.min(axis=0), q.max(axis=0)
@@ -239,6 +329,170 @@ def read(data: bytes | str) -> dict:
                ncurved, surf)
         geo_cache[bid] = out
         return out
+
+    # ---- รูปหลายเหลี่ยมของผิว สำหรับวาดภาพ (พิกัดเฉพาะชิ้น)
+    disp_cache: dict[int, tuple] = {}
+    mid_cache: dict[int, list] = {}
+
+    def mids(eid: int) -> list:
+        """จุดแทรกบนขอบโค้ง เรียงจากจุดเริ่มไปจุดปลายของ EDGE_CURVE (ไม่รวมปลาย)"""
+        if eid in mid_cache:
+            return mid_cache[eid]
+        v1, v2, cid, sense = EC[eid]
+        out: list = []
+        for _ in range(3):
+            cid = WRAP.get(cid, cid)
+        p1, p2 = P.get(VP.get(v1)), P.get(VP.get(v2))
+        if p1 is not None and p2 is not None:
+            if cid in CIRC and CIRC[cid][0] in AX:
+                aid, r = CIRC[cid]
+                rr = r * unit
+                if rr >= 2.5:
+                    fr = frame(aid)
+                    o, ex, ey = fr[:3, 3], fr[:3, 0], fr[:3, 1]
+                    a1 = math.atan2(float((p1 - o) @ ey), float((p1 - o) @ ex))
+                    a2 = math.atan2(float((p2 - o) @ ey), float((p2 - o) @ ex))
+                    if not sense:
+                        a1, a2 = a2, a1
+                    span = (a2 - a1) % (2 * math.pi)
+                    if v1 == v2 or span < 1e-9:
+                        span = 2 * math.pi
+                    step = math.pi / 2 if rr < 3.5 else math.pi / 4 if rr < 8 else math.pi / 8 if rr < 80 else math.pi / 12
+                    n = max(1, int(math.ceil(span / step - 1e-6)))
+                    out = [o + r * (math.cos(a1 + span * k / n) * ex + math.sin(a1 + span * k / n) * ey) for k in range(1, n)]
+                    if not sense:
+                        out.reverse()
+            elif cid in BSP:
+                cps = [P[c] for c in BSP[cid] if c in P]
+                if len(cps) > 2:
+                    if np.linalg.norm(cps[0] - p1) > np.linalg.norm(cps[-1] - p1):
+                        cps.reverse()
+                    inner = cps[1:-1]
+                    if len(inner) > 6:
+                        inner = [inner[int(round(i * (len(inner) - 1) / 5))] for i in range(6)]
+                    out = inner
+        mid_cache[eid] = out
+        return out
+
+    newell = _newell
+
+    def display(bid: int):
+        if bid in disp_cache:
+            return disp_cache[bid]
+        shells, surf = BREP[bid]
+        bcol = COL.get(bid)
+        P3: list = []
+        RL: list[int] = []
+        PQ: list = []                               # [จำนวนวง, แนวตั้งฉาก, ธง, สี]
+        vol = 0.0
+
+        def add(rings, n, flag, col):
+            for q in rings:
+                P3.extend(q)
+                RL.append(len(q))
+            PQ.append([len(rings), np.asarray(n, float), flag, col])
+
+        for sh in shells:
+            for fid in SHELL.get(sh, []):
+                f = FACE.get(fid)
+                if not f:
+                    continue
+                bounds, sid = f
+                sense = fid not in FREV
+                col = COL.get(fid) or bcol
+                rings, outer_i, full, allp = [], None, False, []
+                for b in bounds:
+                    ring = []
+                    for oe in LOOP.get(BOUND.get(b, -1), []):
+                        e = OE.get(oe)
+                        if not e or e[0] not in EC:
+                            continue
+                        v1, v2 = EC[e[0]][:2]
+                        full = full or v1 == v2
+                        pa = P.get(VP.get(v1 if e[1] else v2))
+                        if pa is None:
+                            continue
+                        ring.append(pa)
+                        m = mids(e[0])
+                        ring.extend(m if e[1] else m[::-1])
+                    allp.extend(ring)
+                    if b in BREV:
+                        ring.reverse()
+                    if len(ring) >= 3:
+                        if b in OUTER and outer_i is None:
+                            outer_i = len(rings)
+                        rings.append(np.asarray(ring, float))
+                if sid in CYL and CYL[sid][0] in AX and len(allp) >= 2:
+                    aid, r = CYL[sid]
+                    rr = r * unit
+                    if rr < 1.2:
+                        continue
+                    fr = frame(aid)
+                    o, ex, ey, ez = fr[:3, 3], fr[:3, 0], fr[:3, 1], fr[:3, 2]
+                    d = np.asarray(allp, float) - o
+                    sc = d @ ez
+                    s0, s1 = float(sc.min()), float(sc.max())
+                    if s1 - s0 < 1e-6:
+                        continue
+                    th = np.unique(np.round(np.arctan2(d @ ey, d @ ex) % (2 * math.pi), 4))
+                    a0, span = 0.0, 2 * math.pi
+                    if not full and len(th) >= 2:
+                        gaps = np.diff(np.append(th, th[0] + 2 * math.pi))
+                        k = int(gaps.argmax())
+                        if gaps[k] >= math.radians(50):
+                            a0, span = float(th[(k + 1) % len(th)]), float(2 * math.pi - gaps[k])
+                    elif not full:
+                        continue
+                    whole = span > 2 * math.pi - 1e-6
+                    if whole and not sense and rr < 20:      # ผนังรูเจาะ — แผ่นวาดทับรูเล็กอยู่แล้ว
+                        continue
+                    step = math.pi / 2 if rr < 3.5 else math.pi / 4 if rr < 8 else math.pi / 8 if rr < 80 else math.pi / 12
+                    n = max(1 if not whole else 4, int(math.ceil(span / step - 1e-6)))
+                    for k in range(n):
+                        t0, t1 = a0 + span * k / n, a0 + span * (k + 1) / n
+                        c0 = o + r * (math.cos(t0) * ex + math.sin(t0) * ey)
+                        c1 = o + r * (math.cos(t1) * ex + math.sin(t1) * ey)
+                        tm = (t0 + t1) / 2
+                        nr = math.cos(tm) * ex + math.sin(tm) * ey
+                        q = [c0 + s0 * ez, c1 + s0 * ez, c1 + s1 * ez, c0 + s1 * ez]
+                        if not sense:
+                            q.reverse()
+                            nr = -nr
+                        qa = np.asarray(q)
+                        vol += float(qa.mean(axis=0) @ nr) * float(np.linalg.norm(newell(qa))) / 3
+                        add([qa], nr, 1, col)
+                    continue
+                if not rings:
+                    continue
+                if outer_i is None:
+                    outer_i = max(range(len(rings)), key=lambda i: float(np.ptp(rings[i], axis=0).max()))
+                outer = rings[outer_i]
+                nv = newell(outer)
+                area = float(np.linalg.norm(nv))
+                if area * unit * unit < 1.0:
+                    continue
+                if sid in PLANE and PLANE[sid] in AX:
+                    n = frame(PLANE[sid])[:3, 2] * (1.0 if sense else -1.0)
+                    holes = [q for i, q in enumerate(rings) if i != outer_i and float(np.linalg.norm(np.ptp(q, axis=0))) * unit >= 40.0]
+                    vol += float(outer.mean(axis=0) @ n) * area / 3
+                    add([outer] + holes, n, 0, col)
+                else:
+                    add([outer], nv / area, 3, col)
+        if surf:
+            for q in PQ:
+                q[2] |= 2
+        elif vol < 0:                              # ชิ้นที่เขียนทิศผิวกลับด้าน: กลับทั้งชิ้นให้ชี้ออก
+            for q in PQ:
+                q[1] = -q[1]
+        out = (np.asarray(P3, float).reshape(-1, 3), RL, PQ)
+        disp_cache[bid] = out
+        return out
+
+    def faces_of(bid: int, r=None, t=None) -> dict:
+        fp, rl, pq = display(bid)
+        if r is None:
+            return {"pts": fp * unit, "rings": rl, "polys": [(a, n, fl, c) for a, n, fl, c in pq]}
+        return {"pts": (fp @ r.T + t) * unit, "rings": rl, "polys": [(a, r @ n, fl, c) for a, n, fl, c in pq]}
 
     solids = []
 
@@ -266,6 +520,8 @@ def read(data: bytes | str) -> dict:
                 pl[:, 8:11], pl[:, 11:14] = c8.min(axis=0).T, c8.max(axis=0).T
             solids.append({"name": nm, "path": "/".join(here), "pts": g, "planes": pl, "ncurved": ncurved,
                            "surface": surf})
+            if faces:
+                _try_faces(solids[-1], faces_of, bid, r, t)
         for child, t in kids.get(pd, []):
             emit(child, m @ t, here, depth + 1)
 
@@ -280,6 +536,8 @@ def read(data: bytes | str) -> dict:
                                "planes": planes * np.array([1, 1, 1, unit, unit * unit] + [unit] * 9)
                                if len(planes) else planes,
                                "ncurved": ncurved, "surface": surf})
+                if faces:
+                    _try_faces(solids[-1], faces_of, bid)
     if not solids:
         raise StepError("ไฟล์ STEP นี้ไม่มีชิ้นงานทึบหรือผิวที่อ่านได้ — ใน ZW3D ให้ส่งออกเป็น STEP แบบ Solid")
     return {"solids": solids, "unit": unit, "products": len(PROD)}

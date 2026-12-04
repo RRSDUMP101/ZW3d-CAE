@@ -389,6 +389,32 @@ def cad_reject(name: str, head: bytes) -> str | None:
     return None
 
 
+def _cad_store(out: dict, digest: str, name: str) -> dict:
+    """เก็บรูปทรงจริงของแบบไว้ในโฟลเดอร์ข้อมูล (data/cad) แล้วผูกกับค่าที่อ่านได้ — หน้าจอใช้วาดภาพ 3 มิติให้เหมือนแบบ"""
+    mesh = out.pop("mesh", None)
+    if mesh:
+        cid = f"{digest}{'f' if out['info']['flip'] else ''}-{out['info']['kind']}"
+        folder = repo.DATA_DIR / "cad"
+        mesh.update({"id": cid, "file": name})
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{cid}.json").write_text(json.dumps(mesh, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        except OSError:                         # เขียนโฟลเดอร์ข้อมูลไม่ได้ — ยังใช้ค่าโครงสร้างได้ แค่ไม่มีภาพจากไฟล์
+            return out
+        out["spec"]["cad"] = {"id": cid, "file": name, "sig": service.cad_sig(out["spec"]),
+                              "pieces": mesh["pieces"], "solids": len(mesh["solids"])}
+    return out
+
+
+def cad_mesh_bytes(cid: str) -> bytes:
+    if not re.fullmatch(r"[0-9a-f]{12}f?-(dump|flat|trailer)", cid or ""):
+        raise ApiError("รหัสภาพแบบไม่ถูกต้อง", 400)
+    path = repo.DATA_DIR / "cad" / f"{cid}.json"
+    if not path.is_file():
+        raise ApiError("ไม่พบภาพแบบจาก ZW3D ในเครื่องนี้ — นำไฟล์ .stp เข้ามาใหม่ถ้าต้องการดูรูปทรงจริง", 404)
+    return path.read_bytes()
+
+
 def api_fea_import(name: str, data: bytes):
     """รับไฟล์ STEP จากเบราว์เซอร์ อ่านชิ้นงานและจำแนกเป็นค่าโครงสร้างในงานเบื้องหลัง (ไฟล์หลายสิบ MB ใช้เวลาราว 10 วินาที)"""
     msg = cad_reject(name, data[:2000])
@@ -401,13 +427,22 @@ def api_fea_import(name: str, data: bytes):
     def run():
         try:
             from .cadimport import recognize, step
-            model = step.read(data)
+            import hashlib
+            import traceback
+            digest = hashlib.sha1(data).hexdigest()[:12]
+            try:
+                model = step.read(data, faces=True)
+            except step.StepError:
+                raise
+            except Exception:                   # ผิวแปลกจนเตรียมภาพไม่ได้ — ยังนำเข้าค่าโครงสร้างได้ตามเดิม (ไม่มีภาพจากไฟล์)
+                traceback.print_exc()
+                model = step.read(data)
             model["title"] = Path(name).stem
-            IMPORTS[jid] = {"model": model, "name": name, "t0": time.time()}
+            IMPORTS[jid] = {"model": model, "name": name, "t0": time.time(), "digest": digest}
             for old in sorted(IMPORTS, key=lambda k: IMPORTS[k]["t0"])[:-4]:
                 IMPORTS.pop(old, None)
-            job["progress"] = {"text": f"พบ {len(model['solids']):,} ชิ้น กำลังจำแนกพื้น คาน และหน้าตัด"}
-            job["result"] = {**recognize.recognize(model), "token": jid, "file": name}
+            job["progress"] = {"text": f"พบ {len(model['solids']):,} ชิ้น กำลังจำแนกพื้น คาน หน้าตัด และเตรียมภาพ 3 มิติ"}
+            job["result"] = {**_cad_store(recognize.recognize(model), digest, name), "token": jid, "file": name}
         except ImportError:
             job["error"] = "การนำเข้าไฟล์แบบต้องใช้ numpy — ติดตั้งด้วยคำสั่ง pip install numpy"
         except ValueError as e:
@@ -428,7 +463,7 @@ def api_fea_import_again(_q, body):
     kind = body.get("kind") if body.get("kind") in ("dump", "flat", "trailer") else None
     from .cadimport import recognize
     out = _fea_error(lambda: recognize.recognize(imp["model"], kind, bool(body.get("flip"))))
-    return {**out, "token": body["token"], "file": imp["name"]}
+    return {**_cad_store(out, imp.get("digest") or "0" * 12, imp["name"]), "token": body["token"], "file": imp["name"]}
 
 
 def api_fea_stock(_q, _b):
@@ -615,6 +650,10 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 page = fea_report_html(int(q.get("id", ["0"])[0]))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/cad":
+            self._send(200, cad_mesh_bytes(q.get("id", [""])[0]), "application/json; charset=utf-8")
             return
 
         if u.path.startswith("/api/export/"):
