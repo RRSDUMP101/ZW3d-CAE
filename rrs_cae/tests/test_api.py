@@ -372,6 +372,12 @@ try:
     ok("เปลี่ยนน้ำหนักบรรทุกหรือรูปแบบตัวเลข ไม่นับว่าแก้แบบ", f2.get("cad_changed") is False)
     f3 = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100, "cross": {**im["spec"]["cross"], "sec": "hat 80x50x3x20"}}})
     ok("แก้โครงสร้างหลังนำเข้า: แจ้งว่าภาพแบบไม่ตรงกับที่คำนวณแล้ว", f3.get("cad_changed") is True)
+    f4 = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100, "floor": {**im["spec"]["floor"], "structural": True}}, "detail": False})
+    ok("เปิดฟอร์มแล้วกด ✓ โดยไม่แก้อะไร ไม่ถือว่าแก้แบบหลังนำเข้า", f4["cad_changed"] is False)
+    code, msg = bad_post("/api/fea/import/again", {"token": im["token"], "solid_t": 40})
+    ok("ความหนาผนังของชิ้นแท่งตันที่เป็นไปไม่ได้ถูกปฏิเสธ", code == 400 and "ความหนาผนัง" in msg, msg)
+    ia = long_post("/api/fea/import/again", {"token": im["token"], "solid_t": 3})
+    ok("นำเข้าซ้ำพร้อมความหนาผนังได้", ia["spec"]["L"] == im["spec"]["L"] and "solid" in ia["info"])
     ok("แบบที่ไม่ได้นำเข้าจากไฟล์ไม่มีสถานะภาพแบบ", "cad_changed" not in long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100}}))
     for bad in ("000000000000-flat", "../rrs", ""):
         try:

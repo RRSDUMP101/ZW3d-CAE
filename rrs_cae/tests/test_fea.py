@@ -517,6 +517,52 @@ try:
 except recognize.RecognizeError as e:
     ok("แบบที่ไม่มีแผ่นพื้นต้องแจ้งให้ผู้ใช้ทราบ", "แผ่นพื้น" in str(e))
 
+# ---- โครงสองชั้น: คานยาวคู่ใน (วาดเป็นแท่งตัน) + คานขวางล่างระดับคานยาว
+ex = [("คานใน", stepgen.rect(50, 100), 3000, (0, -103, sg * 300 + 25), (1, 0, 0), (0, 0, -1)) for sg in (-1, 1)] \
+    + [("คานล่าง", stepgen.box(100, 50, 3), 850, (x, -163, -425), (0, 0, 1), (1, 0, 0)) for x in (1000, 2000)]
+cad6 = step.read(stepgen.flat_tray({"extra": ex}))
+r6 = recognize.recognize(cad6)
+s6 = r6["spec"]
+ok("คานยาวคู่ในและคานขวางล่างอ่านจากแบบ", s6.get("inner") == {"sec": "flat 100x50", "spacing": 600, "mat": "SS400"}
+   and s6["lower"]["sec"] == "box 100x50x3" and len(s6["lower"]["x"]) == 2 and "secs" not in s6["lower"],
+   f'{s6.get("inner")} {s6.get("lower")}')
+ok("ชิ้นที่วาดเป็นแท่งตันถูกแจ้งให้ยืนยัน", r6["info"]["solid"]["n"] == 2 and r6["info"]["solid"]["t"] is None
+   and any("inner.sec" in a["p"] for a in s6["assumed"]), str(r6["info"]["solid"]))
+r7 = recognize.recognize(cad6, solid_t=3)
+s7 = r7["spec"]
+ok("บอกความหนาผนังแล้วแท่งตันคิดเป็นเหล็กกล่อง", s7["inner"]["sec"] == "box 100x50x3" and r7["info"]["solid"]["t"] == 3
+   and not any("inner.sec" in a["p"] for a in s7["assumed"]), str(s7["inner"]))
+kg_in = lambda r: next(g["kg"] for g in r["groups"] if g["role"] == "inner")
+near("น้ำหนักคานคู่ในตามเหล็กกล่อง (กก.)", kg_in(r7), 2 * sx.parse("box 100x50x3").A * 3000 * 7.85e-6, 1.0)
+ok("แท่งตันหนักกว่าเหล็กกล่องหลายเท่า (เดิมคิดเกินจริง)", kg_in(r6) > 4 * kg_in(r7), f"{kg_in(r6):.0f} → {kg_in(r7):.0f} กก.")
+a6 = body.analyze({**s7, "mesh": 100}, detail=False)
+b6 = body.analyze({**s7, "mesh": 100, "inner": None, "lower": None}, detail=False)
+grp6 = {g["label"] for g in a6["mass"]["groups"]}
+cr = lambda r: max(k["util"] for c in r["cases"] for k in c["checks"] if k["part"] == "cross" and k["kind"] == "stress")
+ok("คานคู่ในและคานขวางล่างอยู่ในโมเดลและช่วยรับแรง", {"คานยาวคู่ในใต้พื้น", "คานขวางล่าง (ระดับคานยาว)"} <= grp6 and cr(a6) < 0.8 * cr(b6),
+   f"คานขวาง {cr(b6) * 100:.0f} % → {cr(a6) * 100:.0f} %")
+try:
+    body.normalize({"kind": "flat", "inner": {"sec": "box 100x50x3", "spacing": 5000}})
+    ok("ระยะห่างคานคู่ในที่เกินความกว้างพื้นต้องถูกแจ้ง", False)
+except ValueError as e:
+    ok("ระยะห่างคานคู่ในที่เกินความกว้างพื้นต้องถูกแจ้ง", "คานยาวคู่ใน" in str(e))
+# ---- หางลากเพลาคู่มีโตงเตง: แรงเข้าคานยาวที่หูหน้า · โตงเตง · หูหลัง ต้องเป็น 1 : 2 : 1
+from rrs_cae.fea.solver import solve   # noqa: E402
+mt, mmeta = body.build({"kind": "trailer", "mesh": 100})
+rt = next(iter(solve(mt).values()))
+Xt = mt.coords
+hang = {}
+for k, bm in enumerate(mt.beams):
+    if bm.sec.name == "strut" and abs(Xt[bm.n1][2] - Xt[mmeta["RN"][mmeta["jr"][0]][mmeta["ir"][0]]][2]) < 1e-6 and Xt[bm.n1][1] < 0:
+        x = round(float(Xt[bm.n1][0]))
+        hang[x] = hang.get(x, 0.0) + abs(float(rt["beam_force"][k][0]))
+hx = sorted(hang)
+ok("ค่าตั้งต้นหางลากใช้ระยะหูแหนบจากแบบจริง: ศูนย์ 2,540 หู ±870 มีโตงเตง", hx == [1670, 2540, 3410], str(hx))
+near("แรงที่โตงเตง = 2 เท่าของหูหน้า", hang[2540] / hang[1670], 2.0, 0.01)
+near("หูหน้าและหูหลังรับเท่ากัน", hang[3410] / hang[1670], 1.0, 0.01)
+r2pt = body.analyze({"kind": "trailer", "mesh": 100, "tow": {"equalizer": False}}, detail=False)
+ok("ไม่มีโตงเตงยังวิเคราะห์ได้ (หูแหนบ 2 จุด)", r2pt["status"] in ("pass", "marginal", "fail"))
+
 # ---- ค่าที่ไม่ได้อ่านจากแบบต้องถูกบอก ไม่ใช่ใส่ค่าตั้งต้นเงียบ ๆ
 asm = {p for a in rc["spec"]["assumed"] for p in a["p"]}
 ok("แบบพื้นเรียบที่อ่านได้ครบ: ค้างแต่น้ำหนักบรรทุก", asm == {"payload_kg"}, str(asm))

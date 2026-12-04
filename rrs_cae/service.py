@@ -146,6 +146,7 @@ def fea_report_no(mid: int | None, rev: int | None) -> str:
 
 
 CAD_KEYS = ("L", "W", "floor", "cross", "rails", "edge", "spine", "front", "sides", "tail", "mounts")
+CAD_KEYS_NEW = ("inner", "lower")      # เพิ่มภายหลัง: นับเฉพาะเมื่อมี ลายเซ็นของแบบที่นำเข้าไว้ก่อนหน้าจึงไม่เปลี่ยน
 
 
 def cad_sig(spec: dict) -> str:
@@ -161,12 +162,13 @@ def cad_sig(spec: dict) -> str:
             return v
         if isinstance(v, (int, float)):
             return round(float(v), 4)
-        if isinstance(v, dict):
-            return {k: canon(x) for k, x in v.items()}
+        if isinstance(v, dict):                 # structural = True เป็นค่าตั้งต้น ฟอร์มเติมให้เอง ไม่ถือว่าแก้แบบ
+            return {k: canon(x) for k, x in v.items() if not (k == "structural" and x is True)}
         if isinstance(v, (list, tuple)):
             return [canon(x) for x in v]
         return str(v)
-    text = json.dumps(canon({k: s.get(k) for k in CAD_KEYS}), sort_keys=True, ensure_ascii=False)
+    keys = {**{k: s.get(k) for k in CAD_KEYS}, **{k: s[k] for k in CAD_KEYS_NEW if s.get(k) is not None}}
+    text = json.dumps(canon(keys), sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 

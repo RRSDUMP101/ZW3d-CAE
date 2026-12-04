@@ -13,7 +13,7 @@ const FEA = (() => {
   };
   const ENV = "__env";
   const GL = { floor: "แผ่นพื้น", cross: "คานขวาง", rail: "คานยาว", edge: "คานขอบ", side: "ฝาข้าง", front: "หน้าโปร",
-               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง" };
+               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง", inner: "คานยาวคู่ใน", lower: "คานขวางล่าง" };
   const KIND = { dump: "กระบะดั้มพ์", flat: "กระบะพื้นเรียบ", trailer: "หางลาก" };
   const STL = { pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "ไม่ผ่าน", info: "ข้อมูล" };
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
@@ -250,7 +250,7 @@ const FEA = (() => {
   async function importAgain(change) {
     const i = st.imp;
     if (!i || !i.token) return;
-    try { st.imp = await post("/api/fea/import/again", { token: i.token, kind: i.info.kind, flip: i.info.flip, ...change }); }
+    try { st.imp = await post("/api/fea/import/again", { token: i.token, kind: i.info.kind, flip: i.info.flip, solid_t: (i.info.solid || {}).t || null, ...change }); }
     catch (e) { toast(e.message, 7000); }
     renderDocs();
   }
@@ -289,6 +289,9 @@ const FEA = (() => {
     if (s.cross && s.cross.x) row("คานขวาง", `${sc(s.cross.sec)} · ${s.cross.x.length} ตัว ที่ระยะจากหน้า ${s.cross.x.map(n0).join(" · ")} มม.`);
     if (s.rails) row("คานยาว", `${sc(s.rails.sec)} · ห่างกัน ${n0(s.rails.spacing)} มม. · ${s.rails.stacked ? "ซ้อนใต้คานขวาง" : "เสมอคานขวาง"}`);
     if (s.spine) row("คานกลาง", sc(s.spine.sec));
+    if (s.inner) row("คานยาวคู่ใน", `${sc(s.inner.sec)} · ห่างกัน ${n0(s.inner.spacing)} มม.`);
+    if (s.lower) row("คานขวางล่าง", `${(s.lower.secs ? [...new Set(s.lower.secs)] : [s.lower.sec]).map(sc).join(" · ")} · ${s.lower.x.length} ตัว ที่ระยะจากหน้า ${s.lower.x.map(n0).join(" · ")} มม.`);
+    if (s.kind === "trailer" && s.tow) row("ชุดลากและเพลา", `หัวลากอยู่หน้าตู้ ${n0(-s.tow.coupling_x)} มม. · ศูนย์ชุดเพลา ${n0(s.tow.axle_x)} มม. · หูแหนบ ±${n0(s.tow.hanger_dx)} มม.${s.tow.equalizer ? " มีโตงเตง (3 จุด)" : ""}`);
     if (s.edge) row("คานขอบ", [["sec", "ข้าง"], ["front", "หน้า"], ["rear", "ท้าย"]].filter(([k]) => s.edge[k]).map(([k, t]) => `${t} ${sc(s.edge[k])}`).join(" · "));
     if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
     if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.`);
@@ -301,6 +304,10 @@ const FEA = (() => {
       <div class="imp-opts"><span>ชนิดงาน</span><span class="seg">${Object.keys(KIND).map(k => `<button data-fea-impkind="${k}" class="${n.kind === k ? "on" : ""}">${KIND[k]}</button>`).join("")}</span>
         <button class="btn sm ghost" data-fea="impflip" title="ใช้เมื่อตำแหน่งคานขวางหรือฝาหน้ากลับด้าน">⇄ สลับหน้า-ท้าย${n.flip ? " (สลับแล้ว)" : ""}</button></div>
       <table class="imp-kv"><tbody>${kv.join("")}</tbody></table>
+      ${n.solid ? `<div class="imp-opts solid"><span><b>คานที่วาดเป็นแท่งตัน ${n.solid.n} ชิ้น</b> (${esc(n.solid.names.join(", "))} · ${esc(n.solid.size)} มม.) — ถ้าของจริงเป็นเหล็กกล่อง ใส่ความหนาผนัง</span>
+        <span class="unit"><input type="text" inputmode="decimal" id="impSolidT" value="${n.solid.t || ""}" placeholder="เช่น 3" style="width:64px"> มม.</span>
+        <button class="btn sm" data-fea="impsolid">${n.solid.t ? "เปลี่ยนความหนา" : "ใช้ความหนานี้"}</button>
+        ${n.solid.t ? `<small>คิดเป็นเหล็กกล่องหนา ${n.solid.t} มม. แล้ว (น้ำหนักและความแข็งตามเหล็กกล่อง)</small>` : `<small>ยังคิดเป็นเหล็กตันตามที่วาด — หนักและแข็งเกินจริงถ้าของจริงเป็นเหล็กกล่อง</small>`}</div>` : ""}
       ${(s.assumed || []).length ? `<div class="warnbar"><b>ค่าที่โปรแกรมอ่านจากแบบไม่ได้ จึงใส่ค่าตั้งต้นให้ ${s.assumed.length} เรื่อง</b> — ผลจะขึ้น "ยังตรวจไม่ครบ" จนกว่าจะแก้หรือยืนยันค่าเหล่านี้:<ul>${s.assumed.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : ""}
       ${i.warnings.length ? `<div class="warnbar">ตรวจก่อนใช้ผล:<ul>${i.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
       <details><summary>ชิ้นส่วนที่อ่านได้จากแบบ</summary>
@@ -434,7 +441,7 @@ const FEA = (() => {
     return bad.length ? { err: `"${bad[0]}" ไม่ใช่ตัวเลข` } : { v: out };
   }
   const LIST = {            // ช่องรายการ: [หน่วยนับ, ต้องเรียงจากหน้าไปท้าย, ค่ามากสุดที่เป็นไปได้มาจากช่องใด]
-    "cross.x": ["ตำแหน่ง", true, "L"], "mounts.x": ["ตำแหน่ง", true, "L"], "lift.cyl_y": ["ตำแหน่ง", false, "W"],
+    "cross.x": ["ตำแหน่ง", true, "L"], "lower.x": ["ตำแหน่ง", true, "L"], "mounts.x": ["ตำแหน่ง", true, "L"], "lift.cyl_y": ["ตำแหน่ง", false, "W"],
   };
   function readList(el, body) {
     const [word, asc, lim] = LIST[el.dataset.p] || ["ค่า", false, ""];
@@ -503,7 +510,12 @@ const FEA = (() => {
       fld("คานกลางตามยาว (ว่าง = ไม่มี)", X("spine.sec", "hat 76x86x1.5")) + fld("วัสดุคานกลาง", M("spine.mat"))
       + fld("คานขอบข้าง (ว่าง = ไม่มี)", X("edge.sec", "channel 75x40x3"))
       + fld("คานปิดหัว", X("edge.front", "ว่าง = เหมือนขอบข้าง")) + fld("คานปิดท้าย", X("edge.rear", "ว่าง = เหมือนขอบข้าง"))
-      + fld("วัสดุคานขอบ", M("edge.mat")), false);
+      + fld("วัสดุคานขอบ", M("edge.mat"))
+      + fld("คานยาวคู่ในใต้พื้น (ว่าง = ไม่มี)", X("inner.sec", "box 100x50x3")) + fld("คู่ในห่างกัน", N("inner.spacing", "mm"))
+      + fld("คานขวางล่าง ระดับคานยาว (ว่าง = ไม่มี)", X("lower.sec", "box 100x50x2.3"))
+      + fld("ตำแหน่งคานขวางล่าง (ห่างจากหน้า)", Ls("lower.x"), "full")
+      + `<p class="cmd-note">คานยาวคู่ใน = คานตามยาวซ้าย-ขวาของคานกลาง แนบใต้พื้น · คานขวางล่าง = คานขวางที่สอดระหว่างคานยาวหลักสองเส้น รับคานคู่ในจากด้านล่าง (ใช้เมื่อคานขวางบนวางบนคานยาว)
+        ${s.lower && s.lower.secs ? `<br><b>จากแบบที่นำเข้า คานขวางล่างแต่ละตัวมีขนาดต่างกัน:</b> ${esc([...new Set(s.lower.secs)].join(" · "))} — โปรแกรมใช้ขนาดรายตัว · ถ้าแก้หน้าตัดหรือตำแหน่งในฟอร์มนี้ จะใช้ขนาดเดียวทุกตัว` : ""}</p>`, !!(s.inner || s.lower));
     if (k !== "trailer") {
       h += sec("ฝาข้าง หน้าโปร ฝาท้าย",
         fld("", opt("sides", "มีฝาข้าง"), "full")
@@ -541,8 +553,9 @@ const FEA = (() => {
     if (k === "trailer") {
       h += sec("ชุดลากและเพลา",
         fld("หัวลาก (ลบ = อยู่หน้าตู้)", N("tow.coupling_x", "mm", 10))
-        + fld("ศูนย์ชุดเพลา ห่างจากหน้าตู้", N("tow.axle_x", "mm", 5))
-        + fld("ขาแขวนแหนบ ห่างศูนย์เพลา ±", N("tow.hanger_dx", "mm", 10))
+        + fld("ศูนย์ชุดเพลา (โตงเตง) ห่างจากหน้าตู้", N("tow.axle_x", "mm", 5))
+        + fld("หูแหนบหน้า-หลัง ห่างศูนย์ ±", N("tow.hanger_dx", "mm", 10))
+        + fld("", B("tow.equalizer", "เพลาคู่มีโตงเตง — หูแหนบยึดคานยาว 3 จุด: หูหน้า · โตงเตงที่ศูนย์ · หูหลัง (ไม่ติ๊ก = 2 จุด หน้า-หลัง)", false), "full")
         + fld("คันลาก", X("tow.drawbar")) + fld("คันลากยึดคานยาวที่", N("tow.attach_x", "mm", 50))
         + fld("คานขวางใต้คานยาว รับปลายคันลาก", X("tow.cross", "ว่าง = ไม่มี"))
         + fld("", B("tow.tongue", "มีคานกลางคันลาก (จากหัวลากตรงเข้าใต้ตู้)", false), "full")
@@ -612,7 +625,7 @@ const FEA = (() => {
       } else if (t === "sec") {
         if (el.value.trim() === "") {
           if (p === "spine.sec") s.spine = null;
-          else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "front.top"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
+          else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
           return;
         }
@@ -633,6 +646,12 @@ const FEA = (() => {
       else s.pallets = rows;
     }
     if (s.edge && !s.edge.sec && !s.edge.front && !s.edge.rear) s.edge = null;
+    if (s.inner && !s.inner.sec) s.inner = null;
+    if (s.inner && !(s.inner.spacing > 0)) errs.push([$('[data-p="inner.spacing"]', body), "ใส่ระยะห่างระหว่างคานยาวคู่ใน (วัดกึ่งกลางถึงกึ่งกลาง)"]);
+    if (s.lower && !(s.lower.sec && (s.lower.x || []).length)) s.lower = null;
+    // ขนาดคานขวางล่างรายตัวจากแบบ: ใช้ได้ตราบที่หน้าตัดและตำแหน่งยังเป็นของเดิม
+    const l0 = st.spec.lower || {};
+    if (s.lower && s.lower.secs && (s.lower.sec !== l0.sec || JSON.stringify(s.lower.x) !== JSON.stringify(l0.x))) delete s.lower.secs;
     if (s.vehicle && !s.vehicle.name && !s.vehicle.wheelbase) s.vehicle = null;
     // ค่าตั้งต้นที่ยังไม่ได้ยืนยัน: แก้ค่าช่องนั้นแล้ว หรือติ๊กว่าตรวจแล้ว = ถือว่ายืนยัน
     if (Array.isArray(s.assumed)) {
@@ -782,7 +801,7 @@ const FEA = (() => {
 
   /* สีเหล็กในโหมดรูปทรง และสีชิ้นส่วนประกอบภาพ */
   const GCOL = { floor: [178, 186, 196], side: [186, 193, 202], front: [182, 189, 198], cross: [122, 136, 152], rail: [86, 100, 118],
-                 edge: [112, 124, 140], spine: [104, 118, 134], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136] };
+                 edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136] };
   const DCOL = { tyre: [40, 42, 46], rim: [196, 200, 206], axle: [72, 78, 88], spring: [58, 62, 70], hitch: [52, 58, 66] };
   const LIGHT = (() => { const v = [-0.35, -0.45, 0.82], n = Math.hypot(...v); return v.map(x => x / n); })();
   const rgbA = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -1419,7 +1438,9 @@ const FEA = (() => {
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
                    imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
-                   impedit: () => importApply(true), impflip: () => importAgain({ flip: !st.imp.info.flip }),
+                   impedit: () => importApply(true),
+                   impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
+                   impflip: () => importAgain({ flip: !st.imp.info.flip }),
                    ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));

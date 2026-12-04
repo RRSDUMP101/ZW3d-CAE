@@ -39,7 +39,7 @@ LIMITS = {"sf": 1.5, "floor_ratio": 150.0, "beam_ratio": 250.0, "cantilever_rati
 
 GROUP_LABEL = {
     "floor": "แผ่นพื้น", "cross": "คานขวาง/กระดูกรองพื้น", "rail": "คานยาว", "edge": "คานขอบพื้น",
-    "spine": "คานกลางใต้พื้น",
+    "spine": "คานกลางใต้พื้น", "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
 }
@@ -92,6 +92,7 @@ def defaults(kind: str = "dump") -> dict:
         # คานแม่กล่อง 100×50×3 เชื่อมคู่กับท่อขอบพื้น 75×38×3 · คานขวางพื้น 50×50×2.3 ทุก 600 มม. · คานกลาง 75×38×3
         # เพลาคู่ที่ 2,144 และ 3,124 มม. จากหน้าตู้ (ศูนย์ชุดเพลาอยู่หน้ากึ่งกลางตู้ 216 มม.) · วัสดุในแบบไม่ได้ระบุ ใช้ SS400
         # โครงตู้ ผนัง ประตู หลังคา ไม่อยู่ในโมเดล คิดเป็นน้ำหนักแผ่บนพื้น (extra_kg) ให้หางเปล่ารวม 1,300 กก.
+        # หูแหนบ (แบบ 2 มิติจากผู้ออกแบบ 4 ธ.ค. 2569): เพลาคู่มีโตงเตง ศูนย์โตงเตง 2,540 มม. จากหน้าตู้ หูหน้า-หลังห่างศูนย์ ±870 มม.
         return {
             "kind": "trailer", "name": "หางลากตู้ทึบ Ford 5.70 × 1.80 ม.",
             "L": 5700, "W": 1800, "mesh": 75,
@@ -103,7 +104,7 @@ def defaults(kind: str = "dump") -> dict:
             "edge": {"front": "box 75x38x3", "rear": "box 75x38x3", "mat": "SS400"},
             "extra_kg": 511, "unsprung_kg": 250,
             "payload_kg": 3200, "df": 2.0,
-            "tow": {"coupling_x": -1556, "axle_x": 2634, "hanger_dx": 490,
+            "tow": {"coupling_x": -1556, "axle_x": 2540, "hanger_dx": 870, "equalizer": True,
                     "drawbar": "box 100x50x3", "attach_x": 700, "tongue": True, "cross": "box 100x50x3"},
             "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000},
                         {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
@@ -140,8 +141,11 @@ def normalize(spec: dict) -> dict:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
     s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    inner = s.get("inner")
+    if inner and inner.get("sec") and not (0 < float(inner.get("spacing") or 0) < s["W"]):
+        raise ValueError("ระยะห่างคานยาวคู่ในต้องมากกว่า 0 และน้อยกว่าความกว้างพื้น")
     # ตำแหน่งที่กรอกเป็นรายการต้องอยู่บนพื้น — ย่อพื้นแล้วลืมแก้รายการจะได้โมเดลที่ไม่มีจริงโดยไม่มีใครรู้
-    for key, label in (("cross", "ตำแหน่งคานขวาง"), ("mounts", "ตำแหน่งจุดยึด")):
+    for key, label in (("cross", "ตำแหน่งคานขวาง"), ("mounts", "ตำแหน่งจุดยึด"), ("lower", "ตำแหน่งคานขวางล่าง")):
         xs = (s.get(key) or {}).get("x")
         if not xs:
             continue
@@ -208,7 +212,19 @@ def build(spec: dict):
     stacked = bool(rl.get("stacked", True))
 
     xpts = [0, L, rx0, rx1, *cm_x]
+    # คานขวางล่าง: อยู่ระดับเดียวกับคานยาว ยึดระหว่างคานยาวสองเส้น และรับคานยาวคู่ในจากด้านล่าง (มีได้เมื่อคานขวางบนวางซ้อนบนคานยาว)
+    lower = s.get("lower") if (s.get("lower") or {}).get("sec") and (s.get("lower") or {}).get("x") and stacked else None
+    low = {}                                                 # ตำแหน่ง → หน้าตัด (secs = ขนาดรายตัวจากแบบที่นำเข้า ถ้าต่างกัน)
+    if lower:
+        secs = lower.get("secs") if len(lower.get("secs") or []) == len(lower["x"]) else None
+        for k, v in enumerate(lower["x"]):
+            low.setdefault(min(max(float(v), rx0), rx1), (secs[k] if secs else None) or lower["sec"])
+    xpts += list(low)
     ypts = [-W / 2, W / 2, 0, -ry, ry]
+    inner = s.get("inner") if (s.get("inner") or {}).get("sec") else None
+    if inner:
+        yi = float(inner["spacing"]) / 2
+        ypts += [-yi, yi]
     patches = []            # (ชื่อ, กก., x0, x1, y0, y1)
 
     def patch(name, kg, xc, yc, a, b):
@@ -229,7 +245,8 @@ def build(spec: dict):
     if tow:
         ax, dx = float(tow["axle_x"]), float(tow.get("hanger_dx", 0))
         hang_x = sorted({ax - dx, ax + dx})
-        xpts += hang_x + [float(tow.get("attach_x", 0))]
+        equalizer = bool(tow.get("equalizer")) and len(hang_x) == 2
+        xpts += hang_x + [float(tow.get("attach_x", 0))] + ([ax] if equalizer else [])
         xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
         if xa > 1:                    # คันลากลอดใต้คานขวางหน้า
             ypts += [ry * (0 - xc) / (xa - xc), -ry * (0 - xc) / (xa - xc)]
@@ -304,6 +321,14 @@ def build(spec: dict):
         for i in range(nx - 1):
             m.beam(N[i, jc], N[i + 1, jc], ss, sm, "spine", off=(0.0, 0.0, -(tf / 2 + ss.z_top)))
 
+    # คานยาวคู่ในใต้พื้น (ซ้าย-ขวาของคานกลาง) เชื่อมติดพื้นและคานขวางเหมือนคานกลาง
+    if inner:
+        ns, nm = sx.parse(inner["sec"]), mats[inner.get("mat", "SS400")]
+        for y in (-yi, yi):
+            jc = J(y)
+            for i in range(nx - 1):
+                m.beam(N[i, jc], N[i + 1, jc], ns, nm, "inner", off=(0.0, 0.0, -(tf / 2 + ns.z_top)))
+
     # คานยาว
     rmat = mats[rl.get("mat", "SS400")]
     ir0, ir1 = I(rx0), I(rx1)
@@ -326,6 +351,19 @@ def build(spec: dict):
             for i in range(ir0, ir1):
                 m.beam(N[i, j], N[i + 1, j], rail_sec, rmat, "rail", off=rail_off)
     rail_beams = [k for k, b in enumerate(m.beams) if b.group == "rail"]
+    if lower:
+        lm = mats[lower.get("mat", "SS400")]
+        j0, j1 = jr
+        hold = [J(-yi), J(yi)] if inner else []              # จุดที่คานยาวคู่ในนั่งอยู่
+        for x, sec_ in sorted(low.items()):
+            ls = sx.parse(sec_)
+            zl = zr + rail_sec.z_top - ls.z_top              # ผิวบนเสมอผิวบนคานยาว
+            i = I(x)
+            line = [RN[j0][i]] + [m.node(xs[i], ys[j], zr) for j in range(j0 + 1, j1)] + [RN[j1][i]]
+            for a, b in zip(line, line[1:]):
+                m.beam(a, b, ls, lm, "lower", off=(0.0, 0.0, zl - zr))
+            for j in hold:
+                m.link(N[i, j], line[j - j0], rmat)
 
     # ฝาข้าง หน้าโปร (เชื่อมติดพื้น) — ฝาที่เปิดได้ไม่คิดเป็นโครงสร้าง ใส่เป็นน้ำหนักอย่างเดียว
     tail_mass = 0.0
@@ -502,7 +540,31 @@ def build(spec: dict):
         labels = {coupling: "หัวลาก (ลูกบอล)"}
         m.fix(coupling, "x y z", "tow")
         ax = float(tow["axle_x"])
-        if len(hang_x) == 2:
+        if equalizer:
+            # เพลาคู่มีโตงเตง: หูแหนบต่อคานยาวสามจุด (หูหน้า · โตงเตงกลาง · หูหลัง) แหนบสองตับแบ่งแรงลงปลายเท่ากัน
+            # และโตงเตงทำให้สองเพลารับเท่ากัน แรงเข้าคานยาวจึงเป็น 1 : 2 : 1 เสมอ — จำลองเป็นคานกระดกสองชั้น
+            ze = zr - rail_sec.z_bot - 150.0
+            h0, h1 = hang_x
+            for j in jr:
+                mids = []
+                for k, (xa_, xb_) in enumerate(((h0, ax), (ax, h1))):      # คานกระดกแทนแหนบแต่ละตับ
+                    zk = ze - 40.0 * k
+                    e = [m.node(x, ys[j], zk) for x in (xa_, (xa_ + xb_) / 2, xb_)]
+                    m.link(e[0], e[1], rmat)
+                    m.link(e[1], e[2], rmat)
+                    m.strut(RN[j][I(xa_)], e[0], rmat)
+                    m.strut(RN[j][I(xb_)], e[2], rmat)
+                    m.fix(e[1], "x y rx rz", "tow")
+                    mids.append(e[1])
+                t = [m.node(x, ys[j], ze - 220.0) for x in ((h0 + ax) / 2, ax, (ax + h1) / 2)]
+                m.link(t[0], t[1], rmat)
+                m.link(t[1], t[2], rmat)
+                m.strut(mids[0], t[0], rmat)
+                m.strut(mids[1], t[2], rmat)
+                m.fix(t[1], "x y z rx rz", "tow")
+                labels[t[1]] = "ชุดเพลา"
+                hot_nodes += [RN[j][I(h0)], RN[j][I(ax)], RN[j][I(h1)]]
+        elif len(hang_x) == 2:
             # แหนบ/คานถ่วงน้ำหนักเฉลี่ยแรงลงขาแขวนหน้า-หลังเท่ากัน: จำลองเป็นคานกระดกหมุนรอบศูนย์ชุดเพลา
             ze = zr - rail_sec.z_bot - 150.0
             for j in jr:
@@ -940,7 +1002,10 @@ def _decor(meta: dict) -> list:
     yw = max(W / 2 + w_tyre / 2 + 40.0, ry + w_tyre / 2 + 60.0)
     hx = meta["hang_x"]
     ax = float(tow["axle_x"])
-    axles = [ax - (ax - hx[0]), ax + (hx[-1] - ax)] if len(hx) == 2 else [ax]
+    if len(hx) == 2 and tow.get("equalizer"):            # มีโตงเตง: เพลาอยู่กลางแหนบแต่ละตับ
+        axles = [(hx[0] + ax) / 2, (ax + hx[1]) / 2]
+    else:
+        axles = [ax - (ax - hx[0]), ax + (hx[-1] - ax)] if len(hx) == 2 else [ax]
     for x in axles:
         out.append({"t": "cyl", "p": [x, -yw + w_tyre / 2, z_ax], "q": [x, yw - w_tyre / 2, z_ax], "r": 38.0, "c": "axle"})
         for sgn in (-1, 1):

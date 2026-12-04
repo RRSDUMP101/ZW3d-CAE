@@ -19,6 +19,7 @@ import numpy as np
 
 RHO = 7.85e-6          # กก./มม.³
 ROLE_LABEL = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rail": "คานยาว", "spine": "คานกลางใต้พื้น",
+              "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
               "edge": "คานขอบข้าง", "edge_front": "คานขอบหน้า", "edge_rear": "คานขอบท้าย",
               "front": "ฝาหน้า", "side": "ฝาข้าง", "tail": "ฝาท้าย", "mount": "ฐานรองบนแชสซี",
               "long": "คานตามยาวอื่น", "other": "ชิ้นส่วนอื่น (คิดเป็นน้ำหนัก)"}
@@ -203,6 +204,8 @@ def _section(s: dict, axis: int, lat: int, up: int) -> dict:
 
 def _mass(s: dict) -> float:
     """มวลโดยประมาณ (กก.): ชิ้นผนังบาง = ความหนา × พื้นที่ผิวระนาบ ÷ 2 (เผื่อมุมพับ 8 %) ไม่เกินปริมาตรกรอบ"""
+    if s.get("kg") is not None:                              # แท่งตันที่ผู้ใช้บอกว่าของจริงเป็นเหล็กกล่อง
+        return s["kg"]
     ext = s["hi"] - s["lo"]
     t = s["t"] or _thickness(s["planes"], 1e9) or float(ext.min())
     area = float(s["planes"][:, 4].sum()) if len(s["planes"]) else 0.0
@@ -226,8 +229,12 @@ def guess_kind(model: dict) -> str:
     return "flat"
 
 
-def recognize(model: dict, kind: str | None = None, flip: bool = False, base: dict | None = None) -> dict:
-    """คืน {"spec", "groups", "warnings", "info"} — spec ใช้กับ body.analyze ได้ทันทีหลังผู้ใช้ตรวจ"""
+def recognize(model: dict, kind: str | None = None, flip: bool = False, base: dict | None = None,
+              solid_t: float | None = None) -> dict:
+    """คืน {"spec", "groups", "warnings", "info"} — spec ใช้กับ body.analyze ได้ทันทีหลังผู้ใช้ตรวจ
+
+    solid_t = ความหนาผนังจริง (มม.) ของคานที่ในแบบวาดเป็นแท่งตัน (รูปย่อของเหล็กกล่อง) — ไม่ระบุ = ใช้ตามที่วาด
+    """
     kind = kind or guess_kind(model)
     solids = []
     for raw in model["solids"]:
@@ -383,10 +390,22 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             warnings.append("ไม่พบคานยาวด้านใน จึงใช้คานขอบข้างเป็นคานยาวหลัก")
     for s in rails:
         s["role"] = "rail"
+    # คานยาวอีกคู่ที่แนบใต้พื้นด้านในคานยาวหลัก = คานยาวคู่ใน (โมเดลใส่เป็นโครงสร้างได้หนึ่งคู่)
+    for s in pair([s for s in touching if s["role"] == "other"]):
+        s["role"] = "inner"
     for s in touching + hung:
         if s["role"] == "other":
             s["role"] = "long"
     rbot = min(s["z"][0] for s in rails) if rails else None
+    # คานขวางล่าง: ชิ้นขวางที่อยู่ระดับเดียวกับคานยาว สอดระหว่างคานยาวสองเส้น (โครงสองชั้น เช่น หางลาก)
+    if rails and stacked:
+        ra, rb = sorted(rails, key=yc)
+        z0r, z1r = min(s["z"][0] for s in rails), max(s["z"][1] for s in rails)
+        for s in parts:
+            ext = s["hi"] - s["lo"]
+            if (s["role"] == "other" and ext[ax_x] <= 320 and ext[ax_y] >= 0.8 * (yc(rb) - yc(ra)) and s["dz"] <= 320
+                    and s["z"][0] >= z0r - 5 and s["z"][1] <= z1r + 5 and s["dz"] >= 0.4 * (z1r - z0r) and s["y"][0] >= ra["y"][0] - 5 and s["y"][1] <= rb["y"][1] + 5):
+                s["role"] = "lower"
     for s in parts:                                          # คานขวางใต้คานยาว = ฐานที่นั่งบนแชสซี
         if s["role"] == "other" and rbot is not None and abs(s["z"][1] - rbot) <= 8.0 and s["dz"] <= 320:
             ext = s["hi"] - s["lo"]
@@ -416,10 +435,26 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
               and max(abs(s["y"][0]), abs(s["y"][1])) >= W / 2 - 80):
             s["role"] = "side"
     for s in parts:
-        if s["role"] in ("cross", "edge_front", "edge_rear", "mount"):
+        if s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower"):
             s.update(_section(s, ax_y, ax_x, up))
-        elif s["role"] in ("rail", "spine", "edge", "long"):
+        elif s["role"] in ("rail", "spine", "edge", "long", "inner"):
             s.update(_section(s, ax_x, ax_y, up))
+    # คานที่วาดเป็นแท่งตัน: มักเป็นรูปย่อของเหล็กกล่อง — ผู้ใช้บอกความหนาผนังจริงได้ (solid_t)
+    from ..fea import sections as sx
+    solid_bars = []
+    for s in parts:
+        cross_like = s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower")
+        if not (cross_like or s["role"] in ("rail", "spine", "edge", "long", "inner")):
+            continue
+        ext = s["hi"] - s["lo"]
+        h, b = float(ext[up]), float(ext[ax_x if cross_like else ax_y])
+        if not (s["sec"] or "").startswith("flat") or min(h, b) < 20:
+            continue
+        solid_bars.append(s)
+        if solid_t and solid_t * 2.05 < min(h, b):
+            s["sec"] = f"box {_r(h)}x{_r(b)}x{solid_t:g}"
+            s["t"] = float(solid_t)
+            s["kg"] = sx.parse(s["sec"]).A * float(ext[ax_y if cross_like else ax_x]) * RHO
 
     # ---- 5. ประกอบเป็นสเปก
     from ..fea import body
@@ -458,6 +493,28 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             edge[key] = common(role(r), what)
     spec["edge"] = {**edge, "mat": mat} if edge else None
     spec["spine"] = {"sec": common(role("spine"), "คานกลาง"), "mat": mat} if role("spine") else None
+    if role("inner"):
+        a, b = sorted(role("inner"), key=yc)
+        spec["inner"] = {"sec": common(role("inner"), "คานยาวคู่ใน"), "spacing": ri(yc(b) - yc(a)), "mat": mat}
+    else:
+        spec["inner"] = None
+    if role("lower"):
+        low = sorted(role("lower"), key=lambda s: s["x"][0])
+        count: dict = {}
+        for s in low:
+            count[s["sec"]] = count.get(s["sec"], 0) + 1
+        lsec = max(count, key=count.get)
+        spec["lower"] = {"sec": lsec, "x": [min(max(ri((s["x"][0] + s["x"][1]) / 2), 0), ri(L)) for s in low], "mat": mat}
+        if len(count) > 1:                                   # หลายขนาด: เก็บขนาดรายตัวตามแบบ
+            spec["lower"]["secs"] = [s["sec"] for s in low]
+            warnings.append(f"คานขวางล่างในแบบมี {len(count)} ขนาด ({' · '.join(f'{k} ×{v}' for k, v in count.items())}) — โมเดลใช้ขนาดรายตัวตามแบบ "
+                            f"ถ้าแก้หน้าตัดหรือตำแหน่งคานขวางล่างในฟอร์ม จะใช้ขนาดเดียวทุกตัว")
+    else:
+        spec["lower"] = None
+    for s in ({s_["name"]: s_ for s_ in solid_bars if s_["role"] not in ("long", "mount") and (s_["sec"] or "").startswith("flat")}).values():
+        key = {"rail": "rails.sec", "cross": "cross.sec", "edge_front": "edge.front", "edge_rear": "edge.rear"}.get(s["role"], s["role"] + ".sec")
+        assume(f'{ROLE_LABEL[s["role"]]} "{s["name"] or "ไม่มีชื่อ"}" ในแบบวาดเป็นแท่งตัน — คำนวณเป็นเหล็กตัน {s["sec"]} '
+               f'ถ้าของจริงเป็นเหล็กกล่อง ให้ใส่หน้าตัดจริง เช่น box 100x50x3', key)
     if rails:
         a, b = rails
         x0, x1 = max(0.0, min(a["x"][0], b["x"][0])), min(L, max(a["x"][1], b["x"][1]))
@@ -549,9 +606,16 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         if axles:
             axles.sort()
             spec["tow"]["axle_x"] = ri((axles[0] + axles[-1]) / 2)
-            spec["tow"]["hanger_dx"] = ri((axles[-1] - axles[0]) / 2)
-            warnings.append(f"ตำแหน่งเพลาอ่านจากล้อในแบบ: {len(axles)} เพลาที่ {' · '.join(f'{ri(a_):,}' for a_ in axles)} มม. จากหน้าตู้"
-                            " — จุดรับแหนบคิดที่แนวเพลา แก้ได้ถ้าหูแหนบอยู่ตำแหน่งอื่น")
+            warnings.append(f"ตำแหน่งเพลาอ่านจากล้อในแบบ: {len(axles)} เพลาที่ {' · '.join(f'{ri(a_):,}' for a_ in axles)} มม. จากหน้าตู้")
+            if len(axles) >= 2:
+                # เพลาคู่แหนบแผ่น: หูหน้า · โตงเตงกลาง · หูหลัง — แบบไม่มีหูแหนบ จึงประมาณระยะหูจากระยะเพลา (แบบจริงของ RRS: หู ±870 เพลาห่างกัน 955)
+                spec["tow"].update({"equalizer": True, "hanger_dx": ri((axles[-1] - axles[0]) * 0.9)})
+                assume(f'หูแหนบ: ไม่พบในแบบ — คิดเป็นเพลาคู่มีโตงเตง ศูนย์โตงเตงที่ {spec["tow"]["axle_x"]:,} มม. หูหน้า-หลังห่างศูนย์ '
+                       f'±{spec["tow"]["hanger_dx"]:,} มม. (ประมาณจากระยะเพลา) ใส่ระยะจริงจากแบบ', "tow.axle_x", "tow.hanger_dx", "tow.equalizer")
+            else:
+                spec["tow"].update({"equalizer": False, "hanger_dx": 0})
+                assume(f'หูแหนบ: ไม่พบในแบบ — คิดจุดรับแหนบที่แนวเพลา {spec["tow"]["axle_x"]:,} มม. ใส่ระยะหูแหนบหน้า-หลังจริง',
+                       "tow.hanger_dx")
         else:
             guess.append("ชุดเพลา")
             assume(f'ชุดเพลา: ไม่พบล้อในแบบ — ศูนย์เพลาที่ {spec["tow"]["axle_x"]:,} มม. เป็นค่าประมาณ', "tow.axle_x", "tow.hanger_dx")
@@ -578,7 +642,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             warnings.append(f"ตำแหน่ง{' '.join(guess)}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
     if not front_known:
         warnings.append("ดูไม่ออกว่าด้านไหนเป็นหน้ากระบะ — ถ้าตำแหน่งกลับหน้าหลัง ให้กด \"สลับหน้า-ท้าย\"")
-    used_sec = {v for grp in (spec.get("cross"), spec.get("rails"), spec.get("spine"), spec.get("edge")) if grp
+    used_sec = {v for grp in (spec.get("cross"), spec.get("rails"), spec.get("spine"), spec.get("inner"), spec.get("lower"), spec.get("edge")) if grp
                 for k, v in grp.items() if k in ("sec", "front", "rear")}
     for sec in sorted(used_sec):                             # หมายเหตุของชิ้นที่ยาวที่สุดในแต่ละหน้าตัด
         rep = max((s for s in parts if s["sec"] == sec and s["role"] != "mount"),
@@ -608,7 +672,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         g["kg"] += _mass(s)
         if s["name"] and s["name"] not in g["names"] and len(g["names"]) < 3:
             g["names"].append(s["name"])
-        if s["role"] in ("cross", "mount"):
+        if s["role"] in ("cross", "mount", "lower"):
             g["x"].append(ri((s["x"][0] + s["x"][1]) / 2))
     summary = sorted(groups.values(), key=lambda g: (order.get(g["role"], 99), -g["kg"]))
     for g in summary:
@@ -621,7 +685,6 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             warnings.append(f"ชิ้น \"{g['names'][0] if g['names'] else 'คานตามยาว'}\" ({g['n']} ชิ้น) ในแบบเป็นแท่งตัน "
                             f"{dims[0]:g} × {dims[1]:g} มม. จึงคิดน้ำหนัก {g['kg']:,.0f} กก. — ถ้าของจริงเป็นเหล็กกล่องหรือเหล็กรูปพรรณ "
                             f"น้ำหนักจริงจะน้อยกว่านี้ ให้ลดค่า \"น้ำหนักส่วนที่ไม่อยู่ในโมเดล\" ในฟอร์ม")
-    from ..fea import sections as sx
     sec_names = {}
     for g in structure:                                      # ชื่อหน้าตัดภาษาไทย ให้ผู้ใช้อ่านง่ายกว่ารหัส
         try:
@@ -645,4 +708,9 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                      "up": ("+" if up_sign > 0 else "-") + "XYZ"[up], "length_axis": "XYZ"[ax_x],
                      "front_known": bool(front_known), "flip": bool(flip), "kind": kind,
                      "kind_guess": guess_kind(model), "other_kg": ri(extra),
-                     "other_n": sum(g["n"] for g in rest), "structure_n": sum(g["n"] for g in structure)}}
+                     "other_n": sum(g["n"] for g in rest), "structure_n": sum(g["n"] for g in structure),
+                     "solid": {"n": len(solid_bars), "t": float(solid_t) if solid_t else None,
+                               "names": list(dict.fromkeys(s["name"] or "ไม่มีชื่อ" for s in solid_bars))[:4],
+                               "size": " · ".join(dict.fromkeys(
+                                   " × ".join(f"{v:g}" for v in sorted(np.round(np.sort(s["hi"] - s["lo"])[:2]), reverse=True))
+                                   for s in solid_bars))} if solid_bars else None}}

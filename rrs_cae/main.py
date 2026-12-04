@@ -463,7 +463,13 @@ def api_fea_import_again(_q, body):
                        "นำไฟล์ .stp เข้ามาใหม่", 404)
     kind = body.get("kind") if body.get("kind") in ("dump", "flat", "trailer") else None
     from .cadimport import recognize
-    out = _fea_error(lambda: recognize.recognize(imp["model"], kind, bool(body.get("flip"))))
+    try:
+        solid_t = float(body.get("solid_t") or 0)
+    except (TypeError, ValueError):
+        raise ApiError("ความหนาผนังต้องเป็นตัวเลข (มม.)") from None
+    if solid_t and not 0.8 <= solid_t <= 12:
+        raise ApiError("ความหนาผนังเหล็กกล่องต้องอยู่ในช่วง 0.8–12 มม.")
+    out = _fea_error(lambda: recognize.recognize(imp["model"], kind, bool(body.get("flip")), solid_t=solid_t or None))
     return {**_cad_store(out, imp.get("digest") or "0" * 12, imp["name"]), "token": body["token"], "file": imp["name"]}
 
 

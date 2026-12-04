@@ -52,6 +52,15 @@ def html(res: dict, meta: dict | None = None) -> str:
                        + ("(คานขวางวางบนคานยาว)" if s["rails"].get("stacked", True) else "(ระดับเดียวกับคานขวาง)"))]
     if s.get("edge", {}).get("sec"):
         rows.append(("คานขอบพื้น", f'{s["edge"]["sec"]} {s["edge"].get("mat", "SS400")}'))
+    if (s.get("spine") or {}).get("sec"):
+        rows.append(("คานกลางใต้พื้น", f'{s["spine"]["sec"]} {s["spine"].get("mat", "SS400")}'))
+    if (s.get("inner") or {}).get("sec"):
+        rows.append(("คานยาวคู่ในใต้พื้น", f'{s["inner"]["sec"]} {s["inner"].get("mat", "SS400")} ห่างกัน {float(s["inner"]["spacing"]):g} มม.'))
+    lw = s.get("lower") or {}
+    if lw.get("sec") and lw.get("x"):
+        secs = lw.get("secs") if len(lw.get("secs") or []) == len(lw["x"]) else None
+        rows.append(("คานขวางล่าง (ระดับคานยาว)", (" · ".join(dict.fromkeys(secs)) if secs else lw["sec"]) + f' {lw.get("mat", "SS400")} '
+                     f'{len(lw["x"])} ตัว ที่ {" · ".join(_n(v) for v in lw["x"])} มม. จากหน้า'))
     if s.get("sides") and float(s["sides"].get("h", 0)) > 0:
         sd = s["sides"]
         rows.append(("ฝาข้าง", f'สูง {sd["h"]:g} มม. หนา {sd["t"]:g} มม. '
@@ -62,8 +71,12 @@ def html(res: dict, meta: dict | None = None) -> str:
                               f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))
     if res["kind"] == "trailer" and s.get("tow"):
         tw = s["tow"]
+        dx = float(tw.get("hanger_dx") or 0)
+        hang = ("จุดรับแหนบที่ศูนย์เพลา" if dx <= 0 else
+                f'หูแหนบ 3 จุด (หูหน้า · โตงเตง · หูหลัง) ห่างศูนย์ ±{_n(dx)} มม. แรงเข้าคานยาว 1 : 2 : 1' if tw.get("equalizer") else
+                f'หูแหนบหน้า-หลัง ห่างศูนย์ ±{_n(dx)} มม.')
         rows.append(("ชุดลาก", f'หัวลากอยู่หน้าตู้ {_n(-float(tw["coupling_x"]))} มม. · ศูนย์ชุดเพลาที่ x = '
-                               f'{_n(tw["axle_x"])} มม. · คันลาก {tw["drawbar"]}'))
+                               f'{_n(tw["axle_x"])} มม. · {hang} · คันลาก {tw["drawbar"]}'))
     rows += [("น้ำหนักบรรทุกพิกัด", f'{_n(s["payload_kg"])} กก.'),
              ("น้ำหนักโครงสร้างในโมเดล", f'{_n(res["mass"]["body_kg"])} กก.'),
              ("ตัวคูณแรงกระแทกขณะวิ่ง", f'{s["df"]:g}')]
