@@ -378,7 +378,8 @@ const FEA = (() => {
     if (S.edit) h += measForm(S.edit, M);
     else h += `<div class="row"><button class="btn" data-fea="measnew">+ เพิ่มผลวัด</button>
       <button class="btn ghost" data-fea="measfy" title="เทียบกำลังครากที่ใช้คำนวณกับใบเซอร์ในทะเบียน">ตรวจกำลังครากจากใบเซอร์</button>
-      <button class="btn ghost" data-fea="measclose">ปิด</button></div>`;
+      <button class="btn ghost" data-fea="measclose">ปิด</button>
+      <a href="#" data-help-open="measure" title="ขั้นตอนวัด เครื่องมือ การเลือก &quot;เทียบกับ&quot; และเกณฑ์ยอมรับ">วิธีวัดของจริง</a></div>`;
     if (S.fy) h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>วัสดุ</th><th class="num">หนา</th><th class="num">ใช้คำนวณ</th><th class="num">ใบเซอร์ต่ำสุด</th><th>หมายเหตุ</th></tr></thead><tbody>
       ${S.fy.rows.map(q => `<tr class="${q.status === "fail" ? "fail" : ""}"><td>${esc(q.label)}</td><td>${esc(q.mat)}</td><td class="num">${q.t == null ? "—" : f(q.t, 1)}</td>
         <td class="num">${n0(q.fy_used)} MPa</td><td class="num">${q.fy_cert == null ? "—" : n0(q.fy_cert) + " MPa"}</td><td>${q.status === "none" ? `<span class="tag warn">ไม่มีใบเซอร์</span> ` : q.status === "fail" ? `<span class="tag fail">ต่ำกว่า</span> ` : ""}${esc(q.text)}</td></tr>`).join("")}</tbody></table></div>`;
