@@ -27,6 +27,7 @@ import re
 import time
 
 from . import body
+from . import plate_nl
 from . import sections as sx
 
 # เหล็กที่มีในสต็อก — ตั้งต้นจากใบเซอร์ (เหล็กแผ่น SS400 2.0–7.0 มม.) และขนาดที่พบในแบบจริงของโรงงาน
@@ -242,7 +243,8 @@ def answers(res: dict) -> list:
     """สรุปผลเป็นคำถาม-คำตอบที่คนหน้างานใช้ตัดสินใจได้ทันที"""
     s = res["spec"]
     kind = res["kind"]
-    judged = [k for c in res["cases"] if not c.get("advisory") for k in c["checks"]]
+    # รายการข้อมูล (เช่น ยอดความเค้นรอบจุดต่อคาน) ไม่ใช่ข้อตัดสิน ต้องไม่เป็นคำตอบ "รับไม่ได้"
+    judged = [k for c in res["cases"] if not c.get("advisory") for k in c["checks"] if k["status"] != "info"]
     by = {c["key"]: c for c in res["cases"]}
     out = []
 
@@ -388,7 +390,18 @@ def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
         for key, k in a_rows.items():
             if key not in b_rows or k.get("lower") is not None:      # ข้อที่มีขีดล่าง: คิดใน _band
                 continue
-            ua, ub = k["util"], b_rows[key]["util"]
+            kb_ = b_rows[key]
+            if k.get("nl") and kb_.get("nl") and k["nl"]["kind"] == kb_["nl"]["kind"] and abs(pa - pb) > 1e-9:
+                # แผ่นพื้นยุบมาก: ระยะยุบ/ความเค้นไม่เป็นเส้นตรงกับน้ำหนัก — ส่วนเชิงเส้นเป็นเส้นตรง แล้วปรับด้วย plate_nl
+                p = plate_nl.payload_at_limit(k, pa, kb_, pb)
+                if p == 0.0:
+                    if not ignore_fixed:
+                        return 0.0, k                  # เกินเกณฑ์แม้ไม่บรรทุก (น้ำหนักพื้นและโครงเอง)
+                    fixed[key[:3]] = k
+                elif p < best:
+                    best, gov = p, k
+                continue
+            ua, ub = k["util"], kb_["util"]
             slope = (ua - ub) / (pa - pb)
             if slope <= 1e-12:
                 if ua > body.FAIL_AT:

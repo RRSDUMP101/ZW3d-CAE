@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 
+from . import plate_nl
 from . import sections as sx
 from .model import Model, material
 from .solver import Unstable, solve
@@ -51,8 +52,10 @@ def defaults(kind: str = "dump") -> dict:
     """ค่าตั้งต้นของแต่ละชนิดงาน — เป็นตัวอย่างให้แก้ตามแบบจริง ไม่ใช่ค่าของแบบใดแบบหนึ่ง"""
     if kind == "dump":
         return {
+            # Mesh 35 (เดิม 50): ความเค้นแผ่นพื้นตอนยกดั้มพ์ลู่เข้าที่ 35 (ต่างจาก 25 ไม่เกิน 10 %) · ที่ 50 ต่ำกว่าจริงถึง 29 %
+            # เวลาคำนวณราว 6 วินาที หน่วยความจำ 1.3 GB (เครื่อง 4 แกน) — พื้นเรียบลู่เข้าแล้วที่ 50 จึงคงไว้
             "kind": "dump", "name": "กระบะดั้มพ์ 2.40 × 1.75 ม.",
-            "L": 2400, "W": 1750, "mesh": 50,
+            "L": 2400, "W": 1750, "mesh": 35,
             "floor": {"t": 3.0, "mat": "SS400"},
             "cross": {"sec": "hat 60x60x3", "pitch": 400, "first": 100, "mat": "SS400"},
             "rails": {"sec": "box 100x50x3.2", "spacing": 850, "stacked": True, "mat": "SS400"},
@@ -131,6 +134,9 @@ EXAMPLE_ASSUMED = {
 }
 EXAMPLE_STAMP = "ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต"
 COARSE_MESH = 75.0      # Mesh หยาบกว่านี้ ความเค้นคานต่ำกว่าค่าที่ลู่เข้าแล้วราว 14–22 % (ตรวจกับกระบะดั้มพ์ Mesh 100–150)
+# Mesh หยาบกว่านี้ ความเค้นแผ่นพื้นต่ำกว่าค่าที่ลู่เข้าแล้วเกิน 10 % (หางลาก Mesh 75 เทียบ 40: ต่ำกว่า 12–16 % · 50 เทียบ 40: 7 %)
+# ไม่ปรับ Mesh ให้เอง (หางลากใช้ 75 เพื่อให้คำนวณเร็ว) — บอกเมื่อแผ่นพื้นใกล้เกณฑ์ (ใช้ไป 70 % ขึ้นไป)
+FLOOR_MESH = 50.0
 
 
 def is_example(spec: dict) -> bool:
@@ -209,6 +215,11 @@ def normalize(spec: dict) -> dict:
         raise ValueError("ขนาดพื้นต้องอยู่ในช่วง ยาว 500–14,000 มม. กว้าง 500–3,000 มม.")
     if not (0.8 <= (_num(s, "floor.t", "ความหนาแผ่นพื้น", need=True)) <= 25):
         raise ValueError("ความหนาแผ่นพื้นต้องอยู่ในช่วง 0.8–25 มม.")
+    inp = (s.get("floor") or {}).get("inplane")
+    if inp not in (None, "", "held", "free"):
+        raise ValueError("ขอบแผ่นพื้น (ผลวัดจริง) ต้องเป็น held (ยึดแน่น) หรือ free (เลื่อนเข้าได้) หรือเว้นว่าง")
+    if inp == "":
+        s["floor"]["inplane"] = None
     if s["payload_kg"] < 0 or s["df"] < 1:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
@@ -758,11 +769,25 @@ def build(spec: dict):
         m.fix(RN[jr[0]][I(hang_x[-1])], "y", "tow")
         sup_info["tow"] = {"labels": labels, "discrete": True}
 
+    # จุดต่อแข็งเกร็งที่ลงแผ่นพื้นจุดเดียว (คานขวางนั่งบนคานยาว คานยาวคู่ในนั่งบนคานขวางล่าง ปลายคันลาก)
+    # ความเค้นแผ่นรอบจุดนี้โตไม่หยุดเมื่อ Mesh ละเอียดขึ้น — ไม่นำมาตัดสิน (รัศมีคงที่ LINK_R) แต่รายงานแยกเป็นข้อมูล
+    on_floor = set(int(n) for n in N.ravel())
+    link_nodes = sorted({int(n) for b in m.beams if b.rigid and b.sec.name == "link"
+                         for n in (b.n1, b.n2) if int(n) in on_floor})
+    # แนวที่รองรับแผ่นพื้นตามยาว (ขอบพื้น คานกลาง คานยาวคู่ใน คานยาวที่เชื่อมใต้พื้น): ขอบของช่องแผ่นตามขวาง
+    ylines = {0, ny - 1}
+    if spine and spine.get("sec"):
+        ylines.add(J(0))
+    if inner:
+        ylines |= {J(-yi), J(yi)}
+    if not stacked:
+        ylines |= set(jr)
     meta = {"spec": s, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
             "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
             "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
-            "hot": hot_nodes, "floor_structural": floor_structural,
+            "hot": hot_nodes, "link_nodes": link_nodes, "ylines": sorted(ylines), "tf": tf,
+            "floor_structural": floor_structural,
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n,
             "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats}
     _cases(m, meta)
@@ -908,6 +933,105 @@ def _floor_sag(wz, xs, cm_i):
     return best
 
 
+LINK_R = 100.0      # มม. — รอบจุดต่อแข็งเกร็งที่ลงแผ่นพื้นจุดเดียว: ความเค้นแผ่นไม่นำมาตัดสิน (รัศมีคงที่ ไม่ขึ้นกับ Mesh)
+
+
+def _link_zone(meta: dict, X: np.ndarray) -> np.ndarray:
+    """จุดต่อที่อยู่ห่างจุดต่อแข็งเกร็งบนแผ่นพื้นไม่เกิน LINK_R (ยอดความเค้นเฉพาะจุด โตไม่หยุดเมื่อ Mesh ละเอียดขึ้น)"""
+    zone = np.zeros(len(X), bool)
+    ln = meta.get("link_nodes") or []
+    if not ln:
+        return zone
+    H = X[ln]
+    r2 = (LINK_R + 0.5) ** 2
+    for a in range(0, len(H), 16):                       # ทีละชุด ไม่จองเมทริกซ์ระยะทั้งก้อน
+        zone |= (((X[:, None, :] - H[None, a:a + 16, :]) ** 2).sum(axis=2) <= r2).any(axis=1)
+    return zone
+
+
+def _floor_bays(meta: dict, wz: np.ndarray) -> list:
+    """ช่องแผ่นพื้น = ระหว่างคานขวางคู่ถัดกัน × ระหว่างแนวรองรับตามยาว (ขอบพื้น คานกลาง คานยาวคู่ใน)
+
+    rel = พื้นยุบเทียบเส้นตรงระหว่างคานขวางสองตัว (เหมือน _floor_sag) · base = ส่วนที่แนวรองรับตามยาวแอ่นเอง
+    pl = rel − base = ส่วนที่แผ่นยุบเอง (ส่วนนี้เท่านั้นที่แรงดึงในระนาบแผ่นช่วยลด) · x = ยอดของ pl ÷ ความหนา"""
+    xs, ys, cm_i, yl, t = meta["xs"], meta["ys"], meta["cm_i"], meta["ylines"], meta["tf"]
+    out = []
+    for a, b in zip(cm_i, cm_i[1:]):
+        if b - a < 2:
+            continue
+        f = ((xs[a:b + 1] - xs[a]) / (xs[b] - xs[a]))[:, None]
+        rel = wz[a:b + 1] - (wz[a] * (1 - f) + wz[b] * f)
+        for j0, j1 in zip(yl, yl[1:]):
+            r = rel[:, j0:j1 + 1]
+            g = (ys[j0:j1 + 1] - ys[j0]) / (ys[j1] - ys[j0])
+            base = r[:, [0]] * (1 - g) + r[:, [-1]] * g
+            pl = r - base
+            k = np.unravel_index(np.abs(pl).argmax(), pl.shape)
+            sx_, sy_ = float(xs[b] - xs[a]), float(ys[j1] - ys[j0])
+            out.append({"i": (a, b), "j": (j0, j1), "span": sx_, "ba": max(sx_, sy_) / min(sx_, sy_),
+                        "x": float(abs(pl[k])) / t, "rel": r, "base": base, "pl": pl})
+    return out
+
+
+def _floor_nl(meta: dict, wz: np.ndarray, gf: float = 1.0, mode: str | None = None, stress: bool = True,
+              nn: int | None = None) -> dict:
+    """ผลแผ่นพื้นยุบมาก (plate_nl) ของทุกช่องแผ่น จากระยะยุบเชิงเส้นที่น้ำหนักใช้งาน wz (nx, ny)
+
+    คืน sag = ช่องที่ใกล้เกณฑ์มากสุดตามค่าที่ใช้ตัดสิน (ขอบที่ปรับเทียบแล้ว หรือค่าบน) พร้อมค่าเชิงเส้นและช่วง [ยึดแน่น, เลื่อนได้]
+    dz = ส่วนที่ต้องบวกกับระยะ z ของจุดต่อพื้น (น้ำหนักใช้งาน) ให้เป็นค่าที่ใช้ตัดสิน — ศูนย์ที่แนวคานและแนวรองรับ
+    S = ตัวคูณความเค้นแผ่นพื้นรายจุดต่อที่น้ำหนักของกรณี (× gf) {held, free, judged} · xs/ba = ช่องที่ให้ค่านั้น"""
+    N, t = meta["N"], meta["tf"]
+    nn = nn or int(N.max()) + 1                       # ความยาวของแถวผลรายจุดต่อ (ทั้งโมเดล)
+    bays = _floor_bays(meta, wz)
+    best, dz, per = None, np.zeros(nn), []
+    S = {k: np.zeros(N.shape) for k in ("held", "free", "judged")}
+    xn, bn = np.zeros(N.shape), np.ones(N.shape)
+    for bay in bays:
+        (a, b), (j0, j1) = bay["i"], bay["j"]
+        r, base, pl, x = bay["rel"], bay["base"], bay["pl"], bay["x"]
+        lin = float(np.abs(r).max())
+        on = x > plate_nl.ON
+        vals = {}
+        for md in plate_nl.MODES:
+            q = plate_nl.sag_ratio(x, bay["ba"], md) if on else 1.0
+            c = base + pl * q
+            k = np.unravel_index(np.abs(c).argmax(), c.shape)
+            vals[md] = (float(abs(c[k])), (a + k[0], j0 + k[1]), q)
+        jm = mode if mode in vals else max(vals, key=lambda md: vals[md][0])
+        if on:
+            dz[N[a:b + 1, j0:j1 + 1].ravel()] += (pl * (vals[jm][2] - 1.0)).ravel()
+        # ส่วนที่ไม่ปรับ (คานรอบช่องแอ่น) ของทุกช่อง: ผู้ช่วยหาน้ำหนักบรรทุกสูงสุดคิดทุกช่อง (ช่องที่ใกล้เกณฑ์สุดเปลี่ยนได้)
+        per.append({"id": [int(a), int(b), int(j0), int(j1)], "span": bay["span"], "x": x, "ba": bay["ba"],
+                    "b": vals[jm][0] - t * x * vals[jm][2]})
+        if best is None or vals[jm][0] / bay["span"] > best["value"] / best["span"]:
+            v, at, q = vals[jm]
+            best = {"value": v, "span": bay["span"], "at": at, "lin": lin, "x": x, "ba": bay["ba"], "on": on,
+                    "held": vals["held"][0], "free": vals["free"][0], "mode": jm}
+        if stress:
+            xf = x * gf                                       # ความเค้นคิดที่น้ำหนักของกรณี (คูณตัวคูณแล้ว)
+            on_f = xf > plate_nl.ON
+            sb = plate_nl.stress_bounds(xf, bay["ba"]) if on_f else {"held": 1.0, "free": 1.0}
+            sj = plate_nl.pick(sb, mode)
+            sl = (slice(a, b + 1), slice(j0, j1 + 1))
+            take = sj > S["judged"][sl]
+            for k_, v_ in (("held", sb["held"]), ("free", sb["free"])):
+                S[k_][sl] = np.maximum(S[k_][sl], v_)
+            S["judged"][sl] = np.maximum(S["judged"][sl], sj)
+            xn[sl] = np.where(take, xf if on_f else 0.0, xn[sl])
+            bn[sl] = np.where(take, bay["ba"], bn[sl])
+    out = {"sag": best, "dz": dz, "bays": bays, "per_bay": per}
+    if stress:
+        full = {}
+        for k_, arr in S.items():
+            v = np.ones(nn)
+            v[N.ravel()] = np.where(arr.ravel() > 0, arr.ravel(), 1.0)
+            full[k_] = v
+        xf_, bf_ = np.zeros(nn), np.ones(nn)
+        xf_[N.ravel()], bf_[N.ravel()] = xn.ravel(), bn.ravel()
+        out.update(S=full, x=xf_, ba=bf_)
+    return out
+
+
 def _solve_up(fn, target: float, hi: float) -> float:
     """น้ำหนัก m ≥ 0 ที่มากที่สุดที่ fn(m) ≤ target — fn เป็นค่าสูงสุดของฟังก์ชันเส้นตรง (นูน) จึงหาด้วยการแบ่งครึ่งได้"""
     if fn(0.0) > target:
@@ -936,13 +1060,17 @@ def _point_allow(meta: dict, m: Model, r: dict, r0: dict, hot, lim: dict, gf: fl
     if p is None or not meta["floor_structural"] or p[1] <= 0:
         return None
     kg = float(p[1])
-    N, xs, cm_i = meta["N"], meta["xs"], meta["cm_i"]
+    N, cm_i = meta["N"], meta["cm_i"]
+    mode = plate_nl.judged_mode(meta["spec"])
     w0, w1 = r0["u"][N, 2] / gf, r["u"][N, 2] / gf             # ระยะยุบที่น้ำหนักใช้งาน
     dw = (w1 - w0) / kg
     out = {"kg": kg, "a": p[3] - p[2], "b": p[5] - p[4]}
     allow, dead = {}, {}
     if len(cm_i) > 1:
-        sag = lambda w: _floor_sag(w, xs, cm_i)[0] * lim["floor_ratio"]
+        # แผ่นยุบมาก: ระยะยุบไม่เป็นเส้นตรงกับน้ำหนัก — ซ้อนผลเชิงเส้นก่อน แล้วปรับด้วย plate_nl ทุกครั้งที่ลองน้ำหนัก
+        def sag(w):
+            b_ = _floor_nl(meta, w, mode=mode, stress=False)["sag"]
+            return b_["value"] / b_["span"] * lim["floor_ratio"] if b_ else 0.0
         dead["defl"] = sag(w0)
         if dead["defl"] > 1.0:                                   # พื้นยุบเกินเกณฑ์แม้ไม่มีของ: ดูส่วนเพิ่มอย่างเดียว
             allow["defl"] = _solve_up(lambda x: sag(x * dw), 1.0, kg)
@@ -952,13 +1080,19 @@ def _point_allow(meta: dict, m: Model, r: dict, r0: dict, hot, lim: dict, gf: fl
     if vg is not None:
         fy = next(sh.mat["fy"] for sh in m.shells if sh.group == "floor")
         a = fy / lim["sf"]
-        v0 = np.where(hot, 0.0, r0["group_node_vm"]["floor"])
-        dv = (np.where(hot, 0.0, vg) - v0) / kg
-        util = lambda x, base: float((base + x * dv).max()) / a   # ขณะวิ่ง (× gf)
-        dead["stress"] = util(0.0, v0) / gf                     # จอดนิ่ง
-        for key, target in (("stress_road", 1.0), ("stress", gf)):
-            base = v0 if util(0.0, v0) <= target else np.zeros_like(v0)
-            allow[key] = _solve_up(lambda x: util(x, base), target, kg)
+        v0 = np.where(hot, 0.0, r0["group_node_vm"]["floor"]) / gf      # ความเค้นเชิงเส้นที่น้ำหนักใช้งาน
+        dv = (np.where(hot, 0.0, vg) / gf - v0) / kg
+
+        def util(x, vb, wb, f):
+            """เทียบเกณฑ์ที่น้ำหนัก × f (f = gf ขณะวิ่ง · 1 จอดนิ่ง) — แผ่นยุบมาก: คูณสัดส่วนความเค้นของช่องแผ่น"""
+            v = (vb + x * dv) * f
+            if len(cm_i) > 1:
+                v = v * _floor_nl(meta, wb + x * dw, f, mode, nn=len(v))["S"]["judged"]
+            return float(v.max()) / a
+        dead["stress"] = util(0.0, v0, w0, 1.0)                 # จอดนิ่ง
+        for key, f in (("stress_road", gf), ("stress", 1.0)):
+            base = (v0, w0) if util(0.0, v0, w0, f) <= 1.0 else (np.zeros_like(v0), np.zeros_like(w0))
+            allow[key] = _solve_up(lambda x: util(x, *base, f), 1.0, kg)
     if not allow:
         return None
     fin = lambda v: v if math.isfinite(v) else 1e9
@@ -997,6 +1131,11 @@ def analyze(spec: dict, detail: bool = True) -> dict:
 
     cases_out, checks = [], []
     hot_by: dict[str, np.ndarray] = {}
+    nl_by: dict[str, dict] = {}
+    zone = _link_zone(meta, X)                       # รอบจุดต่อแข็งเกร็งบนแผ่นพื้น (A5)
+    meta["link_zone"] = zone
+    mode = plate_nl.judged_mode(s)
+    nl_on = len(cm_i) > 1 and meta["floor_structural"]
     for lc in m.cases:
         if lc.info.get("hidden"):                    # กรณีช่วยคำนวณ (น้ำหนักโครงอย่างเดียว) ไม่แสดง
             continue
@@ -1008,16 +1147,23 @@ def analyze(spec: dict, detail: bool = True) -> dict:
         if sup["discrete"]:
             hot[[n for n in sup["labels"] if n < len(hot)]] = True
         hot[meta["hot"]] = True
-        hot_by[lc.name] = hot
         for node, _f in lc.node_forces:
             hot[node] = True
+        mask = hot | zone                              # ไม่นำมาตัดสิน: จุดรองรับ และรอบจุดต่อแข็งเกร็ง
+        hot_by[lc.name] = mask
+        gf = lc.info["gf"]
+        wz = u[N, 2]                                   # (nx, ny)
+        # แผ่นพื้นยุบมาก (A4): ระยะยุบที่น้ำหนักใช้งาน · ตัวคูณความเค้นที่น้ำหนักของกรณีนี้
+        fnl = _floor_nl(meta, wz / gf, gf, mode, nn=len(X)) if nl_on else None
+        if fnl:
+            nl_by[lc.name] = {"vm": fnl["S"]["judged"], "dz": fnl["dz"]}
         rows = []
 
-        def add(part, what, value, limit, unit, where="", kind_="stress", key="", fy=None):
+        def add(part, what, value, limit, unit, where="", kind_="stress", key="", fy=None, info=False):
             if kind_ == "defl":           # ระยะยุบตัดสินที่น้ำหนักใช้งานจริง ไม่คูณตัวคูณแรงกระแทก
                 value = value / lc.info["gf"]
             util = value / limit if limit else 0.0
-            st = "info" if advisory else _status(util)
+            st = "info" if advisory or info else _status(util)
             # key: ชื่อรายการตรวจที่คงที่ (ไม่ขึ้นกับระยะช่วงในข้อความ) ใช้จับคู่ก่อน-หลังและหาน้ำหนักบรรทุกสูงสุด
             row = {"case": lc.name, "part": part, "label": GROUP_LABEL.get(part, part), "what": what,
                    "value": float(value), "limit": float(limit), "unit": unit, "util": float(util),
@@ -1032,11 +1178,33 @@ def analyze(spec: dict, detail: bool = True) -> dict:
             if g == "floor" and not meta["floor_structural"]:
                 continue
             if g in r["group_node_vm"]:
-                vm = np.where(hot, 0.0, r["group_node_vm"][g])
+                lin_vm = r["group_node_vm"][g]
+                sc = fnl["S"]["judged"] if (fnl and g == "floor") else None
+                raw = lin_vm * sc if sc is not None else lin_vm
+                vm = np.where(mask, 0.0, raw)
                 n = int(vm.argmax())
                 fy = next(sh.mat["fy"] for sh in m.shells if sh.group == g)
-                add(g, "ความเค้นฟอนมิสเซส", vm[n], fy / lim["sf"], "MPa",
-                    f"x={X[n, 0]:.0f} y={X[n, 1]:.0f} z={X[n, 2]:.0f}", key="vm", fy=fy)
+                row = add(g, "ความเค้นฟอนมิสเซส", vm[n], fy / lim["sf"], "MPa",
+                          f"x={X[n, 0]:.0f} y={X[n, 1]:.0f} z={X[n, 2]:.0f}", key="vm", fy=fy)
+                xb = float(fnl["x"][n]) if sc is not None else 0.0
+                if sc is not None:                     # ข้อมูลให้ผู้ช่วยหาน้ำหนักบรรทุกสูงสุด (ส่วนเชิงเส้นเป็นเส้นตรงกับน้ำหนัก)
+                    row["nl"] = {"kind": "stress", "x": xb, "ba": float(fnl["ba"][n]), "lin": float(lin_vm[n]),
+                                 "mode": mode}
+                if xb > plate_nl.ON:                   # แผ่นยุบมาก: ค่าเชิงเส้นสูงเกินจริง แสดงช่วงที่คาดว่าจะเกิดจริง
+                    lo_, hi_ = (float(lin_vm[n] * fnl["S"][k_][n]) for k_ in ("held", "free"))
+                    row.update(lin=float(lin_vm[n]), range=[min(lo_, hi_), max(lo_, hi_)])
+                    row["sub"] = (f"แผ่นยุบมาก มีแรงดึงในแผ่นช่วยรับ: ค่าที่คาดว่าจะเกิดจริง {min(lo_, hi_):,.0f}–{max(lo_, hi_):,.0f} MPa"
+                                  f" ({'ตัดสินตามที่ปรับเทียบ' if mode else 'ตัดสินที่ค่าบน'})"
+                                  + (f" · ค่าเชิงเส้น {lin_vm[n]:,.0f} MPa ไม่ใช่ค่าจริง (แผ่นยุบเกินความหนา)"
+                                     if xb > plate_nl.NOT_PHYSICAL else f" · ค่าเชิงเส้น (ปลอดภัยไว้ก่อน) {lin_vm[n]:,.0f} MPa"))
+                # ยอดความเค้นรอบจุดต่อแข็งเกร็ง (A5): ไม่นำมาตัดสิน แต่บอกให้รู้ว่าที่รอยต่อมีค่าเฉพาะจุดสูงกว่า
+                hz = np.where(hot | ~zone, 0.0, raw)
+                k_ = int(hz.argmax())
+                if hz[k_] > vm[n] * 1.0001 and hz[k_] > 0:
+                    hr = add(g, "ความเค้นเฉพาะจุดที่รอยต่อคาน (ไม่นำมาตัดสิน)", hz[k_], fy / lim["sf"], "MPa",
+                             f"x={X[k_, 0]:.0f} y={X[k_, 1]:.0f} z={X[k_, 2]:.0f}", key="vm_hot", fy=fy, info=True)
+                    hr["sub"] = (f"ห่างจุดต่อคานไม่เกิน {LINK_R:g} มม. — ค่าเฉพาะจุดนี้ขึ้นกับขนาด Mesh ไม่ใช่ค่าที่ใช้ตัดสิน"
+                                 " ถ้าต้องการรู้ค่าจริงให้วัดด้วย Strain gauge ใกล้รอยเชื่อม")
             sel = np.flatnonzero(bgroup == g)
             if len(sel):
                 k = sel[int(r["beam_stress"][sel].argmax())]
@@ -1046,13 +1214,19 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                     "MPa", f"x={c[0]:.0f} y={c[1]:.0f}", key="beam", fy=bfy[k])
 
         # ระยะยุบ
-        wz = u[N, 2]                                   # (nx, ny)
-        if len(cm_i) > 1 and meta["floor_structural"]:  # พื้นยุบระหว่างคานขวาง
-            best = _floor_sag(wz, xs, cm_i)
-            if best[2]:
-                i, j = best[3]
-                add("floor", f"พื้นยุบระหว่างคานขวาง (ช่วง {best[2]:.0f} มม.)", best[1],
-                    best[2] / lim["floor_ratio"], "มม.", f"x={xs[i]:.0f} y={ys[j]:.0f}", "defl", "floor_sag")
+        if fnl and fnl["sag"]:                         # พื้นยุบระหว่างคานขวาง (ช่องที่ใกล้เกณฑ์มากสุด)
+            bs = fnl["sag"]
+            i, j = bs["at"]
+            row = add("floor", f"พื้นยุบระหว่างคานขวาง (ช่วง {bs['span']:.0f} มม.)", bs["value"] * gf,
+                      bs["span"] / lim["floor_ratio"], "มม.", f"x={xs[i]:.0f} y={ys[j]:.0f}", "defl", "floor_sag")
+            row["nl"] = {"kind": "sag", "t": meta["tf"], "mode": mode, "ratio": float(lim["floor_ratio"]),
+                         "bays": fnl["per_bay"]}
+            if bs["on"]:
+                row.update(lin=bs["lin"], range=[bs["held"], bs["free"]])
+                row["sub"] = (f"ค่าที่คาดว่าจะวัดได้จริง {bs['held']:.1f}–{bs['free']:.1f} มม."
+                              f" ({plate_nl.MODE_LABEL['held']}–{plate_nl.MODE_LABEL['free']}"
+                              f" · {'ตัดสินตามที่ปรับเทียบ' if mode else 'ตัดสินที่ค่าบน'})"
+                              f" · ค่าเชิงเส้น (ปลอดภัยไว้ก่อน) {bs['lin']:.1f} มม.")
         if cm_i:                                       # คานขวาง: ปลายยื่น และกลางช่วงระหว่างคานยาว
             a, b = jr
             mid_rel = wz[cm_i][:, a:b + 1] - ((wz[cm_i][:, [a]] + wz[cm_i][:, [b]]) / 2)
@@ -1112,14 +1286,17 @@ def analyze(spec: dict, detail: bool = True) -> dict:
             if lab:
                 reac[lab] = reac.get(lab, 0.0) + float(f[2])
         total_kg = float(-r["applied"][2]) / G * 1000
-        gf = lc.info["gf"]
-        n_dz = int(u[:, 2].argmin())                   # จุดที่ยุบมากที่สุด: บอกตำแหน่งให้วัดของจริงที่จุดเดียวกัน
+        ud = u[:, :3] / gf                             # น้ำหนักใช้งาน · แผ่นพื้นยุบมาก: ใช้ค่าที่คาดว่าจะวัดได้จริง (ค่าที่ใช้ตัดสิน)
+        if fnl:
+            ud = ud.copy()
+            ud[:, 2] += fnl["dz"]
+        n_dz = int(ud[:, 2].argmin())                  # จุดที่ยุบมากที่สุด: บอกตำแหน่งให้วัดของจริงที่จุดเดียวกัน
         info = {"key": lc.name, "title": lc.title, "note": lc.info["note"], "support": lc.support,
                 "factor": gf, "payload_kg": lc.info["payload_kg"], "advisory": advisory,
                 "total_kg": total_kg / gf,
                 "reactions": [{"label": k, "n": v, "kg": v / G * 1000 / gf} for k, v in reac.items()],
-                "max_disp": float(np.abs(u[:, :3]).max()) / gf,
-                "max_dz": float(-u[:, 2].min()) / gf,
+                "max_disp": float(np.abs(ud).max()),
+                "max_dz": float(-ud[:, 2].min()),
                 "max_dz_at": [round(float(X[n_dz, 0])), round(float(X[n_dz, 1]))],
                 "unbalance": r["unbalance"], "checks": rows}
         if s["kind"] == "trailer":
@@ -1132,7 +1309,7 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                                "axle_kg": gross - ball, "tail_drop": tail_drop}
         worst = max((c for c in rows if c["status"] != "info"), key=lambda c: c["util"], default=None)
         if lc.name == "point" and "point0" in res:
-            pa = _point_allow(meta, m, r, res["point0"], hot, lim, gf)
+            pa = _point_allow(meta, m, r, res["point0"], mask, lim, gf)
             if pa:
                 info["point"] = pa
         info["status"] = "info" if advisory else (worst["status"] if worst else "pass")
@@ -1164,10 +1341,15 @@ def analyze(spec: dict, detail: bool = True) -> dict:
                         for n, v in meta["mats"].items()
                         if n in {b.mat["name"] for b in m.beams} | {sh.mat["name"] for sh in m.shells}}
     if detail:
-        out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by)
+        out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by, nl_by)
     if s["mesh"] > COARSE_MESH:
         out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
+    fu = max((k["util"] for c in cases_out for k in c["checks"]
+              if k["part"] == "floor" and k.get("key") == "vm" and k["status"] != "info"), default=0.0)
+    if s["mesh"] > FLOOR_MESH and fu >= 0.7:
+        out["floor_mesh_note"] = (f"Mesh {s['mesh']:g} มม.: ความเค้นแผ่นพื้นอาจต่ำกว่าค่าจริงราว 10–20 % "
+                                  f"(แผ่นพื้นใช้ไป {fu * 100:.0f} % ของเกณฑ์) — ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh 40–{FLOOR_MESH:g} มม.")
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
@@ -1357,7 +1539,7 @@ def meta_drawbar_h(s: dict) -> float:
         return 100.0
 
 
-def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict) -> dict:
+def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict, nl_by: dict | None = None) -> dict:
     """ข้อมูลวาดภาพ 3 มิติ: จุดต่อ แผ่น คาน และผลต่อกรณีโหลด"""
     X = m.coords
     gl = sorted({sh.group for sh in m.shells})
@@ -1399,38 +1581,54 @@ def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict) -> dict:
     env_n, env_b = np.zeros(len(X)), np.zeros(len(kb))
     env_vm, env_bs, env_raw = np.zeros(len(X)), np.zeros(len(kb)), np.zeros(len(X))
     env_hot = None
+    zone = meta.get("link_zone")
+    zone = np.zeros(len(X), bool) if zone is None else zone
     for lc in m.cases:
         if lc.info.get("hidden"):
             continue
         r = res[lc.name]
         gf = float(lc.info["gf"])
         hot = hot_by[lc.name]
+        nl = (nl_by or {}).get(lc.name)
+        # แผ่นพื้นยุบมาก: ความเค้นและระยะยุบของพื้นเป็นค่าที่ใช้ตัดสิน (ปรับแรงดึงในแผ่นแล้ว) ให้ตรงกับตารางผล
+        gvm = {g: r["group_node_vm"][g] * (nl["vm"] if nl and g == "floor" else 1.0) for g in gl}
+        node_vm = np.zeros(len(X))
+        for g in gl:
+            node_vm = np.maximum(node_vm, gvm[g])
+        if not gl:
+            node_vm = r["node_vm"]
         # สัดส่วนเทียบเกณฑ์ = ความเค้น ÷ ความเค้นที่ยอมให้ของวัสดุชิ้นนั้น (จุดรองรับไม่นำมาคิด)
         nu = np.zeros(len(X))
         for g in gl:
-            nu = np.maximum(nu, r["group_node_vm"][g] / allow[g])
+            nu = np.maximum(nu, gvm[g] / allow[g])
         nu[hot] = 0.0
         bu = r["beam_util"][kb] * sf if len(kb) else np.zeros(0)
         bs = r["beam_stress"][kb] if len(kb) else np.zeros(0)
         if not lc.info.get("advisory"):                    # ภาพรวม: ค่าสูงสุดรายจุด/รายชิ้นจากทุกกรณีที่ใช้ตัดสิน
             env_n, env_b = np.maximum(env_n, nu), np.maximum(env_b, bu)
-            env_vm = np.maximum(env_vm, np.where(hot, 0.0, r["node_vm"]))
-            env_raw = np.maximum(env_raw, r["node_vm"])
+            env_vm = np.maximum(env_vm, np.where(hot, 0.0, node_vm))
+            env_raw = np.maximum(env_raw, node_vm)
             env_bs = np.maximum(env_bs, bs)
             env_hot = hot.copy() if env_hot is None else (env_hot & hot)
+        uu = r["u"][:, :3] / gf
+        if nl:
+            uu = uu.copy()
+            uu[:, 2] += nl["dz"]
         out["cases"][lc.name] = {
             # ระยะเคลื่อนตัวที่น้ำหนักใช้งาน (หารตัวคูณแรงกระแทกแล้ว) ให้ตรงกับตารางผล · ความเค้นยังคูณตัวคูณ (gf)
-            "u": np.round(r["u"][:, :3] / gf, 4).ravel().tolist(),
+            "u": np.round(uu, 4).ravel().tolist(),
             "gf": gf,
-            "vm": np.round(r["node_vm"], 2).tolist(),
+            "vm": np.round(node_vm, 2).tolist(),
             "beam_stress": np.round(bs, 2).tolist(),
             "nu": np.round(nu, 3).tolist(), "bu": np.round(bu, 3).tolist(),
-            "hot": np.flatnonzero(hot & (r["node_vm"] > 0)).tolist(),   # จุดรองรับที่ไม่นำมาตัดสิน
+            "hot": np.flatnonzero(hot & (node_vm > 0)).tolist(),   # จุดรองรับ/รอบจุดต่อคาน ที่ไม่นำมาตัดสิน
+            "link": np.flatnonzero(hot & zone & (node_vm > 0)).tolist(),   # ในนั้น: รอบจุดต่อคาน (ยอดขึ้นกับ Mesh)
         }
     if env_hot is None:
         env_hot = np.zeros(len(X), bool)
     env_vm = np.where(env_hot, env_raw, env_vm)
     out["env"] = {"nu": np.round(env_n, 3).tolist(), "bu": np.round(env_b, 3).tolist(),
                   "vm": np.round(env_vm, 2).tolist(), "beam_stress": np.round(env_bs, 2).tolist(),
-                  "hot": np.flatnonzero(env_hot & (env_raw > 0)).tolist()}
+                  "hot": np.flatnonzero(env_hot & (env_raw > 0)).tolist(),
+                  "link": np.flatnonzero(env_hot & zone & (env_raw > 0)).tolist()}
     return out

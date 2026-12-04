@@ -33,7 +33,8 @@ def _checks(rows):
         util = f'{pct(c["util"])} %' if c["limit"] and c["status"] != "info" else "—"
         fy = (f'<br><span class="note">= {pct(c["value"] / c["fy"])} % ของจุดคราก</span>'
               if c.get("fy") and c.get("kind") == "stress" else "")
-        out.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["what"])}</td>'
+        sub = f'<br><span class="note">{e(c["sub"])}</span>' if c.get("sub") else ""
+        out.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["what"])}{sub}</td>'
                    f'<td class="r">{_n(c["value"], d)} {e(c["unit"])}{fy}</td><td class="r">{lim}</td>'
                    f'<td class="r">{util}</td><td>{_tag(c["status"])}</td><td>{e(c["where"])}</td></tr>')
     out.append("</table>")
@@ -92,6 +93,8 @@ def html(res: dict, meta: dict | None = None) -> str:
                   'ไม่ได้มาจากแบบที่จะผลิต ผลข้างล่างจึงใช้อ้างอิงการผลิตหรือรับประกันไม่ได้ — แก้ค่าตามแบบจริงแล้ววิเคราะห์ใหม่</div>')
     if res.get("mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
+    if res.get("floor_mesh_note"):
+        notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
     if res.get("offstock"):
         notes += (f'<div class="verdict marginal"><b>คำนวณด้วยเหล็ก {e(", ".join(res["offstock"]))} ซึ่งไม่มีในสต็อก</b><br>'
                   f'ผลนี้ใช้ไม่ได้ถ้าผลิตด้วยเหล็กเกรดอื่น</div>')
@@ -216,7 +219,10 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <h2>{"6" if res["rules"] else "5"}. ข้อจำกัดของการวิเคราะห์</h2>
 <p>ผลนี้เป็นการวิเคราะห์สถิตเชิงเส้นของโครงสร้างตามค่าที่กรอก ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า
 การโก่งเดาะของแผ่นบาง และการชน · หน้าตัดคิดแบบมุมฉากไม่มีรัศมีพับ · จุดรองรับคิดเป็นจุดแข็งเกร็ง
-ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>
+ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (ค่านี้ขึ้นกับ Mesh แสดงเป็นรายการข้อมูล ถ้าสงสัยให้วัดด้วย Strain gauge)
+· แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา คิดแรงดึงในแผ่นช่วยรับจากตารางที่ปรับเทียบกับ CalculiX แบบยุบมาก (ช่องแผ่นเดี่ยว)
+แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ขอบแผ่นยึดแน่น–เลื่อนเข้าได้ ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น
+· แบบใหม่หรือแบบที่ผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>
 {history}
 <div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
 </body></html>'''

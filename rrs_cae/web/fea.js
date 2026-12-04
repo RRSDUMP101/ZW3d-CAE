@@ -1533,8 +1533,10 @@ const FEA = (() => {
     }
     if (best >= 0) {
       if (!C._hot) C._hot = new Set(C.hot || []);
+      if (!C._link) C._link = new Set(C.link || []);
       const vm = C.vm ? C.vm[best] : 0, masked = C._hot.has(best) && vm > 0;
-      if (masked) items.push([-1, `แผ่น: ความเค้น ${f(vm, 1)} MPa${gfx} <i>(จุดรองรับ ไม่นำมาตัดสิน)</i>`]);
+      const why = C._link.has(best) ? "ใกล้จุดต่อคาน ค่าขึ้นกับ Mesh ไม่นำมาตัดสิน" : "จุดรองรับ ไม่นำมาตัดสิน";
+      if (masked) items.push([-1, `แผ่น: ความเค้น ${f(vm, 1)} MPa${gfx} <i>(${why})</i>`]);
       else if (vm > 0 || C.nu[best] > 0) items.push([C.nu[best], `แผ่น: เทียบเกณฑ์ ${upct(C.nu[best])} %` + (C.vm ? ` · ${f(vm, 1)} MPa${gfx}` : "")]);
     }
     items.sort((a, b) => b[0] - a[0]);
@@ -1587,7 +1589,7 @@ const FEA = (() => {
       const pct = c.limit && c.status !== "info" ? upct(c.util) : null;
       const fy = c.kind === "stress" && c.fy ? `<br><small title="ความเค้น ÷ จุดคราก (ไม่หารค่าความปลอดภัย)">= ${upct(c.value / c.fy)} % ของจุดคราก</small>` : "";
       const lim = c.limit ? `${c.lower != null ? f(c.lower, d) + "–" : ""}${f(c.limit, d)} ${esc(c.unit)}` : "—";
-      return `<tr title="${esc(c.where || "")}"><td>${esc(c.label)}</td><td>${esc(c.what)}${c.kind === "rule" && c.where ? ` <small>(${esc(c.where)})</small>` : ""}</td>
+      return `<tr title="${esc(c.where || "")}"><td>${esc(c.label)}</td><td>${esc(c.what)}${c.kind === "rule" && c.where ? ` <small>(${esc(c.where)})</small>` : ""}${c.sub ? `<br><small class="sub">${esc(c.sub)}</small>` : ""}</td>
         <td class="num">${f(c.value, d)} ${esc(c.unit)}${fy}</td><td class="num">${lim}</td>
         <td>${pct == null ? "—" : `<div class="ubar ${tagc(c.status)}"><i style="width:${Math.min(100, pct)}%"></i><span>${pct}%</span></div>`}</td>
         <td>${tag(c.status)}</td></tr>`;
@@ -1699,6 +1701,7 @@ const FEA = (() => {
     const pendHtml = (r.example ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
+      + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
       + (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
         ถ้าจะผลิตด้วยเหล็กในสต็อก (${esc(st.grades.join(", "))}) ให้กด <b>แก้ค่า</b> เปลี่ยนวัสดุแล้ววิเคราะห์ใหม่ · ซื้อเกรดนี้เป็นประจำ: เพิ่มใน "สต็อกเหล็ก"</div>` : "")
       + (pend.length ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>
@@ -1709,7 +1712,7 @@ const FEA = (() => {
       <div class="stat"><b>${n0(r.mass.body_kg)} กก.</b><small>น้ำหนักโครงสร้างในโมเดล</small></div>
       <div class="stat"><b>${n0(s.payload_kg)} กก.</b><small>น้ำหนักบรรทุกพิกัดที่ตรวจ</small></div></div>`;
     const parts = M ? [...M.quad_groups, ...M.beam_groups.filter(gp_ => !M.quad_groups.includes(gp_))] : [];
-    const top = [...r.cases.filter(x => !x.advisory).flatMap(x => x.checks.map(k => ({ ...k, title: x.title }))), ...r.rules.filter(k => k.status !== "info").map(k => ({ ...k, title: "ข้อกำหนดน้ำหนัก" }))]
+    const top = [...r.cases.filter(x => !x.advisory).flatMap(x => x.checks.filter(k => k.status !== "info").map(k => ({ ...k, title: x.title }))), ...r.rules.filter(k => k.status !== "info").map(k => ({ ...k, title: "ข้อกำหนดน้ำหนัก" }))]
       .sort((a, b) => b.util - a.util).slice(0, 6);
     const side = isEnv
       ? `<h3>ภาพรวมทุกกรณี ${tag(r.status)}</h3>
@@ -1758,7 +1761,9 @@ const FEA = (() => {
         ${r.mass.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${f(g.kg, 1)} กก.</td></tr>`).join("")}
         <tr><td><b>รวม</b></td><td class="num"><b>${f(r.mass.body_kg, 1)} กก.</b></td></tr></tbody></table></div></div>
       <p class="note">วิเคราะห์สถิตเชิงเส้นด้วย RRS FEA (Shell MITC4 + คาน 3 มิติ) ตามค่าที่กรอก · "เทียบเกณฑ์" 100 % = ถึงความเค้นที่ยอมให้ (จุดคราก ÷ ${esc(s.limits.sf)}) ยังไม่ถึงจุดคราก · ระยะยุบเป็นค่าที่น้ำหนักใช้งาน ความเค้นคูณตัวคูณแรงกระแทกแล้ว · ไม่ได้ตรวจรอยเชื่อม สลัก น็อต ความล้า และการโก่งเดาะ
-        · ความเค้นเฉพาะจุดที่จุดรองรับไม่นำมาตัดสิน · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
+        · ความเค้นเฉพาะจุดที่จุดรองรับ และในรัศมี 100 มม. รอบจุดต่อคานบนแผ่นพื้น ไม่นำมาตัดสิน (สีเทาบนภาพ ค่านี้ขึ้นกับ Mesh ถ้าสงสัยให้วัดด้วย Strain gauge)
+        · แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา มีแรงดึงในแผ่นช่วยรับ: แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น (ปลอดภัยไว้ก่อน)
+        · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
     // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
     return head + impHtml() + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
       + assistHtml(r) + stats + over;

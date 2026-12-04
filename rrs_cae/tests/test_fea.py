@@ -202,7 +202,7 @@ near("ดั้มพ์: แรงที่หัวกระบอกตรง
 ok("ดั้มพ์: กรณีกดเป็นจุดบอกน้ำหนักที่พื้นรับได้", by["point"].get("point", {}).get("allow_static_kg", 0) > 0)
 ok("ดั้มพ์: ข้อมูลภาพ 3 มิติครบทุกกรณี", set(d["mesh"]["cases"]) == set(by)
    and len(d["mesh"]["cases"]["road"]["vm"]) == d["model"]["nodes"])
-fine = body.analyze({"kind": "dump", "mesh": 35}, detail=False)
+fine = body.analyze({"kind": "dump", "mesh": 25}, detail=False)   # ตั้งต้น 35 (2.12 ขั้น 4) เทียบ 25
 bf = {c["key"]: c for c in fine["cases"]}
 
 
@@ -688,12 +688,15 @@ ok("ของหนักชิ้นเดียว (ดั้มพ์): ท�
 ok("ของหนักชิ้นเดียว (ดั้มพ์): บอกตัวจำกัด (พื้นยุบ) และน้ำหนักขณะวิ่งไม่มากกว่าตอนจอด",
    pt["governs"] == "defl" and pt["allow_kg"] <= pt["allow_static_kg"] + 1e-6 and not pt["dead_over"], str(pt.get("by")))
 fpt = next(c for c in res["flat"]["cases"] if c["key"] == "point")["point"]
-ok("ของหนักชิ้นเดียว (พื้นเรียบ 1.2 มม.): พื้นยุบเกินเกณฑ์แม้ไม่มีของ ต้องแจ้งแยก",
-   fpt["dead_over"] and fpt["dead_util"]["defl"] > 1, str(fpt["dead_util"]))
+# 2.12 ขั้น 4: แผ่น 1.2 มม. ยุบหลายเท่าความหนา คิดแรงดึงในแผ่นแล้ว (ตัดสินที่ค่าบน ขอบเลื่อนเข้าได้)
+#   เดิม (เชิงเส้น): ยุบเกินเกณฑ์ 1.89 เท่าแม้ไม่มีของ (dead_over) · รับของชิ้นเดียว 101/94 กก.
+#   ใหม่: ไม่มีของ 0.87 เท่าเกณฑ์ · รับของชิ้นเดียวราว 50–60 กก.
+ok("ของหนักชิ้นเดียว (พื้นเรียบ 1.2 มม.): คิดแรงดึงในแผ่นแล้ว ไม่มีของยังไม่เกินเกณฑ์ (เดิมเชิงเส้น 1.89 เท่า)",
+   not fpt["dead_over"] and 0.75 < fpt["dead_util"]["defl"] < 1 and 30 <= fpt["allow_static_kg"] <= 90,
+   f'{fpt["dead_util"]} · {fpt["allow_static_kg"]:.0f} กก.')
 fa = {a["key"]: a for a in assist.answers(res["flat"])}
-ok("คำตอบของหนักชิ้นเดียว: บอกทั้งจอดนิ่งและขณะวิ่ง และเตือนเมื่อพื้นเกินเกณฑ์แม้ไม่มีของ",
-   "จอดนิ่ง" in fa["point"]["a"] and "ขณะวิ่ง" in fa["point"]["a"] and fa["point"]["status"] == "marginal"
-   and "แม้ยังไม่มีของ" in fa["point"]["detail"], fa["point"]["a"])
+ok("คำตอบของหนักชิ้นเดียว: บอกทั้งจอดนิ่งและขณะวิ่ง",
+   "จอดนิ่ง" in fa["point"]["a"] and "ขณะวิ่ง" in fa["point"]["a"], fa["point"]["a"])
 # A7 น้ำหนักบรรทุกสูงสุดต้องคิดแรงกดลูกบอล และยืนยันด้วยการคำนวณ (เดิม: หางลาก 590 กก. "ทุกรายการผ่าน" ที่จริงไม่ผ่าน)
 ct = assist.capacity({"kind": "trailer"})
 ok("บรรทุกสูงสุด หางลากแบบเดิม: 0 กก. ติดแรงกดลูกบอล ไม่บอกว่าผ่าน",
@@ -1238,6 +1241,119 @@ if ccx:
                  max(_rrs_normal(_m3, _r3, k) for k in _ks), max(_fit[k] for k in _ks), _tol)
 else:
     print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (เทียบความเค้นคานของโมเดลเต็มกับ CalculiX)")
+
+print("\n[2.12-4] แผ่นพื้น: ไม่ตัดสินที่ยอดรอบจุดต่อคาน · แผ่นยุบมาก (แรงดึงในแผ่น) · Mesh")
+from rrs_cae.fea import plate_nl   # noqa: E402
+# A5 จุดต่อแข็งเกร็งบนแผ่นพื้น: ไม่ตัดสินในรัศมี 100 มม. (คงที่ ไม่ขึ้นกับ Mesh) · ยอดเฉพาะจุดแสดงเป็นรายการข้อมูล
+_dm, _dmeta = body.build({"kind": "dump"})
+_dX = np.array(_dm.xyz)
+ok("ดั้มพ์: มีรายการจุดต่อคานยาว–คานขวางบนแผ่นพื้น (คานขวาง 7 ตัว × คานยาว 2 ตัว)",
+   len(_dmeta["link_nodes"]) == 14 and all(abs(_dX[n, 2]) < 0.5 for n in _dmeta["link_nodes"]), str(len(_dmeta["link_nodes"])))
+_z = body._link_zone(_dmeta, _dX)
+_dd = np.sqrt(((_dX[:, None, :2] - _dX[_dmeta["link_nodes"]][None, :, :2]) ** 2).sum(axis=2)).min(axis=1)
+_onf = np.abs(_dX[:, 2]) < 0.5                       # จุดต่อบนแผ่นพื้น
+ok("รัศมีไม่ตัดสินรอบจุดต่อ = 100 มม. ตามระยะจริง", bool(_z[_onf & (_dd <= 99)].all()) and not _z[_onf & (_dd >= 101)].any()
+   and int((_z & _onf).sum()) > 14)
+
+
+def _fl(r_, case, key="vm"):
+    return next((k for c in r_["cases"] if c["key"] == case for k in c["checks"]
+                 if k["part"] == "floor" and k.get("key") == key), None)
+
+
+# Mesh ตั้งต้นดั้มพ์ 35 (เดิม 50) เทียบ 25: ความเค้นแผ่นพื้นนอกรัศมีลู่เข้า · ยอดในรัศมีโตตาม Mesh (จึงไม่ตัดสิน)
+#   วัด: ยก 35.5 / 38.9 / 42.9 MPa · ของกองท้าย 51.7 / 72.2 / 72.8 MPa ที่ Mesh 50 / 35 / 25 · ยอดรอบจุดต่อ 86 / 113 / 141 MPa
+_d35 = res["dump"]
+for _c in ("lift", "lift_rear"):
+    near(f"ดั้มพ์ {_c}: ความเค้นแผ่นพื้นที่ตัดสิน Mesh 35 ≈ Mesh 25 (ไม่เกิน 10 %)", _fl(_d35, _c)["value"], _fl(fine, _c)["value"], 10.0)
+_h35, _h25 = _fl(_d35, "lift", "vm_hot"), _fl(fine, "lift", "vm_hot")
+ok("ยอดความเค้นรอบจุดต่อ: เป็นรายการข้อมูล (ไม่ตัดสิน) บอกให้วัดด้วย Strain gauge และโตเมื่อ Mesh ละเอียดขึ้น",
+   _h35 is not None and _h35["status"] == "info" and "Strain gauge" in _h35.get("sub", "")
+   and _h35["value"] > _fl(_d35, "lift")["value"] and _h25["value"] > _h35["value"] * 1.1,
+   f'{_h35["value"]:.1f} → {_h25["value"]:.1f} MPa' if _h35 and _h25 else "")
+_lk = dm["cases"]["lift"]["link"]
+ok("ภาพ 3 มิติ: จุดรอบจุดต่อคานเป็นสีเทา (อยู่ในรายการไม่ตัดสิน)", len(_lk) > 0 and set(_lk) <= set(dm["cases"]["lift"]["hot"])
+   and all(dm["cases"]["lift"]["nu"][n] == 0 for n in _lk))
+ok("Mesh ตั้งต้น: ดั้มพ์ 35 มม. · พื้นเรียบ 50 มม. · หางลาก 75 มม. (ไม่เปลี่ยน)",
+   [body.defaults(k)["mesh"] for k in ("dump", "flat", "trailer")] == [35, 50, 75])
+ok("หางลาก Mesh 75: บอกว่าความเค้นแผ่นพื้นอาจต่ำกว่าจริง (75 เทียบ 40 ต่ำกว่า 12–16 %) · พื้นเรียบ Mesh 50 ไม่บอก",
+   "floor_mesh_note" in res["trailer"] and "floor_mesh_note" not in res["flat"])
+
+# A4 แผ่นยุบมาก: ช่องแผ่น 719 × 937 มม. หนา 1.2 มม. พื้นเรียบ (เชิงเส้น 70 มม.) — CalculiX แบบยุบมาก: ราว 5.3 (ขอบยึด) และ 11.5 (ขอบเลื่อน)
+_fst = _fl(res["flat"], "static", "floor_sag")
+_b719 = next(q for q in _fst["nl"]["bays"] if abs(q["span"] - 719) < 1)
+_t = _fst["nl"]["t"]
+_lin719 = _b719["b"] + _t * _b719["x"]
+_hf = {mo: _b719["b"] + _t * _b719["x"] * plate_nl.sag_ratio(_b719["x"], _b719["ba"], mo) for mo in plate_nl.MODES}
+ok("ช่อง 719 × 937 มม. หนา 1.2: ค่าเชิงเส้นราว 70 มม. · ค่าที่คาดว่าวัดได้ 5.3 (ขอบยึดแน่น) – 11.5 (ขอบเลื่อนเข้าได้)",
+   65 < _lin719 < 75 and 5.0 <= _hf["held"] <= 5.7 and 11.0 <= _hf["free"] <= 12.5,
+   f'เชิงเส้น {_lin719:.2f} → {_hf["held"]:.2f}–{_hf["free"]:.2f} มม.')
+ok("พื้นเรียบ: พื้นยุบแสดงช่วงค่าที่คาดว่าวัดได้จริง ตัดสินที่ค่าบน และยังแสดงค่าเชิงเส้น (ปลอดภัยไว้ก่อน)",
+   _fst.get("range") and abs(_fst["value"] - _fst["range"][1]) < 1e-6 and _fst["lin"] > _fst["range"][1] * 2
+   and "ค่าเชิงเส้น (ปลอดภัยไว้ก่อน)" in _fst.get("sub", "") and "ค่าที่คาดว่าจะวัดได้จริง" in _fst["sub"],
+   f'{_fst.get("range")} เชิงเส้น {_fst.get("lin")}')
+# ก่อน 2.12 ขั้น 4: พื้นยุบ 70.14 มม. (14.6 เท่าเกณฑ์) ความเค้นขณะวิ่ง 838.8 MPa · หลัง: 8.4 มม. (ช่อง 502) 448 MPa
+_fvm = _fl(res["flat"], "road")
+ok("พื้นเรียบ: ความเค้นเชิงเส้นของแผ่นที่ยุบเกินความหนา บอกว่าไม่ใช่ค่าจริง · ค่าที่ตัดสินต่ำกว่าเชิงเส้น",
+   "ไม่ใช่ค่าจริง" in _fvm.get("sub", "") and _fvm["value"] < 0.7 * _fvm["lin"], f'{_fvm["value"]:.1f} / {_fvm.get("lin", 0):.1f} MPa')
+_held = body.analyze({"kind": "flat", "floor": {"t": 1.2, "inplane": "held"}}, detail=False)
+_hs = _fl(_held, "static", "floor_sag")
+ok("ผลวัดจริงบอกว่าขอบแผ่นยึดแน่น (floor.inplane = held): ตัดสินที่ค่าล่าง", abs(_hs["value"] - _hs["range"][0]) < 1e-6
+   and _hs["value"] < _fst["value"], f'{_hs["value"]:.2f} มม.')
+try:
+    body.normalize({"kind": "flat", "floor": {"inplane": "loose"}})
+    ok("ขอบแผ่นพื้นที่ไม่รู้จัก: แจ้งเป็นภาษาไทย", False)
+except ValueError as _e:
+    ok("ขอบแผ่นพื้นที่ไม่รู้จัก: แจ้งเป็นภาษาไทย", "ขอบแผ่นพื้น" in str(_e), str(_e))
+_ds = _fl(_d35, "static", "floor_sag")
+ok("ดั้มพ์ (แผ่น 3 มม. ยุบน้อย): ค่าเท่าเชิงเส้น ไม่มีช่วง", "range" not in _ds and "lin" not in _ds, f'{_ds["value"]:.3f} มม.')
+_fmd = next(c for c in res["flat"]["cases"] if c["key"] == "static")
+ok("พื้นเรียบ: ระยะยุบสูงสุดของกรณี = ค่าที่คาดว่าวัดได้ (ไม่ใช่ค่าเชิงเส้น 70 มม.)", 5 < _fmd["max_dz"] < 20, f'{_fmd["max_dz"]:.2f} มม.')
+# ของหนักชิ้นเดียวบนพื้นเรียบ: ยืนยันที่น้ำหนักที่โปรแกรมบอก (คิดแรงดึงในแผ่นแบบเดียวกัน)
+_sf = body.normalize({"kind": "flat"})
+_sf["point"] = {**_sf["point"], "kg": fpt["allow_static_kg"]}
+_rfp = next(c for c in body.analyze(_sf, detail=False)["cases"] if c["key"] == "point")
+_uf = max(k["util"] for k in _rfp["checks"] if k["part"] == "floor" and k.get("key") == "floor_sag")
+ok("ของหนักชิ้นเดียว (พื้นเรียบ): ที่น้ำหนักที่โปรแกรมบอก พื้นยุบถึงเกณฑ์พอดี (0.95–1.01)", 0.95 <= _uf <= 1.01,
+   f'{fpt["allow_static_kg"]:.1f} กก. → {_uf:.3f}')
+_r08 = body.analyze({"kind": "flat", "floor": {"t": 0.8}}, detail=False)
+_p08 = next(c for c in _r08["cases"] if c["key"] == "point")["point"]
+_a08 = {a["key"]: a for a in assist.answers(_r08)}["point"]
+ok("แผ่น 0.8 มม. (คิดแรงดึงในแผ่นแล้ว): ยังยุบเกินเกณฑ์แม้ไม่มีของ ต้องแจ้งแยก และคำตอบเตือน",
+   _p08["dead_over"] and _p08["dead_util"]["defl"] > 1 and _a08["status"] == "marginal" and "แม้ยังไม่มีของ" in _a08["detail"],
+   str(_p08["dead_util"]))
+# น้ำหนักบรรทุกสูงสุด: เดิม 0 กก. (ค่าเชิงเส้น พื้นยุบเกินแม้ไม่มีของ) · ทุกช่องแผ่นคิดแยก (ช่องที่ใกล้เกณฑ์สุดเปลี่ยนตามน้ำหนัก)
+_cf = assist.capacity({"kind": "flat"})
+_cfo = body.analyze({"kind": "flat", "payload_kg": _cf["payload_max"] + 30}, detail=False)
+ok("บรรทุกสูงสุด พื้นเรียบ 1.2 มม.: มากกว่า 0 (เดิม 0) ยืนยันแล้วผ่าน เกินไป 30 กก. ไม่ผ่าน",
+   40 <= _cf["payload_max"] <= 300 and _cf["status_at_max"] != "fail" and not _cf["confirm_fails"] and _cfo["status"] == "fail",
+   f'{_cf["payload_max"]} กก. {_cf["status_at_max"]} · +30 กก. {_cfo["status"]}')
+
+# ตาราง K2 และสัดส่วนความเค้น: คำนวณช่องแผ่นเดี่ยวซ้ำด้วย CalculiX แบบยุบมาก (Mesh 12 ช่อง ตารางใช้ 16)
+if ccx:
+    import os as _os
+    _a, _ba, _tt = 719.0, 937 / 719, 1.2
+    _qx = lambda x: plate_nl.k1(_ba) * x * plate_nl.BAY_E * _tt ** 4 / _a ** 4
+    _env = dict(_os.environ, OMP_NUM_THREADS="1")
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "j.inp").write_text(plate_nl.bay_inp(_a, _ba, _tt, 12, "held", [0.001], nlgeom=False))
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=_env)
+        (_w0, _v0), = plate_nl.bay_read(Path(tmp, "j.dat").read_text())
+        _Q0 = 0.001 * _a ** 4 / (plate_nl.BAY_E * _tt ** 4)
+        near("CalculiX ช่องแผ่น: ความแข็งเชิงเส้น K1 ตรงตาราง", _Q0 / (_w0 / _tt), plate_nl.k1(_ba), 3.0)
+        for _mo, _tol in (("held", 2.0), ("free", 5.0)):
+            _xl = [4.0, 58.0]
+            Path(tmp, "j.inp").write_text(plate_nl.bay_inp(_a, _ba, _tt, 12, _mo, [_qx(x) for x in _xl]))
+            subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=_env)
+            _rr = plate_nl.bay_read(Path(tmp, "j.dat").read_text())
+            ok(f"CalculiX ช่องแผ่น ({plate_nl.MODE_LABEL[_mo]}): ครบทุกขั้นน้ำหนัก", len(_rr) == len(_xl), str(len(_rr)))
+            for _x, (_w, _v) in zip(_xl, _rr):
+                near(f"CalculiX ช่องแผ่น ({plate_nl.MODE_LABEL[_mo]}) x เชิงเส้น {_x:g}: ระยะยุบตรงตาราง",
+                     _w, plate_nl.x_nl(_x, _ba, _mo) * _tt, _tol)
+                near(f"CalculiX ช่องแผ่น ({plate_nl.MODE_LABEL[_mo]}) x เชิงเส้น {_x:g}: สัดส่วนความเค้นตรงตาราง (Mesh 16 ปลอดภัยกว่า)",
+                     _v / (_v0 / 0.001 * _qx(_x)), plate_nl.stress_ratio(_x, _ba, _mo), 8.0)
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (ช่องแผ่นยุบมาก)")
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
