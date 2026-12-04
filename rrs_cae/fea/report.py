@@ -47,7 +47,7 @@ def html(res: dict, meta: dict | None = None) -> str:
                          + ("" if s["floor"].get("structural", True) else " (ไม่คิดเป็นโครงสร้าง)")),
             ("คานขวาง/กระดูกรองพื้น", f'{s["cross"]["sec"]} {s["cross"].get("mat", "SS400")} '
                                       + (f'ทุก {s["cross"]["pitch"]:g} มม.' if not s["cross"].get("x") else
-                                         f'{len(s["cross"]["x"])} ตัว')),
+                                         f'{len(s["cross"]["x"])} ตัว ที่ {" · ".join(_n(v) for v in s["cross"]["x"])} มม. จากหน้า')),
             ("คานยาว", f'{s["rails"]["sec"]} {s["rails"].get("mat", "SS400")} ห่างกัน {s["rails"]["spacing"]:g} มม. '
                        + ("(คานขวางวางบนคานยาว)" if s["rails"].get("stacked", True) else "(ระดับเดียวกับคานขวาง)"))]
     if s.get("edge", {}).get("sec"):
@@ -68,6 +68,13 @@ def html(res: dict, meta: dict | None = None) -> str:
              ("น้ำหนักโครงสร้างในโมเดล", f'{_n(res["mass"]["body_kg"])} กก.'),
              ("ตัวคูณแรงกระแทกขณะวิ่ง", f'{s["df"]:g}')]
     spec_tbl = "".join(f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in rows)
+    notes = ""
+    if res.get("offstock"):
+        notes += (f'<div class="verdict marginal"><b>คำนวณด้วยเหล็ก {e(", ".join(res["offstock"]))} ซึ่งไม่มีในสต็อก</b><br>'
+                  f'ผลนี้ใช้ไม่ได้ถ้าผลิตด้วยเหล็กเกรดอื่น</div>')
+    if res.get("pending"):
+        notes += ('<div class="verdict marginal"><b>ยังตรวจไม่ครบ — ผลนี้ยังไม่ใช่คำตอบสุดท้าย</b><ul style="margin:4px 0 0 18px;padding:0">'
+                  + "".join(f"<li>{e(p['text'])}</li>" for p in res["pending"]) + "</ul></div>")
 
     mats = "".join(f'<tr><td>{e(n)}</td><td class="r">{_n(v["E"])}</td><td class="r">{v["nu"]:g}</td>'
                    f'<td class="r">{_n(v["density"])}</td><td class="r">{_n(v["fy"])}</td>'
@@ -133,7 +140,8 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <div class="head"><div><h1>รายงานคำนวณโครงสร้าง</h1><div>{e(res["name"])}</div></div>
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}
 {("<br>SO " + e(meta["so_no"])) if meta.get("so_no") else ""}</div></div>
-<div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}</b><br>{sf_txt}<br>{worst}</div>
+<div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
+{notes}
 
 {answers}
 <h2>1. ข้อมูลแบบ</h2><table class="kv">{spec_tbl}</table>

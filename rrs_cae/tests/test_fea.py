@@ -517,6 +517,23 @@ try:
 except recognize.RecognizeError as e:
     ok("แบบที่ไม่มีแผ่นพื้นต้องแจ้งให้ผู้ใช้ทราบ", "แผ่นพื้น" in str(e))
 
+# ---- ค่าที่ไม่ได้อ่านจากแบบต้องถูกบอก ไม่ใช่ใส่ค่าตั้งต้นเงียบ ๆ
+asm = {p for a in rc["spec"]["assumed"] for p in a["p"]}
+ok("แบบพื้นเรียบที่อ่านได้ครบ: ค้างแต่น้ำหนักบรรทุก", asm == {"payload_kg"}, str(asm))
+rd = recognize.recognize(cad, "dump")
+asd = {p for a in rd["spec"]["assumed"] for p in a["p"]}
+ok("นำเข้าเป็นดั้มพ์: ชุดยก ฝาข้าง ขอบบนหน้าโปร เป็นค่าตั้งต้นที่ต้องยืนยัน",
+   {"lift.cyl_x", "lift.cyl_sec", "front.top", "payload_kg"} <= asd and any(p.startswith("sides") for p in asd), str(sorted(asd)))
+ok("ค่าที่ต้องยืนยันติดไปกับแบบหลังวิเคราะห์", body.normalize(rd["spec"])["assumed"] == rd["spec"]["assumed"])
+for bad_spec, word in (({"kind": "flat", "L": 2000}, "ตำแหน่งคานขวาง"), ({"kind": "flat", "cross": {"x": None}, "L": 2000}, "ตำแหน่งจุดยึด")):
+    try:
+        body.normalize(bad_spec)
+        ok(f"{word}ที่เกินความยาวพื้นต้องถูกแจ้ง", False)
+    except ValueError as e:
+        ok(f"{word}ที่เกินความยาวพื้นต้องถูกแจ้ง", word in str(e) and "อยู่นอกพื้น" in str(e), str(e))
+ok("ข้อมูลรถไม่ครบ = ยังคำนวณน้ำหนักลงเพลาไม่ได้", not body.vehicle_ready(None) and not body.vehicle_ready({"wheelbase": 3270})
+   and body.vehicle_ready({"wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000}))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

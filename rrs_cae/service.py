@@ -180,16 +180,63 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     cad = res["spec"].get("cad")
     if isinstance(cad, dict) and cad.get("sig"):
         res["cad_changed"] = cad_sig(res["spec"]) != cad["sig"]
-    res["id"], res["rev"] = mid, None
+    res["pending"] = fea_pending(res)
+    res["offstock"] = fea_offstock(con, res)
+    row = repo.fea_model_get(con, mid) if mid else None
+    # ไม่ได้สั่งบันทึก: เลขรายงานที่ส่งกลับคือฉบับล่าสุดในทะเบียน และบอกว่าผลบนจอตรงกับฉบับนั้นหรือไม่
+    res["id"], res["rev"] = (mid, row["rev"]) if row else (None, None)
+    res["saved"] = (bool(row) and _spec_sig(row["spec"]) == _spec_sig(res["spec"])
+                    and _res_sig(row["summary"] or {}) == _res_sig(res))
     if save:
         summary = {k: v for k, v in res.items() if k != "mesh"}
-        mid = repo.fea_model_save(con, mid, res["name"] or "ไม่มีชื่อ", res["kind"], res["spec"],
+        mid = repo.fea_model_save(con, mid if row else None, res["name"] or "ไม่มีชื่อ", res["kind"], res["spec"],
                                   res["status"], summary, spec.get("so_no"))
         con.commit()
         row = repo.fea_model_get(con, mid)
-        res["id"], res["rev"] = mid, row["rev"]
+        res["id"], res["rev"], res["saved"] = mid, row["rev"], True
     res["report_no"] = fea_report_no(res["id"], res["rev"])
     return res
+
+
+def _res_sig(r: dict) -> tuple:
+    """ลายเซ็นของผล: รายงานในทะเบียนพิมพ์จากผลที่เก็บไว้ ถ้าผลบนจอต่างไป (โปรแกรมรุ่นใหม่คำนวณต่าง สต็อกเปลี่ยน) ต้องบันทึกใหม่"""
+    return (r.get("status"), round(float((r.get("worst") or {}).get("util") or 0), 3),
+            round(float((r.get("min_sf") or {}).get("value") or 0), 3),
+            tuple(p.get("text") for p in r.get("pending") or []), tuple(r.get("offstock") or []))
+
+
+def _spec_sig(spec: dict) -> str:
+    """ลายเซ็นของค่าทั้งแบบ (ตัวเลขผ่านเบราว์เซอร์แล้ว 2.0 กลายเป็น 2 จึงเทียบเป็นทศนิยมเสมอ)"""
+    import json
+
+    def canon(v):
+        if isinstance(v, bool) or v is None or isinstance(v, str):
+            return v
+        if isinstance(v, (int, float)):
+            return round(float(v), 4)
+        if isinstance(v, dict):
+            return {k: canon(x) for k, x in v.items() if k != "materials"}
+        if isinstance(v, (list, tuple)):
+            return [canon(x) for x in v]
+        return str(v)
+    return json.dumps(canon(spec or {}), sort_keys=True, ensure_ascii=False)
+
+
+def fea_pending(res: dict) -> list:
+    """สิ่งที่ยังไม่ได้ตรวจ ทำให้ "ผ่าน" ยังไม่ใช่คำตอบสุดท้าย: ค่าตั้งต้นที่ไม่ได้มาจากแบบ · น้ำหนักลงเพลารถ"""
+    s = res["spec"]
+    out = [{"key": "assumed", "text": str(a.get("t", "")), "p": list(a.get("p") or [])}
+           for a in (s.get("assumed") or []) if isinstance(a, dict) and a.get("t")]
+    if res["kind"] != "trailer" and not _fea_body().vehicle_ready(s.get("vehicle")):
+        out.append({"key": "vehicle", "p": ["vehicle.wheelbase"],
+                    "text": "น้ำหนักลงเพลารถยังไม่ได้ตรวจ — กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่าในหัวข้อ \"รถที่ติดตั้ง\""})
+    return out
+
+
+def fea_offstock(con, res: dict) -> list:
+    """เกรดเหล็กที่แบบใช้แต่ไม่มีในสต็อก — ผลผ่านด้วยเหล็กเกรดสูงใช้ไม่ได้ถ้าผลิตด้วยเหล็กในสต็อก"""
+    have = set(fea_stock(con)["stock"]["grades"])
+    return sorted(g for g in (res.get("materials") or {}) if g not in have)
 
 
 def fea_models(con) -> list[dict]:
@@ -199,6 +246,7 @@ def fea_models(con) -> list[dict]:
         out.append({"id": r["id"], "name": r["name"], "kind": r["kind"], "status": r["status"],
                     "rev": r["rev"], "so_no": r["so_no"], "updated_at": r["updated_at"],
                     "report_no": fea_report_no(r["id"], r["rev"]),
+                    "pending": len(sm.get("pending") or []), "offstock": sm.get("offstock") or [],
                     "payload_kg": r["spec"].get("payload_kg"),
                     "body_kg": (sm.get("mass") or {}).get("body_kg"),
                     "min_sf": (sm.get("min_sf") or {}).get("value"),
@@ -266,7 +314,13 @@ def fea_stock_save(con, data: dict) -> dict:
             raise ValueError(f"ความหนาแผ่น '{v}' ไม่ใช่ตัวเลข") from None
     if not plates:
         raise ValueError("ต้องมีความหนาเหล็กแผ่นอย่างน้อยหนึ่งค่า")
-    stock = assist.stock_of({"plates": plates, "tubes": data.get("tubes") or [], "grades": data.get("grades") or [],
+    known = {k.lower(): k for k in fea_materials(con)}
+    grades = [str(g).strip() for g in data.get("grades") or [] if str(g).strip()]
+    unknown = [g for g in grades if g.lower() not in known]
+    if unknown:
+        raise ValueError("ไม่รู้จักเกรดเหล็ก: " + ", ".join(unknown) + " — เกรดที่โปรแกรมมี: " + ", ".join(known.values()))
+    grades = list(dict.fromkeys(known[g.lower()] for g in grades))
+    stock = assist.stock_of({"plates": plates, "tubes": data.get("tubes") or [], "grades": grades,
                              "brake_len": data.get("brake_len")})
     repo.setting_set(con, "fea_stock", json.dumps(stock, ensure_ascii=False))
     con.commit()

@@ -469,3 +469,15 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .panel.adv h3 small{font-weight:400;color:var(--ink-3)}
 .panel.adv code{font-size:11px;color:var(--ink-3)}
 .panel.adv tr.trim td{background:var(--surface-2)}
+
+/* ฟอร์ม FEA: ช่องที่อ่านค่าไม่ได้ · ช่องค่าตั้งต้นที่ยังไม่ได้ยืนยัน · รายการที่ยังไม่ได้ตรวจ */
+.fld input.bad,.fld textarea.bad{border-color:var(--fail);box-shadow:0 0 0 1px var(--fail);background:var(--fail-soft)}
+.fld-err{grid-column:1 / -1;display:block;font-size:11.5px;line-height:1.35;color:var(--fail)}
+.fld.assume{background:var(--amber-soft);box-shadow:0 0 0 3px var(--amber-soft);border-radius:2px}
+.assume-bar{margin:0 0 8px}
+.assume-bar ul,.warnbar.pend ul{margin:4px 0 6px 18px;padding:0}
+.warnbar.pend li{margin:3px 0}
+.pend-btns{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.cmd-note.flash{color:var(--amber);font-weight:600}
+.pg-head p.sub{font-size:11.5px;color:var(--ink-3)}
+.pg-head .unsaved{color:var(--amber)}

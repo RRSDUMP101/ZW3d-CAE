@@ -240,6 +240,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     if not solids:
         raise RecognizeError("ไม่พบชิ้นงานในไฟล์")
     warnings: list[str] = []
+    assumed: list[dict] = []                                 # ค่าที่ไม่ได้มาจากแบบ — หน้าจอถือว่า "ยังตรวจไม่ครบ" จนกว่าผู้ใช้จะตรวจ
+
+    def assume(text: str, *paths: str) -> None:
+        assumed.append({"t": text, "p": list(paths)})
 
     # ---- 1. แผ่นพื้น: แผ่นบางที่ใหญ่ที่สุด และแผ่นอื่นที่อยู่ระดับเดียวกัน
     def plate(s, least):
@@ -445,6 +449,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         spec["cross"] = {"sec": common(cross, "คานขวาง"), "x": xs, "pitch": ri(np.median(gaps)), "first": xs[0], "mat": mat}
     else:
         warnings.append("ไม่พบคานขวางใต้พื้น — ใส่ค่าตั้งต้นไว้ ตรวจและแก้ในฟอร์ม")
+        assume(f'คานขวาง: ไม่พบในแบบ — หน้าตัด {spec["cross"]["sec"]} ทุก {spec["cross"]["pitch"]:g} มม. เป็นค่าตั้งต้น',
+               "cross.sec", "cross.pitch", "cross.first", "cross.x")
     edge: dict = {}
     for key, r, what in (("sec", "edge", "คานขอบข้าง"), ("front", "edge_front", "คานขอบหน้า"),
                          ("rear", "edge_rear", "คานขอบท้าย")):
@@ -460,6 +466,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             spec["rails"].update({"x0": ri(x0), "x1": ri(x1)})
     else:
         warnings.append("ไม่พบคานยาวคู่ซ้ายขวาใต้พื้น — ใส่ค่าตั้งต้นไว้ ตรวจและแก้ในฟอร์ม")
+        assume(f'คานยาว: ไม่พบในแบบ — หน้าตัด {spec["rails"]["sec"]} ห่างกัน {spec["rails"]["spacing"]:g} มม. เป็นค่าตั้งต้น',
+               "rails.sec", "rails.spacing")
     if role("long"):
         warnings.append(f"มีคานตามยาวอีก {len(role('long'))} ชิ้นที่โมเดลไม่ได้ใส่เป็นโครงสร้าง คิดเป็นน้ำหนักอย่างเดียว "
                         f"ผลจึงอยู่ด้านปลอดภัย")
@@ -480,8 +488,17 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             spec["sides"] = {**spec["sides"], **panel(role("side"), 2 * L)}
         if role("tail"):
             spec["tail"] = {**spec["tail"], **panel(role("tail"), W)}
+        sd = spec["sides"]
         if not role("side"):
             warnings.append("ไม่พบฝาข้างในแบบ — ใส่ค่าตั้งต้นไว้ ตรวจความสูง ความหนา และเสาในฟอร์ม")
+            assume(f'ฝาข้าง: ไม่พบในแบบ — สูง {sd["h"]:g} หนา {sd["t"]:g} มม. ขอบบน {sd.get("top")} เสา {sd.get("post")} เป็นค่าตั้งต้น',
+                   "sides.h", "sides.t", "sides.top", "sides.post", "sides.post_pitch")
+        elif sd.get("top") or sd.get("post"):
+            # ขอบบนฝาและเสาฝาช่วยรับแรงมาก — ค่าตั้งต้นที่ไม่มีในแบบทำให้ผลดีเกินจริงได้ จึงต้องให้ผู้ใช้ยืนยัน
+            assume(f'ขอบบนฝาข้าง ({sd.get("top") or "ไม่มี"}) และเสาฝา ({sd.get("post") or "ไม่มี"} ทุก {sd.get("post_pitch", 0):g} มม.) '
+                   f'เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ', "sides.top", "sides.post", "sides.post_pitch")
+        if (spec.get("front") or {}).get("top"):
+            assume(f'ขอบบนหน้าโปร ({spec["front"]["top"]}) เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ', "front.top")
     else:
         spec["sides"] = None
     loose = [s for s in parts if s["role"] in ("other", "long", "mount", "front", "side", "tail")]
@@ -499,9 +516,14 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         else:
             spec["mounts"] = {"x": [ri(rx0 + (rx1 - rx0) * f) for f in (0.02, 0.33, 0.66, 0.97)]}
             warnings.append("ไม่พบฐานรองบนแชสซีในแบบ — ใส่จุดยึดไว้ 4 จุดกระจายตามคานยาว แก้ให้ตรงตำแหน่งจริง")
+            assume("จุดยึดกับแชสซี: ไม่พบฐานรองในแบบ — ตำแหน่ง 4 จุดเป็นค่าประมาณ", "mounts.x")
     elif kind == "dump":
         spec["lift"] = {**spec["lift"], "hinge_x": ri(L * 0.94), "cyl_x": ri(L * 0.375)}
         warnings.append("ตำแหน่งบานพับท้ายและหัวกระบอกอ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
+        lf = spec["lift"]
+        assume(f'ชุดยกดั้มพ์: บานพับที่ {lf["hinge_x"]:,} หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
+               f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',
+               "lift.hinge_x", "lift.cyl_x", "lift.cyl_y", "lift.cyl_sec", "lift.cyl_angle", "lift.cyl_cap_kg")
     elif kind == "trailer":
         spec["tow"] = {**spec["tow"], "axle_x": ri(L * 0.52), "attach_x": ri(min(700, L * 0.15))}
         half = spec["payload_kg"] / 2
@@ -532,6 +554,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                             " — จุดรับแหนบคิดที่แนวเพลา แก้ได้ถ้าหูแหนบอยู่ตำแหน่งอื่น")
         else:
             guess.append("ชุดเพลา")
+            assume(f'ชุดเพลา: ไม่พบล้อในแบบ — ศูนย์เพลาที่ {spec["tow"]["axle_x"]:,} มม. เป็นค่าประมาณ', "tow.axle_x", "tow.hanger_dx")
         # คันลาก: ชิ้นใต้พื้นที่ยื่นเลยหน้าตู้ · หัวลาก = ปลายหน้าสุด · จุดยึด = ปลายที่สอดใต้ตู้
         bars = [s_ for s_ in solids if s_["role"] != "floor" and s_["x"][0] < -400 and s_["z"][1] < 100]
         if bars:
@@ -545,8 +568,12 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                                         for s_ in bars)
             warnings.append(f"หัวลากและคันลากอ่านจากแบบ: หัวลากอยู่หน้าตู้ {-spec['tow']['coupling_x']:,} มม. คันลากยึดถึง "
                             f"{spec['tow']['attach_x']:,} มม. — หน้าตัดคันลากยังเป็นค่าตั้งต้น ({spec['tow']['drawbar']}) ตรวจให้ตรงแบบ")
+            assume(f'หน้าตัดคันลาก ({spec["tow"]["drawbar"]}) และคานรับปลายคันลาก ({spec["tow"].get("cross") or "ไม่มี"}) '
+                   f'เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ', "tow.drawbar", "tow.cross")
         else:
             guess.append("หัวลากและคันลาก")
+            assume("หัวลากและคันลาก: ไม่พบในแบบ — ตำแหน่งและหน้าตัดเป็นค่าประมาณ",
+                   "tow.coupling_x", "tow.attach_x", "tow.drawbar", "tow.cross", "tow.tongue")
         if guess:
             warnings.append(f"ตำแหน่ง{' '.join(guess)}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
     if not front_known:
@@ -561,6 +588,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     if tf < 2.0:
         warnings.append(f"แผ่นพื้นในแบบหนา {tf:g} มม. — ถ้าของจริงใช้แผ่นหนากว่านี้ ให้แก้ความหนาในฟอร์ม")
     warnings.append("วัสดุไม่ได้ระบุในไฟล์แบบ จึงตั้งเป็น SS400 ทุกชิ้น")
+    assume(f'น้ำหนักบรรทุกพิกัด {spec["payload_kg"]:,.0f} กก. เป็นค่าตั้งต้นของชนิดงาน — ใส่น้ำหนักที่จะใช้จริง', "payload_kg")
+    spec["assumed"] = assumed
     for k in [k for k, v in spec.items() if v is None]:
         spec.pop(k)
 

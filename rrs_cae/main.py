@@ -315,7 +315,8 @@ def api_fea_defaults(q, _b):
     kind = q.get("kind", ["dump"])[0]
     return {"spec": _fea_error(lambda: service._fea_body().normalize({"kind": kind})),
             "materials": _fea_error(lambda: service.fea_materials(CON)),
-            "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON)}
+            "section_kinds": fs.KIND_LABEL, "vehicles": repo.vehicles_all(CON),
+            "stock_grades": _fea_error(lambda: service.fea_stock(CON)["stock"]["grades"])}
 
 
 def api_fea_run(_q, body):

@@ -259,6 +259,43 @@ try:
         with urllib.request.urlopen(rq, timeout=300) as resp:
             return json.loads(resp.read())
 
+    def bad_post(path, body):
+        try:
+            long_post(path, body)
+            return 200, ""
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()).get("error", "")
+
+    # ---- ผลบนจอ กับ ฉบับที่บันทึกในทะเบียน ต้องไม่ปนกัน
+    ok("บันทึกแล้วผลตรงกับฉบับในทะเบียน", fr["saved"] is True and fr["rev"] == 1 and fr["report_no"].endswith("-R1"))
+    ok("ยังไม่ได้กรอกข้อมูลรถ = ยังตรวจไม่ครบ", any(q["key"] == "vehicle" for q in fr["pending"])
+       and "ยังตรวจไม่ครบ" in rep and "น้ำหนักลงเพลา" in rep)
+    same = long_post("/api/fea/run", {"id": fr["id"], "spec": fr["spec"], "detail": False})
+    ok("วิเคราะห์ซ้ำค่าเดิมโดยไม่บันทึก: ยังตรงกับฉบับเดิม", same["saved"] is True and same["report_no"] == fr["report_no"])
+    chg = long_post("/api/fea/run", {"id": fr["id"], "spec": {**fr["spec"], "payload_kg": 900}, "detail": False})
+    ok("แก้ค่าแล้วยังไม่บันทึก: บอกว่าไม่ตรงกับฉบับในทะเบียน และเลขที่เป็นของฉบับที่เก็บจริง",
+       chg["saved"] is False and chg["id"] == fr["id"] and chg["report_no"] == fr["report_no"], chg["report_no"])
+    sv2 = long_post("/api/fea/run", {"id": fr["id"], "spec": {**fr["spec"], "payload_kg": 900, "floor": {**fr["spec"]["floor"], "mat": "S700MC"}},
+                                     "save": True, "detail": False})
+    ok("บันทึกซ้ำได้ฉบับถัดไป", sv2["saved"] is True and sv2["rev"] == 2 and sv2["report_no"].endswith("-R2"), sv2["report_no"])
+    rep2 = call(f"/api/fea/report?id={fr['id']}", raw=True).decode("utf-8")
+    ok("เหล็กที่ไม่มีในสต็อกถูกเตือนทั้งในผลและรายงาน", sv2["offstock"] == ["S700MC"] and "ไม่มีในสต็อก" in rep2
+       and sv2["report_no"] in rep2, str(sv2["offstock"]))
+    mrow = next(m for m in call("/api/fea/models")["models"] if m["id"] == fr["id"])
+    ok("ทะเบียนบอกจำนวนข้อที่ยังไม่ได้ตรวจและเหล็กนอกสต็อก", mrow["pending"] >= 1 and mrow["offstock"] == ["S700MC"])
+    ok("ค่าตั้งต้นส่งรายการเกรดในสต็อกให้ฟอร์ม", d.get("stock_grades") == ["SS400"])
+    code, msg = bad_post("/api/fea/stock", {"plates": [3], "tubes": [], "grades": ["SS400", "เหล็กวิเศษ"]})
+    ok("เกรดเหล็กที่ไม่รู้จักถูกปฏิเสธ", code == 400 and "เหล็กวิเศษ" in msg, msg)
+    sg = long_post("/api/fea/stock", {"plates": [3], "tubes": ["box 100x50x3"], "grades": ["ss400", "s700mc"]})
+    ok("เพิ่มเกรดที่ซื้อได้ในสต็อก แล้วไม่ถูกเตือน", sg["stock"]["grades"] == ["SS400", "S700MC"] and long_post(
+        "/api/fea/run", {"id": fr["id"], "spec": sv2["spec"], "detail": False})["offstock"] == [])
+    long_post("/api/fea/stock", {"reset": True})
+    code, msg = bad_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100, "L": 2000}, "detail": False})
+    ok("ย่อพื้นแล้วตำแหน่งคานขวางเกินพื้น ต้องแจ้ง ไม่คำนวณเงียบ ๆ", code == 400 and "อยู่นอกพื้น" in msg, msg)
+    vok = long_post("/api/fea/run", {"spec": {"kind": "dump", "mesh": 100, "vehicle": {
+        "name": "ทดสอบ", "wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000, "gvm": 4500}}, "detail": False})
+    ok("กรอกข้อมูลรถครบแล้วไม่ค้างเรื่องน้ำหนักลงเพลา", not any(q["key"] == "vehicle" for q in vok["pending"]))
+
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
     weak = {"kind": "dump", "mesh": 100, "payload_kg": 3000, "floor": {"t": 2.0}, "rails": {"sec": "box 75x45x2.3"}}
@@ -318,6 +355,10 @@ try:
     ok("สลับหน้า-ท้ายได้โดยไม่ต้องส่งไฟล์ซ้ำ", ag["info"]["flip"] and ag["spec"]["cross"]["x"][0] == 450
        and ag["file"] == "กระบะทดสอบ.stp")
     fi = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100}})
+    ok("แบบที่นำเข้าบอกค่าที่ไม่ได้อ่านจากแบบ และผลขึ้นว่ายังตรวจไม่ครบ", any("payload_kg" in x["p"] for x in im["spec"]["assumed"])
+       and sum(q["key"] == "assumed" for q in fi["pending"]) == len(im["spec"]["assumed"]), str(len(im["spec"]["assumed"])))
+    cf = long_post("/api/fea/run", {"spec": {**im["spec"], "mesh": 100, "assumed": []}, "detail": False})
+    ok("ยืนยันค่าตั้งต้นครบแล้วไม่ค้าง", not any(q["key"] == "assumed" for q in cf["pending"]))
     ok("วิเคราะห์ค่าที่นำเข้าได้", fi["status"] in ("pass", "marginal", "fail") and fi["model"]["nodes"] > 300, fi["status"])
     # ภาพ 3 มิติจากรูปทรงจริงในไฟล์ที่นำเข้า
     cd = im["spec"].get("cad") or {}

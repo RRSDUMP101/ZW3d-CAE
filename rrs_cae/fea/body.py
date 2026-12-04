@@ -140,7 +140,25 @@ def normalize(spec: dict) -> dict:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
     s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    # ตำแหน่งที่กรอกเป็นรายการต้องอยู่บนพื้น — ย่อพื้นแล้วลืมแก้รายการจะได้โมเดลที่ไม่มีจริงโดยไม่มีใครรู้
+    for key, label in (("cross", "ตำแหน่งคานขวาง"), ("mounts", "ตำแหน่งจุดยึด")):
+        xs = (s.get(key) or {}).get("x")
+        if not xs:
+            continue
+        try:
+            xs = [float(v) for v in xs]
+        except (TypeError, ValueError):
+            raise ValueError(f"{label}ต้องเป็นตัวเลข (มม. จากหน้ากระบะ)") from None
+        bad = [v for v in xs if v < -0.5 or v > s["L"] + 0.5]
+        if bad:
+            raise ValueError(f"{label} {bad[0]:,.0f} มม. อยู่นอกพื้นยาว {s['L']:,.0f} มม. — แก้รายการตำแหน่งให้อยู่ในช่วง 0–{s['L']:,.0f}"
+                             + (" หรือลบให้ว่างเพื่อใช้ระยะห่างเท่ากัน" if key == "cross" else ""))
     return s
+
+
+def vehicle_ready(v: dict | None) -> bool:
+    """ข้อมูลรถครบพอจะคำนวณน้ำหนักลงเพลาหรือยัง (ฐานล้อ ระยะหน้ากระบะ น้ำหนักรถเปล่าหน้า-หลัง)"""
+    return bool(v) and not any(v.get(k) in (None, "") for k in ("wheelbase", "kerb_front", "kerb_rear", "body_x0"))
 
 
 def _mats(s: dict) -> dict:
@@ -831,8 +849,7 @@ def axle_loads(v: dict, body_kg: float, body_cg_x: float, payload_kg: float, pay
 
     ระยะในข้อมูลรถวัดจากเพลาหน้าไปทางท้าย · body_cg_x และ payload_cg_x วัดจากหน้ากระบะ
     """
-    need = ("wheelbase", "kerb_front", "kerb_rear", "body_x0")
-    if not v or any(v.get(k) in (None, "") for k in need):
+    if not vehicle_ready(v):
         return None
     wb, x0 = float(v["wheelbase"]), float(v["body_x0"])
     items = [("กระบะ", body_kg, x0 + body_cg_x), ("น้ำหนักบรรทุก", payload_kg, x0 + payload_cg_x),
