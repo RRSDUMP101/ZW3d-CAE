@@ -691,11 +691,22 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None, over: dict | None = 
                    inside=bool(lo - 1e-9 <= meas <= hi + 1e-9) if has_rng else None,
                    status=j["status"], tol=j["tol"])
         if box_rng:
+            # ผนังตู้ยังไม่ได้ปรับเทียบ: ช่วงกว้างหลายเท่า (แผ่นผนังช่วยรับเต็มที่ – เสา + ขอบบน) — อยู่ในช่วงไม่ได้แปลว่าโมเดลถูก
+            # จึงไม่ตัดสินผ่าน/ไม่ผ่าน (ข้อมูล "อยู่ในขอบเขต") · นอกช่วงเกินเกณฑ์ = แบบกับของจริงไม่ตรงกัน (ไม่ผ่าน)
             row["box_range"] = box_rng
             u = row["unit"]
-            row["note"] = (f"หางมีผนังตู้ยังไม่ได้ปรับเทียบ: ช่วงที่คาด = ขอบเขต แผ่นผนังช่วยรับเต็มที่ {box_rng['skin']:,.2f} {u} – "
-                           f"เสา + ขอบบน {box_rng['frame']:,.2f} {u} (ค่าในช่องโปรแกรม = เสา + ขอบบน ที่ใช้ตัดสินแบบ)"
-                           + (" — ใช้จุดนี้ปรับเทียบผนังตู้ได้" if p["ref"] == "tow_line" else ""))
+            dd = 0 if u == "µε" else 2
+            word = "ช่วงโดยประมาณ" if typ == "strain" else "ขอบเขต"
+            row["note"] = (f"หางมีผนังตู้ยังไม่ได้ปรับเทียบ: ช่วงที่คาด = {word} แผ่นผนังช่วยรับเต็มที่ {box_rng['skin']:,.{dd}f} {u} – "
+                           f"เสา + ขอบบน {box_rng['frame']:,.{dd}f} {u} (ค่าในช่องโปรแกรม = เสา + ขอบบน ที่ใช้ตัดสินแบบ) "
+                           "— ยังไม่ตัดสินผ่าน/ไม่ผ่านจนกว่าจะปรับเทียบผนังตู้"
+                           + (" · ใช้จุดนี้ปรับเทียบผนังตู้ได้" if p["ref"] == "tow_line" else ""))
+            if j["status"] == "pass":
+                ins = bool(lo - 1e-9 <= meas <= hi + 1e-9)
+                row.update(status="info", err_pct=None, err_abs=None, err_in_unit=False, box_status="in" if ins else "near",
+                           verdict="อยู่ในขอบเขต" if ins else "ใกล้ขอบเขต (ภายในเกณฑ์)")
+            else:
+                row.update(box_status="out", verdict="นอกขอบเขต — แบบกับของจริงไม่ตรงกัน")
         if typ == "strain" and p["member"] not in ("", "floor"):
             fr = ev.beam_face_range(p, 1.0)
             if fr and fr["hi"] - fr["lo"] > max(5.0, 0.1 * abs(lin)):
@@ -747,6 +758,7 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None, over: dict | None = 
     nf = sum(r["status"] == "fail" for r in judged)
     status = "info" if not judged else ("fail" if nf else "pass")
     return {"rows": rows, "status": status, "n": len(judged), "n_fail": nf,
+            "n_box": sum(1 for r in rows if r.get("box_status") in ("in", "near")),
             "support": rec["support"], "support_label": SUPPORTS[rec["support"]],
             "load_kg": sum(q["kg"] for q in rec["loads"]), "steps": rec["steps"],
             "kind": s["kind"], "name": s.get("name", ""), "seconds": round(time.time() - t0, 2),
@@ -1100,15 +1112,19 @@ def _cal_mounts(s: dict, rec: dict, mid) -> dict:
             "after": {"rms_pct": round(_err_rms(rows) or 0, 1)}, "spec": ns}
 
 
-BOX_ITER = 24          # แบ่งครึ่งบนสเกลลอการิทึมของตัวคูณ BOX_EF_MIN–1 (3 ทศนิยมของสิบ): 24 รอบ ≈ ละเอียด 0.03 %
+BOX_ITER = 14          # รอบสูงสุดของการหาตัวคูณ (เส้นตัดแบบอิลลินอยส์บนสเกลลอการิทึม — ปกติ 4–7 รอบ)
+BOX_STOP = 0.01        # หยุดเมื่อท้ายตกของโมเดลห่างค่าที่วัดไม่เกิน 1 % ของเกณฑ์ยอมรับ (±15 % → ราว 0.15 % ของค่าที่วัด)
+BOX_NEAR_FRAME = 5.0   # ท้ายตกหลังปรับเทียบต่างจากแบบเสา + ขอบบนไม่เกินกี่ % จึงเรียกว่า "ใกล้แบบเสา + ขอบบน"
 
 
 def _cal_box(s: dict, rec: dict, mid) -> dict:
-    """ผนังตู้หางลาก (2.13 B5): หาตัวคูณความแข็งแผ่นผนัง (skin_E_factor) ที่ท้ายตกของโมเดลเท่ากับที่วัด — แบ่งครึ่ง
+    """ผนังตู้หางลาก (2.13 B5): หาตัวคูณความแข็งแผ่นผนัง (skin_E_factor) ที่ท้ายตกของโมเดลเท่ากับที่วัด
 
-    ท้ายตกลดลงเมื่อแผ่นผนังแข็งขึ้นเสมอ (ทางเดียว) จึงแบ่งครึ่งได้ · ช่วงที่ยอมให้ BOX_EF_MIN–1
-    ค่าที่วัดอยู่นอกช่วง [แผ่นผนังแข็งเต็มที่, แผ่นแทบไม่ช่วย] เกินเกณฑ์ยอมรับ = แบบกับของจริงไม่ตรงกัน ไม่ปรับให้ตรง
-    ค่าที่วัด = ค่าเฉลี่ยของทุกจุดท้ายตก (ค่าที่วางของครบ) · โมเดล = ค่าเฉลี่ยที่จุดเดียวกัน"""
+    ท้ายตกลดลงเมื่อแผ่นผนังแข็งขึ้นเสมอ (ทางเดียว) จึงหารากในช่วงได้ · ช่วงที่ยอมให้ BOX_EF_MIN–1
+    (ที่ BOX_EF_MIN ท้ายตกห่างแบบเสา + ขอบบนไม่ถึง 1 % — ช่วงจึงต่อถึงแบบเสา + ขอบบนจริง)
+    ค่าที่วัดอยู่นอกช่วง [แผ่นผนังแข็งเต็มที่, เสา + ขอบบน] เกินเกณฑ์ยอมรับ = แบบกับของจริงไม่ตรงกัน ไม่ปรับให้ตรง
+    ค่าที่วัด = ค่าเฉลี่ยของทุกจุดท้ายตก (ค่าที่วางของครบ) · โมเดล = ค่าเฉลี่ยที่จุดเดียวกัน
+    หาตัวคูณด้วยเส้นตัด (อิลลินอยส์) บน log ของตัวคูณ หยุดเมื่อห่างค่าที่วัดไม่เกิน BOX_STOP ของเกณฑ์ — ราว 6–9 รอบคำนวณ"""
     pts = [p for p in rec["points"] if _box_point(p)]
     meas = float(np.mean([p["values"][-1] for p in pts]))
     if meas <= 0:
@@ -1130,21 +1146,22 @@ def _cal_box(s: dict, rec: dict, mid) -> dict:
         frame = None
     lo_ef, hi_ef = body.BOX_EF_MIN, 1.0
     t_soft, t_stiff = tail(lo_ef), tail(hi_ef)
-    rng = (f"แผ่นผนังแข็งเต็มที่ {t_stiff:.1f} มม. – แผ่นแทบไม่ช่วย {t_soft:.1f} มม."
+    lab_soft = f"แผ่นผนัง × {body.fmt_ef(lo_ef)}"
+    rng = (f"แผ่นผนังแข็งเต็มที่ {t_stiff:.1f} มม. – {lab_soft} {t_soft:.1f} มม."
            + (f" · เสา + ขอบบน {frame:.1f} มม." if frame is not None else ""))
     before = {"tail_mm": round(frame if frame is not None else t_soft, 2), "stiff_mm": round(t_stiff, 2),
-              "soft_mm": round(t_soft, 2), "meas_mm": round(meas, 2)}
+              "soft_mm": round(t_soft, 2), "soft_ef": lo_ef, "meas_mm": round(meas, 2)}
     if not t_stiff < t_soft:
         return _refuse("box", f"ท้ายตกของโมเดลไม่ลดลงเมื่อแผ่นผนังแข็งขึ้น ({rng}) — ตรวจความสูงผนัง เสา และตำแหน่งจุดวัด", before=before)
     soft = max(t_soft, frame) if frame is not None else t_soft
-    if frame is not None and frame > t_soft and meas > t_soft + 0.5 * (frame - t_soft) and meas <= frame + allowed:
-        # ท้ายตกใกล้แบบเสา + ขอบบน: แผ่นผนังไม่ช่วยรับ (ประตู แผ่นยึดหลวม แผ่นโก่ง) — ตัดสินที่เสา + ขอบบน
+    if frame is not None and meas >= t_soft and meas <= frame + allowed:
+        # ท้ายตกที่วัดเท่าหรือเกินแบบแผ่นผนังอ่อนสุด (ซึ่งห่างเสา + ขอบบนไม่ถึง 1 %): แผ่นผนังไม่ช่วยรับ — ตัดสินที่เสา + ขอบบน
         txt = f"แผ่นผนังไม่ช่วยรับ — ใช้เสา + ขอบบน (ท้ายตกที่วัด {meas:.1f} มม. · โมเดล {frame:.1f} มม.)"
         ns = _with_calib(s, "box", _prov(rec, txt, mid, {"ef": None, "meas_mm": round(meas, 2), "model_mm": round(frame, 2),
                                                          "range_mm": [round(t_stiff, 2), round(frame, 2)], "frame_mm": round(frame, 2)}),
                          {"box": {"skin_shear": "frame"}})
         return {"ok": True, "param": "box", "value": txt, "ef": None, "before": before, "after": {"tail_mm": round(frame, 2)},
-                "warn": ["ท้ายตกที่วัดได้ใกล้แบบที่แผ่นผนังไม่ช่วยรับ — ตัดสินที่เสา + ขอบบน ต่อไป (ไม่ได้แข็งขึ้นจากผนัง)"],
+                "warn": ["ท้ายตกที่วัดได้เท่าแบบที่แผ่นผนังไม่ช่วยรับ — ตัดสินที่เสา + ขอบบน ต่อไป (ไม่ได้แข็งขึ้นจากผนัง)"],
                 "iterations": len(cache), "spec": ns}
     if meas > soft + allowed:
         return _refuse("box", f"ท้ายตกที่วัดได้ {meas:.1f} มม. มากกว่าโมเดลที่อ่อนที่สุด ({rng}) เกินเกณฑ์ ±15 % "
@@ -1156,35 +1173,55 @@ def _cal_box(s: dict, rec: dict, mid) -> dict:
                               "(ความสูงผนัง หน้าตัดคาน ตำแหน่งเพลา) · ตรวจวิธีวัด (ตั้งศูนย์ตอนหางเปล่า เทียบเส้นหัวลาก–เพลา)",
                        before=before)
     warn = []
-    if meas >= t_soft:
+    if meas >= t_soft:                                     # ไม่มีแบบเสา + ขอบบน (ผนังไม่มีเสา): ใช้ตัวคูณต่ำสุด
         ef = lo_ef
-        warn.append(f"ท้ายตกที่วัดได้ {meas:.1f} มม. ใกล้แบบแผ่นแทบไม่ช่วย ({t_soft:.1f} มม.) — ใช้ตัวคูณต่ำสุด {lo_ef:g} "
-                    "(แผ่นผนังเกือบไม่ช่วยรับ เช่น ประตู แผ่นยึดรีเวทหลวม หรือแผ่นโก่ง)")
+        warn.append(f"ท้ายตกที่วัดได้ {meas:.1f} มม. ใกล้แบบ{lab_soft} ({t_soft:.1f} มม.) — ใช้ตัวคูณต่ำสุด {body.fmt_ef(lo_ef)} "
+                    "(แผ่นผนังแทบไม่ช่วยรับ เช่น ประตู แผ่นยึดรีเวทหลวม หรือแผ่นโก่ง)")
     elif meas <= t_stiff:
         ef = hi_ef
         warn.append(f"ท้ายตกที่วัดได้ {meas:.1f} มม. ใกล้แบบแผ่นผนังแข็งเต็มที่ ({t_stiff:.1f} มม.) — ใช้ตัวคูณ 1")
     else:
-        a, b = math.log10(lo_ef), math.log10(hi_ef)              # tail(10^a) > meas > tail(10^b)
+        # เส้นตัดแบบอิลลินอยส์บน x = log10(ตัวคูณ): f(x) = ท้ายตก − ค่าที่วัด · f(a) > 0 (อ่อน) · f(b) < 0 (แข็ง)
+        a, b = math.log10(lo_ef), math.log10(hi_ef)
+        fa, fb = t_soft - meas, t_stiff - meas
+        stop = BOX_STOP * allowed
+        side, c = 0, (a + b) / 2
         for _ in range(BOX_ITER):
-            c = (a + b) / 2
-            tc = tail(10 ** c)
-            if tc > meas:
-                a = c
-            else:
-                b = c
-            if b - a < 1e-4 or abs(tc - meas) <= 0.002 * meas:
-                a = b = c
+            c = (a * fb - b * fa) / (fb - fa)
+            w = b - a
+            if not (a + 0.01 * w < c < b - 0.01 * w):       # จุดตัดชิดขอบเกินไป (ช่วงโค้งแบน): แบ่งครึ่งแทน
+                c = (a + b) / 2
+            fc = tail(10 ** c) - meas
+            if abs(fc) <= stop:
                 break
-        ef = 10 ** ((a + b) / 2)
+            if fc > 0:
+                a, fa = c, fc
+                if side > 0:
+                    fb /= 2
+                side = 1
+            else:
+                b, fb = c, fc
+                if side < 0:
+                    fa /= 2
+                side = -1
+        ef = 10 ** c
     got = tail(ef)
-    txt = f"ความแข็งแผ่นผนัง × {ef:.3g} (ท้ายตกที่วัด {meas:.1f} มม. · โมเดล {got:.1f} มม.)"
-    if ef < 0.01:
-        warn.append("แผ่นผนังแทบไม่ช่วยรับแรง — ผลที่ตัดสินหลังปรับเทียบใกล้แบบเสา + ขอบบน")
-    ns = _with_calib(s, "box", _prov(rec, txt, mid, {"ef": round(ef, 5), "meas_mm": round(meas, 2), "model_mm": round(got, 2),
+    txt = f"ความแข็งแผ่นผนัง × {body.fmt_ef(ef)} (ท้ายตกที่วัด {meas:.1f} มม. · โมเดล {got:.1f} มม.)"
+    if frame is not None and frame > 0:
+        # บอกตามผลที่คำนวณได้ ไม่ใช่ตามขนาดตัวคูณ: แผ่นบาง 0.7 มม. สูง 1.8 ม. ที่ตัวคูณ 0.001 ยังลดท้ายตกได้ราว 13 %
+        pct = (frame - got) / frame * 100
+        if pct <= BOX_NEAR_FRAME:
+            warn.append(f"ท้ายตกหลังปรับเทียบ {got:.1f} มม. ใกล้แบบเสา + ขอบบน ({frame:.1f} มม. ต่างกัน {pct:.0f} %) "
+                        "— แผ่นผนังของหางที่วัดช่วยรับน้อย ผลที่ตัดสินใกล้แบบเสา + ขอบบน")
+        else:
+            warn.append(f"ผลที่ตัดสินหลังปรับเทียบอาศัยแผ่นผนังช่วยรับ: ท้ายตกของโมเดล {got:.1f} มม. น้อยกว่าแบบเสา + ขอบบน "
+                        f"({frame:.1f} มม.) {pct:.0f} % และความเค้นคานยาวที่ตัดสินก็ลดลงด้วย (ดูหน้าผลหลังใช้ค่านี้) "
+                        "— ใช้ได้กับหางที่ผนังยึดแน่นเหมือนคันที่วัด (รีเวท/เชื่อมครบ แผ่นไม่ฉีกขาด)")
+    ns = _with_calib(s, "box", _prov(rec, txt, mid, {"ef": round(ef, 7), "meas_mm": round(meas, 2), "model_mm": round(got, 2),
                                                      "range_mm": [round(t_stiff, 2), round(t_soft, 2)],
                                                      "frame_mm": round(frame, 2) if frame is not None else None}),
-                     {"box": {"skin_E_factor": round(ef, 5), "skin_shear": "skin"}})
-    return {"ok": True, "param": "box", "value": txt, "warn": warn, "ef": round(ef, 5),
+                     {"box": {"skin_E_factor": round(ef, 7), "skin_shear": "skin"}})
+    return {"ok": True, "param": "box", "value": txt, "warn": warn, "ef": round(ef, 7),
             "before": before, "after": {"tail_mm": round(got, 2)}, "iterations": len(cache), "spec": ns}
 
 

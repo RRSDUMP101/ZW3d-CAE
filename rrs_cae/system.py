@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from . import BUILD, SHA, __version__
+from . import photos as _photos
 from .db import repo
 
 RELEASES = "https://github.com/RRSDUMP101/ZW3d-CAE/releases/tag/rrs-cae-windows"
@@ -356,13 +357,22 @@ def restore(con, token: str) -> dict:
     for sub in FILE_SUBS:
         if (root / sub).is_dir():
             shutil.copytree(root / sub, repo.DATA_DIR / sub, dirs_exist_ok=True)
+    # รูปถ่ายผลวัดที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง: ย้ายไปไว้ในโฟลเดอร์สำรอง (ไม่ลบ) ไม่ให้ค้างแบบลบจากหน้าจอไม่ได้
+    ph_dir = BACKUPS / f"before_restore_photos_{_stamp()}"
+    try:
+        ph_moved = _photos.prune(con, ph_dir)
+    except OSError:
+        ph_moved = 0
     m = meta()
     m["restored"] = {"at": repo.now(), "from": st["info"]["label"]}
     if st["info"]["source"] == "folder":
         m.setdefault("seen", {})[str(root)] = _sig(root)
     meta_save(m)
     _unstage(token)
-    return {"ok": True, "summary": summary_con(con), "undo": undo["file"], "from": st["info"]["label"]}
+    out = {"ok": True, "summary": summary_con(con), "undo": undo["file"], "from": st["info"]["label"]}
+    if ph_moved:
+        out["photos_moved"] = {"n": ph_moved, "dir": str(ph_dir)}
+    return out
 
 
 # ------------------------------------------------------------------ ข้อมูลของรุ่นเก่า

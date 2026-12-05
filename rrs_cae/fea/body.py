@@ -62,7 +62,17 @@ BOX_DEFAULTS = {"h": 1800, "skin_t": 0.7, "post": "box 40x40x2", "pitch": 600, "
 BOX_SHEAR = {"none": "ผนังไม่ช่วยรับแรง (คิดเป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว)",
              "frame": "เสา + ขอบบนผนัง ช่วยรับแรง (ไม่คิดแผ่นผนัง)",
              "skin": "เสา + ขอบบน + แผ่นผนัง ช่วยรับแรง (ตัดสินที่เสา + ขอบบน · แผ่นผนังเป็นขอบเขตแข็ง)"}
-BOX_EF_MIN = 0.001      # ตัวคูณความแข็งแผ่นผนังต่ำสุดที่ยอมให้ (ต่ำกว่านี้ = แผ่นผนังไม่ช่วยเลย ใช้แบบเสา + ขอบบน)
+# ตัวคูณความแข็งแผ่นผนังต่ำสุดที่ยอมให้: ที่ 0.00001 ท้ายตกห่างแบบเสา + ขอบบนไม่ถึง 1 % (หางตัวอย่าง 33.46 / 33.52 มม.)
+# ช่วงปรับเทียบจึงต่อถึงแบบเสา + ขอบบนได้จริง (ที่ 0.001 แผ่นยังลดท้ายตกราว 13 % — แผ่น 0.7 มม. สูง 1.8 ม. ยังรับเฉือนได้มาก)
+BOX_EF_MIN = 1e-5
+
+
+def fmt_ef(ef: float) -> str:
+    """ตัวคูณความแข็งแผ่นผนังแบบอ่านง่าย (ไม่ใช้ 1e-05) — 3 หลักนัยสำคัญ"""
+    ef = float(ef)
+    if ef >= 0.001:
+        return f"{ef:.3g}"
+    return np.format_float_positional(ef, precision=3, unique=False, fractional=False, trim="-")
 
 
 # ---- สมมติฐานที่ปรับเทียบกับของจริงได้ภายหลัง (2.12 ขั้น 6) — แสดงเป็นช่วง/ข้อมูล ไม่ใช่คำตัดสิน
@@ -240,14 +250,16 @@ def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_ope
     bad_lo = lo is not None and (x <= lo if lo_open else x < lo)
     bad_hi = hi is not None and (x >= hi if hi_open else x > hi)
     if bad_lo or bad_hi:
+        # ค่าเล็กมาก (ตัวคูณ 0.00001) เขียนเป็นทศนิยม ไม่ใช่ 1e-05
+        g = lambda v: f"{v:,.4g}" if v == 0 or abs(v) >= 1e-3 else np.format_float_positional(v, precision=4, fractional=False, trim="-")
         if lo is not None and hi is not None:
-            want = f"อยู่ในช่วง {lo:,.4g}–{hi:,.4g}{u}"
+            want = f"อยู่ในช่วง {g(lo)}–{g(hi)}{u}"
         elif lo is not None:
-            want = f"{'มากกว่า' if lo_open else 'ไม่น้อยกว่า'} {lo:,.4g}{u}"
+            want = f"{'มากกว่า' if lo_open else 'ไม่น้อยกว่า'} {g(lo)}{u}"
         else:
-            want = f"{'น้อยกว่า' if hi_open else 'ไม่เกิน'} {hi:,.4g}{u}"
+            want = f"{'น้อยกว่า' if hi_open else 'ไม่เกิน'} {g(hi)}{u}"
         sp = " " if label.endswith(")") else ""
-        raise ValueError(f"{label}{sp}ต้อง{want} (กรอกไว้ {x:,.4g}{u})" + (f" — {hint}" if hint else ""))
+        raise ValueError(f"{label}{sp}ต้อง{want} (กรอกไว้ {g(x)}{u})" + (f" — {hint}" if hint else ""))
     return x
 
 
@@ -1952,9 +1964,13 @@ def _skin_text(bxi: dict, vm: float) -> str:
     """ข้อความแผ่นผนังตู้: ความเค้นในแผ่นเทียบค่าที่แผ่นบางเริ่มโก่ง (ข้อมูล ไม่ตัดสิน)"""
     bk = bxi["buckle"]
     tau = vm / math.sqrt(3.0)
-    ef = f" (ความแข็งแผ่น × {bxi['ef']:.3g})" if bxi["ef"] < 0.999 else ""
+    ef = f" (ความแข็งแผ่น × {fmt_ef(bxi['ef'])})" if bxi["ef"] < 0.999 else ""
     head = (f"แผ่นผนังหนา {bxi['t']:g} มม. ช่องระหว่างเสากว้าง {bk['b']:,.0f} มม. เริ่มโก่ง (ย่น) ที่แรงเฉือนราว "
             f"{bk['tau_cr']:.1f} MPa (ค่าโดยประมาณ แผ่นขอบรองรับธรรมดา)")
+    if bxi.get("cal"):            # ปรับเทียบแล้ว: ความแข็งแผ่นมาจากท้ายตกที่วัด (รวมผลแผ่นย่นของหางที่วัดแล้ว) ไม่มีขอบเขตแข็งแล้ว
+        return (head + f" — แบบที่ปรับเทียบแล้ว{ef}ให้แรงเฉือนในแผ่นราว {tau:,.1f} MPa"
+                + (" เกินค่าที่เริ่มโก่ง: แผ่นอาจย่นเป็นคลื่นระหว่างเสา (ความแข็งที่ปรับเทียบรวมผลนี้ไว้แล้ว) ตรวจรอยย่นและรีเวทของหางจริง"
+                   if tau > bk["tau_cr"] else " ยังต่ำกว่าค่าที่เริ่มโก่ง") + " — ข้อมูล ไม่ใช้ตัดสิน")
     if tau > bk["tau_cr"]:
         return (head + f" — แบบแผ่นผนังช่วยรับ{ef}ให้แรงเฉือนในแผ่นราว {tau:,.0f} MPa จึงน่าจะโก่ง: แผ่นยังช่วยรับแรงได้บางส่วน "
                 "(ดึงตามแนวทแยงระหว่างเสา) แต่แข็งน้อยกว่าแบบนี้ ค่าจริงจึงอยู่ระหว่างสองแบบ — ข้อมูล ไม่ใช้ตัดสิน")
@@ -1969,23 +1985,26 @@ def _skin_summary(cases: list, bxi: dict) -> dict | None:
     bk = bxi["buckle"]
     return {"vm": float(w["value"]), "case": w["case"], "where": w["where"], "tau_cr": float(bk["tau_cr"]),
             "sig_cr": float(bk["sig_cr"]), "b": float(bk["b"]), "t": float(bxi["t"]), "ef": float(bxi["ef"]),
-            "buckle": bool(w["value"] / math.sqrt(3.0) > bk["tau_cr"]), "text": _skin_text(bxi, float(w["value"]))}
+            "buckle": bool(w["value"] / math.sqrt(3.0) > bk["tau_cr"]), "cal": bool(bxi.get("cal")),
+            "text": _skin_text(bxi, float(w["value"]))}
 
 
 def box_text(s: dict, bxi: dict) -> str:
     """สมมติฐานผนังตู้ (พิมพ์ในรายงานและหน้าผล)"""
     b = s["box"]
-    parts = [f"ผนังตู้สองข้าง สูง {bxi['h']:,.0f} มม.: {BOX_SHEAR[bxi['shear']]}"]
+    how = BOX_SHEAR[bxi["shear"]]
+    if bxi["cal"] and bxi["shear"] == "skin":        # ปรับเทียบแล้ว: ไม่มีขอบเขตแข็ง ตัดสินที่แบบที่ปรับเทียบ
+        how = f"เสา + ขอบบน + แผ่นผนัง (ความแข็งแผ่น × {fmt_ef(bxi['ef'])} จากท้ายตกที่วัด) — ตัดสินที่แบบที่ปรับเทียบแล้ว"
+    elif bxi["cal"]:
+        how = "เสา + ขอบบนผนัง ช่วยรับแรง (ไม่คิดแผ่นผนัง) — ปรับเทียบแล้ว: ท้ายตกที่วัดใกล้แบบเสา + ขอบบน"
+    parts = [f"ผนังตู้สองข้าง สูง {bxi['h']:,.0f} มม.: {how}"]
     if bxi["post"]:
         parts.append(f"เสา {bxi['post']} ทุก {bxi['pitch']:,.0f} มม. ({bxi['n_post']} ต้นต่อข้าง)")
     if bxi["top"]:
         parts.append(f"ขอบบน {bxi['top']}")
     parts.append(f"แผ่นผนังหนา {bxi['t']:g} มม.")
-    if bxi["shear"] == "skin":
-        parts.append("ปรับเทียบแล้ว: ความแข็งแผ่นผนัง × " + f"{bxi['ef']:.3g} จากท้ายตกที่วัด" if bxi["cal"]
-                     else f"ความแข็งแผ่นผนังของขอบเขตแข็ง × {bxi['ef']:.3g}" + (" (เต็มที่)" if bxi["ef"] >= 0.999 else ""))
-    elif bxi["cal"]:
-        parts.append("ปรับเทียบแล้ว: ท้ายตกที่วัดใกล้แบบเสา + ขอบบน (แผ่นผนังไม่ช่วยรับ)")
+    if bxi["shear"] == "skin" and not bxi["cal"]:
+        parts.append(f"ความแข็งแผ่นผนังของขอบเขตแข็ง × {fmt_ef(bxi['ef'])}" + (" (เต็มที่)" if bxi["ef"] >= 0.999 else ""))
     d = bxi.get("deduct") or {}
     src = [f"น้ำหนักตู้จากแบบ {d['items']:,.0f} กก." if d.get("items") else "",
            f"น้ำหนักส่วนที่ไม่อยู่ในโมเดล {d['extra']:,.0f} กก." if d.get("extra") else ""]
@@ -2001,6 +2020,12 @@ def box_text(s: dict, bxi: dict) -> str:
 BOX_RANGE_KEYS = ("beam", "tail_drop")
 
 
+def level_sub(x: float, val: str) -> str:
+    """ข้อความใต้แถวท้ายตก: ค่าที่กล้องระดับกลางท้ายพื้นอ่านได้ (ตั้งศูนย์ตอนหางเปล่า = เฉพาะส่วนจากของที่วาง)"""
+    return (f"กล้องระดับที่กลางท้ายพื้น (x {x:,.0f} y 0) อ่านก่อนและหลังวางของ (ตั้งศูนย์ตอนหางเปล่า) ควรได้ราว {val} "
+            "— ค่าในแถวนี้คิดที่ปลายคานยาว และรวมท้ายตกจากน้ำหนักหางเอง")
+
+
 def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool = True) -> dict:
     """ผนังตู้ (2.13): ขอบเขต [แผ่นผนังช่วยรับ, เสา + ขอบบน] ของความเค้นคานและท้ายตก — ตัดสินที่แบบเสา + ขอบบน
     จนกว่าจะปรับเทียบ (ข้อมูลเสริม ไม่เปลี่ยนผลตัดสิน) · คืนสรุปสำหรับหน้าผล รายงาน และผลวัด"""
@@ -2014,6 +2039,12 @@ def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool 
         o = bc.get(c["key"])
         if not o:
             continue
+        if "trailer" in c and "trailer" in o:
+            for k in ("tail_drop", "tail_drop_live"):
+                a, b = c["trailer"].get(k), o["trailer"].get(k)
+                if a is not None and b is not None:
+                    c["trailer"][k + "_range"] = [float(min(a, b)), float(max(a, b))]
+                    c["trailer"][k + "_skin"] = float(b)
         other = {(k["part"], k["key"]): k for k in o["checks"]}
         for row in c["checks"]:
             if row["key"] not in BOX_RANGE_KEYS:
@@ -2028,28 +2059,34 @@ def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool 
             row["range"] = [lo, hi]
             row["bound"] = {"kind": "box", "value": kv, "util": float(ob["util"]), "where": ob["where"]}
             d = 0 if row["unit"] == "MPa" else 1
-            ef = "" if bxi["ef"] >= 0.999 else f" (× {bxi['ef']:.3g})"
-            txt = (f"ขอบเขต {lo:,.{d}f} ถึง {hi:,.{d}f} {row['unit']} (ค่าที่คาดว่าจะวัดได้จริง): เสา + ขอบบน {fv:,.{d}f}"
-                   f" · แผ่นผนังช่วยรับเต็มที่{ef} {kv:,.{d}f} · ตัดสินที่เสา + ขอบบน จนกว่าจะวัดท้ายตกจริงแล้วปรับเทียบผนังตู้")
+            ef = "" if bxi["ef"] >= 0.999 else f" (× {fmt_ef(bxi['ef'])})"
+            both = f"เสา + ขอบบน {fv:,.{d}f} · แผ่นผนังช่วยรับเต็มที่{ef} {kv:,.{d}f}"
+            judge = " · ตัดสินที่เสา + ขอบบน จนกว่าจะวัดท้ายตกจริงแล้วปรับเทียบผนังตู้"
+            if row["key"] == "tail_drop":
+                # ค่าในแถวคิดที่ปลายคานยาวและรวมท้ายตกจากน้ำหนักหางเอง — กล้องระดับที่ตั้งศูนย์ตอนหางเปล่าอ่านได้เฉพาะส่วนจากของที่วาง
+                lr, lx = (c.get("trailer") or {}).get("tail_drop_live_range"), (c.get("trailer") or {}).get("level_x")
+                txt = f"ขอบเขตของค่าในแถวนี้ {lo:,.1f} ถึง {hi:,.1f} มม. (รวมท้ายตกจากน้ำหนักหางเอง): {both}{judge}"
+                if lr and lx is not None:
+                    row["sub"] = level_sub(lx, f"{lr[0]:.1f}–{lr[1]:.1f} มม. (ขอบเขต แผ่นผนังช่วยรับเต็มที่ – เสา + ขอบบน)")
+            else:
+                # ความเค้นไม่ได้ลดตามความแข็งแผ่นผนังเสมอ (ที่ตัวคูณ 0.2 ต่ำกว่าที่ 1 ได้ราว 4 %) — ปลายล่างเป็นค่าประมาณ
+                txt = (f"ช่วงโดยประมาณ {lo:,.{d}f} ถึง {hi:,.{d}f} {row['unit']} (ค่าที่คาดว่าจะเกิดจริงอยู่ราวช่วงนี้ ปลายล่างไม่ใช่ขอบเขตแน่นอน): "
+                       f"{both}{judge}")
             if kv > fv * 1.005 and ob["util"] > FAIL_AT and row["status"] != "info":
                 txt += " · แบบแผ่นผนังช่วยรับให้ค่าสูงกว่าและเกินเกณฑ์ — ตรวจชิ้นนี้"
                 out.setdefault("skin_over", []).append({"case": c["key"], "label": row["label"], "value": kv})
             row["sub"] = txt + (" · " + row["sub"] if row.get("sub") else "")
-        if "trailer" in c and "trailer" in o:
-            for k in ("tail_drop", "tail_drop_live"):
-                a, b = c["trailer"].get(k), o["trailer"].get(k)
-                if a is not None and b is not None:
-                    c["trailer"][k + "_range"] = [float(min(a, b)), float(max(a, b))]
-                    c["trailer"][k + "_skin"] = float(b)
 
     def worst(cs, part, key):
         rows = [k for c in cs if not c.get("advisory") for k in c["checks"] if k["part"] == part and k["key"] == key]
         return max((float(k["value"]) for k in rows), default=None)
     by = {c["key"]: c for c in cases}
     tc = by.get("pallet") or by.get("uniform")
-    td = (tc or {}).get("trailer", {}).get("tail_drop")
+    tr_ = (tc or {}).get("trailer", {})
+    td, tl = tr_.get("tail_drop"), tr_.get("tail_drop_live")
     out["tail_case"] = (tc or {}).get("key")
-    out["tail_drop"] = {"judged": td}
+    # judged/skin รวมท้ายตกจากน้ำหนักหางเอง · live = ส่วนจากของที่วาง (ค่าที่กล้องระดับตั้งศูนย์ตอนหางเปล่าอ่านได้)
+    out["tail_drop"] = {"judged": td, "live": tl, "live_range": tr_.get("tail_drop_live_range")}
     out["rail"] = {"judged": worst(cases, "rail", "beam")}
     if bbox:
         bb = {c["key"]: c for c in bbox["cases"]}
@@ -2059,15 +2096,22 @@ def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool 
     f0 = lambda v: "—" if v is None else f"{v:,.0f}"
     if bxi["cal"]:
         cal = (s.get("calib") or {}).get("box") or {}
-        what = (f"ความแข็งแผ่นผนัง × {bxi['ef']:.3g} จากท้ายตกที่วัด" if bxi["skin"]
+        what = (f"ความแข็งแผ่นผนัง × {fmt_ef(bxi['ef'])} จากท้ายตกที่วัด" if bxi["skin"]
                 else "ท้ายตกที่วัดใกล้แบบเสา + ขอบบน (แผ่นผนังไม่ช่วยรับ)")
+        tail = (f"ท้ายตกจากของที่วาง (กล้องระดับ ตั้งศูนย์ตอนหางเปล่า) {f1(tl)} มม. · รวมท้ายตกจากน้ำหนักหางเอง {f1(td)} มม."
+                if tl is not None else f"ท้ายตก (รวมท้ายตกจากน้ำหนักหางเอง) {f1(td)} มม.")
         note = (f"ผนังตู้ปรับเทียบแล้ว: {what}"
                 + (f" (ผลวัดเลขที่ {cal['no']})" if cal.get("no") else "") + (f" วันที่ {cal['date']}" if cal.get("date") else "")
-                + f" — ตัดสินที่แบบที่ปรับเทียบแล้ว · คานยาว {f0(out['rail']['judged'])} MPa · ท้ายตก {f1(td)} มม.")
+                + f" — ตัดสินที่แบบที่ปรับเทียบแล้ว · คานยาว {f0(out['rail']['judged'])} MPa · {tail}")
     elif bbox:
-        note = (f"ผนังตู้ยังไม่ได้ปรับเทียบ: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) · ขอบเขตที่คาดว่าจะวัดได้จริง "
-                f"คานยาว {f0(out['rail'].get('skin'))} ถึง {f0(out['rail']['judged'])} MPa · ท้ายตก ({'พาเลท' if out['tail_case'] == 'pallet' else 'บรรทุกเต็ม'}) "
-                f"{f1(out['tail_drop'].get('skin'))} ถึง {f1(td)} มม. (ค่าน้อย = แผ่นผนังช่วยรับเต็มที่) — ช่วงนี้ยังไม่ใช่คำตัดสิน "
+        lr = out["tail_drop"]["live_range"]
+        load = "พาเลท" if out["tail_case"] == "pallet" else "บรรทุกเต็ม"
+        tail = (f"ท้ายตกตอนวาง{load} (กล้องระดับที่กลางท้ายพื้น ตั้งศูนย์ตอนหางเปล่า) {f1(lr[0])} ถึง {f1(lr[1])} มม. "
+                f"(ค่าน้อย = แผ่นผนังช่วยรับเต็มที่ · ค่าในตารางตรวจรวมท้ายตกจากน้ำหนักหางเอง {f1(out['tail_drop'].get('skin'))} ถึง {f1(td)} มม.)"
+                if lr else
+                f"ท้ายตก ({load} รวมท้ายตกจากน้ำหนักหางเอง) {f1(out['tail_drop'].get('skin'))} ถึง {f1(td)} มม. (ค่าน้อย = แผ่นผนังช่วยรับเต็มที่)")
+        note = (f"ผนังตู้ยังไม่ได้ปรับเทียบ: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) · ขอบเขตที่คาดว่าจะวัดได้จริง: "
+                f"{tail} · คานยาวราว {f0(out['rail'].get('skin'))} ถึง {f0(out['rail']['judged'])} MPa (ประมาณ) — ช่วงนี้ยังไม่ใช่คำตัดสิน "
                 "วัดท้ายตกของหางจริงตอนวางพาเลท แล้วกดปรับเทียบ \"ผนังตู้\" ในหน้าผลวัดจริง")
     elif bxi["bound"] and tried:
         note = "ผนังตู้: คำนวณขอบเขตแผ่นผนังช่วยรับไม่ได้ — ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน)"
@@ -2077,7 +2121,10 @@ def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool 
         note = "แบบแผ่นผนังช่วยรับ (ขอบเขต ไม่ใช่คำตัดสิน)"
     else:
         note = "ผนังตู้คิดเป็นเสา + ขอบบน ไม่คิดแผ่นผนัง (ปลอดภัยไว้ก่อน) — ของจริงที่แผ่นผนังยึดแน่นจะแข็งกว่านี้"
-    if skin and skin.get("buckle"):
+    if skin and skin.get("buckle") and bxi["cal"]:
+        note += (f" · แผ่นผนังอาจย่นระหว่างเสา: แรงเฉือนในแผ่นราว {skin['vm'] / math.sqrt(3):,.0f} MPa เกินค่าที่แผ่นหนา "
+                 f"{skin['t']:g} มม. เริ่มโก่ง (ราว {skin['tau_cr']:.1f} MPa) — ตรวจรอยย่นและรีเวทของหางจริง")
+    elif skin and skin.get("buckle"):
         note += (f" · แผ่นผนังน่าจะโก่ง (ย่น) ในแบบแผ่นผนังช่วยรับ: แรงเฉือนในแผ่นราว {skin['vm'] / math.sqrt(3):,.0f} MPa "
                  f"เกินค่าที่แผ่นหนา {skin['t']:g} มม. เริ่มโก่ง (ราว {skin['tau_cr']:.1f} MPa) ของจริงจึงแข็งน้อยกว่าขอบเขตแข็ง")
     out["note"] = note
@@ -2273,7 +2320,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                     over / lim["cantilever_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl", "cross_tip")
         # คานยาว: เทียบเส้นตรงระหว่างจุดรองรับ
         ref_x = sorted({round(X[n, 0], 1) for n in sup["labels"]}) if sup["discrete"] else []
-        tail_drop = tail_live = None
+        tail_drop = tail_live = level_x = None
         if len(ref_x) >= 2:
             ir0, ir1 = meta["ir"]
             rx = xs[ir0:ir1 + 1]
@@ -2300,10 +2347,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                         return -(float(uu[nt, 2]) + (float(fz["dz"][nt]) if fz else 0.0)
                                  - (wc_ + (wa_ - wc_) * (xt - xc_) / (xa - xc_)))
                     tdl = _tail(u, fnl) - _tail(r_dead["u"], f0)
-                    tail_live = tdl
-                    tr["sub"] = (f"กล้องระดับที่กลางท้ายพื้น (x {float(X[nt, 0]):,.0f} y 0) อ่านก่อนและหลังวางของ "
-                                 f"(ตั้งศูนย์ตอนหางเปล่า) ควรได้ราว {tdl:.1f} มม. — ค่าในแถวนี้คิดที่ปลายคานยาว "
-                                 "และรวมท้ายตกจากน้ำหนักหางเอง")
+                    tail_live, level_x = float(tdl), float(X[nt, 0])
+                    tr["sub"] = level_sub(level_x, f"{tdl:.1f} มม.")
             else:
                 x0_, x1_ = ref_x[0], ref_x[-1]
                 w0, w1 = float(np.interp(x0_, rx, rw)), float(np.interp(x1_, rx, rw))
@@ -2378,7 +2423,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
             gross = info["total_kg"] + float(s.get("unsprung_kg", 0))
             info["trailer"] = {"ball_kg": ball, "gross_kg": gross,
                                "ball_pct": 100 * ball / gross if gross else 0.0,
-                               "axle_kg": gross - ball, "tail_drop": tail_drop, "tail_drop_live": tail_live}
+                               "axle_kg": gross - ball, "tail_drop": tail_drop, "tail_drop_live": tail_live,
+                               "level_x": level_x}
         worst = max((c for c in rows if c["status"] != "info"), key=lambda c: c["util"], default=None)
         if lc.name == "point" and "point0" in res:
             pa = _point_allow(meta, m, r, res["point0"], mask, lim, gf)

@@ -107,6 +107,19 @@ def make_data(folder: Path, payload: float, certs=True) -> Path:
     return folder
 
 
+def add_measure(db: Path, mid: int, photos: list) -> None:
+    """แถวผลวัดที่อ้างถึงรูปถ่าย (ฐานข้อมูลตั้งต้นยังไม่มีตาราง fea_measure — สร้างตามโครงสร้างของโปรแกรม)"""
+    sql = (ROOT / "rrs_cae" / "db" / "schema.sql").read_text(encoding="utf-8")
+    i = sql.index("CREATE TABLE IF NOT EXISTS fea_measure")
+    c = sqlite3.connect(db)
+    c.execute(sql[i:sql.index(");", i) + 1])
+    c.execute("INSERT INTO fea_measure (id, model_id, date, type, points, photos, created_at, updated_at) "
+              "VALUES (?, 1, '2026-12-05', 'defl', '[]', ?, '2026-12-05', '2026-12-05')",
+              (mid, json.dumps([{"f": f, "caption": "จุด"} for f in photos])))
+    c.commit()
+    c.close()
+
+
 def payload():
     return call("/api/state")["body"]["payload_kg"]
 
@@ -244,6 +257,7 @@ try:
     PH = "measure_photos/5/20261205_000000_89abcdef.jpg"          # รูปถ่ายผลวัด (2.13) ต้องย้ายตามมาด้วย
     (L / PH).parent.mkdir(parents=True, exist_ok=True)
     (L / PH).write_bytes(b"\xff\xd8\xff photo")
+    add_measure(L / "rrs.db", 5, [Path(PH).name])
     D = T / "data"
     env = {"RRS_CAE_DATA": str(D), "RRS_CAE_LEGACY": str(L), "RRS_CAE_SCAN": "",
            "RRS_CAE_UPDATE_URL": UPD + "/github"}
@@ -305,6 +319,26 @@ try:
     call("/api/backup/restore", "POST", {"token": undo["token"]})
     ok("ย้อนการกู้คืนได้จากรายการสำรอง", abs(payload() - 6000) < 1e-6, payload())
     ok("หน้าอื่นยังทำงานหลังกู้คืน", call("/api/heats")["heats"] and "eval" in call("/api/state"))
+    # รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง (รูปเพิ่มหลังสำรอง · โฟลเดอร์ของผลวัดที่ไม่มีแล้ว): ย้ายไปโฟลเดอร์สำรอง ไม่ติดไปกับไฟล์สำรองชุดต่อไป
+    ST1, ST2 = "measure_photos/5/20261205_000001_deadbeef.jpg", "measure_photos/77/20261205_000002_feedface.jpg"
+    for _f in (ST1, ST2):
+        (D / _f).parent.mkdir(parents=True, exist_ok=True)
+        (D / _f).write_bytes(b"\xff\xd8\xff stray")
+    i_ = call("/api/backup/upload?name=again.zip", "POST", raw=blob, ctype="application/zip")
+    r_ = call("/api/backup/restore", "POST", {"token": i_["token"]})
+    mv = Path((r_.get("photos_moved") or {}).get("dir") or T / "none")
+    ok("กู้คืน: รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึงย้ายไปโฟลเดอร์สำรอง (ไม่ลบ) รูปที่อ้างถึงอยู่ครบ",
+       (D / PH).is_file() and not (D / ST1).exists() and not (D / ST2).exists() and not (D / ST2).parent.exists()
+       and (r_.get("photos_moved") or {}).get("n") == 2 and (mv / "5" / Path(ST1).name).is_file()
+       and (mv / "77" / Path(ST2).name).is_file() and mv.parent == D / "backups", r_.get("photos_moved"))
+    z2 = zipfile.ZipFile(io.BytesIO(call("/api/backup", want_raw=True)))
+    ok("ไฟล์สำรองชุดต่อไปไม่มีรูปที่ไม่มีผลวัดอ้างถึง", PH in z2.namelist()
+       and not [n for n in z2.namelist() if n.startswith("measure_photos/") and n != PH and not n.endswith("/")],
+       [n for n in z2.namelist() if n.startswith("measure_photos")])
+    ok("รายการสำรองไม่นับโฟลเดอร์รูปที่ย้ายไว้", all(b["file"].endswith(".zip") for b in call("/api/app")["backups"]))
+    u_ = call("/api/backup/stage", "POST", {"file": r_["undo"]})
+    call("/api/backup/restore", "POST", {"token": u_["token"]})
+    ok("ย้อนกลับเป็นข้อมูลก่อนกู้คืนรอบนี้ได้ รูปที่อ้างถึงยังอยู่", abs(payload() - 6000) < 1e-6 and (D / PH).is_file(), payload())
 
     print("\n[5] ไฟล์ที่กู้คืนไม่ได้ต้องถูกปฏิเสธพร้อมเหตุผล และข้อมูลเดิมอยู่ครบ")
     seed_db = (SEED / "rrs.db").read_bytes()
@@ -331,8 +365,10 @@ try:
     info = call("/api/backup/upload?name=evil.zip", "POST", raw=evil, ctype="application/zip")
     call("/api/backup/restore", "POST", {"token": info["token"]})
     stray = [f for f in T.rglob("*") if f.name in ("evil.txt", "abs.txt", "up.txt")]
+    # ฐานข้อมูลในชุดนี้ไม่มีผลวัดที่ 9: รูปของผลวัดนั้นไม่ค้างในโฟลเดอร์ข้อมูล (ย้ายไปโฟลเดอร์สำรอง)
     ok("zip ของโฟลเดอร์ data รุ่นเก่ากู้คืนได้ และไฟล์ที่ชี้ออกนอกโฟลเดอร์ถูกทิ้ง",
-       (D / "certs" / "ok.pdf").is_file() and (D / "measure_photos" / "9" / "20261205_000000_00000001.jpg").is_file()
+       (D / "certs" / "ok.pdf").is_file() and not (D / "measure_photos" / "9").exists()
+       and any((D / "backups").glob("before_restore_photos_*/9/20261205_000000_00000001.jpg"))
        and not stray and abs(payload() - 1800) < 1e-6, f"{stray} {payload()}")
     left = [f.relative_to(D / "backups" / ".stage").as_posix() for f in (D / "backups" / ".stage").rglob("*")]
     ok("ไม่เหลือไฟล์พักหลังกู้คืน", not left, left[:8])

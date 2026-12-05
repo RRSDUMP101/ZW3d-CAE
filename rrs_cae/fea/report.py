@@ -123,17 +123,33 @@ def _measures(ms: list) -> str:
                 err += f'<br><span class="note">เทียบค่าเชิงเส้น {r["err_lin_pct"]:+.0f} %</span>'
             where = " ".join(x for x in (r.get("member_label"), r.get("where"), r.get("face"),
                                          (f'ทิศ {r["dir"]:g}°' if r.get("type") == "strain" and r.get("dir") else "")) if x)
-            note = " · ".join(x for x in (r.get("ref_label"), r.get("note"), (r.get("unload") or {}).get("text")) if x)
-            rows.append(f'<tr><td>{e(r["name"])}</td><td>{e(r["type_label"])}<br><span class="note">{e(note)}</span></td>'
+            # ข้อความยาว (ขอบเขตผนังตู้ หน้าตัดไม่สมมาตร ค่าค้าง) พิมพ์เต็มความกว้างตารางในแถวย่อย ไม่บีบในช่อง "วัดอะไร"
+            note = " · ".join(x for x in (r.get("note"), (r.get("unload") or {}).get("text")) if x)
+            ref = f'<br><span class="note">{e(r["ref_label"])}</span>' if r.get("ref_label") else ""
+            res_ = (f'<span class="t {"fail" if r["status"] == "fail" else "info"}" style="white-space:normal">{e(r["verdict"])}</span>' if r.get("verdict")
+                    else _tag(r["status"]))
+            rows.append(f'<tr><td>{e(r["name"])}</td><td>{e(r["type_label"])}{ref}</td>'
                         f'<td>{e(where)}</td><td class="r">{_num_or(r.get("measured"), d)} {e(r["unit"])}</td>'
                         f'<td class="r">{_num_or(r.get("model"), d)}</td><td class="r">{rng}</td><td class="r">{err}</td>'
-                        f'<td>{e(r.get("tol") or "")}</td><td>{_tag(r["status"])}</td></tr>')
+                        f'<td>{e(r.get("tol") or "")}</td><td>{res_}</td></tr>'
+                        + (f'<tr class="sub"><td></td><td colspan="8"><span class="note">{e(note)}</span></td></tr>' if note else ""))
         out.append(f'<p>{head}</p><table><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="r">วัดได้</th>'
                    f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด (โปรแกรม − วัดได้ จากช่วงที่คาด ถ้ามี)</th><th>เกณฑ์ยอมรับ</th>'
                    f'<th>ผล</th></tr>{"".join(rows)}</table>'
-                   f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>'
+                   f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด'
+                   + (f' · เทียบขอบเขตผนังตู้ที่ยังไม่ได้ปรับเทียบ {m["n_box"]} จุด (ข้อมูล ไม่นับผ่าน/ไม่ผ่าน)' if m.get("n_box") else "")
+                   + '</p>'
                    + _mphotos(m))
     return "".join(out)
+
+
+def _miss(p: dict) -> str:
+    """เหตุที่ไม่มีภาพในรายงาน: ไฟล์ใหญ่เกินจะฝังในรายงาน (ยังอยู่ในโปรแกรม) · ไฟล์หาย · บันทึกเป็นข้อความ"""
+    if not p.get("file"):
+        return "บันทึกเป็นข้อความ"
+    if p.get("why") == "big":
+        return "รูปใหญ่เกินกว่าจะพิมพ์ในรายงาน — ดูรูปในโปรแกรม (หน้าผลวัดจริง ปุ่ม \"รูป\")"
+    return "ไม่พบไฟล์รูป"
 
 
 def _mphotos(m: dict) -> str:
@@ -145,7 +161,7 @@ def _mphotos(m: dict) -> str:
     figs = "".join(
         f'<figure><img src="{e(p["src"])}" alt=""><figcaption>รูป {no}-{p["i"]}'
         f'{" · " + e(p["caption"]) if p.get("caption") else ""}</figcaption></figure>' if p.get("src") else
-        f'<figure class="miss"><div>{"ไม่พบไฟล์รูป" if p.get("file") else "บันทึกเป็นข้อความ"}</div><figcaption>รูป {no}-{p["i"]}'
+        f'<figure class="miss"><div>{_miss(p)}</div><figcaption>รูป {no}-{p["i"]}'
         f'{" · " + e(p["caption"]) if p.get("caption") else ""}</figcaption></figure>' for p in ps)
     return f'<p class="note"><b>รูปถ่ายประกอบผลวัด {no}</b> ({len(ps)} รูป)</p><div class="figs mphotos">{figs}</div>'
 

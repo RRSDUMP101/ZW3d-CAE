@@ -506,6 +506,19 @@ try:
     ok("รายงาน: พิมพ์รูปถ่ายประกอบผลวัดพร้อมคำอธิบาย (ฝังในหน้า)", f"รูปถ่ายประกอบผลวัด {pm['no']}" in rep_p
        and "ใบชั่ง 1234" in rep_p and "data:image/png;base64," in rep_p and "data:image/jpeg;base64," in rep_p
        and "/api/fea/measure/photo" not in rep_p)
+    # รูปใหญ่เกิน 2 MB ที่ไม่มีภาพย่อ (เบราว์เซอร์ย่อไม่ได้): รายงานบอกว่าใหญ่เกินจะพิมพ์ ไม่ใช่ "ไม่พบไฟล์รูป"
+    pm3 = long_post("/api/fea/measure", {"model_id": fm["id"], "rec": {**rs, "serial_no": "F-BIG"}})["measure"]
+    _rows = b"".join(b"\x00" + bytes(range(256)) * 11 + bytes((y_ * 13 + k_) % 256 for k_ in range(184)) for y_ in range(800))
+    _chk = lambda t, d: _st.pack(">I", len(d)) + t + d + _st.pack(">I", _zl.crc32(t + d) & 0xFFFFFFFF)
+    _big = (b"\x89PNG\r\n\x1a\n" + _chk(b"IHDR", _st.pack(">IIBBBBB", 1000, 800, 8, 2, 0, 0, 0))
+            + _chk(b"IDAT", _zl.compress(_rows, 0)) + _chk(b"IEND", b""))
+    bp = long_post("/api/fea/measure/photo", {"model_id": fm["id"], "id": pm3["id"], "caption": "BIGPHOTO", "data": _du(_big)})["photo"]
+    long_post("/api/fea/measure/compare", {"id": pm3["id"]})
+    rep_b = call(f"/api/fea/report?id={fm['id']}", raw=True).decode("utf-8")
+    _fig = rep_b[rep_b.rfind("<figure", 0, rep_b.index("BIGPHOTO")):rep_b.index("BIGPHOTO")]
+    ok("รายงาน: รูปเกิน 2 MB ไม่มีภาพย่อ บอกว่าใหญ่เกินจะพิมพ์ (ไม่ใช่ไม่พบไฟล์)", len(_big) > 2 * 1024 * 1024 and not bp.get("t")
+       and "รูปใหญ่เกินกว่าจะพิมพ์ในรายงาน" in _fig and "ไม่พบไฟล์รูป" not in _fig, _fig[:160])
+    call(f"/api/fea/measure?id={pm3['id']}", "DELETE")
     # ไฟล์สำรองฉบับเต็มมีรูป
     zb = call("/api/backup", raw=True)
     zn = _zf.ZipFile(_io.BytesIO(zb)).namelist()
@@ -648,8 +661,11 @@ try:
     cb = long_post("/api/fea/measure/compare", {"id": smb["measure"]["id"]})
     ok("ผลวัดท้ายตกของหางมีผนังตู้: เทียบกับขอบเขต และมีปุ่มปรับเทียบผนังตู้", "box" in cb["params"]
        and cb["rows"][0].get("box_range") and "ขอบเขต" in cb["rows"][0].get("note", ""), str(cb["rows"][0].get("box_range")))
+    ok("ผลวัดท้ายตกในขอบเขตผนังตู้ที่ยังไม่ปรับเทียบ: \"อยู่ในขอบเขต\" (ข้อมูล) ไม่ใช่ผ่าน ไม่นับในผ่าน x จาก n",
+       cb["rows"][0]["status"] == "info" and cb["rows"][0].get("verdict") == "อยู่ในขอบเขต" and cb["rows"][0].get("err_pct") is None
+       and cb["n"] == 0 and cb["n_box"] == 1 and cb["status"] == "info", str({k: cb[k] for k in ("status", "n", "n_box")}))
     cbx = long_post("/api/fea/measure/calibrate", {"id": smb["measure"]["id"], "param": "box"})
-    ok("ปรับเทียบผนังตู้ผ่าน API: ได้ตัวคูณในช่วง ที่มาเป็นเลขที่ผลวัด", cbx["ok"] and 0.001 <= cbx["spec"]["box"]["skin_E_factor"] <= 1
+    ok("ปรับเทียบผนังตู้ผ่าน API: ได้ตัวคูณในช่วง ที่มาเป็นเลขที่ผลวัด", cbx["ok"] and 1e-5 <= cbx["spec"]["box"]["skin_E_factor"] <= 1
        and cbx["spec"]["calib"]["box"]["no"] == smb["measure"]["no"], cbx.get("value") or cbx.get("msg"))
     fbc = long_post("/api/fea/run", {"id": fb["id"], "spec": cbx["spec"], "save": True, "detail": False})
     ok("หางมีผนังตู้ที่ปรับเทียบแล้ว: ผลบอก \"ปรับเทียบแล้ว\" ตัดสินที่แบบที่ปรับเทียบ", fbc["box"]["calibrated"]

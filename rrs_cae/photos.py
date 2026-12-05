@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 import secrets
 import shutil
@@ -171,8 +172,10 @@ def read(meas_id: int, name: str) -> tuple[bytes, str]:
     return f.read_bytes(), MIME[name.rsplit(".", 1)[1]]
 
 
-def data_url(meas_id: int, p: dict, limit: int = 2 * 1024 * 1024) -> str | None:
-    """รูปสำหรับพิมพ์ในรายงาน (ฝังในหน้า เปิดไฟล์รายงานที่บันทึกไว้ได้โดยไม่ต้องมีโปรแกรม) — ใช้ภาพย่อถ้ามี"""
+def embed(meas_id: int, p: dict, limit: int = 2 * 1024 * 1024) -> tuple[str | None, str | None]:
+    """รูปสำหรับพิมพ์ในรายงาน (ฝังในหน้า เปิดไฟล์รายงานที่บันทึกไว้ได้โดยไม่ต้องมีโปรแกรม) — ใช้ภาพย่อถ้ามี
+    คืน (data URL หรือ None, เหตุที่ไม่มีภาพ): "big" = มีไฟล์แต่ใหญ่เกินจะฝังในรายงาน · "missing" = หาไฟล์ไม่พบ"""
+    why = "missing"
     for k in ("t", "f"):
         n = p.get(k)
         if not n:
@@ -182,5 +185,43 @@ def data_url(meas_id: int, p: dict, limit: int = 2 * 1024 * 1024) -> str | None:
         except (ValueError, OSError):
             continue
         if len(b) <= limit:
-            return f"data:{mime};base64," + base64.b64encode(b).decode("ascii")
-    return None
+            return f"data:{mime};base64," + base64.b64encode(b).decode("ascii"), None
+        why = "big"
+    return None, why
+
+
+def data_url(meas_id: int, p: dict, limit: int = 2 * 1024 * 1024) -> str | None:
+    return embed(meas_id, p, limit)[0]
+
+
+def prune(con, dest: Path) -> int:
+    """หลังกู้คืน (2.13): ย้ายไฟล์รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง (และโฟลเดอร์ของผลวัดที่ไม่มีแล้ว) ไปไว้ที่ dest
+    ไม่ลบทิ้ง — กู้คืนย้อนกลับได้ (สำรองก่อนกู้คืนเก็บเฉพาะฐานข้อมูล) · ไม่ให้ไฟล์ที่ไม่มีใครอ้างถึงติดไปกับไฟล์สำรองชุดต่อไป
+    คืนจำนวนไฟล์ที่ย้าย"""
+    base = repo.DATA_DIR / "measure_photos"
+    if not base.is_dir():
+        return 0
+    keep: dict[str, set] = {}
+    for mid, raw in con.execute("SELECT id, photos FROM fea_measure"):
+        try:
+            ps = norm(json.loads(raw) if raw else [])
+        except ValueError:
+            ps = []
+        keep[str(int(mid))] = {p[k] for p in ps for k in ("f", "t") if p.get(k)}
+    moved = 0
+    for d in sorted(base.iterdir()):
+        if not d.is_dir():
+            continue
+        names = keep.get(d.name)
+        for f in sorted(d.iterdir()):
+            if f.is_file() and (names is None or f.name not in names):
+                to = dest / d.name / f.name
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), str(to))
+                moved += 1
+        try:
+            if names is None and not any(d.iterdir()):
+                d.rmdir()
+        except OSError:
+            pass
+    return moved

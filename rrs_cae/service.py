@@ -748,8 +748,8 @@ def fea_measure_photos_report(con, row: dict) -> list[dict]:
     """รูปของผลวัด 1 ชุดสำหรับรายงาน: ภาพฝังในหน้า + คำอธิบาย (ไฟล์หาย = บอกว่าหาย ไม่ล่ม)"""
     out = []
     for k, p in enumerate(_photos.norm(row.get("photos")), 1):
-        src = _photos.data_url(row["id"], p) if p.get("f") else None
-        out.append({"i": k, "src": src, "caption": p.get("caption") or "", "file": bool(p.get("f"))})
+        src, why = _photos.embed(row["id"], p) if p.get("f") else (None, None)
+        out.append({"i": k, "src": src, "caption": p.get("caption") or "", "file": bool(p.get("f")), "why": why})
     return out
 
 

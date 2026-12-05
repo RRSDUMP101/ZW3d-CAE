@@ -353,12 +353,12 @@ const FEA = (() => {
       return `<tr class="${r.status}"><td><b>${esc(r.name)}</b></td><td>${esc(r.type_label)}${r.ref_label ? `<br><small>${esc(r.ref_label)}</small>` : ""}</td>
         <td>${esc(where)}</td><td class="num">${r.measured == null ? "—" : f(r.measured, dd)} ${esc(r.unit)}</td>
         <td class="num">${r.model == null ? "—" : f(r.model, dd)}</td><td class="num">${rng}${r.inside != null ? `<br><small>${r.inside ? "อยู่ในช่วง" : "นอกช่วง"}</small>` : ""}</td>
-        <td class="num">${r.err_in_unit && r.err_abs != null ? `${r.err_abs >= 0 ? "+" : ""}${f(r.err_abs, dd)} ${esc(r.unit)}` : r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}${r.err_lin_pct != null ? `<br><small>เทียบค่าเชิงเส้น ${r.err_lin_pct >= 0 ? "+" : ""}${f(r.err_lin_pct, 0)} %</small>` : ""}</td><td>${esc(r.tol || "")}</td><td>${tag(r.status)}</td></tr>
+        <td class="num">${r.err_in_unit && r.err_abs != null ? `${r.err_abs >= 0 ? "+" : ""}${f(r.err_abs, dd)} ${esc(r.unit)}` : r.err_pct == null ? "—" : `${r.err_pct >= 0 ? "+" : ""}${f(r.err_pct, 1)} %`}${r.err_lin_pct != null ? `<br><small>เทียบค่าเชิงเส้น ${r.err_lin_pct >= 0 ? "+" : ""}${f(r.err_lin_pct, 0)} %</small>` : ""}</td><td>${esc(r.tol || "")}</td><td>${r.verdict ? `<span class="tag ${r.status === "fail" ? "fail" : "info"}">${esc(r.verdict)}</span>` : tag(r.status)}</td></tr>
         ${steps || r.note || r.unload ? `<tr class="sub"><td></td><td colspan="8"><small>${[steps && "ทีละขั้น (วัด / โปรแกรม): " + steps, r.note, r.unload && r.unload.text].filter(Boolean).map(esc).join(" · ")}</small></td></tr>` : ""}`;
     }).join("");
     return `<h4>เทียบกับโมเดล — ผลวัดเลขที่ ${esc(c.no)} วันที่ ${esc(c.date)} ${tag(c.status)}</h4>
       <p class="note">${esc(c.support_label)}${c.load_kg ? ` · ของทดสอบ ${n0(c.load_kg)} กก.` : ""} · ไม่คูณตัวคูณ · เกจตั้งศูนย์ก่อนวางของ
-        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · <b>คลาด</b> = โปรแกรม − วัดได้ (บวก = โปรแกรมสูงกว่า) คิดจากขอบช่วงที่คาดที่ใกล้สุด (อยู่ในช่วง = 0) หรือจากค่าโปรแกรมเมื่อไม่มีช่วง · เกณฑ์เป็นค่าคงที่ (เช่น ลูกบอล ±10 กก.) บอกคลาดเป็นหน่วยเดียวกับเกณฑ์ · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด
+        · <b>ช่วงที่คาด</b> = ค่าที่คาดว่าจะวัดได้จริง (แผ่นพื้นยุบมาก ขอบยึดแน่น–เลื่อนได้) · <b>คลาด</b> = โปรแกรม − วัดได้ (บวก = โปรแกรมสูงกว่า) คิดจากขอบช่วงที่คาดที่ใกล้สุด (อยู่ในช่วง = 0) หรือจากค่าโปรแกรมเมื่อไม่มีช่วง · เกณฑ์เป็นค่าคงที่ (เช่น ลูกบอล ±10 กก.) บอกคลาดเป็นหน่วยเดียวกับเกณฑ์ · ผ่านเกณฑ์ ${c.n - c.n_fail} จาก ${c.n} จุด${c.n_box ? ` · <b>เทียบขอบเขตผนังตู้ที่ยังไม่ได้ปรับเทียบ ${c.n_box} จุด</b> (ข้อมูล ไม่นับผ่าน/ไม่ผ่าน — ช่วงกว้างมาก อยู่ในช่วงยังไม่ได้แปลว่าโมเดลถูก ปรับเทียบ "ผนังตู้" ก่อน)` : ""}
         ${c.from_saved ? "· เก็บผลนี้ไว้พิมพ์ในรายงานแล้ว" : "· <b>เทียบกับค่าในฟอร์มที่ยังไม่บันทึก</b> — บันทึกผลวิเคราะห์ก่อนจึงพิมพ์ในรายงานได้"}</p>
       <div class="scroll"><table class="fea-tbl meas-res"><thead><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="num">วัดได้</th>
         <th class="num">โปรแกรม</th><th class="num">ช่วงที่คาด</th><th class="num">คลาด</th><th>เกณฑ์</th><th>ผล</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -373,7 +373,7 @@ const FEA = (() => {
       : x.before && x.after && x.before.rms_pct != null ? ` · ค่าคลาดเฉลี่ย ${f(x.before.rms_pct, 1)} % → ${f(x.after.rms_pct, 1)} %`
       : x.after && x.after.rms_pct != null ? ` · ค่าคลาดเฉลี่ยหลังปรับ ${f(x.after.rms_pct, 1)} %` : "";
     const bxt = x.param === "box" && x.ok && x.before && x.after ? ` · ท้ายตกของโมเดล (เสา + ขอบบน) ${f(x.before.tail_mm, 1)} → ${f(x.after.tail_mm, 1)} มม. · วัดได้ ${f(x.before.meas_mm, 1)} มม.`
-      + ` · ขอบเขต แผ่นผนังแข็งเต็มที่ ${f(x.before.stiff_mm, 1)} – แผ่นแทบไม่ช่วย ${f(x.before.soft_mm, 1)} มม.` : "";
+      + ` · ขอบเขต แผ่นผนังแข็งเต็มที่ ${f(x.before.stiff_mm, 1)} – แผ่นผนัง × ${x.before.soft_ef != null ? String(x.before.soft_ef) : "ต่ำสุด"} (แทบไม่ช่วย) ${f(x.before.soft_mm, 1)} มม.` : "";
     const wt = x.param === "weigh" && x.ok ? ` · น้ำหนักในโมเดล ${n0(x.total_before)} → ${n0(x.total_after)} กก.${x.ball_after != null ? ` · แรงกดลูกบอล ${n0(x.ball_before)} → ${n0(x.ball_after)} กก.` : ""}` : "";
     const cand = x.candidates ? `<br><small>ค่าคลาดเฉลี่ยของแต่ละทางเลือก: ${Object.entries(x.candidates).map(([k, v]) => `${esc(k)} ${f(v, 1)} %`).join(" · ")}</small>` : "";
     if (!x.ok) return `<div class="${x.mismatch ? "failbar" : "warnbar"}"><b>${esc(x.label || "")}: ไม่ปรับ</b> — ${esc(x.msg || "")}${cand}</div>`;
@@ -627,7 +627,7 @@ const FEA = (() => {
   async function measCal(param) {
     const c = st.meas.cmp;
     if (!c) return;
-    st.work = "กำลังปรับเทียบ…"; renderDocs();
+    st.work = param === "box" ? "กำลังปรับเทียบผนังตู้… (คำนวณหลายรอบ แบบใหญ่อาจใช้เวลา 1–2 นาที)" : "กำลังปรับเทียบ…"; renderDocs();
     try { st.meas.cal = await post("/api/fea/measure/calibrate", isSaved() ? { id: c.id, param } : { id: c.id, param, spec: st.spec }); }
     catch (e) { toast(e.message, 7000); }
     st.work = ""; renderDocs(); showView(".meas");
@@ -1111,7 +1111,7 @@ const FEA = (() => {
         + fld("ขอบบนผนัง (ว่าง = ไม่มี)", X("box.top", "box 50x50x2.3")) + fld("วัสดุ", M("box.mat"))
         + fld("คิดผนังแบบ", `<select data-p="box.skin_shear" data-t="txt">${Object.entries(BOX_SHEAR).map(([k_, t_]) =>
             `<option value="${k_}" ${k_ === (gp(s, "box.skin_shear") || "skin") ? "selected" : ""}>${esc(t_)}</option>`).join("")}</select>`, "full")
-        + fld("ตัวคูณความแข็งแผ่นผนัง (0.001–1)", N("box.skin_E_factor", ""))
+        + fld("ตัวคูณความแข็งแผ่นผนัง (0.00001–1)", N("box.skin_E_factor", ""))
         + `<p class="cmd-note">ผนังข้างยืนบนขอบพื้นสองข้าง: เสาเป็นคานตั้ง ขอบบนเป็นคานตามยาว แผ่นผนังเป็นแผ่น — น้ำหนักของผนังส่วนนี้หักออกจากรายการน้ำหนักตู้/ส่วนที่ไม่อยู่ในโมเดลให้เอง ไม่นับซ้ำ
           · ยังไม่ได้ปรับเทียบ = ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน) และแสดง<b>ขอบเขต</b>เมื่อแผ่นผนังช่วยรับเต็มที่ (ตัวคูณ 1) — ช่วงนี้ไม่ใช่คำตัดสิน
           · ตัวคูณได้จากการปรับเทียบ "ผนังตู้" กับท้ายตกที่วัดจากหางจริง ไม่ต้องกรอกเอง${s.calib && s.calib.box ? " · <b>ปรับเทียบแล้ว</b>" : ""}</p>`, !!bxOn);
@@ -1629,7 +1629,8 @@ const FEA = (() => {
     "rails.sec": "rail", "rails.spacing": "rail", "spine.sec": "spine", "edge.sec": "edge", "edge.front": "edge", "edge.rear": "edge",
     "inner.sec": "inner", "lower.sec": "lower", "lower.x": "lower", "sides.top": "top", "sides.post": "post", "sides.t": "side",
     "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar",
-    "tow.axle_x": "decor", "tow.hanger_dx": "decor", "tow.equalizer": "decor" };
+    "tow.axle_x": "decor", "tow.hanger_dx": "decor", "tow.equalizer": "decor",
+    "box.post": "box_post", "box.pitch": "box_post", "box.top": "box_top", "box.skin_t": "box_skin", "box.h": "box_post" };
   const UNDER = { cross: 1, rail: 1, spine: 1, inner: 1, lower: 1, drawbar: 1, cyl: 1, decor: 1 };
   const DIMC = [200, 205, 212], HLC = "#1565d8";
   const across = (a, c) => Math.abs(a[0] - c[0]) < 1 && Math.abs(a[1] - c[1]) > 1;      // ท่อนตามแนวขวาง
@@ -2306,7 +2307,10 @@ const FEA = (() => {
   /* ต้นไม้ในแผงซ้ายเมื่ออยู่หน้า FEA: ขนาด ชิ้นส่วน ผลแต่ละกรณี และแบบที่บันทึก — คลิกเพื่อแก้ค่าหรือดูบนภาพ */
   const TREE_PARTS = [["cross.sec", "คานขวาง"], ["rails.sec", "คานยาว"], ["spine.sec", "คานกลาง"], ["edge.sec", "คานขอบข้าง"], ["inner.sec", "คานยาวคู่ใน"],
     ["lower.sec", "คานขวางล่าง"], ["sides.top", "ขอบบนฝา"], ["sides.post", "เสาฝา"], ["front.top", "ขอบบนหน้าโปร"], ["lift.cyl_sec", "คานรับหัวกระบอก"],
-    ["tow.drawbar", "คันลาก"], ["tow.cross", "คานรับคันลาก"]];
+    ["tow.drawbar", "คันลาก"], ["tow.cross", "คานรับคันลาก"], ["box.post", "เสาผนังตู้"], ["box.top", "ขอบบนผนังตู้"]];
+  // ผนังตู้หางลาก (2.13): แสดงเสาและขอบบนผนังในต้นไม้เฉพาะเมื่อคิดผนังเป็นโครงสร้าง (เสามีระยะห่างต่อท้าย)
+  const boxOn = s => !!(s.kind === "trailer" && s.box && s.box.enabled !== false && s.box.skin_shear !== "none");
+  const treeVal = (s, p) => p === "box.post" && s.box && s.box.pitch ? `${gp(s, p)} @${n0(s.box.pitch)}` : gp(s, p);
   function tree() {
     const s = st.spec, r = st.res;
     if (!s) return "";
@@ -2314,7 +2318,8 @@ const FEA = (() => {
     const size = node("fea:e:L", "body", "พื้น ยาว × กว้าง", `${n0(s.L)}×${n0(s.W)}`, null, "", "ic-steel")
       + node("fea:e:floor.t", "shell", "แผ่นพื้น", `${esc(s.floor.t)} mm · ${esc(s.floor.mat || "SS400")}`, null, "", "ic-blue")
       + node("fea:e:payload_kg", "cargo", "น้ำหนักบรรทุกพิกัด", `${n0(s.payload_kg)} kg`, null, "", "ic-amber");
-    const parts = TREE_PARTS.filter(([p]) => gp(s, p)).map(([p, lab]) => node("fea:e:" + p, "mesh", lab, esc(gp(s, p)), null, "", "ic-steel")).join("");
+    const parts = TREE_PARTS.filter(([p]) => gp(s, p) && (!p.startsWith("box.") || boxOn(s)))
+      .map(([p, lab]) => node("fea:e:" + p, "mesh", lab, esc(treeVal(s, p)), null, "", "ic-steel")).join("");
     const cases = r ? node("fea:c:" + ENV, "matrix", "ภาพรวมทุกกรณี", tg(r.status), null, st.view.case === ENV ? "here" : "", "ic-green")
       + r.cases.map(c => node("fea:c:" + c.key, "stress", esc(c.title), c.advisory ? "ข้อมูล" : tg(c.status), null, st.view.case === c.key ? "here" : "")).join("") : "";
     const saved = st.models.map(m => node("fea:m:" + m.id, "study", esc(m.name), tg(m.status), null, m.id === st.id ? "here" : "", "ic-blue")).join("");

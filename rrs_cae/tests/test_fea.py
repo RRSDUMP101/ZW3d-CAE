@@ -1978,7 +1978,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.12")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.13")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2146,14 +2146,27 @@ ok("ผนังตู้: ขอบเขตเรียงถูก — แผ
 near("ผนังตู้: ค่าที่ตัดสิน = แบบเสา + ขอบบน (ท้ายตก พาเลท)", _bxv(_bo, "pallet", key="tail_drop"), _bxv(_bf, "pallet", key="tail_drop"), 0.01)
 near("ผนังตู้: ค่าที่ตัดสิน = แบบเสา + ขอบบน (คานยาว วิ่ง)", _bxv(_bo, "road"), _bxv(_bf, "road"), 0.01)
 near("ผนังตู้: ขอบเขต = แบบแผ่นผนังช่วยรับเต็มที่ (ท้ายตก พาเลท)", _bsm["tail_drop"]["skin"], _bxv(_bk, "pallet", key="tail_drop"), 0.01)
-ok("ผนังตู้: ช่วงมีป้าย \"ขอบเขต\" และ \"ค่าที่คาดว่าจะวัดได้จริง\" ไม่ใช่คำตัดสิน",
-   all("ขอบเขต" in k["sub"] and "ค่าที่คาดว่าจะวัดได้จริง" in k["sub"] for c in _bo["cases"] for k in c["checks"]
-       if k.get("bound", {}).get("kind") == "box")
+ok("ผนังตู้: ท้ายตกมีป้าย \"ขอบเขต\" (รวมน้ำหนักหางเอง) · ความเค้นเป็น \"ช่วงโดยประมาณ\" ไม่ใช่คำตัดสิน",
+   all(("ขอบเขต" in k["sub"] and "รวมท้ายตกจากน้ำหนักหางเอง" in k["sub"]) if k["key"] == "tail_drop"
+       else ("ช่วงโดยประมาณ" in k["sub"] and "ไม่ใช่ขอบเขตแน่นอน" in k["sub"])
+       for c in _bo["cases"] for k in c["checks"] if k.get("bound", {}).get("kind") == "box")
+   and "ขอบเขตที่คาดว่าจะวัดได้จริง" in _bo["box_note"]
    and any(k.get("bound", {}).get("kind") == "box" and k["part"] == "rail" for c in _bo["cases"] for k in c["checks"])
    and "ยังไม่ใช่คำตัดสิน" in _bo["box_note"] and not _bsm["calibrated"] and _bsm["judged"] == "frame")
 ok("ผนังตู้: มีเสาและขอบบนในผลตรวจ · แผ่นผนัง 0.7 มม. ระยะเสา 600 เตือนว่าน่าจะโก่ง (ข้อมูล ไม่ตัดสิน)",
    any(k["part"] == "box_post" for k in _bo["cases"][0]["checks"]) and any(k["part"] == "box_top" for k in _bo["cases"][0]["checks"])
    and _bsm["skin"]["buckle"] and "โก่ง" in _bsm["skin"]["text"] and "โก่ง" in _bo["box_note"], str(_bsm.get("skin", {}).get("tau_cr")))
+
+# 2.13 ตรวจทาน: "ค่าที่คาดว่าจะวัดได้จริง" ของท้ายตก = ส่วนจากของที่วาง (กล้องระดับตั้งศูนย์ตอนหางเปล่า) ไม่รวมน้ำหนักหางเอง
+_bpl = next(c for c in _bo["cases"] if c["key"] == "pallet")
+_lr = _bpl["trailer"]["tail_drop_live_range"]
+_lrt = f"{_lr[0]:,.1f} ถึง {_lr[1]:,.1f} มม."
+ok("ผนังตู้: กล่องผนังตู้บอกขอบเขตท้ายตกที่วัดได้จริง = ส่วนจากของที่วาง (tail_drop_live_range) ไม่ใช่ค่ารวมน้ำหนักหางเอง",
+   _lrt in _bo["box_note"] and _lr[1] < _bpl["trailer"]["tail_drop"] - 1.0 and _bsm["tail_drop"]["live_range"] == _lr
+   and abs(_lr[1] - _bpl["trailer"]["tail_drop_live"]) < 1e-9, f'{_lrt} · {_bo["box_note"][:200]}')
+_btd = next(k for k in _bpl["checks"] if k["key"] == "tail_drop")
+ok("ผนังตู้: แถวท้ายตก (พาเลท) บอกค่ากล้องระดับเป็นขอบเขตจากของที่วาง ไม่ใช่ค่าเดียวของแบบเสา + ขอบบน",
+   f"ควรได้ราว {_lr[0]:.1f}–{_lr[1]:.1f} มม." in _btd["sub"] and "ขอบเขต" in _btd["sub"], _btd["sub"][-200:])
 
 # (3) น้ำหนัก: ผนังในโมเดลหักออกจากส่วนที่ไม่อยู่ในโมเดล — น้ำหนักหางเท่ากันทุกแบบการคิดผนัง (ไม่นับซ้ำ)
 _bm = {nm: body.analyze(sp_, detail=False, bounds=False)["mass"] for nm, sp_ in (
@@ -2217,10 +2230,18 @@ _bt05 = _btail(ms._box_over(_bn, None, 0.05))
 _BREC["points"][0]["values"] = [round(_bt05, 4)]
 ok("ปรับเทียบผนังตู้: มีให้เลือกเมื่อมีจุดท้ายตกเทียบเส้นหัวลาก–เพลา", "box" in ms.params_for(_bn, ms.clean(_BREC, _bn)))
 _bc = ms.calibrate(_BXS, _BREC, "box", mid=7)
-ok("ปรับเทียบผนังตู้: หาตัวคูณที่ใส่ไว้ (0.05) กลับมาได้ภายใน 3 %", _bc["ok"] and abs(_bc["ef"] / 0.05 - 1) < 0.03
+ok("ปรับเทียบผนังตู้: หาตัวคูณที่ใส่ไว้ (0.05) กลับมาได้ภายใน 3 % ไม่เกิน 10 รอบคำนวณ (เดิม 12+)",
+   _bc["ok"] and abs(_bc["ef"] / 0.05 - 1) < 0.03 and _bc["iterations"] <= 10
    and _bc["spec"]["box"]["skin_shear"] == "skin" and abs(_bc["spec"]["box"]["skin_E_factor"] - _bc["ef"]) < 1e-9
    and _bc["spec"]["calib"]["box"]["ef"] == _bc["ef"], str({k: v for k, v in _bc.items() if k != "spec"})[:300])
+ok("ปรับเทียบผนังตู้: คำเตือนบอกตามผลที่คำนวณ — ท้ายตกต่ำกว่าเสา + ขอบบนมาก = อาศัยแผ่นผนังช่วยรับ (ไม่ใช่ \"ใกล้แบบเสา + ขอบบน\")",
+   any("อาศัยแผ่นผนังช่วยรับ" in w_ for w_ in _bc["warn"]) and not any("ใกล้แบบเสา + ขอบบน" in w_ for w_ in _bc["warn"]), str(_bc["warn"]))
 _bca = body.analyze(_bc["spec"], detail=False)
+_bat = next(a["t"] for a in _bca["assumptions"] if a.get("k") == "box")
+ok("ปรับเทียบผนังตู้แล้ว: สมมติฐานและกล่องผนังตู้ไม่ใช้คำของขอบเขต (ขอบเขตแข็ง · อยู่ระหว่างสองแบบ)",
+   "ตัดสินที่แบบที่ปรับเทียบแล้ว" in _bat and "ขอบเขตแข็ง" not in _bat and "ตัดสินที่เสา + ขอบบน" not in _bat
+   and "ขอบเขตแข็ง" not in _bca["box_note"] and "ระหว่างสองแบบ" not in (_bca["box"].get("skin") or {}).get("text", "")
+, _bat[:160])
 ok("ปรับเทียบผนังตู้แล้ว: ตัดสินที่แบบที่ปรับเทียบ ขึ้น \"ปรับเทียบแล้ว\" ไม่แสดงช่วงขอบเขตอีก",
    _bca["box"]["calibrated"] and "ปรับเทียบแล้ว" in _bca["box_note"] and _bca["box"]["judged"] == "skin"
    and not any(k.get("bound", {}).get("kind") == "box" for c in _bca["cases"] for k in c["checks"])
@@ -2232,6 +2253,20 @@ ok("ปรับเทียบผนังตู้แล้ว: ตารา�
 _bcu = ms.compare(_BXS, _BREC)
 ok("ยังไม่ปรับเทียบ: ตารางเทียบแสดงขอบเขต แผ่นผนังช่วยรับ – เสา + ขอบบน", "box_range" in _bcu["rows"][0]
    and _bcu["rows"][0]["box_range"]["skin"] < _bcu["rows"][0]["box_range"]["frame"] and "ขอบเขต" in _bcu["rows"][0]["note"])
+ok("ยังไม่ปรับเทียบ: ค่าที่วัดในขอบเขต = \"อยู่ในขอบเขต\" (ข้อมูล) ไม่ใช่ผ่าน ไม่นับในผ่าน x จาก n · คลาดว่าง",
+   _bcu["rows"][0]["status"] == "info" and _bcu["rows"][0]["verdict"] == "อยู่ในขอบเขต" and _bcu["rows"][0]["err_pct"] is None
+   and _bcu["n"] == 0 and _bcu["n_fail"] == 0 and _bcu["n_box"] == 1 and _bcu["status"] == "info",
+   str({k: _bcu[k] for k in ("status", "n", "n_fail", "n_box")}))
+_brx = copy.deepcopy(_BREC)
+_brx["points"][0]["values"] = [round(_bcu["rows"][0]["box_range"]["frame"] * 1.5, 3)]
+_bcx = ms.compare(_BXS, _brx)
+ok("ยังไม่ปรับเทียบ: นอกขอบเขตเกินเกณฑ์ = ไม่ผ่าน ป้าย \"นอกขอบเขต — แบบกับของจริงไม่ตรงกัน\"",
+   _bcx["rows"][0]["status"] == "fail" and _bcx["rows"][0]["verdict"].startswith("นอกขอบเขต") and _bcx["n_fail"] == 1
+   and _bcx["n_box"] == 0, str(_bcx["rows"][0].get("verdict")))
+_rmh = __import__("rrs_cae.fea.report", fromlist=["x"])._measures([{**_bcu, "no": "RRS-M-0001"}])
+ok("รายงาน: ข้อความยาวของจุดวัดพิมพ์เต็มความกว้างตาราง (แถวย่อย) ไม่บีบในช่อง \"วัดอะไร\" · ผลเป็น \"อยู่ในขอบเขต\"",
+   '<tr class="sub"><td></td><td colspan="8"><span class="note">หางมีผนังตู้ยังไม่ได้ปรับเทียบ' in _rmh
+   and "อยู่ในขอบเขต" in _rmh and "เทียบขอบเขตผนังตู้ที่ยังไม่ได้ปรับเทียบ 1 จุด" in _rmh, _rmh[:300])
 for _mv, _w in ((_bt05 * 8, "มากกว่าโมเดลที่อ่อนที่สุด"), (_bt05 * 0.2, "น้อยกว่าโมเดลที่แผ่นผนังแข็งเต็มที่")):
     _BREC["points"][0]["values"] = [round(_mv, 3)]
     _bx_ = ms.calibrate(_BXS, _BREC, "box")
@@ -2242,6 +2277,17 @@ _bfr = ms.calibrate(_BXS, _BREC, "box")
 ok("ปรับเทียบผนังตู้: ท้ายตกเท่าแบบเสา + ขอบบน = แผ่นผนังไม่ช่วยรับ (ตัดสินที่เสา + ขอบบน บันทึกที่มา)",
    _bfr["ok"] and _bfr["spec"]["box"]["skin_shear"] == "frame" and "box" in _bfr["spec"]["calib"]
    and "ปรับเทียบแล้ว" in body.analyze(_bfr["spec"], detail=False)["box_note"], str(_bfr.get("value")))
+
+# 2.13 ตรวจทาน: ตัวคูณต่ำสุดต่อถึงแบบเสา + ขอบบน · ค่าที่วัดระหว่างตัวคูณ 0.001 กับเสา + ขอบบน ปรับเทียบได้ตรง ไม่ติดที่ 0.001
+_btf = _btail({"box": {"skin_shear": "frame"}})
+_btm = _btail(ms._box_over(_bn, None, body.BOX_EF_MIN))
+near("ผนังตู้: แผ่นผนัง × ตัวคูณต่ำสุด ≈ แบบเสา + ขอบบน (ท้ายตก มม.)", _btm, _btf, 1.0)
+_bt3 = _btail(ms._box_over(_bn, None, 0.001))
+_BREC["points"][0]["values"] = [round((_bt3 + _btf) / 2, 3)]
+_bmid = ms.calibrate(_BXS, _BREC, "box")
+ok("ปรับเทียบผนังตู้: ท้ายตกระหว่างตัวคูณ 0.001 กับเสา + ขอบบน ได้ตัวคูณต่ำกว่า 0.001 ที่ท้ายตกตรงค่าที่วัด",
+   _bmid["ok"] and _bmid["ef"] < 0.001 and abs(_bmid["after"]["tail_mm"] - _BREC["points"][0]["values"][0]) < 0.05
+   and "1e-" not in _bmid["value"], str({k: _bmid.get(k) for k in ("ef", "after", "value", "warn")})[:300])
 
 # (6) ใบชั่งกับผนังตู้: น้ำหนักหางเปล่าหลังปรับ = ที่ชั่งได้ (ผนังที่อยู่ในโมเดลไม่ถูกนับซ้ำ)
 _bw = ms.weigh_calibrate({**_BXS, "extra_kg": 100}, {"total": 1400, "date": "2026-12-01"})
