@@ -330,7 +330,9 @@ try:
     ok("กู้คืน: รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึงย้ายไปโฟลเดอร์สำรอง (ไม่ลบ) รูปที่อ้างถึงอยู่ครบ",
        (D / PH).is_file() and not (D / ST1).exists() and not (D / ST2).exists() and not (D / ST2).parent.exists()
        and (r_.get("photos_moved") or {}).get("n") == 2 and (mv / "5" / Path(ST1).name).is_file()
-       and (mv / "77" / Path(ST2).name).is_file() and mv.parent == D / "backups", r_.get("photos_moved"))
+       and (mv / "77" / Path(ST2).name).is_file()
+       # Windows: โฟลเดอร์ชั่วคราวอาจเป็นชื่อย่อ 8.3 (RUNNER~1) ส่วนโปรแกรมรายงานชื่อเต็ม — เทียบที่ตั้งจริง
+       and mv.parent.resolve() == (D / "backups").resolve(), r_.get("photos_moved"))
     z2 = zipfile.ZipFile(io.BytesIO(call("/api/backup", want_raw=True)))
     ok("ไฟล์สำรองชุดต่อไปไม่มีรูปที่ไม่มีผลวัดอ้างถึง", PH in z2.namelist()
        and not [n for n in z2.namelist() if n.startswith("measure_photos/") and n != PH and not n.endswith("/")],
