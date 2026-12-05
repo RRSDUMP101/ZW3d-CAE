@@ -238,12 +238,12 @@ add-on เขียน `rrs_zw3d_report.ini` ไว้ข้างแพ็ก�
 
 ```
 python -m rrs_cae.tests.test_calc    # สูตรคำนวณ 29 ข้อ
-python -m rrs_cae.tests.test_fea     # ตัวแก้ RRS FEA เทียบสูตรตำรา ผู้ช่วย การนำเข้าแบบ ผลวัดจริง และ CalculiX 414 ข้อ (ไม่มี ccx ข้ามข้อที่ต้องใช้)
-python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 151 ข้อ
+python -m rrs_cae.tests.test_fea     # ตัวแก้ RRS FEA เทียบสูตรตำรา ผู้ช่วย การนำเข้าแบบ ผลวัดจริง และ CalculiX 493 ข้อ (ไม่มี ccx ข้ามข้อที่ต้องใช้)
+python -m rrs_cae.tests.test_api     # API ทั้งเส้นทาง 193 ข้อ
 python -m rrs_cae.tests.test_persist # ข้อมูลยังอยู่หลังปิดแล้วเปิดใหม่
 python -m rrs_cae.tests.test_zw3d    # แพ็กเกจและรายงาน ZW3D 2027 (28 ข้อ, 33 ข้อเมื่อตั้ง ZW3D_API_INCLUDE)
 python -m rrs_cae.tests.test_launch  # เปิดแบบแอป Mac: รันเบื้องหลัง คลิกซ้ำ ปิดจากเมนู (macOS/Linux)
-python -m rrs_cae.tests.test_system  # ติดตั้ง อัปเดต สำรอง กู้คืน (54 ข้อ)
+python -m rrs_cae.tests.test_system  # ติดตั้ง อัปเดต สำรอง กู้คืน (60 ข้อ)
 ```
 
 ทดสอบไฟล์ .exe หรือแอป Mac ได้ด้วยชุดเดียวกัน โดยตั้ง `RRS_CAE_EXE` เป็นพาธไฟล์ .exe
