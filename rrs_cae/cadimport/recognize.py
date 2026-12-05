@@ -483,8 +483,8 @@ def _box_find(solids: list, plate, up: int, ax_x: int, ax_y: int, L: float, W: f
     มีตู้ = ผิวหลังคากว้างอย่างน้อย 30 % ของพื้น หรือผิวผนังสูงตั้งแต่ BOX_WALL_H ครอบทั้งสองข้างอย่างน้อยครึ่งความยาว
     ชิ้นของตู้ = ชิ้นที่ยังไม่ได้จัดบทบาท อยู่เหนือพื้น (ไม่ห้อยใต้พื้น) ในกรอบของตู้ และอยู่ชิดผนังหรือใต้หลังคา
     — ของบนพื้นกลางตู้ ชิ้นหน้าตู้ (กล่องเครื่องมือ) บังโคลน ล้อ ยังเป็นชิ้นอื่นตามเดิม
-    คืน {"h", "skin_t", "roof_t", "post", "pitch", "kg" (ใส่ทีหลังใน recognize), "n", "from_file"} หรือ None ถ้าไม่มีตู้
-    ตู้ยังไม่ได้เป็นโครงสร้างในโมเดล: น้ำหนักทั้งหมดวางรอบขอบพื้น (โครงล่างรับน้ำหนักตู้เต็ม ๆ ตู้ไม่ช่วยรับแรง)
+    คืน {"h", "skin_t", "roof_t", "post", "pitch", "top", "kg" (ใส่ทีหลังใน recognize), "n", "from_file"} หรือ None ถ้าไม่มีตู้
+    ผนังข้าง เสา ขอบบน เป็นโครงสร้างในโมเดลได้ (body.box_model) · น้ำหนักส่วนที่เหลือ (หลังคา ผนังหน้า-ท้าย ประตู) วางรอบขอบพื้น
     """
     roof, side, ends = [], {-1: [], 1: []}, []
     for s in solids:
@@ -566,8 +566,58 @@ def _box_find(solids: list, plate, up: int, ax_x: int, ax_y: int, L: float, W: f
             xs = [x for i, x in enumerate(xs) if i == 0 or x - xs[i - 1] > 30]
             gaps += [b - a for a, b in zip(xs, xs[1:])]
         pitch = int(round(float(np.median(gaps)))) if gaps else None
+    # ขอบบนผนัง: ชิ้นยาวตามผนังข้างอย่างน้อย 60 % ของความยาว อยู่ช่วงบนของผนัง หน้าตัดไม่ใหญ่ (ไม่ใช่แผ่นผนัง/หลังคา)
+    # หลายขนาด (ขอบบน ฉากยึดหลังคา คิ้ว) = เลือกขนาดที่ เนื้อเหล็ก × ความยาว มากที่สุด (ชิ้นหลักที่รับแรง)
+    from ..fea import sections as sx
+    tops: dict[str, float] = {}
+    for s in members:
+        ext = s["hi"] - s["lo"]
+        if not (s["t"] and float(ext[ax_x]) >= 0.6 * L and float(ext[ax_y]) <= 200 and float(ext[up]) <= 300
+                and s["z"][1] >= top + 0.7 * h and (s["y"][0] <= ey0 + 250 or s["y"][1] >= ey1 - 250)):
+            continue
+        try:
+            sec = _section(s, ax_x, ax_y, up)["sec"]
+        except (ValueError, IndexError, KeyError):
+            continue
+        try:
+            area = sx.parse(sec).A
+        except ValueError:
+            continue
+        tops[sec] = tops.get(sec, 0.0) + area * float(ext[ax_x])
+    rail = max(tops, key=tops.get) if tops else None
     return {"h": int(round(h)), "skin_t": thick(walls) or thick(ends), "roof_t": thick(roof), "post": post, "pitch": pitch,
-            "kg": 0, "n": len(members), "from_file": True}
+            "top": rail, "kg": 0, "n": len(members), "from_file": True}
+
+
+def _box_struct(box: dict, kind: str, L: float, warnings: list) -> bool:
+    """ตั้งค่าผนังตู้ให้เป็นโครงสร้างในโมเดล (2.13 ขั้น 2) เมื่อค่าที่อ่านจากแบบใช้ได้ — คืน True ถ้าคิดผนังเป็นโครงสร้าง
+
+    หางลาก + มีเสา + สูง/หนาอยู่ในช่วงที่โปรแกรมรับได้ = คิด (ตัดสินที่เสา + ขอบบน แสดงขอบเขตแผ่นผนังช่วยรับ)
+    ไม่ครบ = คิดเป็นน้ำหนักอย่างเดียวเหมือนเดิม และบอกเหตุผล (ติ๊กในฟอร์มได้หลังใส่ค่าให้ครบ)"""
+    from ..fea import sections as sx
+    box.update({"skin_shear": "skin", "skin_E_factor": 1.0, "mat": "SS400"})
+    why = []
+    if kind != "trailer":
+        why.append("คิดผนังตู้เป็นโครงสร้างได้เฉพาะหางลาก")
+    if not box.get("post") or not box.get("pitch") or not 100 <= float(box["pitch"]) <= L:
+        why.append("ไม่พบเสาผนังตู้ที่ใช้ได้")
+    if not 300 <= float(box.get("h") or 0) <= 4000:
+        why.append(f"ความสูงผนัง {box.get('h')} มม. อยู่นอกช่วง 300–4,000")
+    if not 0.3 <= float(box.get("skin_t") or 0) <= 6:
+        why.append(f"ความหนาผิวผนัง {box.get('skin_t')} มม. อยู่นอกช่วง 0.3–6")
+    for k in ("post", "top"):
+        if box.get(k):
+            try:
+                sx.parse(str(box[k]))
+            except ValueError:
+                box[k] = None
+                if k == "post":
+                    why.append("หน้าตัดเสาผนังตู้อ่านไม่ได้")
+    box["enabled"] = not why
+    if why and kind == "trailer":
+        warnings.append("ผนังตู้ยังคิดเป็นน้ำหนักอย่างเดียว: " + " · ".join(why)
+                        + " — ใส่ค่าในหัวข้อ \"ผนังตู้\" ของฟอร์มแล้วติ๊ก \"คิดผนังตู้เป็นโครงสร้าง\"")
+    return not why
 
 
 def _fascia(sec: str | None) -> bool:
@@ -1195,14 +1245,19 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         # ตู้จากแบบ (2.13): น้ำหนักทั้งตู้เป็นรายการแยก วางรอบขอบพื้น (ผนังยืนบนขอบพื้น หลังคาถ่ายลงผนัง) — ไม่นับซ้ำกับ extra_kg
         # ขั้นนี้ตู้ยังไม่ช่วยรับแรง: โครงล่างรับน้ำหนักตู้ทั้งหมด ผลของโครงล่างจึงเป็นขอบบน (ของจริงผนังตู้ช่วยให้แข็งขึ้น)
         box["kg"] = ri(mass_info["box_kg"])
+        box_struct = _box_struct(box, kind, L, warnings)
         spec["box"] = box
         spec["extra_items"] = [{"kg": box["kg"], "x0": 0, "x1": ri(L), "at": "ring", "label": BOX_LABEL, "src": "box"}]
         warnings.append(f"พบตู้ในแบบ {box['n']:,} ชิ้น หนัก {box['kg']:,} กก.: สูงภายใน {box['h']:,} มม. · ผิวผนังหนา {box['skin_t']} มม."
                         + (f" · หลังคาหนา {box['roof_t']} มม." if box.get("roof_t") else "")
                         + (f" · เสา/เหล็กเสริมผนัง {box['post']}" + (f" ห่างกันราว {box['pitch']:,} มม." if box.get("pitch") else "")
                            if box.get("post") else "")
-                        + " — ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว ยังไม่คิดให้ผนังตู้ช่วยรับแรง "
-                          "ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้)")
+                        + (f" · ขอบบนผนัง {box['top']}" if box.get("top") else "")
+                        + (" — ผนังข้างเป็นโครงสร้างในโมเดล: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) "
+                           "และแสดงขอบเขตเมื่อแผ่นผนังช่วยรับเต็มที่ ปรับเทียบได้จากท้ายตกที่วัด "
+                           "· น้ำหนักส่วนที่เหลือ (หลังคา ผนังหน้า-ท้าย ประตู) วางรอบขอบพื้น" if box_struct
+                           else " — ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว ยังไม่คิดให้ผนังตู้ช่วยรับแรง "
+                                "ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้)"))
     if kind == "trailer":
         walls = bool(box) or any(s["z"][1] > 300 for s in solids
                                  if s["role"] not in ("floor", "skip") and "z" in s and s.get("view") != "wheel")

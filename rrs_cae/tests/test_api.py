@@ -492,9 +492,30 @@ try:
     ok("นำเข้าหางลากตู้ทึบ: พื้นหนาตามแผ่นพื้นจริง และมีข้อมูลตู้", not sx_["error"] and abs(bx["spec"]["floor"]["t"] - 3.0) < 1e-6
        and bx["spec"]["box"]["from_file"] and bx["info"]["box_n"] > 0, str(sx_["error"] or bx["spec"].get("box")))
     bf = long_post("/api/fea/run", {"spec": {**bx["spec"], "mesh": 100}, "detail": False})
-    ok("หางลากตู้ทึบ: วิเคราะห์ได้ และน้ำหนักตู้อยู่ในผลเป็นรายการวางรอบขอบ",
-       bf["status"] in ("pass", "marginal", "fail") and any(e["at"] == "ring" and abs(e["kg"] - bx["spec"]["box"]["kg"]) < 0.5
-                                                            for e in bf["mass"]["extra"]), bf["status"])
+    ok("หางลากตู้ทึบ: วิเคราะห์ได้ และน้ำหนักตู้อยู่ในผลเป็นรายการวางรอบขอบ (ผนังที่อยู่ในโมเดลหักออก ไม่นับซ้ำ)",
+       bf["status"] in ("pass", "marginal", "fail") and any(e["at"] == "ring" and abs(e["kg"] + e.get("box_deduct", 0) - bx["spec"]["box"]["kg"]) < 0.5
+                                                            for e in bf["mass"]["extra"])
+       and bx["spec"]["box"]["enabled"] and "box_note" in bf and bf["box"]["judged"] == "frame", bf["status"])
+    # 2.13 ขั้น 2: หางลากมีผนังตู้ → บันทึก → ผลวัดท้ายตก → เทียบ (ขอบเขต) → ปรับเทียบ "ผนังตู้" → ตัดสินที่แบบที่ปรับเทียบ
+    fb = long_post("/api/fea/run", {"spec": {"kind": "trailer", "mesh": 100, "name": "ทดสอบ API ผนังตู้", "box": {}}, "save": True, "detail": False})
+    ok("หางลากมีผนังตู้: ผลมีขอบเขตและกล่องผนังตู้ยังไม่ได้ปรับเทียบ", "ยังไม่ใช่คำตัดสิน" in fb.get("box_note", "")
+       and not fb["box"]["calibrated"] and fb["box"]["tail_drop"]["skin"] < fb["box"]["tail_drop"]["judged"]
+       and any(c_["k"] == "box" and not c_["done"] for c_ in fb["calib"]))
+    rb = {"type": "level", "date": "2026-12-02", "support": "tow", "load_desc": "พาเลท 2 × 1.6 ตัน",
+          "loads": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000}, {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
+          "points": [{"name": "ท้าย", "type": "level", "x": 5700, "y": 0, "ref": "tow_line", "values": [12.0]}]}
+    smb = long_post("/api/fea/measure", {"model_id": fb["id"], "rec": rb})
+    cb = long_post("/api/fea/measure/compare", {"id": smb["measure"]["id"]})
+    ok("ผลวัดท้ายตกของหางมีผนังตู้: เทียบกับขอบเขต และมีปุ่มปรับเทียบผนังตู้", "box" in cb["params"]
+       and cb["rows"][0].get("box_range") and "ขอบเขต" in cb["rows"][0].get("note", ""), str(cb["rows"][0].get("box_range")))
+    cbx = long_post("/api/fea/measure/calibrate", {"id": smb["measure"]["id"], "param": "box"})
+    ok("ปรับเทียบผนังตู้ผ่าน API: ได้ตัวคูณในช่วง ที่มาเป็นเลขที่ผลวัด", cbx["ok"] and 0.001 <= cbx["spec"]["box"]["skin_E_factor"] <= 1
+       and cbx["spec"]["calib"]["box"]["no"] == smb["measure"]["no"], cbx.get("value") or cbx.get("msg"))
+    fbc = long_post("/api/fea/run", {"id": fb["id"], "spec": cbx["spec"], "save": True, "detail": False})
+    ok("หางมีผนังตู้ที่ปรับเทียบแล้ว: ผลบอก \"ปรับเทียบแล้ว\" ตัดสินที่แบบที่ปรับเทียบ", fbc["box"]["calibrated"]
+       and "ปรับเทียบแล้ว" in fbc["box_note"] and any(c_["k"] == "box" and c_["done"] for c_ in fbc["calib"]))
+    rep_b = call(f"/api/fea/report?id={fb['id']}", raw=True).decode("utf-8")
+    ok("รายงานหางมีผนังตู้: มีข้อความผนังตู้", "ผนังตู้ปรับเทียบแล้ว" in rep_b)
     for bad in ("000000000000-flat", "../rrs", ""):
         try:
             call(f"/api/fea/cad?id={urllib.parse.quote(bad)}")

@@ -195,6 +195,9 @@ def html(res: dict, meta: dict | None = None) -> str:
         notes += f'<div class="verdict marginal">{e(res["weld_mesh_note"])}</div>'
     if res.get("chassis_note"):
         notes += f'<div class="verdict marginal"><b>{e(res["chassis_note"])}</b></div>'
+    if res.get("box_note"):
+        notes += (f'<div class="verdict {"pass" if (res.get("box") or {}).get("calibrated") else "marginal"}">'
+                  f'<b>{e(res["box_note"])}</b></div>')
     if res.get("assumptions"):
         notes += ('<div class="note"><b>สมมติฐานในการคำนวณ</b> (ปรับให้ตรงของจริงได้เมื่อวัดหรือตรวจแบบแล้ว)<ul style="margin:4px 0 0 18px;padding:0">'
                   + "".join(f"<li>{e(a['t'])}</li>" for a in res["assumptions"]) + "</ul></div>")

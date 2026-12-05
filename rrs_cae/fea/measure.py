@@ -48,7 +48,8 @@ SUPPORTS = {"rest": "บนรถ/เฟรมจริง (ตามแบบ)"
 FACES = {"top": "ผิวบน", "bottom": "ผิวล่าง"}
 MEMBERS = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rail": "คานยาว", "edge": "คานขอบพื้น", "spine": "คานกลาง",
            "inner": "คานยาวคู่ใน", "lower": "คานขวางล่าง", "drawbar": "คันลาก", "cyl": "คานรับหัวกระบอก",
-           "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา"}
+           "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
+           "box_post": "เสาผนังตู้", "box_top": "ขอบบนผนังตู้"}
 # เกณฑ์ยอมรับ (แผน D6): (สัดส่วน, ค่าต่ำสุดที่ยอมคลาด) — ค่าต่ำสุดกันค่าที่วัดได้น้อยมากจนร้อยละไม่มีความหมาย
 TOL = {"defl": (0.15, 0.3), "level": (0.15, 0.5), "strain": (0.15, 20.0), "strain_plate": (0.20, 20.0),
        "weigh_total": (0.02, 2.0), "weigh_axle": (0.02, 2.0), "weigh_ball": (0.0, 10.0),
@@ -624,13 +625,36 @@ def err_pct(meas: float, lin: float, lo: float | None, hi: float | None) -> floa
     return float((ref - meas) / meas * 100)
 
 
-def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
-    """ตารางผลวัดเทียบโมเดล (B4): ทุกจุด ทุกขั้น พร้อมค่าคลาด ช่วงที่คาด และผ่าน/ไม่ผ่านเกณฑ์ยอมรับ"""
+def _box_over(s: dict, over: dict | None, ef: float | None = None) -> dict:
+    """ค่าที่ต้องทับเพื่อคำนวณแบบแผ่นผนังตู้ช่วยรับ (ขอบเขตแข็ง หรือตัวคูณที่กำลังลอง)"""
+    bx = {"_as": "skin", "skin_shear": "skin"}
+    if ef is not None:
+        bx["skin_E_factor"] = ef
+    return body._merge(over or {}, {"box": bx})
+
+
+def _box_range_on(s: dict) -> bool:
+    """หางลากที่ผนังตู้ยังไม่ได้ปรับเทียบ: ค่าโปรแกรมเป็นขอบเขต [แผ่นผนังช่วยรับ, เสา + ขอบบน]"""
+    bx = body.box_model(s)
+    return bool(bx and bx["bound"])
+
+
+def compare(spec: dict, rec: dict, ctx: dict | None = None, over: dict | None = None) -> dict:
+    """ตารางผลวัดเทียบโมเดล (B4): ทุกจุด ทุกขั้น พร้อมค่าคลาด ช่วงที่คาด และผ่าน/ไม่ผ่านเกณฑ์ยอมรับ
+
+    หางลากที่ผนังตู้ยังไม่ได้ปรับเทียบ (2.13): ระยะยุบและความเครียดเทียบกับขอบเขต แผ่นผนังช่วยรับเต็มที่ – เสา + ขอบบน
+    (ค่าเดี่ยวในช่อง "โปรแกรม" = เสา + ขอบบน ที่ใช้ตัดสินแบบ)"""
     t0 = time.time()
     rec = clean(rec, spec)
-    ctx = ctx or _run(spec, rec)
+    ctx = ctx or _run(spec, rec, over)
     ev = _Eval(ctx, spec)
     s = ev.s
+    ev2 = None
+    if _box_range_on(s):
+        try:
+            ev2 = _Eval(_run(spec, rec, _box_over(s, over)), spec)
+        except ValueError:
+            ev2 = None
     rows = []
     steps = [v / 100 for v in rec["steps"]]
     for p in rec["points"]:
@@ -650,6 +674,9 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
             row.update(measured=meas, model=None, status="info", note=why or "ไม่มีค่าจากโปรแกรม")
             rows.append(row)
             continue
+        box_rng = None
+        if ev2 is not None and typ in NEED_XY:
+            mv, box_rng = _merge_box(mv, ev2, p, 1.0)
         lin = float(mv["lin"])
         lo, hi = float(min(mv["held"], mv["free"])), float(max(mv["held"], mv["free"]))
         has_rng = abs(hi - lo) > 1e-9 or abs(lo - lin) > 1e-9
@@ -663,6 +690,12 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
                    err_lin_pct=(float((lin - meas) / meas * 100) if has_rng and abs(meas) > 1e-12 else None),
                    inside=bool(lo - 1e-9 <= meas <= hi + 1e-9) if has_rng else None,
                    status=j["status"], tol=j["tol"])
+        if box_rng:
+            row["box_range"] = box_rng
+            u = row["unit"]
+            row["note"] = (f"หางมีผนังตู้ยังไม่ได้ปรับเทียบ: ช่วงที่คาด = ขอบเขต แผ่นผนังช่วยรับเต็มที่ {box_rng['skin']:,.2f} {u} – "
+                           f"เสา + ขอบบน {box_rng['frame']:,.2f} {u} (ค่าในช่องโปรแกรม = เสา + ขอบบน ที่ใช้ตัดสินแบบ)"
+                           + (" — ใช้จุดนี้ปรับเทียบผนังตู้ได้" if p["ref"] == "tow_line" else ""))
         if typ == "strain" and p["member"] not in ("", "floor"):
             fr = ev.beam_face_range(p, 1.0)
             if fr and fr["hi"] - fr["lo"] > max(5.0, 0.1 * abs(lin)):
@@ -694,6 +727,8 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
             row["steps"] = []
             for kk, v in zip(steps, p["values"]):
                 mk, _ = _model(ev, p, kk)
+                if mk is not None and box_rng:
+                    mk, _ = _merge_box(mk, ev2, p, kk)
                 if mk is None:
                     row["steps"].append({"pct": float(kk * 100), "measured": float(v), "model": None, "lo": None, "hi": None})
                     continue
@@ -716,6 +751,21 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None) -> dict:
             "load_kg": sum(q["kg"] for q in rec["loads"]), "steps": rec["steps"],
             "kind": s["kind"], "name": s.get("name", ""), "seconds": round(time.time() - t0, 2),
             "stamp": None}
+
+
+def _merge_box(mv: dict, ev2: "_Eval", p: dict, k: float) -> tuple[dict, dict | None]:
+    """รวมค่าของแบบแผ่นผนังช่วยรับเข้าในช่วงที่คาด: lin = เสา + ขอบบน (ตัดสิน) · held/free = ขอบล่าง/บนของทุกแบบ"""
+    try:
+        m2, _ = _model(ev2, p, k)
+    except ValueError:
+        m2 = None
+    if m2 is None:
+        return mv, None
+    vals = [float(v) for v in (mv["held"], mv["free"], m2["held"], m2["free"])]
+    if abs(float(m2["lin"]) - float(mv["lin"])) <= 1e-9:
+        return mv, None
+    return ({"lin": float(mv["lin"]), "held": min(vals), "free": max(vals)},
+            {"frame": float(mv["lin"]), "skin": float(m2["lin"])})
 
 
 # ------------------------------------------------------------------ ปรับเทียบ (B2 / B5)
@@ -741,11 +791,13 @@ def _quick(spec: dict) -> dict:
     rec = {"support": "tow" if body.normalize(spec)["kind"] == "trailer" else "rest", "loads": []}
     c = _run(spec, rec)
     ev = _Eval(c, spec)
-    mass = c["m"].mass_by_group()
-    mass.pop("chassis", None)
+    mass = body.mass_groups(c["m"], c["meta"])
+    bxi = c["meta"].get("box") or {}
     out = {"model_kg": -float(c["r0"]["applied"][2]) / G * 1000, "steel_kg": sum(mass.values()) - mass.get(body.LUMP, 0.0),
            "ball": ev.reac_kg(BALL, 0.0) if ev.s["kind"] == "trailer" else None,
-           "placed": c["meta"].get("extra_placed") or []}
+           "placed": c["meta"].get("extra_placed") or [],
+           # ผนังตู้ในโมเดลที่ยังไม่ได้หักจาก extra_kg (extra_kg = 0 ตอนชั่ง) — ต้องบวกกลับตอนเก็บ (2.13)
+           "box_short": float((bxi.get("deduct") or {}).get("short") or 0.0)}
     return out
 
 
@@ -783,10 +835,15 @@ def weigh_calibrate(spec: dict, weighed: dict) -> dict:
         warn.append(f"ส่วนที่ไม่อยู่ในโมเดล {extra:,.0f} กก. เกินครึ่งของเหล็กในโมเดล ({q0['steel_kg']:,.0f} กก.) "
                     "— ตรวจว่าชิ้นส่วนหลักอยู่ในโมเดลครบ (ผนังตู้ โครงหลังคา ประตู ควรอยู่ในรายการน้ำหนักเพิ่มเฉพาะจุด)")
     cx = None
+    # ผนังตู้ในโมเดล (2.13): โปรแกรมหักน้ำหนักผนังจาก extra_kg ตอนคำนวณ (extra_kg = รวมผนังตู้) — เก็บส่วนที่ไม่อยู่ในโมเดล
+    # บวกผนังที่ยังไม่ได้หักตอนชั่ง จึงได้น้ำหนักรวมเท่าใบชั่งพอดี ไม่นับผนังซ้ำ
+    store = extra + q0["box_short"]
     # ไม่ปัดเศษค่าที่เก็บ: เหล็ก + ส่วนเพิ่ม ต้องเท่าใบชั่งพอดี (ปัดแล้วชั่งได้เท่าเกณฑ์พอดีกลายเป็นเกิน 0.04 กก. "ไม่ผ่าน")
-    out = {"ok": True, "param": "weigh", "extra_kg": round(extra, 3), "warn": warn,
+    out = {"ok": True, "param": "weigh", "extra_kg": round(store, 3), "warn": warn,
            "steel_kg_at_weigh": round(q0["steel_kg"], 3), "model_kg_without_extra": round(q0["model_kg"] + uns, 1)}
-    patch = {"extra_kg": round(extra, 3)}
+    if q0["box_short"] > 0:
+        out["box_in_extra_kg"] = round(q0["box_short"], 1)
+    patch = {"extra_kg": round(store, 3)}
     if ball is not None and extra > 1:
         ax, xc = float(s["tow"]["axle_x"]), float(s["tow"]["coupling_x"])
         cx = ax - (ball - q0["ball"]) * (ax - xc) / extra
@@ -796,7 +853,7 @@ def weigh_calibrate(spec: dict, weighed: dict) -> dict:
                         f"{lo:,.0f}–{hi:,.0f} มม. — ใช้ค่าขอบ ตรวจตำแหน่งเพลา/หัวลากในแบบ และวิธีชั่งลูกบอล (หัวลากต้องอยู่ระดับลาก)")
             cx = min(max(cx, lo), hi)
         for _ in range(3):                               # ยืนยันด้วยโมเดล (เพลาไม่มีโตงเตง: สมดุลไม่ตรงพอดี)
-            q1 = _quick({**s, "extra_kg": extra, "extra_x": cx})
+            q1 = _quick({**s, "extra_kg": store, "extra_x": cx})
             err = q1["ball"] - ball
             if abs(err) <= 1.0 or any(p.get("clamped") for p in q1["placed"]):
                 break
@@ -823,7 +880,7 @@ def weigh_calibrate(spec: dict, weighed: dict) -> dict:
 
 PARAMS = {"weigh": "น้ำหนักจากใบชั่ง (ส่วนที่ไม่อยู่ในโมเดล และศูนย์ถ่วง)", "inplane": "ขอบแผ่นพื้น (ยึดแน่น/เลื่อนได้)",
           "mounts_k": "ความแข็งจุดยึด", "weld": "การเชื่อมแผ่นพื้นกับคาน", "df": "ตัวคูณแรงกระแทก",
-          "thickness": "ความหนาวัดจริง (ของที่ผลิต)"}
+          "thickness": "ความหนาวัดจริง (ของที่ผลิต)", "box": "ผนังตู้หางลาก (ความแข็งแผ่นผนัง จากท้ายตกที่วัด)"}
 
 
 def params_for(spec: dict, rec: dict) -> list:
@@ -844,7 +901,15 @@ def params_for(spec: dict, rec: dict) -> list:
         out.append("df")
     if "thickness" in ts:
         out.append("thickness")
+    bx = body.box_model(s)
+    if bx and (bx["shear"] == "skin" or bx["cal"]) and rec.get("loads") and any(_box_point(p) for p in rec.get("points") or []):
+        out.append("box")
     return out
+
+
+def _box_point(p: dict) -> bool:
+    """จุดวัดท้ายตกเทียบเส้นหัวลาก–เพลา (ระยะยุบ/ระดับ) — ใช้ปรับเทียบผนังตู้"""
+    return p.get("type", "defl") in ("defl", "level") and p.get("ref") == "tow_line"
 
 
 def _weld_point(p: dict) -> bool:
@@ -924,6 +989,8 @@ def calibrate(spec: dict, rec: dict, param: str, mid=None) -> dict:
         out = _cal_inplane(s, rec, mid)
     elif param == "mounts_k":
         out = _cal_mounts(s, rec, mid)
+    elif param == "box":
+        out = _cal_box(s, rec, mid)
     else:
         out = _cal_weld(s, rec, mid)
     out.setdefault("label", lab)
@@ -1033,6 +1100,94 @@ def _cal_mounts(s: dict, rec: dict, mid) -> dict:
             "after": {"rms_pct": round(_err_rms(rows) or 0, 1)}, "spec": ns}
 
 
+BOX_ITER = 24          # แบ่งครึ่งบนสเกลลอการิทึมของตัวคูณ BOX_EF_MIN–1 (3 ทศนิยมของสิบ): 24 รอบ ≈ ละเอียด 0.03 %
+
+
+def _cal_box(s: dict, rec: dict, mid) -> dict:
+    """ผนังตู้หางลาก (2.13 B5): หาตัวคูณความแข็งแผ่นผนัง (skin_E_factor) ที่ท้ายตกของโมเดลเท่ากับที่วัด — แบ่งครึ่ง
+
+    ท้ายตกลดลงเมื่อแผ่นผนังแข็งขึ้นเสมอ (ทางเดียว) จึงแบ่งครึ่งได้ · ช่วงที่ยอมให้ BOX_EF_MIN–1
+    ค่าที่วัดอยู่นอกช่วง [แผ่นผนังแข็งเต็มที่, แผ่นแทบไม่ช่วย] เกินเกณฑ์ยอมรับ = แบบกับของจริงไม่ตรงกัน ไม่ปรับให้ตรง
+    ค่าที่วัด = ค่าเฉลี่ยของทุกจุดท้ายตก (ค่าที่วางของครบ) · โมเดล = ค่าเฉลี่ยที่จุดเดียวกัน"""
+    pts = [p for p in rec["points"] if _box_point(p)]
+    meas = float(np.mean([p["values"][-1] for p in pts]))
+    if meas <= 0:
+        return _refuse("box", f"ท้ายตกที่วัดได้ {meas:g} มม. ไม่ได้ตกลง — ตรวจทิศของเกจ/กล้องระดับ และจุดอ้างอิง (เส้นหัวลาก–เพลา)")
+    rel, ab = TOL["defl"]
+    allowed = max(rel * abs(meas), ab)
+    cache: dict = {}
+
+    def tail(ef):
+        key = round(math.log10(ef), 9)
+        if key not in cache:
+            ev = _Eval(_run(s, rec, _box_over(s, None, ef)), s)
+            cache[key] = float(np.mean([ev.defl(p, 1.0)["lin"] for p in pts]))
+        return cache[key]
+    try:                                                   # เสา + ขอบบน (แผ่นผนังไม่ช่วยเลย) — ขอบอ่อนสุด
+        ev_f = _Eval(_run(s, rec, {"box": {"skin_shear": "frame"}}), s)
+        frame = float(np.mean([ev_f.defl(p, 1.0)["lin"] for p in pts]))
+    except ValueError:                                     # ผนังไม่มีเสา: ไม่มีแบบเสา + ขอบบน
+        frame = None
+    lo_ef, hi_ef = body.BOX_EF_MIN, 1.0
+    t_soft, t_stiff = tail(lo_ef), tail(hi_ef)
+    rng = (f"แผ่นผนังแข็งเต็มที่ {t_stiff:.1f} มม. – แผ่นแทบไม่ช่วย {t_soft:.1f} มม."
+           + (f" · เสา + ขอบบน {frame:.1f} มม." if frame is not None else ""))
+    before = {"tail_mm": round(frame if frame is not None else t_soft, 2), "stiff_mm": round(t_stiff, 2),
+              "soft_mm": round(t_soft, 2), "meas_mm": round(meas, 2)}
+    if not t_stiff < t_soft:
+        return _refuse("box", f"ท้ายตกของโมเดลไม่ลดลงเมื่อแผ่นผนังแข็งขึ้น ({rng}) — ตรวจความสูงผนัง เสา และตำแหน่งจุดวัด", before=before)
+    soft = max(t_soft, frame) if frame is not None else t_soft
+    if frame is not None and frame > t_soft and meas > t_soft + 0.5 * (frame - t_soft) and meas <= frame + allowed:
+        # ท้ายตกใกล้แบบเสา + ขอบบน: แผ่นผนังไม่ช่วยรับ (ประตู แผ่นยึดหลวม แผ่นโก่ง) — ตัดสินที่เสา + ขอบบน
+        txt = f"แผ่นผนังไม่ช่วยรับ — ใช้เสา + ขอบบน (ท้ายตกที่วัด {meas:.1f} มม. · โมเดล {frame:.1f} มม.)"
+        ns = _with_calib(s, "box", _prov(rec, txt, mid, {"ef": None, "meas_mm": round(meas, 2), "model_mm": round(frame, 2),
+                                                         "range_mm": [round(t_stiff, 2), round(frame, 2)], "frame_mm": round(frame, 2)}),
+                         {"box": {"skin_shear": "frame"}})
+        return {"ok": True, "param": "box", "value": txt, "ef": None, "before": before, "after": {"tail_mm": round(frame, 2)},
+                "warn": ["ท้ายตกที่วัดได้ใกล้แบบที่แผ่นผนังไม่ช่วยรับ — ตัดสินที่เสา + ขอบบน ต่อไป (ไม่ได้แข็งขึ้นจากผนัง)"],
+                "iterations": len(cache), "spec": ns}
+    if meas > soft + allowed:
+        return _refuse("box", f"ท้ายตกที่วัดได้ {meas:.1f} มม. มากกว่าโมเดลที่อ่อนที่สุด ({rng}) เกินเกณฑ์ ±15 % "
+                              "— โครงล่างของจริงอ่อนกว่าแบบ: ตรวจหน้าตัดและความหนาคานยาว ตำแหน่งเพลา/หูแหนบ จุดเชื่อมผนังกับพื้น "
+                              "และของที่วางตอนทดสอบ (น้ำหนัก ตำแหน่ง)", before=before)
+    if meas < t_stiff - allowed:
+        return _refuse("box", f"ท้ายตกที่วัดได้ {meas:.1f} มม. น้อยกว่าโมเดลที่แผ่นผนังแข็งเต็มที่ ({rng}) เกินเกณฑ์ ±15 % "
+                              "— ของจริงแข็งกว่าที่ผนังข้างจะให้ได้: หลังคา ผนังหน้า ประตูท้ายช่วยรับ หรือแบบต่างจากของจริง "
+                              "(ความสูงผนัง หน้าตัดคาน ตำแหน่งเพลา) · ตรวจวิธีวัด (ตั้งศูนย์ตอนหางเปล่า เทียบเส้นหัวลาก–เพลา)",
+                       before=before)
+    warn = []
+    if meas >= t_soft:
+        ef = lo_ef
+        warn.append(f"ท้ายตกที่วัดได้ {meas:.1f} มม. ใกล้แบบแผ่นแทบไม่ช่วย ({t_soft:.1f} มม.) — ใช้ตัวคูณต่ำสุด {lo_ef:g} "
+                    "(แผ่นผนังเกือบไม่ช่วยรับ เช่น ประตู แผ่นยึดรีเวทหลวม หรือแผ่นโก่ง)")
+    elif meas <= t_stiff:
+        ef = hi_ef
+        warn.append(f"ท้ายตกที่วัดได้ {meas:.1f} มม. ใกล้แบบแผ่นผนังแข็งเต็มที่ ({t_stiff:.1f} มม.) — ใช้ตัวคูณ 1")
+    else:
+        a, b = math.log10(lo_ef), math.log10(hi_ef)              # tail(10^a) > meas > tail(10^b)
+        for _ in range(BOX_ITER):
+            c = (a + b) / 2
+            tc = tail(10 ** c)
+            if tc > meas:
+                a = c
+            else:
+                b = c
+            if b - a < 1e-4 or abs(tc - meas) <= 0.002 * meas:
+                a = b = c
+                break
+        ef = 10 ** ((a + b) / 2)
+    got = tail(ef)
+    txt = f"ความแข็งแผ่นผนัง × {ef:.3g} (ท้ายตกที่วัด {meas:.1f} มม. · โมเดล {got:.1f} มม.)"
+    if ef < 0.01:
+        warn.append("แผ่นผนังแทบไม่ช่วยรับแรง — ผลที่ตัดสินหลังปรับเทียบใกล้แบบเสา + ขอบบน")
+    ns = _with_calib(s, "box", _prov(rec, txt, mid, {"ef": round(ef, 5), "meas_mm": round(meas, 2), "model_mm": round(got, 2),
+                                                     "range_mm": [round(t_stiff, 2), round(t_soft, 2)],
+                                                     "frame_mm": round(frame, 2) if frame is not None else None}),
+                     {"box": {"skin_E_factor": round(ef, 5), "skin_shear": "skin"}})
+    return {"ok": True, "param": "box", "value": txt, "warn": warn, "ef": round(ef, 5),
+            "before": before, "after": {"tail_mm": round(got, 2)}, "iterations": len(cache), "spec": ns}
+
+
 WELD_TRY = ("continuous", {"pitch": 150.0}, {"pitch": 300.0}, "none")
 
 
@@ -1051,7 +1206,7 @@ def _cal_weld(s: dict, rec: dict, mid) -> dict:
     res = []
     for w in cands:
         try:
-            c = compare(s, rec, _run(s, rec, {"floor": {"weld": w}}))
+            c = compare(s, rec, over={"floor": {"weld": w}})
         except ValueError:
             continue
         rows = _rows_for(c, lambda r: r["name"] in names)

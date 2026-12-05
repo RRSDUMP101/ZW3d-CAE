@@ -13,7 +13,10 @@ const FEA = (() => {
   };
   const ENV = "__env";
   const GL = { floor: "แผ่นพื้น", cross: "คานขวาง", rail: "คานยาว", edge: "คานขอบ", side: "ฝาข้าง", front: "หน้าโปร",
-               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง", inner: "คานยาวคู่ใน", lower: "คานขวางล่าง" };
+               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง", inner: "คานยาวคู่ใน", lower: "คานขวางล่าง",
+               box_skin: "แผ่นผนังตู้", box_post: "เสาผนังตู้", box_top: "ขอบบนผนังตู้" };
+  const BOX_SHEAR = { skin: "เสา + ขอบบน + แผ่นผนัง (ตัดสินที่เสา + ขอบบน · แสดงขอบเขตแผ่นผนังช่วยรับ)",
+                      frame: "เสา + ขอบบน อย่างเดียว (ไม่คิดแผ่นผนัง)", none: "คิดเป็นน้ำหนักอย่างเดียว (ผนังไม่ช่วยรับแรง)" };
   const KIND = { dump: "กระบะดั้มพ์", flat: "กระบะพื้นเรียบ", trailer: "หางลาก" };
   const STL = { pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "ไม่ผ่าน", info: "ข้อมูล" };
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
@@ -368,10 +371,12 @@ const FEA = (() => {
         + `<br><small>ค่าคลาดนี้เทียบค่าเดี่ยวของขอบแต่ละแบบ — ช่อง "คลาด" ในตารางเทียบคิดจากช่วงที่คาด (อยู่ในช่วง = 0 %) จึงต่างกันได้</small>`
       : x.before && x.after && x.before.rms_pct != null ? ` · ค่าคลาดเฉลี่ย ${f(x.before.rms_pct, 1)} % → ${f(x.after.rms_pct, 1)} %`
       : x.after && x.after.rms_pct != null ? ` · ค่าคลาดเฉลี่ยหลังปรับ ${f(x.after.rms_pct, 1)} %` : "";
+    const bxt = x.param === "box" && x.ok && x.before && x.after ? ` · ท้ายตกของโมเดล (เสา + ขอบบน) ${f(x.before.tail_mm, 1)} → ${f(x.after.tail_mm, 1)} มม. · วัดได้ ${f(x.before.meas_mm, 1)} มม.`
+      + ` · ขอบเขต แผ่นผนังแข็งเต็มที่ ${f(x.before.stiff_mm, 1)} – แผ่นแทบไม่ช่วย ${f(x.before.soft_mm, 1)} มม.` : "";
     const wt = x.param === "weigh" && x.ok ? ` · น้ำหนักในโมเดล ${n0(x.total_before)} → ${n0(x.total_after)} กก.${x.ball_after != null ? ` · แรงกดลูกบอล ${n0(x.ball_before)} → ${n0(x.ball_after)} กก.` : ""}` : "";
     const cand = x.candidates ? `<br><small>ค่าคลาดเฉลี่ยของแต่ละทางเลือก: ${Object.entries(x.candidates).map(([k, v]) => `${esc(k)} ${f(v, 1)} %`).join(" · ")}</small>` : "";
     if (!x.ok) return `<div class="${x.mismatch ? "failbar" : "warnbar"}"><b>${esc(x.label || "")}: ไม่ปรับ</b> — ${esc(x.msg || "")}${cand}</div>`;
-    return `<div class="infobar ok"><b>ปรับเทียบ${esc(x.label || "")}: ${esc(x.value || "")}</b> (จากผลวัด ${esc(x.no || "")})${ba}${wt}${cand}
+    return `<div class="infobar ok"><b>ปรับเทียบ${esc(x.label || "")}: ${esc(x.value || "")}</b> (จากผลวัด ${esc(x.no || "")})${ba}${bxt}${wt}${cand}
       ${(x.warn || []).length ? `<ul>${x.warn.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
       <div class="row"><button class="btn" data-fea="measapply">ใช้ค่านี้กับแบบ แล้ววิเคราะห์ใหม่</button>
       <small>แล้วกด "บันทึกผล" ให้รายงานแสดง "ปรับเทียบแล้ว"</small></div></div>`;
@@ -672,7 +677,9 @@ const FEA = (() => {
     if (s.mounts) row("จุดยึดแชสซี", `ที่ระยะจากหน้า ${s.mounts.x.map(n0).join(" · ")} มม.`);
     if (s.box) row("ตู้ (จากแบบ)", `${n0(s.box.n)} ชิ้น หนัก <b>${n0(s.box.kg)} กก.</b> · สูงภายใน ${n0(s.box.h)} มม. · ผิวผนังหนา ${s.box.skin_t} มม.`
       + (s.box.roof_t ? ` · หลังคาหนา ${s.box.roof_t} มม.` : "") + (s.box.post ? ` · เสา/เหล็กเสริมผนัง ${sc(s.box.post)}${s.box.pitch ? ` ห่างกันราว ${n0(s.box.pitch)} มม.` : ""}` : "")
-      + `<br><small>ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้น ยังไม่คิดให้ผนังตู้ช่วยรับแรง — ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้)</small>`);
+      + (s.box.top ? ` · ขอบบนผนัง ${sc(s.box.top)}` : "")
+      + (s.box.enabled ? `<br><small>ผนังข้างคิดเป็นโครงสร้าง: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) และแสดงขอบเขตเมื่อแผ่นผนังช่วยรับเต็มที่ — วัดท้ายตกของหางจริงแล้วปรับเทียบ "ผนังตู้" ได้ · หลังคา ผนังหน้า ประตู คิดเป็นน้ำหนักรอบขอบพื้น</small>`
+        : `<br><small>ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้น ยังไม่คิดให้ผนังตู้ช่วยรับแรง — ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้) · ใส่ค่าในหัวข้อ "ผนังตู้" ของฟอร์มเพื่อคิดผนังเป็นโครงสร้าง</small>`));
     const ms = n.mass;
     row("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", `${n0(s.extra_kg)} กก. วาง${EXTRA_AT[s.extra_at] || EXTRA_AT.floor}`
       + (ms ? ` · ชั่งจากแบบ: ทุกชิ้น ${f(ms.cad_kg, 1)} กก. · เหล็กที่โมเดลคิดกำลัง ${f(ms.model_kg, 1)} กก. · ส่วนที่ไม่อยู่ในโมเดล = ชิ้นอื่น ${n0(n.other_n)} ชิ้น ${f(ms.loose_kg, 1)} + ชิ้นโครงสร้างที่โมเดลคิดขาด ${f(ms.add_kg, 1)} กก.`
@@ -976,7 +983,20 @@ const FEA = (() => {
         + fld("ล้อ เพลา แหนบ", N("unsprung_kg", "kg", 10))
         + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full")
         + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ ใส่ตามที่วางจริง (ตั้งต้น: รอบขอบพื้น) · ล้อ เพลา แหนบ ไม่ลงบนโครง แต่นับในน้ำหนักชั่ง</p>`
-        + (s.box ? `<p class="cmd-note">ตู้จากแบบ ${n0(s.box.kg)} กก. อยู่ในน้ำหนักเพิ่มเฉพาะช่วง (บรรทัด "รอบขอบ" ช่วง 0–${n0(s.L)}) ไม่ได้อยู่ในน้ำหนักส่วนที่ไม่อยู่ในโมเดล จึงไม่นับซ้ำ · ผนังตู้ยังไม่ช่วยรับแรงในการคำนวณ</p>` : ""));
+        + (s.box && s.box.from_file ? `<p class="cmd-note">ตู้จากแบบ ${n0(s.box.kg)} กก. อยู่ในน้ำหนักเพิ่มเฉพาะช่วง (บรรทัด "รอบขอบ" ช่วง 0–${n0(s.L)}) ไม่ได้อยู่ในน้ำหนักส่วนที่ไม่อยู่ในโมเดล จึงไม่นับซ้ำ</p>` : ""));
+      const bxOn = s.box && s.box.enabled !== false;
+      h += sec("ผนังตู้ (คิดเป็นโครงสร้าง)",
+        fld("", s.box ? B("box.enabled", "คิดผนังตู้สองข้างเป็นโครงสร้าง (ไม่ติ๊ก = คิดเป็นน้ำหนักอย่างเดียว)", !s.box.from_file)
+                     : opt("box", "มีผนังตู้สองข้าง — คิดเป็นโครงสร้าง"), "full")
+        + fld("ผนังสูง (พื้นถึงขอบบน)", N("box.h", "mm")) + fld("แผ่นผนังหนา", N("box.skin_t", "mm"))
+        + fld("เสาผนัง (ว่าง = ไม่มี)", X("box.post", "box 40x40x2")) + fld("ระยะเสา", N("box.pitch", "mm"))
+        + fld("ขอบบนผนัง (ว่าง = ไม่มี)", X("box.top", "box 50x50x2.3")) + fld("วัสดุ", M("box.mat"))
+        + fld("คิดผนังแบบ", `<select data-p="box.skin_shear" data-t="txt">${Object.entries(BOX_SHEAR).map(([k_, t_]) =>
+            `<option value="${k_}" ${k_ === (gp(s, "box.skin_shear") || "skin") ? "selected" : ""}>${esc(t_)}</option>`).join("")}</select>`, "full")
+        + fld("ตัวคูณความแข็งแผ่นผนัง (0.001–1)", N("box.skin_E_factor", ""))
+        + `<p class="cmd-note">ผนังข้างยืนบนขอบพื้นสองข้าง: เสาเป็นคานตั้ง ขอบบนเป็นคานตามยาว แผ่นผนังเป็นแผ่น — น้ำหนักของผนังส่วนนี้หักออกจากรายการน้ำหนักตู้/ส่วนที่ไม่อยู่ในโมเดลให้เอง ไม่นับซ้ำ
+          · ยังไม่ได้ปรับเทียบ = ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน) และแสดง<b>ขอบเขต</b>เมื่อแผ่นผนังช่วยรับเต็มที่ (ตัวคูณ 1) — ช่วงนี้ไม่ใช่คำตัดสิน
+          · ตัวคูณได้จากการปรับเทียบ "ผนังตู้" กับท้ายตกที่วัดจากหางจริง ไม่ต้องกรอกเอง${s.calib && s.calib.box ? " · <b>ปรับเทียบแล้ว</b>" : ""}</p>`, !!bxOn);
       h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้าตู้, ยาว, กว้าง)",
         `<div class="fld full"><textarea rows="3" data-pallets>${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea></div>`);
       h += sec("ข้อกำหนดน้ำหนัก",
@@ -1030,6 +1050,7 @@ const FEA = (() => {
         if (r.empty) {
           if (root === "vehicle" || p === "mounts.k" || root === "chassis") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
+          else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
           else if (gp(st.spec, p) != null && p !== "cross.first") errs.push([el, "ช่องนี้ว่าง — ใส่ตัวเลข"]);
           return;
         }
@@ -1044,6 +1065,7 @@ const FEA = (() => {
           if (p === "spine.sec") s.spine = null;
           else if (p === "chassis.sec") setp(s, p, null);
           else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
+          else if (root === "box") { if (gp(st.spec, p) !== undefined) setp(s, p, null); }   // ผนังตู้ใหม่ เว้นว่าง = ค่าตั้งต้น · ลบหน้าตัดเดิม = ไม่มี
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
           return;
         }
@@ -1329,7 +1351,8 @@ const FEA = (() => {
 
   /* สีเหล็กในโหมดรูปทรง และสีชิ้นส่วนประกอบภาพ */
   const GCOL = { floor: [178, 186, 196], side: [186, 193, 202], front: [182, 189, 198], cross: [122, 136, 152], rail: [86, 100, 118],
-                 edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136] };
+                 edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136],
+                 box_skin: [196, 204, 214], box_post: [104, 118, 136], box_top: [94, 108, 126] };
   const DCOL = { tyre: [40, 42, 46], rim: [196, 200, 206], axle: [72, 78, 88], spring: [58, 62, 70], hitch: [52, 58, 66],
                  hanger: [96, 104, 116], equalizer: [150, 98, 40] };
   const LIGHT = (() => { const v = [-0.35, -0.45, 0.82], n = Math.hypot(...v); return v.map(x => x / n); })();
@@ -1614,7 +1637,20 @@ const FEA = (() => {
       const zc = (X[3 * q[0] + 2] + X[3 * q[2] + 2]) / 2;
       items.push([(CM ? lay3(gname === "floor" ? 0 : zc < -1e-6 ? -1 : 1) : layer(zc < -1e-6)) - (pd[q[0]] + pd[q[1]] + pd[q[2]] + pd[q[3]]) / 4,
                   [px[q[0]], py[q[0]], px[q[1]], py[q[1]], px[q[2]], py[q[2]], px[q[3]], py[q[3]]],
-                  fill, fine ? ink : fill, dim ? dimA : alphaS, null, fine ? 0.35 : 1]);
+                  fill, fine ? ink : fill, dim ? dimA : gname === "box_skin" ? (F ? 0.55 : v.xray ? 0.15 : 0.32) : alphaS, null, fine ? 0.35 : gname === "box_skin" ? 0 : 1]);
+    });
+    // ผนังตู้แบบเสา + ขอบบน (2.13): แผ่นผนังไม่อยู่ในการคำนวณ — วาดจาง ๆ ให้เห็นรูปตู้ ซ่อนได้ที่ปุ่ม "แผ่นผนังตู้"
+    const BG = M.box_ghost;
+    if (BG && !v.hide.box_skin && !CM) BG.lines.forEach(line => {
+      for (let k = 0; k + 1 < line.length; k++) {
+        const a = line[k], b = line[k + 1];
+        const pa = [px[a], py[a]], pb = [px[b], py[b]];
+        const ta = SP(X[3 * a] + U[3 * a] * amp, X[3 * a + 1] + U[3 * a + 1] * amp, X[3 * a + 2] + U[3 * a + 2] * amp + BG.h);
+        const tb = SP(X[3 * b] + U[3 * b] * amp, X[3 * b + 1] + U[3 * b + 1] * amp, X[3 * b + 2] + U[3 * b + 2] * amp + BG.h);
+        const fill = shade(GCOL.box_skin, 0.9);
+        items.push([layer(false) - (pd[a] + pd[b] + ta[2] + tb[2]) / 4, [pa[0], pa[1], pb[0], pb[1], tb[0], tb[1], ta[0], ta[1]],
+                    fill, fill, dimG("box_skin") ? dimA * 0.5 : 0.2, null, 0]);
+      }
     });
 
     // แท่งหน้าตัดสี่เหลี่ยมระหว่างสองจุด: ด้านข้าง 4 ด้าน + ปลายเปิด (วาดเฉพาะด้านที่หันเข้าหาผู้มอง)
@@ -2061,6 +2097,7 @@ const FEA = (() => {
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
       + (r.weld_mesh_note ? `<div class="warnbar">${esc(r.weld_mesh_note)}</div>` : "")
       + (r.chassis_note ? `<div class="warnbar"><b>${esc(r.chassis_note)}</b></div>` : "")
+      + (r.box_note ? `<div class="${r.box && r.box.calibrated ? "infobar" : "warnbar"}" data-box-note><b>${esc(r.box_note)}</b></div>` : "")
       + ((r.assumptions || []).length ? `<div class="cmd-note asm-list" data-fea-asm><b>สมมติฐานในการคำนวณ (ปรับให้ตรงของจริงได้เมื่อวัดหรือตรวจแบบแล้ว):</b>
         <ul>${r.assumptions.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : "")
       + (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
@@ -2072,7 +2109,8 @@ const FEA = (() => {
       <div class="stat ${sf ? (sf.value >= sf.required ? "pass" : "fail") : ""}"><b>${sf ? f(sf.value, 2) : "—"}</b><small>ค่าความปลอดภัยต่ำสุด (เกณฑ์ ≥ ${s.limits.sf})${sf ? ` · ${esc(sf.label)}` : ""}</small></div>
       <div class="stat"><b>${n0(r.mass.body_kg)} กก.</b><small>น้ำหนักโครงสร้างในโมเดล</small></div>
       <div class="stat"><b>${n0(s.payload_kg)} กก.</b><small>น้ำหนักบรรทุกพิกัดที่ตรวจ</small></div></div>`;
-    const parts = M ? [...M.quad_groups, ...M.beam_groups.filter(gp_ => !M.quad_groups.includes(gp_))] : [];
+    const parts = M ? [...M.quad_groups, ...(M.box_ghost && !M.quad_groups.includes("box_skin") ? ["box_skin"] : []),
+                       ...M.beam_groups.filter(gp_ => !M.quad_groups.includes(gp_))] : [];
     const top = [...r.cases.filter(x => !x.advisory).flatMap(x => x.checks.filter(k => k.status !== "info").map(k => ({ ...k, title: x.title }))), ...r.rules.filter(k => k.status !== "info").map(k => ({ ...k, title: "ข้อกำหนดน้ำหนัก" }))]
       .sort((a, b) => b.util - a.util).slice(0, 6);
     const side = isEnv
@@ -2105,7 +2143,7 @@ const FEA = (() => {
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
         </div>
-        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() && st.cad.grp.includes("box") ? `<button class="chip ${v.hide.box ? "off" : ""}" data-fea-part="box" title="ตู้ในแบบ (ผนัง หลังคา ประตู เสา) แสดงแบบโปร่งให้เห็นโครงล่าง — ยังไม่อยู่ในการคำนวณกำลัง คิดเป็นน้ำหนักรอบขอบพื้น">ตู้</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
+        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() && st.cad.grp.includes("box") ? `<button class="chip ${v.hide.box ? "off" : ""}" data-fea-part="box" title="ตู้ในแบบ (ผนัง หลังคา ประตู เสา) แสดงแบบโปร่งให้เห็นโครงล่าง — ผนังข้างที่ติ๊กคิดเป็นโครงสร้างอยู่ในการคำนวณ ส่วนอื่นคิดเป็นน้ำหนักรอบขอบพื้น">ตู้</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
           ${v.pick && v.focus ? `<button class="chip pickon" data-fea-unpick title="เลิกเลือกชิ้น กลับไปดูทั้งคัน">✕ ${esc(v.pickLabel)} · แสดงทั้งหมด</button>` : ""}
           <label class="chk" style="margin-left:auto"><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label></div>
         ${s.cad && r.cad_changed ? `<div class="warnbar cadnote">แก้แบบหลังนำเข้าแล้ว — ภาพจาก ZW3D ยังเป็นรูปเดิมในไฟล์ ${cadOn() ? "<b>ไม่รวมส่วนที่แก้ในโปรแกรม</b> · กด \"โมเดลคำนวณ\" เพื่อดูแบบที่ใช้ตัดสินผล" : "จึงแสดง <b>โมเดลคำนวณ</b> ซึ่งเป็นแบบที่ใช้ตัดสินผล"} · แก้ใน ZW3D แล้วนำเข้าไฟล์ใหม่เพื่อดูรูปทรงจริงของแบบที่แก้</div>`

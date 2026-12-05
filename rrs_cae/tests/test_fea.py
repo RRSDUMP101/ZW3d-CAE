@@ -1189,6 +1189,7 @@ if ccx:
             subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=900,
                            env=dict(__import__("os").environ, OMP_NUM_THREADS="1"))
             txt = Path(tmp, "j.dat").read_text()
+        _ccx_beam_fit.u = calculix.read_dat(txt)["u"]
         S, C, mode = {}, {}, None
         for line in txt.splitlines():
             low = line.strip().lower()
@@ -1265,6 +1266,27 @@ if ccx:
             _ks = [k for k, b_ in enumerate(_m3.beams) if b_.group == _g and not b_.rigid and k in _fit]
             near(f"CalculiX เทียบ RRS ({_kind} {_case}): ความเค้นตั้งฉากสูงสุด {_g}",
                  max(_rrs_normal(_m3, _r3, k) for k in _ks), max(_fit[k] for k in _ks), _tol)
+
+    # 2.13 ขั้น 2: หางลากมีผนังตู้ แบบแผ่นผนังช่วยรับ (แผ่นผนัง + เสา + ขอบบนเยื้องศูนย์) — ท้ายตกและคานยาวช่วงเพลา
+    _bsk = body._box_as_skin(body.normalize({"kind": "trailer", "mesh": 100, "box": {}}))
+    _m4, _mt4 = body.build(_bsk)
+    _r4 = solver.solve(_m4)["pallet"]
+    _fit4 = _ccx_beam_fit(_m4, "pallet")
+    _u4c = np.array([_ccx_beam_fit.u.get(i, [0.0, 0.0, 0.0]) for i in range(len(_m4.coords))])
+
+    def _tail4(u_):
+        X_, (i0, i1), jr_ = _m4.coords, _mt4["ir"], _mt4["jr"]
+        rx_ = np.array([X_[_mt4["RN"][jr_[0]][i], 0] for i in range(i0, i1 + 1)])
+        rw_ = np.mean([[u_[_mt4["RN"][j][i]][2] for i in range(i0, i1 + 1)] for j in jr_], axis=0)
+        xa_, xc_ = float(_bsk["tow"]["axle_x"]), float(X_[_mt4["coupling"], 0])
+        wa_, wc_ = float(np.interp(xa_, rx_, rw_)), float(u_[_mt4["coupling"]][2])
+        return -float(rw_[-1] - (wc_ + (wa_ - wc_) * (rx_[-1] - xc_) / (xa_ - xc_)))
+    near("CalculiX เทียบ RRS (หางลากมีผนังตู้ แผ่นผนังช่วยรับ): ท้ายตก (พาเลท)", _tail4(_r4["u"]), _tail4(_u4c), 3.0)
+    _xa4 = float(_bsk["tow"]["axle_x"])
+    _ks4 = [k for k, b_ in enumerate(_m4.beams) if b_.group == "rail" and not b_.rigid and k in _fit4
+            and abs(_m4.coords[b_.n1][0] - _xa4) < 400]
+    near("CalculiX เทียบ RRS (หางลากมีผนังตู้): ความเค้นตั้งฉากคานยาวช่วงเพลา",
+         max(_rrs_normal(_m4, _r4, k) for k in _ks4), max(_fit4[k] for k in _ks4), 4.0)
 else:
     print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (เทียบความเค้นคานของโมเดลเต็มกับ CalculiX)")
 
@@ -1465,7 +1487,7 @@ ok("ตู้ทึบ: น้ำหนักตู้ไม่นับซ้�
 ok("ตู้ทึบ: ไม่เตือนว่าแบบมีแต่โครงล่าง (เตือนเฉพาะแบบไม่มีตู้)",
    not any("มีแต่โครงล่าง" in w_ for w_ in _bx["warnings"]) and any("มีแต่โครงล่าง" in w_ for w_ in _b0["warnings"])
    and not any("extra_kg" in a["p"] for a in _bs["assumed"]) and any("พบตู้ในแบบ" in w_ and "ขอบบน" in w_ for w_ in _bx["warnings"]))
-ok("ตู้ทึบ: ผนังหน้าตู้ไม่ถูกอ่านเป็นฝาหน้า (ตู้ยังไม่อยู่ในโมเดลกำลัง)", not _bs.get("front") and _bx["info"]["box_n"] == 19
+ok("ตู้ทึบ: ผนังหน้าตู้ไม่ถูกอ่านเป็นฝาหน้า (ชิ้นของตู้ไม่ใช่โครงล่าง)", not _bs.get("front") and _bx["info"]["box_n"] == 19
    and _bx["info"]["structure_n"] == _b0["info"]["structure_n"])
 ok("ตู้ทึบ: ภาพ 3 มิติมีชิ้นของตู้แยกกลุ่ม", sum(1 for x in _bx["mesh"]["solids"] if x["r"] == "box") == 19)
 _ba = body.analyze({**_bs, "mesh": 100}, detail=False)
@@ -2091,6 +2113,150 @@ _mh = _mdp.page(_mdw.read_text(encoding="utf-8"), "ขั้นตอนวั�
 ok("หน้าขั้นตอนวัด: มีหัวข้อ ตาราง และไม่มีลิงก์ไปไฟล์ .md ที่ไม่ได้ติดไปกับโปรแกรม",
    _mh.count("<h2>") >= 3 and "<table>" in _mh and ".md\"" not in _mh and _mh.count("<ul>") + _mh.count("<ol>") ==
    _mh.count("</ul>") + _mh.count("</ol>"))
+
+# ------------------------------------------------------------------ 2.13 ขั้น 2: ผนังตู้หางลากเป็นโครงสร้าง
+print("\n[2.13-2] ผนังตู้หางลาก: เสา + ขอบบน + แผ่นผนัง · ขอบเขต · ไม่นับน้ำหนักซ้ำ · ปรับเทียบจากท้ายตกที่วัด")
+
+
+def _bxv(o, case, part="rail", key="beam"):
+    c = next(c_ for c_ in o["cases"] if c_["key"] == case)
+    if key == "tail_drop":
+        return c["trailer"]["tail_drop"]
+    return max(k["value"] for k in c["checks"] if k["part"] == part and k["key"] == key)
+
+
+# (1) หางลากตั้งต้นไม่มีตู้: ค่าเท่ารุ่น 2.12 (ไม่มีผนังตู้ ไม่มีช่วง)
+_T0 = body.analyze({"kind": "trailer"}, detail=False)
+near("หางลากไม่มีตู้: ท้ายตก (พาเลท) เท่ารุ่น 2.12 (มม.)", _bxv(_T0, "pallet", key="tail_drop"), 52.87, 0.05)
+near("หางลากไม่มีตู้: ความเค้นคานยาว (วิ่ง) เท่ารุ่น 2.12 (MPa)", _bxv(_T0, "road"), 434.8, 0.05)
+ok("หางลากไม่มีตู้: ไม่มีผลผนังตู้ ไม่มีช่วงขอบเขต", "box" not in _T0 and "box_note" not in _T0
+   and not any(k.get("bound", {}).get("kind") == "box" for c in _T0["cases"] for k in c["checks"]))
+
+# (2) ตู้ตั้งต้น (ยังไม่ปรับเทียบ): ตัดสินที่เสา + ขอบบน · ขอบเขตแผ่นผนังช่วยรับ แข็งกว่า · ป้ายบอกว่าเป็นขอบเขต
+_BXS = {"kind": "trailer", "mesh": 100, "box": {}}
+_bo = body.analyze(_BXS, detail=False)
+_bf = body.analyze({**_BXS, "box": {"skin_shear": "frame"}}, detail=False, bounds=False)
+_bk = body.analyze(body._box_as_skin(body.normalize(_BXS)), detail=False, bounds=False)
+_bsm = _bo["box"]
+ok("ผนังตู้: ขอบเขตเรียงถูก — แผ่นผนังช่วยรับ < เสา + ขอบบน (คานยาวและท้ายตก)",
+   _bsm["rail"]["skin"] < _bsm["rail"]["judged"] and _bsm["tail_drop"]["skin"] < _bsm["tail_drop"]["judged"]
+   and all(c["trailer"]["tail_drop_range"][0] <= c["trailer"]["tail_drop_range"][1] for c in _bo["cases"] if c["trailer"].get("tail_drop_range"))
+   and all(k["range"][0] <= k["range"][1] for c in _bo["cases"] for k in c["checks"] if k.get("range")),
+   f'คานยาว {_bsm["rail"]["skin"]:.0f}–{_bsm["rail"]["judged"]:.0f} MPa · ท้ายตก {_bsm["tail_drop"]["skin"]:.1f}–{_bsm["tail_drop"]["judged"]:.1f} มม.')
+near("ผนังตู้: ค่าที่ตัดสิน = แบบเสา + ขอบบน (ท้ายตก พาเลท)", _bxv(_bo, "pallet", key="tail_drop"), _bxv(_bf, "pallet", key="tail_drop"), 0.01)
+near("ผนังตู้: ค่าที่ตัดสิน = แบบเสา + ขอบบน (คานยาว วิ่ง)", _bxv(_bo, "road"), _bxv(_bf, "road"), 0.01)
+near("ผนังตู้: ขอบเขต = แบบแผ่นผนังช่วยรับเต็มที่ (ท้ายตก พาเลท)", _bsm["tail_drop"]["skin"], _bxv(_bk, "pallet", key="tail_drop"), 0.01)
+ok("ผนังตู้: ช่วงมีป้าย \"ขอบเขต\" และ \"ค่าที่คาดว่าจะวัดได้จริง\" ไม่ใช่คำตัดสิน",
+   all("ขอบเขต" in k["sub"] and "ค่าที่คาดว่าจะวัดได้จริง" in k["sub"] for c in _bo["cases"] for k in c["checks"]
+       if k.get("bound", {}).get("kind") == "box")
+   and any(k.get("bound", {}).get("kind") == "box" and k["part"] == "rail" for c in _bo["cases"] for k in c["checks"])
+   and "ยังไม่ใช่คำตัดสิน" in _bo["box_note"] and not _bsm["calibrated"] and _bsm["judged"] == "frame")
+ok("ผนังตู้: มีเสาและขอบบนในผลตรวจ · แผ่นผนัง 0.7 มม. ระยะเสา 600 เตือนว่าน่าจะโก่ง (ข้อมูล ไม่ตัดสิน)",
+   any(k["part"] == "box_post" for k in _bo["cases"][0]["checks"]) and any(k["part"] == "box_top" for k in _bo["cases"][0]["checks"])
+   and _bsm["skin"]["buckle"] and "โก่ง" in _bsm["skin"]["text"] and "โก่ง" in _bo["box_note"], str(_bsm.get("skin", {}).get("tau_cr")))
+
+# (3) น้ำหนัก: ผนังในโมเดลหักออกจากส่วนที่ไม่อยู่ในโมเดล — น้ำหนักหางเท่ากันทุกแบบการคิดผนัง (ไม่นับซ้ำ)
+_bm = {nm: body.analyze(sp_, detail=False, bounds=False)["mass"] for nm, sp_ in (
+    ("ไม่มีตู้", {"kind": "trailer", "mesh": 100}), ("น้ำหนักอย่างเดียว", {**_BXS, "box": {"enabled": False}}),
+    ("เสา + ขอบบน", {**_BXS, "box": {"skin_shear": "frame"}}), ("แผ่นผนังช่วยรับ", body._box_as_skin(body.normalize(_BXS))))}
+_bk0 = body.box_kg(body.normalize(_BXS))
+ok("ผนังตู้: น้ำหนักหางเปล่าเท่ากันทุกแบบ (ไม่มีตู้ · น้ำหนักอย่างเดียว · เสา + ขอบบน · แผ่นผนังช่วยรับ)",
+   max(v["body_kg"] for v in _bm.values()) - min(v["body_kg"] for v in _bm.values()) < 0.01,
+   " · ".join(f'{k} {v["body_kg"]:.2f}' for k, v in _bm.items()))
+_bg = {g["group"]: g["kg"] for g in _bm["เสา + ขอบบน"]["groups"]}
+_bg2 = {g["group"]: g["kg"] for g in _bm["แผ่นผนังช่วยรับ"]["groups"]}
+ok("ผนังตู้: น้ำหนักแผ่นผนัง เสา ขอบบน ในผล = ค่าที่คิด (แบบเสา + ขอบบน วางแผ่นเป็นน้ำหนักที่ขอบพื้น)",
+   all(abs(_bg.get(g, 0) - _bk0[k]) < 0.01 and abs(_bg2.get(g, 0) - _bk0[k]) < 0.01
+       for g, k in (("box_skin", "skin"), ("box_post", "post"), ("box_top", "top")))
+   and abs(_bk0["total"] - (_bk0["skin"] + _bk0["post"] + _bk0["top"])) < 1e-9, str(_bk0))
+_bd = body.analyze({**_BXS, "extra_kg": 100, "extra_items": [{"kg": 400, "x0": 0, "x1": 5700, "at": "ring", "src": "box", "label": "ตู้"}]},
+                   detail=False, bounds=False)
+_bdi = {e["label"]: e for e in _bd["mass"]["extra"]}
+ok("ผนังตู้: หักน้ำหนักผนังจากรายการน้ำหนักตู้ (จากแบบ) ก่อน ส่วนที่ไม่อยู่ในโมเดลคงเดิม",
+   abs(_bdi["ตู้"]["kg"] - (400 - _bk0["total"])) < 0.01 and abs(_bdi["ตู้"]["box_deduct"] - _bk0["total"]) < 0.01
+   and abs(sum(e["kg"] for e in _bd["mass"]["extra"]) - (500 - _bk0["total"])) < 0.01, str(_bdi))
+_bd2 = body.analyze({**_BXS, "extra_kg": 300, "extra_items": [{"kg": 100, "x0": 0, "x1": 5700, "at": "ring", "src": "box"}]},
+                    detail=False, bounds=False)
+ok("ผนังตู้: รายการตู้เบากว่าผนัง — ส่วนที่ขาดหักจากน้ำหนักส่วนที่ไม่อยู่ในโมเดล (รวมเท่าเดิม)",
+   abs(sum(e["kg"] for e in _bd2["mass"]["extra"]) - (400 - _bk0["total"])) < 0.01
+   and abs(_bd2["mass"]["box"]["deduct"]["extra"] - (_bk0["total"] - 100)) < 0.01, str(_bd2["mass"]["box"]["deduct"]))
+
+# (4) แบบที่บันทึกไว้ก่อน (ตู้จากแบบขั้น 1 ไม่มี enabled): ยังคิดเป็นน้ำหนักอย่างเดียว ผลเท่าเดิม
+_old = {"kind": "trailer", "mesh": 100, "box": {"h": 2000, "skin_t": 0.7, "post": "box 40x40x1.5", "pitch": 600, "kg": 190, "n": 19,
+                                                 "from_file": True},
+        "extra_items": [{"kg": 190, "x0": 0, "x1": 5700, "at": "ring", "src": "box", "label": "ตู้จากแบบ"}]}
+_oa = body.analyze(_old, detail=False)
+_ob = body.analyze({k: v for k, v in _old.items() if k != "box"}, detail=False)
+ok("ตู้จากแบบที่บันทึกก่อนขั้นนี้: ไม่คิดผนังเป็นโครงสร้าง ผลเท่ากับไม่มีข้อมูลตู้",
+   body.box_model(body.normalize(_old)) is None and body.normalize(_old)["box"]["enabled"] is False and "box" not in _oa
+   and abs(_bxv(_oa, "pallet", key="tail_drop") - _bxv(_ob, "pallet", key="tail_drop")) < 1e-6
+   and abs(_oa["mass"]["body_kg"] - _ob["mass"]["body_kg"]) < 1e-6)
+for _bad, _w in (({"h": 50}, "ความสูงผนังตู้"), ({"skin_t": 9}, "ความหนาแผ่นผนังตู้"), ({"skin_E_factor": 2}, "ตัวคูณความแข็งแผ่นผนังตู้"),
+                 ({"skin_shear": "frame", "post": "", "top": ""}, "ต้องมีหน้าตัดเสา"), ({"post": "", "top": ""}, "แผ่นผนังบางยืนเองไม่ได้"),
+                 ({"post": "", "top": "box 50x50x2.3"}, "ขอบบนแต่ไม่มีเสา"),
+                 ({"skin_shear": "xyz"}, "ไม่รู้จัก")):
+    try:
+        body.normalize({"kind": "trailer", "box": _bad})
+        ok(f"ผนังตู้ค่าผิด {_bad}: ต้องแจ้งเป็นภาษาไทย", False)
+    except ValueError as _e:
+        ok(f"ผนังตู้ค่าผิด {_bad}: ต้องแจ้งเป็นภาษาไทย", _w in str(_e), str(_e)[:70])
+
+# (5) ปรับเทียบ "ผนังตู้" จากท้ายตกที่วัด: หาตัวคูณที่ใส่ไว้กลับมาได้ · นอกช่วง = แบบกับของจริงไม่ตรงกัน
+_BREC = {"type": "level", "date": "2026-12-01", "support": "tow",
+         "loads": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000}, {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
+         "points": [{"name": "T", "type": "level", "x": 5700, "y": 0, "ref": "tow_line", "values": [1.0]}]}
+_bn = body.normalize(_BXS)
+_brc = ms.clean(_BREC, _bn)
+
+
+def _btail(over):
+    return ms._Eval(ms._run(_bn, _brc, over), _bn).defl(_brc["points"][0], 1.0)["lin"]
+
+
+_bt05 = _btail(ms._box_over(_bn, None, 0.05))
+_BREC["points"][0]["values"] = [round(_bt05, 4)]
+ok("ปรับเทียบผนังตู้: มีให้เลือกเมื่อมีจุดท้ายตกเทียบเส้นหัวลาก–เพลา", "box" in ms.params_for(_bn, ms.clean(_BREC, _bn)))
+_bc = ms.calibrate(_BXS, _BREC, "box", mid=7)
+ok("ปรับเทียบผนังตู้: หาตัวคูณที่ใส่ไว้ (0.05) กลับมาได้ภายใน 3 %", _bc["ok"] and abs(_bc["ef"] / 0.05 - 1) < 0.03
+   and _bc["spec"]["box"]["skin_shear"] == "skin" and abs(_bc["spec"]["box"]["skin_E_factor"] - _bc["ef"]) < 1e-9
+   and _bc["spec"]["calib"]["box"]["ef"] == _bc["ef"], str({k: v for k, v in _bc.items() if k != "spec"})[:300])
+_bca = body.analyze(_bc["spec"], detail=False)
+ok("ปรับเทียบผนังตู้แล้ว: ตัดสินที่แบบที่ปรับเทียบ ขึ้น \"ปรับเทียบแล้ว\" ไม่แสดงช่วงขอบเขตอีก",
+   _bca["box"]["calibrated"] and "ปรับเทียบแล้ว" in _bca["box_note"] and _bca["box"]["judged"] == "skin"
+   and not any(k.get("bound", {}).get("kind") == "box" for c in _bca["cases"] for k in c["checks"])
+   and _bxv(_bca, "pallet", key="tail_drop") < _bsm["tail_drop"]["judged"]
+   and any(c_["k"] == "box" and c_["done"] and "ปรับเทียบแล้ว" in c_["text"] for c_ in _bca["calib"]), _bca["box_note"][:120])
+_bcc = ms.compare(_bc["spec"], _BREC)
+ok("ปรับเทียบผนังตู้แล้ว: ตารางเทียบท้ายตกตรงผลวัด ไม่มีช่วงขอบเขต", abs(_bcc["rows"][0]["err_pct"]) < 1.0
+   and "box_range" not in _bcc["rows"][0], str(_bcc["rows"][0].get("err_pct")))
+_bcu = ms.compare(_BXS, _BREC)
+ok("ยังไม่ปรับเทียบ: ตารางเทียบแสดงขอบเขต แผ่นผนังช่วยรับ – เสา + ขอบบน", "box_range" in _bcu["rows"][0]
+   and _bcu["rows"][0]["box_range"]["skin"] < _bcu["rows"][0]["box_range"]["frame"] and "ขอบเขต" in _bcu["rows"][0]["note"])
+for _mv, _w in ((_bt05 * 8, "มากกว่าโมเดลที่อ่อนที่สุด"), (_bt05 * 0.2, "น้อยกว่าโมเดลที่แผ่นผนังแข็งเต็มที่")):
+    _BREC["points"][0]["values"] = [round(_mv, 3)]
+    _bx_ = ms.calibrate(_BXS, _BREC, "box")
+    ok(f"ปรับเทียบผนังตู้: ท้ายตก {_mv:.1f} มม. นอกช่วง = แบบกับของจริงไม่ตรงกัน ให้ตรวจ (ไม่ปรับ)",
+       not _bx_["ok"] and _bx_.get("mismatch") and "แบบกับของจริงไม่ตรงกัน" in _bx_["msg"] and _w in _bx_["msg"], _bx_.get("msg", "")[:90])
+_BREC["points"][0]["values"] = [round(_bx_["before"]["tail_mm"], 3)]
+_bfr = ms.calibrate(_BXS, _BREC, "box")
+ok("ปรับเทียบผนังตู้: ท้ายตกเท่าแบบเสา + ขอบบน = แผ่นผนังไม่ช่วยรับ (ตัดสินที่เสา + ขอบบน บันทึกที่มา)",
+   _bfr["ok"] and _bfr["spec"]["box"]["skin_shear"] == "frame" and "box" in _bfr["spec"]["calib"]
+   and "ปรับเทียบแล้ว" in body.analyze(_bfr["spec"], detail=False)["box_note"], str(_bfr.get("value")))
+
+# (6) ใบชั่งกับผนังตู้: น้ำหนักหางเปล่าหลังปรับ = ที่ชั่งได้ (ผนังที่อยู่ในโมเดลไม่ถูกนับซ้ำ)
+_bw = ms.weigh_calibrate({**_BXS, "extra_kg": 100}, {"total": 1400, "date": "2026-12-01"})
+_bwa = body.analyze(_bw["spec"], detail=False, bounds=False)
+near("ใบชั่ง + ผนังตู้: น้ำหนักหางเปล่าหลังปรับเท่าที่ชั่งได้ (กก.)",
+     next(r for r in _bwa["rules"] if r["key"] == "tare")["value"], 1400, 0.01)
+
+# (7) นำเข้าหางลากตู้ทึบ: ผนังข้างเป็นโครงสร้าง (เสา ขอบบนจากแบบ) · น้ำหนักรวมเท่าเดิม
+ok("ตู้ทึบจากแบบ: ผนังข้างคิดเป็นโครงสร้าง เสาและขอบบนจากแบบ ตัดสินที่เสา + ขอบบน",
+   _bb.get("enabled") is True and _bb.get("top") == "box 40x40x1.5" and _bb.get("skin_shear") == "skin"
+   and body.box_model(body.normalize({**_bx["spec"], "mesh": 100})) is not None
+   and any("ผนังข้างเป็นโครงสร้างในโมเดล" in w_ for w_ in _bx["warnings"]), str(_bb))
+_rf = recognize.recognize(step.read(stepgen.box_trailer(), faces=True), "flat")
+ok("ตู้บนกระบะพื้นเรียบ: ยังคิดเป็นน้ำหนักอย่างเดียว (ผนังเป็นโครงสร้างเฉพาะหางลาก)",
+   (_rf["spec"].get("box") or {}).get("enabled") is False and body.box_model(body.normalize(_rf["spec"])) is None)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

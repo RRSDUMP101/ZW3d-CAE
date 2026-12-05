@@ -45,6 +45,7 @@ GROUP_LABEL = {
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
     "chassis": "แชสซีรถ (ไม่ตัดสิน)", "mount": "จุดยึด",
+    "box_skin": "แผ่นผนังตู้", "box_post": "เสาผนังตู้", "box_top": "ขอบบนผนังตู้",
 }
 LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่มน้ำหนักที่กรอกเพิ่ม (ไม่ได้คิดกำลัง) ใน Model.mass_by_group
 
@@ -52,6 +53,16 @@ LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่
 EXTRA_AT = {"ring": "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", "sides": "ขอบพื้นซ้าย-ขวา",
             "front": "ขอบหน้า", "rear": "ขอบท้าย (ประตู ฝาท้าย)", "rails": "ตามแนวคานยาว",
             "floor": "แผ่ทั่วพื้น", "point": "จุดเดียว (ที่ x, y)"}
+
+
+# ---- ผนังตู้หางลาก (2.13 A14/B5): ผนังข้างสองด้านเป็นโครงสร้าง — เสา + ขอบบน (ตัดสิน) และแผ่นผนัง (ขอบเขตแข็ง)
+# ค่าตั้งต้นเมื่อติ๊ก "มีผนังตู้" ในฟอร์ม (ตัวอย่าง ไม่ใช่แบบจริง) · ตู้จากแบบที่นำเข้าใช้ค่าที่อ่านได้
+BOX_DEFAULTS = {"h": 1800, "skin_t": 0.7, "post": "box 40x40x2", "pitch": 600, "top": "box 50x50x2.3",
+                "skin_shear": "skin", "skin_E_factor": 1.0, "mat": "SS400"}
+BOX_SHEAR = {"none": "ผนังไม่ช่วยรับแรง (คิดเป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว)",
+             "frame": "เสา + ขอบบนผนัง ช่วยรับแรง (ไม่คิดแผ่นผนัง)",
+             "skin": "เสา + ขอบบน + แผ่นผนัง ช่วยรับแรง (ตัดสินที่เสา + ขอบบน · แผ่นผนังเป็นขอบเขตแข็ง)"}
+BOX_EF_MIN = 0.001      # ตัวคูณความแข็งแผ่นผนังต่ำสุดที่ยอมให้ (ต่ำกว่านี้ = แผ่นผนังไม่ช่วยเลย ใช้แบบเสา + ขอบบน)
 
 
 # ---- สมมติฐานที่ปรับเทียบกับของจริงได้ภายหลัง (2.12 ขั้น 6) — แสดงเป็นช่วง/ข้อมูล ไม่ใช่คำตัดสิน
@@ -242,7 +253,7 @@ def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_ope
 
 MAT_GROUPS = (("floor", "แผ่นพื้น"), ("cross", "คานขวาง"), ("rails", "คานยาว"), ("edge", "คานขอบพื้น"),
               ("spine", "คานกลาง"), ("inner", "คานยาวคู่ใน"), ("lower", "คานขวางล่าง"), ("sides", "ฝาข้าง"),
-              ("front", "หน้าโปร"), ("tow", "คันลาก"))
+              ("front", "หน้าโปร"), ("tow", "คันลาก"), ("box", "ผนังตู้"))
 
 
 def normalize(spec: dict) -> dict:
@@ -341,6 +352,7 @@ def normalize(spec: dict) -> dict:
         _num(s, f"{g}.kg", f"น้ำหนัก{lab}", lo=0, unit="กก.")
     if isinstance(s.get("sides"), dict):
         _num(s, "sides.post_pitch", "ระยะห่างเสาฝาข้าง", lo=0, hint="ใส่ 0 ถ้าไม่มีเสา")
+    _box_check(s)
     pt = s.get("point")
     if isinstance(pt, dict):
         kg = _num(s, "point.kg", "น้ำหนักของหนักชิ้นเดียว", lo=0, unit="กก.", hint="ใส่ 0 ถ้าไม่ตรวจ")
@@ -391,6 +403,119 @@ def normalize(spec: dict) -> dict:
                 raise ValueError(f"{tag}วางเกินพื้น (ช่วง x {x - a / 2:,.0f}–{x + a / 2:,.0f} มม. บนพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม.)"
                                  f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง ย้ายพาเลทให้อยู่บนพื้นทั้งใบ")
     return s
+
+
+def _box_check(s: dict) -> None:
+    """ผนังตู้หางลาก (2.13): เติมค่าที่ไม่ได้กรอก และตรวจค่าที่เป็นไปไม่ได้ — คิดเป็นโครงสร้างเฉพาะหางลาก
+
+    enabled ที่ไม่ได้ระบุ: ตู้จากแบบที่นำเข้าก่อนมีขั้นนี้ (from_file) = ไม่คิด (เหมือนตอนนำเข้า) · ติ๊กในฟอร์ม = คิด"""
+    b = s.get("box")
+    if b in (None, ""):
+        s.pop("box", None)
+        return
+    if not isinstance(b, dict):
+        raise ValueError("ค่าผนังตู้ต้องเป็นรายการ สูง · หนา · เสา · ขอบบน")
+    if b.get("enabled") is None:
+        b["enabled"] = not b.get("from_file")
+    b["enabled"] = bool(b["enabled"])
+    for k, v in BOX_DEFAULTS.items():
+        if k in ("post", "top"):                       # ว่าง = ไม่มีเสา/ขอบบน (ไม่ใช่ค่าตั้งต้น)
+            if k not in b:
+                b[k] = v
+            elif b[k] in ("", None):
+                b[k] = None
+        elif b.get(k) in (None, ""):
+            b[k] = v
+    if s.get("kind") != "trailer" or not b["enabled"]:
+        return
+    if b["skin_shear"] not in BOX_SHEAR:
+        raise ValueError(f"การคิดผนังตู้ '{b['skin_shear']}' ไม่รู้จัก — ใช้ none (คิดเป็นน้ำหนัก) · frame (เสา + ขอบบน) · skin (เสา + ขอบบน + แผ่นผนัง)")
+    _num(s, "box.h", "ความสูงผนังตู้ (จากพื้นถึงขอบบน)", lo=300, hi=4000, need=True)
+    _num(s, "box.skin_t", "ความหนาแผ่นผนังตู้", lo=0.3, hi=6, need=True)
+    _num(s, "box.skin_E_factor", "ตัวคูณความแข็งแผ่นผนังตู้", lo=BOX_EF_MIN, hi=1, unit="",
+         hint="1 = แผ่นผนังช่วยรับเต็มที่ (เชื่อมติดตลอด ไม่โก่ง) · ค่าน้อย = ยึดด้วยรีเวท/แผ่นโก่งได้ — ได้จากการปรับเทียบกับท้ายตกที่วัด")
+    for k, lab in (("post", "เสาผนังตู้"), ("top", "ขอบบนผนังตู้")):
+        if b.get(k):
+            try:
+                sx.parse(str(b[k]))
+            except ValueError as e:
+                raise ValueError(f"หน้าตัด{lab} '{b[k]}' อ่านไม่ได้ — {e}") from None
+    if b.get("post"):
+        _num(s, "box.pitch", "ระยะห่างเสาผนังตู้", lo=100, hi=float(s["L"]), need=True)
+    if b["skin_shear"] != "none" and b.get("top") and not b.get("post"):
+        raise ValueError("ผนังตู้มีขอบบนแต่ไม่มีเสา — ใส่หน้าตัดเสาและระยะห่าง (ขอบบนต้องมีเสารับ)")
+    if b["skin_shear"] != "none" and not b.get("post"):     # แผ่นผนังบางไม่มีเสา = ผนังยืนเองไม่ได้ (โมเดลไม่มั่นคง)
+        raise ValueError("คิดผนังตู้เป็นโครงสร้าง ต้องมีหน้าตัดเสาผนังตู้ (แผ่นผนังบางยืนเองไม่ได้) — หรือเลือกคิดเป็นน้ำหนักอย่างเดียว")
+
+
+def box_model(s: dict) -> dict | None:
+    """ผนังตู้ที่อยู่ในโมเดลนี้ (หางลากที่ติ๊กมีผนังตู้ และไม่ได้เลือกคิดเป็นน้ำหนักอย่างเดียว) หรือ None
+
+    skin = มีแผ่นผนังในโมเดล: ปรับเทียบแล้ว หรือกำลังคำนวณขอบเขตแข็ง (_as = "skin" ใช้ภายใน ไม่บันทึก)
+    bound = ต้องคำนวณขอบเขตแข็ง (แผ่นผนังช่วยรับ) แสดงคู่กับผลที่ตัดสิน (เสา + ขอบบน)"""
+    b = s.get("box")
+    if s.get("kind") != "trailer" or not isinstance(b, dict) or not b.get("enabled") or b.get("skin_shear") in (None, "none"):
+        return None
+    cal = "box" in ((s.get("calib") or {}) if isinstance(s.get("calib"), dict) else {})
+    skin = b["skin_shear"] == "skin" and (cal or b.get("_as") == "skin")
+    return {"skin": skin, "cal": cal, "ef": float(b["skin_E_factor"]),
+            "bound": b["skin_shear"] == "skin" and not cal and b.get("_as") is None,
+            "h": float(b["h"]), "t": float(b["skin_t"]), "post": b.get("post") or None,
+            "pitch": float(b["pitch"]) if b.get("post") else None, "top": b.get("top") or None,
+            "mat": b.get("mat") or "SS400", "shear": b["skin_shear"]}
+
+
+def _box_post_x(L: float, pitch: float | None) -> list:
+    if not pitch:
+        return []
+    n = max(1, round(L / pitch))
+    return [L * k / n for k in range(n + 1)]
+
+
+def box_kg(s: dict, bx: dict | None = None) -> dict:
+    """น้ำหนักผนังตู้ส่วนที่อยู่ในโมเดล (สองข้าง) {skin, post, top, total} กก. — เท่ากับน้ำหนักชิ้นในโมเดลพอดี
+    แบบเสา + ขอบบน: แผ่นผนังไม่อยู่ในโมเดลแต่น้ำหนักยังวางที่ขอบพื้น (นับเท่ากันทั้งสองแบบ ไม่นับซ้ำกับรายการน้ำหนัก)"""
+    bx = bx or box_model(s)
+    if not bx:
+        return {"skin": 0.0, "post": 0.0, "top": 0.0, "total": 0.0}
+    L = float(s["L"])
+    rho = _mats(s)[bx["mat"]]["rho"] * 1000.0                 # กก./มม.³
+    out = {"skin": 2 * L * bx["h"] * bx["t"] * rho, "post": 0.0, "top": 0.0}
+    if bx["post"]:
+        out["post"] = 2 * len(_box_post_x(L, bx["pitch"])) * bx["h"] * sx.parse(bx["post"]).A * rho
+    if bx["top"]:
+        out["top"] = 2 * L * sx.parse(bx["top"]).A * rho
+    out["total"] = out["skin"] + out["post"] + out["top"]
+    return out
+
+
+def _box_deduct(s: dict, kg: float) -> tuple[dict, dict]:
+    """หักน้ำหนักผนังที่อยู่ในโมเดลออกจากน้ำหนักตู้ที่กรอกไว้ (ไม่นับซ้ำ): รายการตู้จากแบบก่อน (src = box) แล้วจึง extra_kg
+    คืน (แบบที่ใช้วางน้ำหนัก, {kg, items, extra, short})"""
+    out = copy.deepcopy(s)
+    rem = float(kg)
+    got_items = 0.0
+    for it in out.get("extra_items") or []:
+        if it.get("src") == "box" and rem > 0:
+            take = min(float(it.get("kg") or 0), rem)
+            it["kg"] = float(it["kg"]) - take
+            it["box_deduct"] = take
+            got_items += take
+            rem -= take
+    take = min(float(out.get("extra_kg") or 0), rem)
+    out["extra_kg"] = float(out.get("extra_kg") or 0) - take
+    if take > 0:
+        out["_box_deduct_extra"] = take
+    rem -= take
+    return out, {"kg": float(kg), "items": got_items, "extra": take, "short": max(rem, 0.0)}
+
+
+def skin_buckle(t: float, pitch: float | None, h: float, E: float = 206000.0, nu: float = 0.3) -> dict:
+    """แผ่นผนังบางระหว่างเสา เริ่มโก่ง (ย่น) ที่ความเค้นเท่าไร — แผ่นสี่เหลี่ยมขอบรองรับธรรมดา (ค่าโดยประมาณ)
+    เฉือน τcr = ks·π²E/(12(1−ν²))·(t/b)² ks = 5.35 + 4(b/a)² · อัด σcr = 4·π²E/(12(1−ν²))·(t/b)² · b = ด้านสั้นของช่อง"""
+    a_, b_ = (max(pitch, h), min(pitch, h)) if pitch else (h, h)
+    base = math.pi ** 2 * E / (12 * (1 - nu * nu)) * (t / b_) ** 2
+    return {"tau_cr": (5.35 + 4 * (b_ / a_) ** 2) * base, "sig_cr": 4.0 * base, "b": b_, "a": a_}
 
 
 def _weld(s: dict):
@@ -478,7 +603,7 @@ def extra_items(s: dict) -> list[dict]:
     kg = float(s.get("extra_kg") or 0)
     if kg > 0:
         out.append({"kg": kg, "at": s.get("extra_at") or "floor", "label": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล",
-                    "cx": s.get("extra_x")})
+                    "cx": s.get("extra_x"), "box_deduct": s.get("_box_deduct_extra")})
     for it in s.get("extra_items") or []:
         if float(it.get("kg") or 0) > 0:
             out.append({**it, "kg": float(it["kg"]), "at": it.get("at") or "floor"})
@@ -592,10 +717,66 @@ def _place_extra(m: Model, s: dict, N, xs, ys, area_n, RN, jr) -> list[dict]:
             m.extra_mass.append((n, kg / 1000 * v / tot))
         row = {"kg": kg, "at": at, "label": it.get("label") or EXTRA_AT[at], "x0": round(x0), "x1": round(x1), "nodes": len(w),
                "at_label": EXTRA_AT[at]}
+        if it.get("box_deduct"):
+            row["box_deduct"] = float(it["box_deduct"])
         if cx is not None:
             row.update(cx=round(cx, 1), clamped=clamped)
         out.append(row)
     return out
+
+
+def _box_walls(m: Model, s: dict, bx: dict, N, xs, ys, I, h: float, mats: dict, post_x: list) -> dict:
+    """ผนังข้างตู้หางลากสองด้าน ยืนบนขอบพื้น (y = ±W/2) สูง bx["h"] (2.13 A14)
+
+    เสา: คานตั้งที่ระยะเสา (ด้านในผนัง) จากขอบพื้นถึงขอบบน · ขอบบน: คานตามยาวตลอดตู้ ผิวบนเสมอความสูงผนัง
+    แผ่นผนัง (เฉพาะเมื่อ bx["skin"]): แผ่นบางเต็มผนัง ความแข็ง × skin_E_factor (แผ่นยึดรีเวท/โก่งได้) น้ำหนักเต็ม
+    แบบเสา + ขอบบน: ไม่มีแผ่นในโมเดล น้ำหนักแผ่นวางที่ขอบพื้นตามระยะรับน้ำหนัก (น้ำหนักเท่ากันทุกแบบ)
+    หลังคา ผนังหน้า ประตูท้าย ไม่อยู่ในโมเดล (คิดเป็นน้ำหนักรอบขอบพื้น) — ขอบเขตแข็งจึงยังไม่ใช่ค่าแข็งที่สุดที่เป็นไปได้"""
+    nx, ny = N.shape
+    mat = mats[bx["mat"]]
+    zl = _lines([0, bx["h"]], h)
+    ps = sx.parse(bx["post"]) if bx["post"] else None
+    ts = sx.parse(bx["top"]) if bx["top"] else None
+    pcol = sorted({I(x) for x in post_x}) if ps else []
+    smat = dict(mat, E=mat["E"] * bx["ef"]) if bx["skin"] else None
+    kg = box_kg(s, bx)
+    tx = np.zeros(nx)
+    tx[:-1] += np.diff(xs) / 2
+    tx[1:] += np.diff(xs) / 2
+    lines, lumped = [], 0.0
+    for j, sgn in ((0, -1), (ny - 1, 1)):
+        y = float(ys[j])
+        base = [int(N[i, j]) for i in range(nx)]
+        lines.append(base)
+        cols: dict[int, list] = {}
+        if bx["skin"]:
+            for i in range(nx):
+                cols[i] = [base[i]] + [m.node(float(xs[i]), y, float(z)) for z in zl[1:]]
+            for a in range(nx - 1):
+                for k in range(len(zl) - 1):
+                    q = (cols[a][k], cols[a + 1][k], cols[a + 1][k + 1], cols[a][k + 1])
+                    m.shell(*(q if sgn > 0 else q[::-1]), bx["t"], smat, "box_skin")
+        else:
+            for i in pcol:
+                cols[i] = [base[i]] + [m.node(float(xs[i]), y, float(z)) for z in zl[1:]]
+            if ts:
+                for i in range(nx):
+                    cols.setdefault(i, [base[i], m.node(float(xs[i]), y, float(zl[-1]))])
+            side_kg = kg["skin"] / 2                           # แผ่นผนังไม่อยู่ในโมเดล: น้ำหนักลงขอบพื้นตามระยะรับน้ำหนัก
+            for i in range(nx):
+                m.extra_mass.append((base[i], float(side_kg / 1000 * tx[i] / tx.sum())))
+            lumped += side_kg
+        for i in pcol:
+            col = cols[i]
+            for k in range(len(col) - 1):
+                m.beam(col[k], col[k + 1], ps, mat, "box_post", up=(0.0, 1.0, 0.0), off=(0.0, -sgn * ps.h / 2, 0.0))
+        if ts:
+            for i in range(nx - 1):
+                m.beam(cols[i][-1], cols[i + 1][-1], ts, mat, "box_top", off=(0.0, -sgn * ts.b / 2, -ts.z_top))
+    return {"kg": kg, "lumped": lumped, "lines": lines, "h": bx["h"], "n_post": len(pcol), "skin": bx["skin"],
+            "ef": bx["ef"], "cal": bx["cal"], "bound": bx["bound"], "shear": bx["shear"],
+            "buckle": skin_buckle(bx["t"], bx["pitch"], bx["h"], mat["E"], mat["nu"]), "t": bx["t"],
+            "pitch": bx["pitch"], "post": bx["post"], "top": bx["top"]}
 
 
 def _weld_nodes(s: dict, g: dict) -> set:
@@ -780,7 +961,7 @@ def asbuilt_rows(s: dict) -> list:
 # ------------------------------------------------------------------ การปรับเทียบกับของจริง (2.12 B2/B5)
 CALIB_LABEL = {"weigh": "น้ำหนักจากใบชั่ง", "inplane": "ขอบแผ่นพื้น (ยึดแน่น/เลื่อนได้)", "mounts_k": "ความแข็งจุดยึด",
                "weld": "การเชื่อมแผ่นพื้นกับคาน", "df": "ตัวคูณแรงกระแทก", "thickness": "ความหนาวัดจริง",
-               "fy": "กำลังครากจากใบเซอร์"}
+               "fy": "กำลังครากจากใบเซอร์", "box": "ผนังตู้ (ความแข็งแผ่นผนัง)"}
 
 
 def calib_info(s: dict) -> dict:
@@ -799,6 +980,9 @@ def calib_list(s: dict) -> list:
         keys[1:1] = ["inplane", "weld"]
     if s["kind"] in ("flat", "dump") and (s.get("mounts") or {}).get("x"):
         keys.append("mounts_k")
+    bx = box_model(s)
+    if bx and (bx["shear"] == "skin" or bx["cal"]):
+        keys.append("box")
     out = []
     for k in keys:
         c = have.get(k)
@@ -822,6 +1006,9 @@ def _deps(s: dict, row: dict, factor: float) -> list:
         out.append("mounts_k")
     if part in ("floor", "cross") and key in ("vm", "beam", "floor_sag", "cross_mid") and s["floor"].get("structural", True):
         out.append("weld")
+    if (row.get("bound") or {}).get("kind") == "box" or (
+            key in BOX_RANGE_KEYS and (part == "rail" or key == "tail_drop") and (box_model(s) or {}).get("cal")):
+        out.append("box")
     if row.get("kind") == "stress" and factor > 1:
         out.append("df")
     if part and part in ((s.get("asbuilt") or {}).get("members") or {}):
@@ -940,6 +1127,9 @@ def build(spec: dict):
         n = max(1, round(L / float(sides["post_pitch"])))
         post_x = [L * k / n for k in range(n + 1)]
         xpts += post_x
+    bx = box_model(s)                     # ผนังตู้หางลาก (2.13): เสาต้องอยู่บนเส้นกริด
+    box_px = _box_post_x(L, bx["pitch"]) if bx else []
+    xpts += box_px
 
     xs, ys = _lines(xpts, h), _lines(ypts, h)
     nx, ny = len(xs), len(ys)
@@ -1111,6 +1301,8 @@ def build(spec: dict):
         for j in range(ny):
             m.extra_mass.append((int(N[nx - 1, j]), tail_mass / 1000 / ny))
 
+    box_info = _box_walls(m, s, bx, N, xs, ys, I, h, mats, box_px) if bx else None
+
     # คันลากของหางลาก
     coupling = None
     hot_nodes: list[int] = []
@@ -1172,8 +1364,11 @@ def build(spec: dict):
     for di in (0, 1):
         for dj in (0, 1):
             np.add.at(area_n, N[di:nx - 1 + di, dj:ny - 1 + dj].ravel(), cell.ravel())
-    extra = float(s.get("extra_kg", 0))
-    placed = _place_extra(m, s, N, xs, ys, area_n, RN, jr)
+    s_place = s
+    if box_info:                          # ผนังที่อยู่ในโมเดลแล้ว หักออกจากน้ำหนักตู้ที่กรอกไว้ (ไม่นับซ้ำ)
+        s_place, box_info["deduct"] = _box_deduct(s, box_info["kg"]["total"])
+    extra = float(s_place.get("extra_kg", 0))
+    placed = _place_extra(m, s_place, N, xs, ys, area_n, RN, jr)
 
     # จุดรองรับ
     sup_info = {}
@@ -1313,7 +1508,7 @@ def build(spec: dict):
             "floor_structural": floor_structural, "weld": weld, "shadow": len(shadow),
             "mount_k": mount_k, "chassis": chassis, "pallets_default": bool(pals) and not s.get("pallets"),
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
-            "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats}
+            "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats, "box": box_info}
     _cases(m, meta)
     return m, meta
 
@@ -1732,6 +1927,163 @@ def chassis_text(ch: dict) -> str:
             f"เพลาหลังที่ x={float(ch['rear_axle_x']):,.0f} มม. ({src})")
 
 
+def mass_groups(m: Model, meta: dict) -> dict:
+    """น้ำหนักแยกกลุ่มชิ้นส่วนของกระบะ (ไม่รวมแชสซีรถ) — แผ่นผนังตู้ที่วางเป็นน้ำหนักที่ขอบพื้น (แบบเสา + ขอบบน)
+    นับเป็นแผ่นผนังตู้ ไม่ใช่ "อุปกรณ์/สี/อื่น ๆ" (น้ำหนักเหล็กเท่ากันทุกแบบการคิดผนัง)"""
+    mass = m.mass_by_group()
+    mass.pop("chassis", None)                        # แชสซีรถ ไม่ใช่ส่วนของกระบะ (ไม่มีน้ำหนักในโมเดล)
+    b = meta.get("box")
+    if b and b.get("lumped", 0) > 0:
+        mass[LUMP] = mass.get(LUMP, 0.0) - b["lumped"]
+        if abs(mass[LUMP]) < 1e-6:
+            mass.pop(LUMP)
+        mass["box_skin"] = mass.get("box_skin", 0.0) + b["lumped"]
+    return mass
+
+
+def _box_as_skin(spec: dict) -> dict:
+    """แบบเดียวกันที่แผ่นผนังตู้ช่วยรับ (ขอบเขตแข็ง) — ใช้คำนวณช่วง ไม่ได้บันทึก"""
+    sp = copy.deepcopy(spec)
+    sp["box"] = {**(sp.get("box") or {}), "_as": "skin"}
+    return sp
+
+
+def _skin_text(bxi: dict, vm: float) -> str:
+    """ข้อความแผ่นผนังตู้: ความเค้นในแผ่นเทียบค่าที่แผ่นบางเริ่มโก่ง (ข้อมูล ไม่ตัดสิน)"""
+    bk = bxi["buckle"]
+    tau = vm / math.sqrt(3.0)
+    ef = f" (ความแข็งแผ่น × {bxi['ef']:.3g})" if bxi["ef"] < 0.999 else ""
+    head = (f"แผ่นผนังหนา {bxi['t']:g} มม. ช่องระหว่างเสากว้าง {bk['b']:,.0f} มม. เริ่มโก่ง (ย่น) ที่แรงเฉือนราว "
+            f"{bk['tau_cr']:.1f} MPa (ค่าโดยประมาณ แผ่นขอบรองรับธรรมดา)")
+    if tau > bk["tau_cr"]:
+        return (head + f" — แบบแผ่นผนังช่วยรับ{ef}ให้แรงเฉือนในแผ่นราว {tau:,.0f} MPa จึงน่าจะโก่ง: แผ่นยังช่วยรับแรงได้บางส่วน "
+                "(ดึงตามแนวทแยงระหว่างเสา) แต่แข็งน้อยกว่าแบบนี้ ค่าจริงจึงอยู่ระหว่างสองแบบ — ข้อมูล ไม่ใช้ตัดสิน")
+    return head + f" — แบบแผ่นผนังช่วยรับ{ef}ให้แรงเฉือนในแผ่นราว {tau:,.1f} MPa ยังต่ำกว่าค่าที่เริ่มโก่ง — ข้อมูล ไม่ใช้ตัดสิน"
+
+
+def _skin_summary(cases: list, bxi: dict) -> dict | None:
+    rows = [k for c in cases if not c.get("advisory") for k in c["checks"] if k["part"] == "box_skin" and k["key"] == "vm"]
+    if not rows:
+        return None
+    w = max(rows, key=lambda k: k["value"])
+    bk = bxi["buckle"]
+    return {"vm": float(w["value"]), "case": w["case"], "where": w["where"], "tau_cr": float(bk["tau_cr"]),
+            "sig_cr": float(bk["sig_cr"]), "b": float(bk["b"]), "t": float(bxi["t"]), "ef": float(bxi["ef"]),
+            "buckle": bool(w["value"] / math.sqrt(3.0) > bk["tau_cr"]), "text": _skin_text(bxi, float(w["value"]))}
+
+
+def box_text(s: dict, bxi: dict) -> str:
+    """สมมติฐานผนังตู้ (พิมพ์ในรายงานและหน้าผล)"""
+    b = s["box"]
+    parts = [f"ผนังตู้สองข้าง สูง {bxi['h']:,.0f} มม.: {BOX_SHEAR[bxi['shear']]}"]
+    if bxi["post"]:
+        parts.append(f"เสา {bxi['post']} ทุก {bxi['pitch']:,.0f} มม. ({bxi['n_post']} ต้นต่อข้าง)")
+    if bxi["top"]:
+        parts.append(f"ขอบบน {bxi['top']}")
+    parts.append(f"แผ่นผนังหนา {bxi['t']:g} มม.")
+    if bxi["shear"] == "skin":
+        parts.append("ปรับเทียบแล้ว: ความแข็งแผ่นผนัง × " + f"{bxi['ef']:.3g} จากท้ายตกที่วัด" if bxi["cal"]
+                     else f"ความแข็งแผ่นผนังของขอบเขตแข็ง × {bxi['ef']:.3g}" + (" (เต็มที่)" if bxi["ef"] >= 0.999 else ""))
+    elif bxi["cal"]:
+        parts.append("ปรับเทียบแล้ว: ท้ายตกที่วัดใกล้แบบเสา + ขอบบน (แผ่นผนังไม่ช่วยรับ)")
+    d = bxi.get("deduct") or {}
+    src = [f"น้ำหนักตู้จากแบบ {d['items']:,.0f} กก." if d.get("items") else "",
+           f"น้ำหนักส่วนที่ไม่อยู่ในโมเดล {d['extra']:,.0f} กก." if d.get("extra") else ""]
+    src = " และ ".join(v for v in src if v)
+    parts.append(f"น้ำหนักผนังที่อยู่ในโมเดล {bxi['kg']['total']:,.0f} กก. หักออกจาก{src}แล้ว (ไม่นับซ้ำ)" if src
+                 else f"น้ำหนักผนังที่อยู่ในโมเดล {bxi['kg']['total']:,.0f} กก.")
+    if d.get("short", 0) > 0.5:
+        parts.append(f"น้ำหนักตู้ที่กรอกไว้น้อยกว่าผนังที่อยู่ในโมเดล {d['short']:,.0f} กก. — น้ำหนักรวมจึงเพิ่มขึ้นเท่านี้ ตรวจน้ำหนักตู้/ส่วนที่ไม่อยู่ในโมเดล")
+    parts.append("หลังคา ผนังหน้า ประตูท้าย คิดเป็นน้ำหนักรอบขอบพื้นอย่างเดียว" + (" · ผนังเป็นประตูหรือแผ่นยึดรีเวท แผ่นช่วยรับได้น้อย" if b.get("from_file") else ""))
+    return " · ".join(parts)
+
+
+BOX_RANGE_KEYS = ("beam", "tail_drop")
+
+
+def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool = True) -> dict:
+    """ผนังตู้ (2.13): ขอบเขต [แผ่นผนังช่วยรับ, เสา + ขอบบน] ของความเค้นคานและท้ายตก — ตัดสินที่แบบเสา + ขอบบน
+    จนกว่าจะปรับเทียบ (ข้อมูลเสริม ไม่เปลี่ยนผลตัดสิน) · คืนสรุปสำหรับหน้าผล รายงาน และผลวัด"""
+    out = {"shear": bxi["shear"], "judged": "skin" if bxi["skin"] else "frame", "calibrated": bxi["cal"], "ef": bxi["ef"],
+           "kg": bxi["kg"], "deduct": bxi.get("deduct"), "h": bxi["h"], "t": bxi["t"], "post": bxi["post"],
+           "pitch": bxi["pitch"], "top": bxi["top"]}
+    skin = _skin_summary(cases, bxi) if bxi["skin"] else ((bbox or {}).get("box") or {}).get("skin")
+    out["skin"] = skin
+    bc = {c["key"]: c for c in (bbox or {}).get("cases") or []}
+    for c in cases:
+        o = bc.get(c["key"])
+        if not o:
+            continue
+        other = {(k["part"], k["key"]): k for k in o["checks"]}
+        for row in c["checks"]:
+            if row["key"] not in BOX_RANGE_KEYS:
+                continue
+            ob = other.get((row["part"], row["key"]))
+            if ob is None:
+                continue
+            fv, kv = float(row["value"]), float(ob["value"])
+            if abs(fv - kv) <= 0.005 * max(abs(fv), abs(kv), 1e-9):
+                continue
+            lo, hi = sorted((fv, kv))
+            row["range"] = [lo, hi]
+            row["bound"] = {"kind": "box", "value": kv, "util": float(ob["util"]), "where": ob["where"]}
+            d = 0 if row["unit"] == "MPa" else 1
+            ef = "" if bxi["ef"] >= 0.999 else f" (× {bxi['ef']:.3g})"
+            txt = (f"ขอบเขต {lo:,.{d}f} ถึง {hi:,.{d}f} {row['unit']} (ค่าที่คาดว่าจะวัดได้จริง): เสา + ขอบบน {fv:,.{d}f}"
+                   f" · แผ่นผนังช่วยรับเต็มที่{ef} {kv:,.{d}f} · ตัดสินที่เสา + ขอบบน จนกว่าจะวัดท้ายตกจริงแล้วปรับเทียบผนังตู้")
+            if kv > fv * 1.005 and ob["util"] > FAIL_AT and row["status"] != "info":
+                txt += " · แบบแผ่นผนังช่วยรับให้ค่าสูงกว่าและเกินเกณฑ์ — ตรวจชิ้นนี้"
+                out.setdefault("skin_over", []).append({"case": c["key"], "label": row["label"], "value": kv})
+            row["sub"] = txt + (" · " + row["sub"] if row.get("sub") else "")
+        if "trailer" in c and "trailer" in o:
+            for k in ("tail_drop", "tail_drop_live"):
+                a, b = c["trailer"].get(k), o["trailer"].get(k)
+                if a is not None and b is not None:
+                    c["trailer"][k + "_range"] = [float(min(a, b)), float(max(a, b))]
+                    c["trailer"][k + "_skin"] = float(b)
+
+    def worst(cs, part, key):
+        rows = [k for c in cs if not c.get("advisory") for k in c["checks"] if k["part"] == part and k["key"] == key]
+        return max((float(k["value"]) for k in rows), default=None)
+    by = {c["key"]: c for c in cases}
+    tc = by.get("pallet") or by.get("uniform")
+    td = (tc or {}).get("trailer", {}).get("tail_drop")
+    out["tail_case"] = (tc or {}).get("key")
+    out["tail_drop"] = {"judged": td}
+    out["rail"] = {"judged": worst(cases, "rail", "beam")}
+    if bbox:
+        bb = {c["key"]: c for c in bbox["cases"]}
+        out["tail_drop"]["skin"] = (bb.get(out["tail_case"]) or {}).get("trailer", {}).get("tail_drop")
+        out["rail"]["skin"] = worst(bbox["cases"], "rail", "beam")
+    f1 = lambda v: "—" if v is None else f"{v:,.1f}"
+    f0 = lambda v: "—" if v is None else f"{v:,.0f}"
+    if bxi["cal"]:
+        cal = (s.get("calib") or {}).get("box") or {}
+        what = (f"ความแข็งแผ่นผนัง × {bxi['ef']:.3g} จากท้ายตกที่วัด" if bxi["skin"]
+                else "ท้ายตกที่วัดใกล้แบบเสา + ขอบบน (แผ่นผนังไม่ช่วยรับ)")
+        note = (f"ผนังตู้ปรับเทียบแล้ว: {what}"
+                + (f" (ผลวัดเลขที่ {cal['no']})" if cal.get("no") else "") + (f" วันที่ {cal['date']}" if cal.get("date") else "")
+                + f" — ตัดสินที่แบบที่ปรับเทียบแล้ว · คานยาว {f0(out['rail']['judged'])} MPa · ท้ายตก {f1(td)} มม.")
+    elif bbox:
+        note = (f"ผนังตู้ยังไม่ได้ปรับเทียบ: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) · ขอบเขตที่คาดว่าจะวัดได้จริง "
+                f"คานยาว {f0(out['rail'].get('skin'))} ถึง {f0(out['rail']['judged'])} MPa · ท้ายตก ({'พาเลท' if out['tail_case'] == 'pallet' else 'บรรทุกเต็ม'}) "
+                f"{f1(out['tail_drop'].get('skin'))} ถึง {f1(td)} มม. (ค่าน้อย = แผ่นผนังช่วยรับเต็มที่) — ช่วงนี้ยังไม่ใช่คำตัดสิน "
+                "วัดท้ายตกของหางจริงตอนวางพาเลท แล้วกดปรับเทียบ \"ผนังตู้\" ในหน้าผลวัดจริง")
+    elif bxi["bound"] and tried:
+        note = "ผนังตู้: คำนวณขอบเขตแผ่นผนังช่วยรับไม่ได้ — ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน)"
+    elif bxi["bound"]:
+        note = "ผนังตู้ยังไม่ได้ปรับเทียบ: ตัดสินที่เสา + ขอบบน (ไม่คิดแผ่นผนัง ปลอดภัยไว้ก่อน) — รอบนี้ไม่ได้คำนวณขอบเขต"
+    elif bxi["skin"]:
+        note = "แบบแผ่นผนังช่วยรับ (ขอบเขต ไม่ใช่คำตัดสิน)"
+    else:
+        note = "ผนังตู้คิดเป็นเสา + ขอบบน ไม่คิดแผ่นผนัง (ปลอดภัยไว้ก่อน) — ของจริงที่แผ่นผนังยึดแน่นจะแข็งกว่านี้"
+    if skin and skin.get("buckle"):
+        note += (f" · แผ่นผนังน่าจะโก่ง (ย่น) ในแบบแผ่นผนังช่วยรับ: แรงเฉือนในแผ่นราว {skin['vm'] / math.sqrt(3):,.0f} MPa "
+                 f"เกินค่าที่แผ่นหนา {skin['t']:g} มม. เริ่มโก่ง (ราว {skin['tau_cr']:.1f} MPa) ของจริงจึงแข็งน้อยกว่าขอบเขตแข็ง")
+    out["note"] = note
+    return out
+
+
 def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
     """สร้างโมเดล แก้ทุกกรณีโหลด และสรุปผลตรวจ — คืนค่าที่แปลงเป็น JSON ได้
     bounds=False: ไม่คำนวณช่วงค่าที่ยังไม่รู้ (แชสซี) — ผู้ช่วยหาน้ำหนักบรรทุกสูงสุดใช้ เพราะช่วงไม่ใช้ตัดสิน"""
@@ -1751,8 +2103,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
     groups = sorted(({b.group for b in m.beams if not b.rigid} | {sh.group for sh in m.shells}) - {"chassis"})
     bgroup = np.array([("" if b.rigid else b.group) for b in m.beams])
     bfy = np.array([b.mat["fy"] for b in m.beams])
-    mass = m.mass_by_group()
-    mass.pop("chassis", None)                        # แชสซีรถ ไม่ใช่ส่วนของกระบะ (ไม่มีน้ำหนักในโมเดล)
+    mass = mass_groups(m, meta)
     body_kg = sum(mass.values())
     bound = None
     if bounds:
@@ -1760,6 +2111,13 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
             bound = _flex_bound(s)
         except (ValueError, Unstable):                # ช่วงเป็นข้อมูลเสริม: คำนวณไม่ได้ = ไม่แสดงช่วง ไม่ทำให้ผลหลักล้ม
             bound = None
+    bxi = meta.get("box")
+    bbox = None                                      # ขอบเขตแข็งของผนังตู้: แบบเดียวกันที่แผ่นผนังช่วยรับ (ไม่ใช้ตัดสิน)
+    if bounds and bxi and bxi["bound"]:
+        try:
+            bbox = analyze(_box_as_skin(spec), detail=False, bounds=False)
+        except (ValueError, Unstable):
+            bbox = None
     needs_chassis = []
 
     cases_out, checks = [], []
@@ -1829,7 +2187,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                 n = int(vm.argmax())
                 fy = next(sh.mat["fy"] for sh in m.shells if sh.group == g)
                 row = add(g, "ความเค้นฟอนมิสเซส", vm[n], fy / lim["sf"], "MPa",
-                          f"x={X[n, 0]:.0f} y={X[n, 1]:.0f} z={X[n, 2]:.0f}", key="vm", fy=fy)
+                          f"x={X[n, 0]:.0f} y={X[n, 1]:.0f} z={X[n, 2]:.0f}", key="vm", fy=fy, info=(g == "box_skin"))
+                if g == "box_skin":                    # แผ่นผนังตู้: ไม่ตัดสิน (ความแข็งไม่แน่นอน) บอกว่าน่าจะโก่งหรือไม่
+                    row["sub"] = _skin_text(bxi, float(vm[n]))
                 xb = float(fnl["x"][n]) if sc is not None else 0.0
                 if sc is not None:                     # ข้อมูลให้ผู้ช่วยหาน้ำหนักบรรทุกสูงสุด (ส่วนเชิงเส้นเป็นเส้นตรงกับน้ำหนัก)
                     row["nl"] = {"kind": "stress", "x": xb, "ba": float(fnl["ba"][n]), "lin": float(lin_vm[n]),
@@ -2029,6 +2389,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
         cases_out.append(info)
         checks.extend(rows)
 
+    box_out = _box_ranges(s, bxi, cases_out, bbox, tried=bounds) if bxi else None
+
     _, cg = m.mass_cg()
     unsprung = float(s.get("unsprung_kg") or 0) if s["kind"] == "trailer" else 0.0
     out = {"spec": meta.get("spec_nominal") or s, "name": s.get("name", ""), "kind": s["kind"],
@@ -2052,6 +2414,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
         out["mass"]["weigh"] = {"total": wc.get("total"), "ball": wc.get("ball"), "date": wc.get("date"),
                                 "mid": wc.get("mid"), "no": wc.get("no"), "steel_delta": float(dk)}
     out["calib"] = calib_list(s)
+    if box_out:
+        out["box"] = box_out
+        out["box_note"] = box_out["note"]
+        out["mass"]["box"] = {"model_kg": bxi["kg"], "deduct": bxi.get("deduct")}
     if (s.get("asbuilt") or {}).get("members"):
         out["asbuilt"] = asbuilt_rows(meta.get("spec_nominal") or s)
     sn = meta.get("spec_nominal") or s
@@ -2104,6 +2470,14 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
     """สมมติฐานที่ปรับเทียบกับของจริงได้ (พิมพ์ในรายงานและแสดงในหน้าผลทุกครั้ง)"""
     out = [{"k": "weld", "t": weld_label(meta["weld"])}]
     kind = s["kind"]
+    bxi = meta.get("box")
+    if bxi:
+        out.append({"k": "box", "t": box_text(s, bxi)})
+    elif kind == "trailer" and isinstance(s.get("box"), dict):
+        b = s["box"]
+        out.append({"k": "box", "t": "ผนังตู้ไม่ได้คิดเป็นโครงสร้าง (คิดเป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว) — "
+                    "ผลของโครงล่างจึงเป็นค่าขอบบน ของจริงที่ผนังตู้ช่วยรับจะแอ่นและเค้นน้อยกว่านี้"
+                    + ("" if b.get("enabled") else " · ติ๊ก \"คิดผนังตู้เป็นโครงสร้าง\" ในฟอร์มเพื่อดูขอบเขต")})
     if kind in ("flat", "dump"):
         mt = s.get("mounts") if (s.get("mounts") or {}).get("x") else None
         word = "ฐานรองกระบะ" if kind == "dump" else "จุดยึดกับแชสซี"
@@ -2389,6 +2763,9 @@ def _mesh_out(m: Model, meta: dict, res: dict, sf: float, hot_by: dict, nl_by: d
         "decor": _decor(meta),
         "cases": {},
     }
+    bxi = meta.get("box")
+    if bxi and not bxi["skin"]:                            # แบบเสา + ขอบบน: วาดแผ่นผนังจาง ๆ ให้เห็นตู้ (ไม่อยู่ในการคำนวณ)
+        out["box_ghost"] = {"h": float(bxi["h"]), "lines": bxi["lines"]}
     out["decor_cad"] = bool(meta.get("decor_cad"))        # ชุดเพลาวาดตรงล้อในไฟล์แบบ (ไม่ตรง = ภาพจากไฟล์ซ่อนล้อในไฟล์ ใช้ล้อตามฟอร์ม)
     out["sf"] = sf                                         # เทียบเกณฑ์ ÷ sf = เทียบจุดคราก
     kb = np.array([k for k, _ in beams], int)
