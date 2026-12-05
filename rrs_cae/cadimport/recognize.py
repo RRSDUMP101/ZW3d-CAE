@@ -22,7 +22,8 @@ ROLE_LABEL = {"floor": "แผ่นพื้น", "cross": "คานขวา�
               "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
               "edge": "คานขอบข้าง", "edge_front": "คานขอบหน้า", "edge_rear": "คานขอบท้าย",
               "front": "ฝาหน้า", "side": "ฝาข้าง", "tail": "ฝาท้าย", "mount": "ฐานรองบนแชสซี",
-              "long": "คานตามยาวอื่น", "other": "ชิ้นส่วนอื่น (คิดเป็นน้ำหนัก)"}
+              "long": "คานตามยาวอื่น", "box": "ตู้ (ผนัง หลังคา ประตู เสา — คิดเป็นน้ำหนักรอบขอบพื้น)",
+              "other": "ชิ้นส่วนอื่น (คิดเป็นน้ำหนัก)"}
 
 
 class RecognizeError(ValueError):
@@ -323,17 +324,21 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
     """น้ำหนักส่วนที่ไม่อยู่ในโมเดล = ชิ้นที่ไม่ใช่โครงสร้าง + ส่วนต่างรายกลุ่ม (ในแบบ − ในโมเดล ไม่ติดลบ) — 2.12
 
     ไม่นับล้อ เพลา (อยู่ใต้แหนบ: unsprung_kg) และชิ้นคันลาก/คานรับคันลาก (โมเดลสร้างเป็นคานแล้ว) ซ้ำ
+    ชิ้นของตู้ (บทบาท "box") แยกออก ไม่รวมในน้ำหนักส่วนที่ไม่อยู่ในโมเดล — วางเป็นรายการน้ำหนักตู้รอบขอบพื้นแยกต่างหาก (2.13)
     คืน (กก., ข้อมูลสำหรับหน้าตรวจ)
     """
     from ..fea import body
     cad: dict[str, float] = {}
-    loose = wheel = 0.0
+    loose = wheel = boxed = 0.0
     for s in solids:
         if s["role"] in ("skip",):
             continue
         kg = _mass(s)
         if s.get("view") == "wheel":
             wheel += kg
+            continue
+        if s["role"] == "box":
+            boxed += kg
             continue
         g = "drawbar" if (s.get("view") == "drawbar" or s.get("tow")) else MASS_GROUP.get(s["role"])
         if g == "tail" and kind != "dump" or g == "walls" and not spec.get("front") and kind != "dump":
@@ -364,12 +369,14 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
     cad_kg = loose + sum(cad.values())
     steel = sum(model.values())
     big = [r for r in rows if r["add_kg"] >= 1.0]
-    warnings.append(f"น้ำหนักชิ้นในแบบรวม {cad_kg:,.0f} กก. (ไม่รวมล้อ เพลา) · เหล็กที่โมเดลคิดกำลัง {steel:,.0f} กก. "
+    warnings.append(f"น้ำหนักชิ้นในแบบรวม {cad_kg + boxed:,.0f} กก. (ไม่รวมล้อ เพลา)"
+                    + (f" · ตู้ {boxed:,.0f} กก. (วางรอบขอบพื้น แยกรายการ)" if boxed else "")
+                    + f" · เหล็กที่โมเดลคิดกำลัง {steel:,.0f} กก. "
                     f"· น้ำหนักส่วนที่ไม่อยู่ในโมเดล {extra:,.0f} กก. (ชิ้นที่ไม่ใช่โครงสร้าง {loose:,.0f}"
                     + (" · ส่วนต่างรายกลุ่ม " + " · ".join(f"{body.GROUP_LABEL.get(r['group'], r['group'])} +{r['add_kg']:,.1f}"
                                                          for r in big) if big else "") + " กก.)")
     return extra, {"cad_kg": round(cad_kg, 1), "model_kg": round(steel, 1), "loose_kg": round(loose, 1),
-                   "add_kg": round(add, 1), "wheel_kg": round(wheel, 1), "groups": rows}
+                   "add_kg": round(add, 1), "wheel_kg": round(wheel, 1), "box_kg": round(boxed, 1), "groups": rows}
 
 
 FRONT_WORDS = ("หน้า", "front", "หัว")
@@ -465,6 +472,172 @@ def _align(raws: list) -> tuple[list, float]:
     return out, deg
 
 
+BOX_LABEL = "ตู้จากแบบ (ผนัง หลังคา ประตู เสา)"
+BOX_WALL_H = 1000.0    # มม.: ตู้ที่ไม่มีหลังคา (ผนังสองข้าง) ต้องสูงอย่างน้อยเท่านี้ — ฝาข้างกระบะเตี้ยไม่ใช่ตู้
+
+
+def _box_find(solids: list, plate, up: int, ax_x: int, ax_y: int, L: float, W: float, tf: float, gap: float) -> dict | None:
+    """หาตู้ในแบบ (2.13): ผิวผนังสองข้าง หลังคา ผนังหน้า-ท้าย ประตู เสา ขอบบน รางน้ำ ไฟ ที่ติดกับตู้ → บทบาท "box"
+
+    ใช้พิกัดของพื้นที่ place() ใส่ไว้แล้ว: x ตามยาวจากหน้าพื้น · y ตามขวางจากแนวกลาง · z ขึ้นจากกึ่งกลางความหนาพื้น
+    มีตู้ = ผิวหลังคากว้างอย่างน้อย 30 % ของพื้น หรือผิวผนังสูงตั้งแต่ BOX_WALL_H ครอบทั้งสองข้างอย่างน้อยครึ่งความยาว
+    ชิ้นของตู้ = ชิ้นที่ยังไม่ได้จัดบทบาท อยู่เหนือพื้น (ไม่ห้อยใต้พื้น) ในกรอบของตู้ และอยู่ชิดผนังหรือใต้หลังคา
+    — ของบนพื้นกลางตู้ ชิ้นหน้าตู้ (กล่องเครื่องมือ) บังโคลน ล้อ ยังเป็นชิ้นอื่นตามเดิม
+    คืน {"h", "skin_t", "roof_t", "post", "pitch", "kg" (ใส่ทีหลังใน recognize), "n", "from_file"} หรือ None ถ้าไม่มีตู้
+    ตู้ยังไม่ได้เป็นโครงสร้างในโมเดล: น้ำหนักทั้งหมดวางรอบขอบพื้น (โครงล่างรับน้ำหนักตู้เต็ม ๆ ตู้ไม่ช่วยรับแรง)
+    """
+    roof, side, ends = [], {-1: [], 1: []}, []
+    for s in solids:
+        if s["role"] != "other" or "z" not in s:
+            continue
+        k, a = plate(s, 300.0)
+        if k is None:
+            continue
+        (x0, x1), (y0, y1), (z0, z1) = s["x"], s["y"], s["z"]
+        if k == up and z0 >= 300:
+            roof.append((s, a))
+        elif k == ax_y and z1 - z0 >= 300 and z0 >= -gap - 15 and min(abs(y0), abs(y1)) >= W / 2 - 200:
+            side[1 if y0 + y1 > 0 else -1].append((s, a))
+        elif k == ax_x and z1 - z0 >= 300 and z0 >= -gap - 15 and (x1 <= 0.1 * L + 150 or x0 >= 0.9 * L - 150):
+            ends.append((s, a))
+
+    def cover(items) -> float:                               # ความยาวตามพื้นที่ผิวผนังครอบ (รวมช่วงที่ซ้อนกัน)
+        segs, tot, cur = sorted((q[0]["x"][0], q[0]["x"][1]) for q in items), 0.0, None
+        for a, b in segs:
+            if cur is None or a > cur[1]:
+                tot += cur[1] - cur[0] if cur else 0.0
+                cur = [a, b]
+            else:
+                cur[1] = max(cur[1], b)
+        return tot + (cur[1] - cur[0] if cur else 0.0)
+    walls = side[-1] + side[1]
+    tall = walls and max(q[0]["z"][1] for q in walls) >= BOX_WALL_H
+    if not (sum(a for _, a in roof) >= 0.3 * L * W or (tall and min(cover(side[-1]), cover(side[1])) >= 0.5 * L)):
+        return None
+    skins = roof + walls + ends
+    ex0, ex1 = min(q[0]["x"][0] for q in skins), max(q[0]["x"][1] for q in skins)
+    ey0, ey1 = min(q[0]["y"][0] for q in skins), max(q[0]["y"][1] for q in skins)
+    ez1 = max(q[0]["z"][1] for q in skins)
+    zroof = min(q[0]["z"][0] for q in roof) if roof else None
+    members = []
+    for s in solids:
+        if s["role"] != "other" or "z" not in s:
+            continue
+        (x0, x1), (y0, y1), (z0, z1) = s["x"], s["y"], s["z"]
+        if not (z0 >= -gap - 15 and z1 > tf / 2 + 40 and z1 <= ez1 + 150
+                and x0 >= ex0 - 150 and x1 <= ex1 + 150 and y0 >= ey0 - 150 and y1 <= ey1 + 150):
+            continue
+        if (y0 <= ey0 + 250 or y1 >= ey1 - 250 or x0 <= ex0 + 250 or x1 >= ex1 - 250
+                or (zroof is not None and z1 >= zroof - 300)):
+            s["role"] = "box"
+            members.append(s)
+    top = tf / 2
+    h = (zroof if zroof is not None else ez1) - top
+
+    def thick(items):
+        ts = [(_sheet_t(s, int(np.argmin(s["hi"] - s["lo"]))), a) for s, a in items]
+        if not ts:
+            return None
+        ts.sort()
+        half, acc = sum(a for _, a in ts) / 2, 0.0
+        for t, a in ts:                                      # ค่ากลางถ่วงพื้นที่
+            acc += a
+            if acc >= half:
+                return round(t, 2)
+        return round(ts[-1][0], 2)
+    # เสา: ชิ้นตั้งตามผนังข้าง สูงอย่างน้อย 60 % ของผนัง หน้าตัดไม่เกิน 150 มม. (เสามุม กรอบประตู เหล็กเสริมผนัง)
+    wall_h = max((q[0]["z"][1] - q[0]["z"][0] for q in walls), default=h)
+    posts = [s for s in members if s["t"] and s["dz"] >= 0.6 * wall_h
+             and float(s["hi"][ax_x] - s["lo"][ax_x]) <= 150 and float(s["hi"][ax_y] - s["lo"][ax_y]) <= 150
+             and (s["y"][0] <= ey0 + 200 or s["y"][1] >= ey1 - 200)]
+    post, pitch = None, None
+    if posts:
+        count: dict[str, float] = {}
+        for s in posts:
+            try:
+                sec = _section(s, up, ax_x, ax_y)["sec"]
+            except (ValueError, IndexError, KeyError):
+                continue
+            count[sec] = count.get(sec, 0.0) + s["dz"]
+        post = max(count, key=count.get) if count else None
+        gaps = []
+        for sg in (-1, 1):
+            xs = sorted((s["x"][0] + s["x"][1]) / 2 for s in posts if (s["y"][0] + s["y"][1]) * sg > 0)
+            xs = [x for i, x in enumerate(xs) if i == 0 or x - xs[i - 1] > 30]
+            gaps += [b - a for a, b in zip(xs, xs[1:])]
+        pitch = int(round(float(np.median(gaps)))) if gaps else None
+    return {"h": int(round(h)), "skin_t": thick(walls) or thick(ends), "roof_t": thick(roof), "post": post, "pitch": pitch,
+            "kg": 0, "n": len(members), "from_file": True}
+
+
+def _fascia(sec: str | None) -> bool:
+    """หน้าตัดแผ่นตั้งบาง (หนาไม่เกิน 3.2 มม. สูงอย่างน้อย 20 เท่าของความหนา) — แผ่นปิด/แผ่นบัง ไม่ใช่คาน"""
+    m = re.fullmatch(r"flat (\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(@90)?", sec or "")
+    return bool(m) and float(m.group(2)) <= 3.2 and float(m.group(1)) >= 20 * float(m.group(2))
+
+
+FLOOR_T_MIN = 0.8      # มม.: แผ่นพื้นบางที่สุดที่โมเดลรับได้ (body.normalize) — แผ่นที่บางกว่านี้คือผิวตู้ ผิวประตู ไม่ใช่พื้น
+
+
+def _sheet_t(s: dict, k: int) -> float:
+    """ความหนาเนื้อแผ่นของแผ่นบางที่หนาตามแกน k (แผ่นลาย: ระยะระหว่างผิวเรียบสองหน้า ไม่ใช่ความสูงรวมลาย)"""
+    ext = float(s["hi"][k] - s["lo"][k])
+    t = s.get("t")
+    return float(t) if t and t <= ext + 0.05 else ext
+
+
+def _floor_level(solids: list, big: list) -> tuple[int, dict]:
+    """เลือกแกนตั้งและแผ่นพื้นหลัก — คืน (แกนตั้ง, แผ่นพื้นที่ใหญ่ที่สุดของชั้นพื้น) · 2.13
+
+    เดิม: แกนตั้ง = แกนที่มีแผ่นบางรวมกันกว้างที่สุด แล้วใช้แผ่นที่ใหญ่ที่สุดในแกนนั้น — หางลากตู้ทึบ ผิวผนังตู้ 0.7 มม.
+    รวมกันกว้างกว่าพื้นกับหลังคา จึงได้แกนตั้งผิด และแผ่นหลังคา 0.7 มม. แต่ละแผ่นใหญ่กว่าแผ่นพื้นลายแต่ละแผ่น
+    พื้นจึงออกมาหนา 0.7 มม. แล้ววิเคราะห์ไม่ได้ ("ความหนาแผ่นพื้นต้องอยู่ในช่วง 0.8–25 มม.")
+
+    หลักใหม่ — พื้นคือแผ่นรับน้ำหนักที่มีคานรองอยู่ ไม่ใช่ผิวที่กว้างที่สุด:
+      ก. แผ่นที่เนื้อแผ่นบางกว่า 0.8 มม. (ผิวผนัง หลังคา ประตูตู้) ไม่ใช่พื้น — ไม่นำมาเลือก (ไม่เหลือแผ่นเลยจึงใช้ทุกแผ่นตามเดิม)
+      ข. จัดแผ่นเป็นชั้น = แกนตั้งฉากเดียวกันและระดับห่างกันไม่เกิน 6 มม. (พื้นที่ปูหลายแผ่นต่อกันเป็นชั้นเดียว)
+      ค. คะแนนชั้น = Σ พื้นที่ × ความหนาเนื้อแผ่น (≈ น้ำหนักเหล็กของชั้น) × (1 + จำนวนคานที่แนบชั้นนั้น)
+         คานที่แนบ = ชิ้นยาว (ยาวอย่างน้อย 3 เท่าของด้านกว้าง) วางขนานกับชั้น อยู่ห่างชั้นไม่เกิน 250 มม. และอยู่ในขอบเขตของชั้น
+         — พื้นมีคานขวาง คานยาว คานขอบ รองอยู่หลายสิบตัว ส่วนฝาข้าง ฝาหน้า หลังคา มีแค่เสาและขอบไม่กี่ตัว
+         ฝาข้างแต่ละข้างเป็นคนละชั้นกัน จึงไม่รวมพื้นที่สองข้างมาแข่งกับพื้น (กระบะดั้มพ์ฝาสูงเลือกพื้นถูก)
+      ง. ชั้นที่คะแนนสูงสุดคือพื้น · แกนตั้ง = แกนตั้งฉากของชั้น · แผ่นหลัก = แผ่นที่ใหญ่ที่สุดในชั้น
+    """
+    cand = [q for q in big if _sheet_t(q[0], q[1]) >= FLOOR_T_MIN] or big
+    levels: list[dict] = []
+    for s, k, a in sorted(cand, key=lambda q: (q[1], float(q[0]["lo"][q[1]] + q[0]["hi"][q[1]]) / 2)):
+        mid = float(s["lo"][k] + s["hi"][k]) / 2
+        if levels and levels[-1]["k"] == k and mid - levels[-1]["last"] < 6.0:
+            lv = levels[-1]
+        else:
+            lv = {"k": k, "items": [], "score": 0.0, "lo": s["lo"].copy(), "hi": s["hi"].copy()}
+            levels.append(lv)
+        lv["last"] = mid
+        lv["items"].append((s, a))
+        lv["score"] += a * _sheet_t(s, k)
+        lv["lo"], lv["hi"] = np.minimum(lv["lo"], s["lo"]), np.maximum(lv["hi"], s["hi"])
+    if len(levels) > 1:
+        LO = np.array([s["lo"] for s in solids], float)
+        HI = np.array([s["hi"] for s in solids], float)
+        ext = HI - LO
+        es = np.sort(ext, axis=1)
+        longest = ext.argmax(axis=1)
+        slim = (es[:, 2] >= 3.0 * es[:, 1]) & (es[:, 1] <= 320.0)
+        for lv in levels:
+            k = lv["k"]
+            o = [i for i in range(3) if i != k]
+            mids = [float(s["lo"][k] + s["hi"][k]) / 2 for s, _ in lv["items"]]
+            lo_k, hi_k = min(mids) - 250.0, max(mids) + 250.0
+            span = float(min(lv["hi"][o[0]] - lv["lo"][o[0]], lv["hi"][o[1]] - lv["lo"][o[1]]))
+            ok = (slim & (longest != k) & (ext[:, k] <= 320.0) & (es[:, 2] >= 0.4 * span)
+                  & (LO[:, k] >= lo_k) & (HI[:, k] <= hi_k))
+            for i in o:
+                ok &= (LO[:, i] <= lv["hi"][i] + 50.0) & (HI[:, i] >= lv["lo"][i] - 50.0)
+            lv["beams"] = int(ok.sum())
+            lv["score"] *= 1.0 + lv["beams"]
+    best = max(levels, key=lambda lv: lv["score"])
+    return best["k"], max(best["items"], key=lambda q: q[1])[0]
+
+
 def guess_kind(model: dict) -> str:
     """เดาชนิดงานจากชื่อชิ้นงานในแบบ (ผู้ใช้เปลี่ยนได้ในหน้าตรวจ)"""
     names = " ".join({(s.get("path") or "") + " " + (s.get("name") or "") for s in model["solids"]}).lower()
@@ -504,7 +677,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     def assume(text: str, *paths: str) -> None:
         assumed.append({"t": text, "p": list(paths)})
 
-    # ---- 1. แผ่นพื้น: แผ่นบางที่ใหญ่ที่สุด และแผ่นอื่นที่อยู่ระดับเดียวกัน
+    # ---- 1. แผ่นพื้น: แผ่นรับน้ำหนักที่มีคานรองอยู่ใต้ และแผ่นอื่นที่อยู่ระดับเดียวกัน
     def plate(s, least):
         ext = s["hi"] - s["lo"]
         k = int(ext.argmin())
@@ -515,12 +688,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     if not big:
         raise RecognizeError("ไม่พบแผ่นพื้นในแบบ (ต้องมีแผ่นเรียบหนาไม่เกิน 12 มม. ขนาดอย่างน้อย 300 × 300 มม.) — "
                              "ตรวจว่าส่งออกทั้งชุดประกอบ และเป็น Solid")
-    area_by: dict[int, float] = {}
-    for _, k, a in big:
-        area_by[k] = area_by.get(k, 0.0) + a
-    # แกนตั้ง = แกนที่มีแผ่นใหญ่สุด แต่ถ้าแผ่นใหญ่สุดเป็นฝาข้าง (งานดั้มพ์) ให้เลือกแกนที่แผ่นรวมกันกว้างสุด
-    up = max(area_by, key=area_by.get)
-    main = max((q for q in big if q[1] == up), key=lambda q: q[2])[0]
+    up, main = _floor_level(solids, big)
     level = float(main["lo"][up] + main["hi"][up]) / 2
     tf = float(main["hi"][up] - main["lo"][up])
     floor = [s for s in solids if plate(s, 100.0)[0] == up and abs((s["lo"][up] + s["hi"][up]) / 2 - level) < 6.0
@@ -608,6 +776,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     for s in solids:
         if s["role"] != "floor":
             place(s)
+    # ตู้ (หางลากตู้ทึบ กระบะตู้): จำแนกก่อนรวมชิ้นยาวและก่อนหาคาน — ชิ้นของตู้ไม่ใช่โครงล่าง (2.13)
+    box = None if kind == "dump" else _box_find(solids, plate, up, ax_x, ax_y, L, W, tf, gap)
     # ชิ้นยาวที่วาดเป็นหลายท่อนต่อกันในแนวเดียว (คานยาวต่อสองท่อน คานขวางแยกซ้ายขวา): รวมเป็นชิ้นเดียวก่อนจำแนก
     # ไม่รวมแล้วแต่ละท่อนสั้นกว่าเกณฑ์ คานยาวหลักจะหายไปเงียบ ๆ และโปรแกรมไปใช้คานขอบแทน (2.12)
     chained = 0
@@ -730,6 +900,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             s.update(_section(s, ax_y, ax_x, up, up_sign))
         elif s["role"] in ("rail", "spine", "edge", "long", "inner"):
             s.update(_section(s, ax_x, ax_y, up, up_sign))
+        # แผ่นปิดหน้า-ท้าย/แผ่นบังข้างของโครง (แผ่นตั้งบาง เช่น flat 154x2) ไม่ใช่คานขอบ — คิดเป็นน้ำหนัก (2.13)
+        # ไม่งั้นแผ่นบางที่ยาวเท่าคานขอบจริงถูกเลือกเป็นหน้าตัดคานขอบ (แข็งเกินจริงทางตั้ง และไม่ใช่ชิ้นรับแรง)
+        if s["role"] in ("edge", "edge_front", "edge_rear") and _fascia(s["sec"]):
+            s.update({"role": "other", "sec": None, "note": ""})
     # คานที่วาดเป็นแท่งตัน: มักเป็นรูปย่อของเหล็กกล่อง — ผู้ใช้บอกความหนาผนังจริงได้ (solid_t)
     from ..fea import sections as sx
     solid_bars = []
@@ -773,9 +947,13 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         ความเค้นในตัวที่บางกว่าจะต่ำกว่าจริงราว 26 % (2.12) · น้ำหนักส่วนต่างไปอยู่ในน้ำหนักส่วนที่ไม่อยู่ในโมเดล
         """
         count: dict[str, float] = {}
+        mass: dict[str, float] = {}
         for s in items:
             count[s["sec"]] = count.get(s["sec"], 0.0) + float((s["hi"] - s["lo"]).max())
-        top = max(count, key=count.get)
+            mass[s["sec"]] = mass.get(s["sec"], 0.0) + _mass(s)
+        # ยาวรวมเท่ากัน (ต่างไม่เกิน 2 %): ใช้ขนาดที่หนักกว่า = คานหลัก ไม่ใช่ขอบพับ/ชิ้นประกอบ (2.13 — เดิมเลือกตามลำดับที่พบ)
+        cmax = max(count.values())
+        top = max(count, key=lambda k: (count[k] >= 0.98 * cmax, mass[k] if count[k] >= 0.98 * cmax else count[k]))
         if len(count) > 1 and weakest:
             try:
                 h0 = sx.parse(top).h
@@ -1013,8 +1191,21 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     # = ชิ้นที่ไม่ได้เป็นโครงสร้าง + ส่วนต่างของแต่ละกลุ่ม (ชิ้นในแบบหนักกว่าคานในโมเดล เช่น ชิ้นขนาดอื่นในกลุ่ม ลายพื้น) ไม่ติดลบ
     extra, mass_info = _reconcile(spec, solids, kind, warnings)
     spec["extra_kg"] = ri(extra)
+    if box:
+        # ตู้จากแบบ (2.13): น้ำหนักทั้งตู้เป็นรายการแยก วางรอบขอบพื้น (ผนังยืนบนขอบพื้น หลังคาถ่ายลงผนัง) — ไม่นับซ้ำกับ extra_kg
+        # ขั้นนี้ตู้ยังไม่ช่วยรับแรง: โครงล่างรับน้ำหนักตู้ทั้งหมด ผลของโครงล่างจึงเป็นขอบบน (ของจริงผนังตู้ช่วยให้แข็งขึ้น)
+        box["kg"] = ri(mass_info["box_kg"])
+        spec["box"] = box
+        spec["extra_items"] = [{"kg": box["kg"], "x0": 0, "x1": ri(L), "at": "ring", "label": BOX_LABEL, "src": "box"}]
+        warnings.append(f"พบตู้ในแบบ {box['n']:,} ชิ้น หนัก {box['kg']:,} กก.: สูงภายใน {box['h']:,} มม. · ผิวผนังหนา {box['skin_t']} มม."
+                        + (f" · หลังคาหนา {box['roof_t']} มม." if box.get("roof_t") else "")
+                        + (f" · เสา/เหล็กเสริมผนัง {box['post']}" + (f" ห่างกันราว {box['pitch']:,} มม." if box.get("pitch") else "")
+                           if box.get("post") else "")
+                        + " — ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้นอย่างเดียว ยังไม่คิดให้ผนังตู้ช่วยรับแรง "
+                          "ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้)")
     if kind == "trailer":
-        walls = any(s["z"][1] > 300 for s in solids if s["role"] not in ("floor", "skip") and "z" in s and s.get("view") != "wheel")
+        walls = bool(box) or any(s["z"][1] > 300 for s in solids
+                                 if s["role"] not in ("floor", "skip") and "z" in s and s.get("view") != "wheel")
         un = float(spec.get("unsprung_kg") or 0)
         if not walls:
             warnings.append(f"ในแบบไม่มีผนัง หลังคา ประตูตู้ (มีแต่โครงล่าง) — น้ำหนักหางเปล่าที่คำนวณจึงต่ำกว่าของจริง "
@@ -1061,7 +1252,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     summary = sorted(groups.values(), key=lambda g: (order.get(g["role"], 99), -g["kg"]))
     for g in summary:
         g["kg"], g["x"] = round(g["kg"], 1), sorted(g["x"])
-    structure = [g for g in summary if g["role"] not in ("other", "long")]
+    structure = [g for g in summary if g["role"] not in ("other", "long")]          # ตู้แสดงเป็นแถวหนึ่งในตาราง แต่ไม่นับเป็นโครงสร้าง
     rest = [g for g in summary if g["role"] in ("other", "long")]
     for g in rest:                                           # แท่งตันขนาดใหญ่มักเป็นรูปย่อของเหล็กรูปพรรณ — น้ำหนักตามแบบจะเกินจริง
         dims = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", g["sec"] or "")]
@@ -1092,7 +1283,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                      "up": ("+" if up_sign > 0 else "-") + "XYZ"[up], "length_axis": "XYZ"[ax_x],
                      "front_known": bool(front_known), "flip": bool(flip), "kind": kind,
                      "kind_guess": guess_kind(model), "other_kg": ri(extra), "mass": mass_info, "turned": round(turned, 2),
-                     "other_n": sum(g["n"] for g in rest), "structure_n": sum(g["n"] for g in structure),
+                     "other_n": sum(g["n"] for g in rest), "structure_n": sum(g["n"] for g in structure if g["role"] != "box"),
+                     "box_n": sum(g["n"] for g in structure if g["role"] == "box"),
                      "solid": {"n": len(solid_bars), "t": float(solid_t) if solid_t else None,
                                "names": list(dict.fromkeys(s["name"] or "ไม่มีชื่อ" for s in solid_bars))[:4],
                                "size": " · ".join(dict.fromkeys(

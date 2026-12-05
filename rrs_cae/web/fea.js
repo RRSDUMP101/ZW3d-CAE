@@ -670,14 +670,17 @@ const FEA = (() => {
     if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
     if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.`);
     if (s.mounts) row("จุดยึดแชสซี", `ที่ระยะจากหน้า ${s.mounts.x.map(n0).join(" · ")} มม.`);
+    if (s.box) row("ตู้ (จากแบบ)", `${n0(s.box.n)} ชิ้น หนัก <b>${n0(s.box.kg)} กก.</b> · สูงภายใน ${n0(s.box.h)} มม. · ผิวผนังหนา ${s.box.skin_t} มม.`
+      + (s.box.roof_t ? ` · หลังคาหนา ${s.box.roof_t} มม.` : "") + (s.box.post ? ` · เสา/เหล็กเสริมผนัง ${sc(s.box.post)}${s.box.pitch ? ` ห่างกันราว ${n0(s.box.pitch)} มม.` : ""}` : "")
+      + `<br><small>ตอนนี้คิดตู้เป็นน้ำหนักวางรอบขอบพื้น ยังไม่คิดให้ผนังตู้ช่วยรับแรง — ผลของโครงล่างจึงเป็นค่าขอบบน (ของจริงแอ่นและเค้นน้อยกว่านี้)</small>`);
     const ms = n.mass;
     row("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", `${n0(s.extra_kg)} กก. วาง${EXTRA_AT[s.extra_at] || EXTRA_AT.floor}`
       + (ms ? ` · ชั่งจากแบบ: ทุกชิ้น ${f(ms.cad_kg, 1)} กก. · เหล็กที่โมเดลคิดกำลัง ${f(ms.model_kg, 1)} กก. · ส่วนที่ไม่อยู่ในโมเดล = ชิ้นอื่น ${n0(n.other_n)} ชิ้น ${f(ms.loose_kg, 1)} + ชิ้นโครงสร้างที่โมเดลคิดขาด ${f(ms.add_kg, 1)} กก.`
-        + (ms.wheel_kg ? ` · ล้อ เพลา ${f(ms.wheel_kg, 1)} กก. แยกไว้ ไม่นับซ้ำ` : "") : ` จาก ${n0(n.other_n)} ชิ้น (ฝาเปิดได้ บังโคลน ราว ขายึด ฯลฯ)`));
+        + (ms.wheel_kg ? ` · ล้อ เพลา ${f(ms.wheel_kg, 1)} กก. แยกไว้ ไม่นับซ้ำ` : "") + (ms.box_kg ? ` · ตู้ ${f(ms.box_kg, 1)} กก. แยกเป็นรายการน้ำหนักตู้ ไม่นับซ้ำ` : "") : ` จาก ${n0(n.other_n)} ชิ้น (ฝาเปิดได้ บังโคลน ราว ขายึด ฯลฯ)`));
     const grp = i.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.n}</td><td>${g.sec ? sc(g.sec) : "—"}</td>
       <td>${esc(g.size)}</td><td>${esc(g.names.join(", "))}</td><td class="num">${f(g.kg, 1)}</td></tr>`).join("");
     const oth = i.others.slice(0, 12).map(g => `${esc(g.names[0] || "ไม่มีชื่อ")}${g.n > 1 ? ` ×${g.n}` : ""} ${f(g.kg, 1)} กก.`).join(" · ");
-    return `<div class="panel imp"><h3>นำเข้าจาก ZW3D: ${esc(i.file)} <small>อ่านได้ ${n0(n.solids)} ชิ้น · ใช้เป็นโครงสร้าง ${n.structure_n} ชิ้น</small></h3>
+    return `<div class="panel imp"><h3>นำเข้าจาก ZW3D: ${esc(i.file)} <small>อ่านได้ ${n0(n.solids)} ชิ้น · ใช้เป็นโครงสร้าง ${n.structure_n} ชิ้น${n.box_n ? ` · ตู้ ${n0(n.box_n)} ชิ้น` : ""}</small></h3>
       <div class="imp-opts"><span>ชนิดงาน</span><span class="seg">${Object.keys(KIND).map(k => `<button data-fea-impkind="${k}" class="${n.kind === k ? "on" : ""}">${KIND[k]}</button>`).join("")}</span>
         <button class="btn sm ghost" data-fea="impflip" title="ใช้เมื่อตำแหน่งคานขวางหรือฝาหน้ากลับด้าน">⇄ สลับหน้า-ท้าย${n.flip ? " (สลับแล้ว)" : ""}</button></div>
       <table class="imp-kv"><tbody>${kv.join("")}</tbody></table>
@@ -972,7 +975,8 @@ const FEA = (() => {
         + fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10)) + fld("วางน้ำหนักนี้ที่", XA("extra_at", "ring"))
         + fld("ล้อ เพลา แหนบ", N("unsprung_kg", "kg", 10))
         + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full")
-        + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ ใส่ตามที่วางจริง (ตั้งต้น: รอบขอบพื้น) · ล้อ เพลา แหนบ ไม่ลงบนโครง แต่นับในน้ำหนักชั่ง</p>`);
+        + `<p class="cmd-note">ส่วนที่ไม่อยู่ในโมเดล = ตู้ ผนัง ประตู หลังคา ไฟ ฯลฯ ใส่ตามที่วางจริง (ตั้งต้น: รอบขอบพื้น) · ล้อ เพลา แหนบ ไม่ลงบนโครง แต่นับในน้ำหนักชั่ง</p>`
+        + (s.box ? `<p class="cmd-note">ตู้จากแบบ ${n0(s.box.kg)} กก. อยู่ในน้ำหนักเพิ่มเฉพาะช่วง (บรรทัด "รอบขอบ" ช่วง 0–${n0(s.L)}) ไม่ได้อยู่ในน้ำหนักส่วนที่ไม่อยู่ในโมเดล จึงไม่นับซ้ำ · ผนังตู้ยังไม่ช่วยรับแรงในการคำนวณ</p>` : ""));
       h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้าตู้, ยาว, กว้าง)",
         `<div class="fld full"><textarea rows="3" data-pallets>${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea></div>`);
       h += sec("ข้อกำหนดน้ำหนัก",
@@ -1057,7 +1061,13 @@ const FEA = (() => {
         const at = w.length > 3 ? (W2K[w[3]] || (EXTRA_AT[w[3]] ? w[3] : null)) : "floor";
         const r = plist(w.slice(0, 3).join(" "));
         if (r.err || r.v.length !== 3 || !at || w.length > 4) bad.push(`บรรทัด ${i + 1}: ${r.err || (!at ? `ไม่รู้จักตำแหน่ง "${w[3]}"` : `อ่านได้ ${w.length} ค่า`)}`);
-        else rows.push({ kg: r.v[0], x0: r.v[1], x1: r.v[2], at });
+        else {
+          const it = { kg: r.v[0], x0: r.v[1], x1: r.v[2], at }, old = (st.spec.extra_items || [])[rows.length];
+          // รายการเดิมที่ไม่ได้แก้ (เช่น น้ำหนักตู้จากแบบ) คงชื่อรายการและที่มาไว้ — ใช้ในตารางน้ำหนักและขั้นคิดผนังตู้
+          if (old && +old.kg === it.kg && +(old.x0 ?? NaN) === it.x0 && +(old.x1 ?? NaN) === it.x1 && (old.at || "floor") === at)
+            for (const k of ["label", "src"]) if (old[k] != null) it[k] = old[k];
+          rows.push(it);
+        }
       });
       if (bad.length) errs.push([xi, `${bad.join(" · ")} — บรรทัดละ: กก. · ระยะเริ่ม · ระยะสิ้นสุด · วางที่ (${Object.values(EXTRA_WORD).join("/")})`]);
       else s.extra_items = rows;
@@ -1724,6 +1734,7 @@ const FEA = (() => {
           else { c = [198, 202, 208]; al = alphaS * 0.6; }
         } else c = m.pc[p] >= 0 ? m.cols[m.pc[p]] : (GCOL[CM.grp[si]] || CADGREY);
         if (dim) { c = DIMC; al = dimA; }
+        else if (CM.grp[si] === "box") al *= v.xray ? 0.5 : 0.22;       // ตู้: โปร่งให้เห็นโครงล่างข้างใน (2.13)
         const two = fl & 2 ? (n[0] * syw + n[1] * cyw) * ce - n[2] * se > 0 : false;
         const fill = shade(c, kShade(lit(two ? [-n[0], -n[1], -n[2]] : n, false)));
         const ra = CM.r0[p], rb = CM.r0[p + 1];
@@ -2094,7 +2105,7 @@ const FEA = (() => {
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
         </div>
-        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
+        <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() && st.cad.grp.includes("box") ? `<button class="chip ${v.hide.box ? "off" : ""}" data-fea-part="box" title="ตู้ในแบบ (ผนัง หลังคา ประตู เสา) แสดงแบบโปร่งให้เห็นโครงล่าง — ยังไม่อยู่ในการคำนวณกำลัง คิดเป็นน้ำหนักรอบขอบพื้น">ตู้</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
           ${v.pick && v.focus ? `<button class="chip pickon" data-fea-unpick title="เลิกเลือกชิ้น กลับไปดูทั้งคัน">✕ ${esc(v.pickLabel)} · แสดงทั้งหมด</button>` : ""}
           <label class="chk" style="margin-left:auto"><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label></div>
         ${s.cad && r.cad_changed ? `<div class="warnbar cadnote">แก้แบบหลังนำเข้าแล้ว — ภาพจาก ZW3D ยังเป็นรูปเดิมในไฟล์ ${cadOn() ? "<b>ไม่รวมส่วนที่แก้ในโปรแกรม</b> · กด \"โมเดลคำนวณ\" เพื่อดูแบบที่ใช้ตัดสินผล" : "จึงแสดง <b>โมเดลคำนวณ</b> ซึ่งเป็นแบบที่ใช้ตัดสินผล"} · แก้ใน ZW3D แล้วนำเข้าไฟล์ใหม่เพื่อดูรูปทรงจริงของแบบที่แก้</div>`

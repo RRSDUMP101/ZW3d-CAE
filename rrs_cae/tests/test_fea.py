@@ -1440,6 +1440,55 @@ try:
 except recognize.RecognizeError as _e:
     ok("แบบหมุน 20°: บอกเป็นภาษาไทยให้วางพื้นขนานระนาบหลัก", "ไม่เกิน 10°" in str(_e) and "ZW3D" in str(_e), str(_e)[:60])
 ok("แบบตรงแกนไม่ถูกหมุน", rc["info"]["turned"] == 0 and not any("หมุนให้ตรงแกน" in w_ for w_ in rc["warnings"]))
+# 2.13 ขั้น 1: หางลากตู้ทึบ — ผิวผนังตู้ 0.7 มม. รวมกันกว้างกว่าพื้น หลังคาใหญ่กว่าแผ่นพื้น (รุ่น 2.12 ได้พื้นหนา 0.7 มม.)
+_bx = recognize.recognize(step.read(stepgen.box_trailer(), faces=True), "trailer")
+_b0 = recognize.recognize(step.read(stepgen.flat_tray({"front_h": 0})), "trailer")
+_bs, _bb = _bx["spec"], _bx["spec"].get("box") or {}
+ok("ตู้ทึบ: พื้นคือแผ่นพื้นจริง (หนา 3 มม. 3000 × 1800 แกนตั้ง +Y) ไม่ใช่ผิวตู้ 0.7 มม.",
+   abs(_bs["floor"]["t"] - 3.0) < 1e-6 and (_bs["L"], _bs["W"]) == (3000, 1800) and _bx["info"]["up"] == "+Y",
+   f'{_bs["floor"]} {_bs["L"]}x{_bs["W"]} {_bx["info"]["up"]}')
+ok("ตู้ทึบ: โครงล่างอ่านได้เหมือนแบบที่ไม่มีตู้", all(_bs.get(k) == _b0["spec"].get(k) for k in ("cross", "rails", "edge", "spine", "inner")),
+   str({k: _bs.get(k) for k in ("cross", "rails", "edge")}))
+ok("ตู้ทึบ: ข้อมูลตู้จากแบบ (สูงภายใน ผิวผนัง หลังคา เสา ระยะเสา)",
+   abs(_bb.get("h", 0) - 2000) <= 5 and abs((_bb.get("skin_t") or 0) - 0.7) < 0.05 and abs((_bb.get("roof_t") or 0) - 0.7) < 0.05
+   and _bb.get("post") == "box 40x40x1.5" and _bb.get("pitch") == 600 and _bb.get("from_file") is True, str(_bb))
+# ผิว 2·3000·2000·0.7 + 3020·1801.4·0.7 + 2·1800·2000·0.7 · เสา 12 ต้น และขอบบน 2 เส้น หน้าตัด 40²−37² ยาว 2000/3000
+_bkg = (2 * 3000 * 2000 * 0.7 + 3020 * 1801.4 * 0.7 + 2 * 1800 * 2000 * 0.7 + (40 * 40 - 37 * 37) * (12 * 2000 + 2 * 3000)) * 7.85e-6
+near("ตู้ทึบ: น้ำหนักตู้จากแบบ (กก.)", _bb.get("kg", 0), _bkg, 1.0)
+_bi = _bs.get("extra_items") or []
+ok("ตู้ทึบ: น้ำหนักตู้เป็นรายการแยก วางรอบขอบพื้นตลอดความยาว", len(_bi) == 1 and _bi[0].get("src") == "box" and _bi[0]["at"] == "ring"
+   and _bi[0]["kg"] == _bb.get("kg") and (_bi[0]["x0"], _bi[0]["x1"]) == (0, 3000), str(_bi))
+ok("ตู้ทึบ: น้ำหนักตู้ไม่นับซ้ำในน้ำหนักส่วนที่ไม่อยู่ในโมเดล และไม่หาย (ชิ้นในแบบ = แบบไม่มีตู้ + ตู้)",
+   abs(_bs["extra_kg"] - _b0["spec"]["extra_kg"]) <= 1
+   and abs(_bx["info"]["mass"]["cad_kg"] - _b0["info"]["mass"]["cad_kg"]) < 0.5 and abs(_bx["info"]["mass"]["box_kg"] - _bkg) < 0.02 * _bkg,
+   f'{_bs["extra_kg"]}/{_b0["spec"]["extra_kg"]} · {_bx["info"]["mass"]}')
+ok("ตู้ทึบ: ไม่เตือนว่าแบบมีแต่โครงล่าง (เตือนเฉพาะแบบไม่มีตู้)",
+   not any("มีแต่โครงล่าง" in w_ for w_ in _bx["warnings"]) and any("มีแต่โครงล่าง" in w_ for w_ in _b0["warnings"])
+   and not any("extra_kg" in a["p"] for a in _bs["assumed"]) and any("พบตู้ในแบบ" in w_ and "ขอบบน" in w_ for w_ in _bx["warnings"]))
+ok("ตู้ทึบ: ผนังหน้าตู้ไม่ถูกอ่านเป็นฝาหน้า (ตู้ยังไม่อยู่ในโมเดลกำลัง)", not _bs.get("front") and _bx["info"]["box_n"] == 19
+   and _bx["info"]["structure_n"] == _b0["info"]["structure_n"])
+ok("ตู้ทึบ: ภาพ 3 มิติมีชิ้นของตู้แยกกลุ่ม", sum(1 for x in _bx["mesh"]["solids"] if x["r"] == "box") == 19)
+_ba = body.analyze({**_bs, "mesh": 100}, detail=False)
+_b0a = body.analyze({**_b0["spec"], "mesh": 100}, detail=False)
+near("ตู้ทึบ: น้ำหนักหางเปล่าเพิ่มเท่าน้ำหนักตู้พอดี (กก.)", _ba["mass"]["body_kg"] - _b0a["mass"]["body_kg"], _bb.get("kg", 0), 0.5)
+ok("ตู้ทึบ: รายการน้ำหนักตู้อยู่ในผลพร้อมชื่อ", any(e["label"] == recognize.BOX_LABEL and e["at"] == "ring" for e in _ba["mass"]["extra"]))
+# ฝาข้างสูง (ดั้มพ์ฝาสูง 1.1 ม.): สองข้างรวมกันกว้างกว่าพื้น — รุ่น 2.12 ได้ฝาข้างเป็นพื้น (กว้าง 1,100 มม.)
+_tall = [("ฝาข้าง ซ้าย", stepgen.rect(3000, 1100), 3, (0, 0, 900 - 3), (0, 0, 1), (1, 0, 0)),
+         ("ฝาข้าง ขวา", stepgen.rect(3000, 1100), 3, (0, 0, -900), (0, 0, 1), (1, 0, 0))]
+_dt = recognize.recognize(step.read(stepgen.flat_tray({"extra": _tall})), "dump")
+ok("ดั้มพ์ฝาข้างสูง: เลือกพื้นถูก (3000 × 1800 แกนตั้ง +Y) และอ่านฝาข้างสูง 1,100 มม.",
+   (_dt["spec"]["L"], _dt["spec"]["W"], _dt["info"]["up"]) == (3000, 1800, "+Y") and _dt["spec"]["sides"]["h"] == 1100
+   and not _dt["spec"].get("box"), f'{_dt["spec"]["L"]}x{_dt["spec"]["W"]} {_dt["info"]["up"]} {_dt["spec"].get("sides")}')
+# แผ่นปิดหน้าโครง (แผ่นตั้งบาง 2 มม.) ไม่ใช่คานขอบหน้า · คานขอบยาวรวมเท่ากัน → ใช้ขนาดที่หนักกว่า (คานหลัก ไม่ใช่ขอบพับ)
+_fa = recognize.recognize(step.read(stepgen.flat_tray({"extra": [
+    ("แผ่นปิดหน้า", stepgen.rect(2, 150), 1810, (3000, -153, -905), (0, 0, 1), (1, 0, 0))]})), "trailer")
+ok("แผ่นปิดหน้าโครง 150 × 2 มม. ไม่ถูกเลือกเป็นคานขอบหน้า (รุ่น 2.12: flat 150x2)", _fa["spec"]["edge"]["front"] == "channel 60x40x3",
+   str(_fa["spec"]["edge"]))
+_tm = recognize.recognize(step.read(stepgen.flat_tray({"extra": [
+    ("ขอบพับ ซ้าย", stepgen.channel(60, 40, 1.5), 2940, (30, -63, 940), (1, 0, 0), (0, 0, -1)),
+    ("ขอบพับ ขวา", stepgen.channel(60, 40, 1.5), 2940, (2970, -63, -940), (-1, 0, 0), (0, 0, 1))]})), "trailer")
+ok("คานขอบข้าง 2 ขนาดยาวรวมเท่ากัน: ใช้ตัวที่หนักกว่า (รุ่น 2.12 ใช้ขอบพับ 1.5 มม. ตามลำดับที่พบ)",
+   _tm["spec"]["edge"]["sec"] == "channel 60x40x3", str(_tm["spec"]["edge"]))
 # A9.5 ปริมาตรชิ้นจากผิว (Divergence) — ตรงพอดีทั้งชิ้นตันและชิ้นกลวง (เดิม เส้นรอบรูป × 1.08)
 _vol = {s_["name"]: s_["vol"] for s_ in cad["solids"]}
 near("ปริมาตรกล่อง 50×50×3 ยาว 1100 (มม.³)", _vol["ฐานรองแชสซี"], (50 * 50 - 44 * 44) * 1100, 1e-6)

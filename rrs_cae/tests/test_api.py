@@ -481,6 +481,20 @@ try:
     ia = long_post("/api/fea/import/again", {"token": im["token"], "solid_t": 3})
     ok("นำเข้าซ้ำพร้อมความหนาผนังได้", ia["spec"]["L"] == im["spec"]["L"] and "solid" in ia["info"])
     ok("แบบที่ไม่ได้นำเข้าจากไฟล์ไม่มีสถานะภาพแบบ", "cad_changed" not in long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 100}}))
+    # 2.13: หางลากตู้ทึบ (ผิวตู้ 0.7 มม.) นำเข้า → ใช้ค่า → วิเคราะห์ได้ (2.12: "ความหนาแผ่นพื้นต้องอยู่ในช่วง 0.8–25 มม.")
+    jx = cad_upload("หางลากตู้ทึบ.stp", stepgen.box_trailer())
+    for _ in range(600):
+        sx_ = call(f"/api/fea/job?id={jx['job']}")
+        if sx_["done"]:
+            break
+        time.sleep(0.2)
+    bx = long_post("/api/fea/import/again", {"token": (sx_.get("result") or {}).get("token"), "kind": "trailer"})
+    ok("นำเข้าหางลากตู้ทึบ: พื้นหนาตามแผ่นพื้นจริง และมีข้อมูลตู้", not sx_["error"] and abs(bx["spec"]["floor"]["t"] - 3.0) < 1e-6
+       and bx["spec"]["box"]["from_file"] and bx["info"]["box_n"] > 0, str(sx_["error"] or bx["spec"].get("box")))
+    bf = long_post("/api/fea/run", {"spec": {**bx["spec"], "mesh": 100}, "detail": False})
+    ok("หางลากตู้ทึบ: วิเคราะห์ได้ และน้ำหนักตู้อยู่ในผลเป็นรายการวางรอบขอบ",
+       bf["status"] in ("pass", "marginal", "fail") and any(e["at"] == "ring" and abs(e["kg"] - bx["spec"]["box"]["kg"]) < 0.5
+                                                            for e in bf["mass"]["extra"]), bf["status"])
     for bad in ("000000000000-flat", "../rrs", ""):
         try:
             call(f"/api/fea/cad?id={urllib.parse.quote(bad)}")

@@ -180,7 +180,8 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
             parts.append(("โครงล่าง คานยาว", box(rh, rb, rt), seg, (50 + k * (seg + gp), -tf - h - rh, z), *ALONG))
     for x in s["mount_x"]:
         parts.append(("ฐานรองแชสซี", box(50, 50, 3), 1100, (xf(x) - 25, -tf - h - rh - 50, -550), *ACROSS))
-    parts.append(("ฝาหน้า", rect(s["front_t"], s["front_h"]), W, (L - s["front_t"], 0, -W / 2), *ACROSS))
+    if s["front_h"]:                             # 0 = ไม่มีฝาหน้า (เช่น หางลากตู้ทึบ ใช้ผนังตู้แทน)
+        parts.append(("ฝาหน้า", rect(s["front_t"], s["front_h"]), W, (L - s["front_t"], 0, -W / 2), *ACROSS))
     parts.append(("กล่องเครื่องมือ", box(300, 400, 2), 500, (900, -tf - h - rh - 380, W / 2 - 520), *ACROSS))
     parts.append(("แผ่นกันโคลน", rect(5, 250), 300, (400, -350, -W / 2 + 20), *ACROSS))
     parts.extend(s.get("extra", []))             # ชิ้นเพิ่มของชุดทดสอบ: (ชื่อ, หน้าตัด, ยาว, จุดวาง, แกน z, แกน x)
@@ -206,6 +207,39 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
         pds = w.add(f"PRODUCT_DEFINITION_SHAPE('','',#{nauo})")
         w.add(f"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rr},#{pds})")
     return w.text()
+
+
+BOX = {"H": 2000.0, "skin": 0.7, "post": (40.0, 40.0, 1.5), "post_x": [0, 600, 1200, 1800, 2400, 2960]}
+
+
+def box_parts(spec: dict | None = None, cab: dict | None = None) -> list:
+    """ชิ้นของตู้ทึบบนพื้น (หางลากตู้ทึบ): ผิวผนังสองข้าง หลังคา ผนังหน้า-ท้าย หนา 0.7 มม. เสา และขอบบน
+
+    ผิวผนังสองข้างรวมกัน (2 × L × H) กว้างกว่าพื้นกับหลังคา และหลังคาใหญ่กว่าแผ่นพื้นเล็กน้อย —
+    แบบนี้รุ่น 2.12 เลือกผิวตู้ 0.7 มม. เป็นแผ่นพื้นแล้ววิเคราะห์ไม่ได้ (รายงานจากโรงงาน 2.13)
+    """
+    s, b = {**SPEC, **(spec or {})}, {**BOX, **(cab or {})}
+    L, W, H, t = s["L"], s["W"], b["H"], b["skin"]
+    ph, pb, pt = b["post"]
+    ACROSS, ALONG, UP = ((0, 0, 1), (1, 0, 0)), ((1, 0, 0), (0, 0, -1)), ((0, 1, 0), (1, 0, 0))
+    out = [("ผนังตู้ ซ้าย", rect(L, H), t, (0, 0, W / 2), *ACROSS),
+           ("ผนังตู้ ขวา", rect(L, H), t, (0, 0, -W / 2 - t), *ACROSS),
+           ("หลังคาตู้", rect(L + 20, t), W + 2 * t, (-10, H, -W / 2 - t), *ACROSS),
+           ("ผนังตู้ หน้า", rect(W, H), t, (L, 0, W / 2), *ALONG),
+           ("ประตูตู้ ท้าย", rect(W, H), t, (-t, 0, W / 2), *ALONG)]
+    for x in b["post_x"]:
+        out += [("เสาตู้", box(ph, pb, pt), H, (x, 0, W / 2), *UP), ("เสาตู้", box(ph, pb, pt), H, (x, 0, -W / 2 + ph), *UP)]
+    out += [("ขอบบนตู้", box(ph, pb, pt), L, (0, H - ph, W / 2), *ALONG),
+            ("ขอบบนตู้", box(ph, pb, pt), L, (0, H - ph, -W / 2 + pb), *ALONG)]
+    return out
+
+
+def box_trailer(spec: dict | None = None, cab: dict | None = None) -> bytes:
+    """ไฟล์ STEP ของโครงพื้นตาม SPEC (ไม่มีฝาหน้า) พร้อมตู้ทึบตาม BOX"""
+    s = {**(spec or {})}
+    s["extra"] = list(s.get("extra", [])) + box_parts(spec, cab)
+    s.setdefault("front_h", 0)
+    return flat_tray(s)
 
 
 if __name__ == "__main__":
