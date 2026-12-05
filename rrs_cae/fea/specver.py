@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import copy
 
-SPEC_VERSION = 2          # 2: มี extra_at (2.12)
+SPEC_VERSION = 3          # 2: มี extra_at (2.12) · 3: เกณฑ์แรงกดลูกบอลตั้งต้น 10–15 % (2.14)
 
 # เรื่องที่เติมให้แบบเก่า — ข้อความขึ้นในรายการ "ยังตรวจไม่ครบ" จนกว่าผู้ใช้จะยืนยันหรือแก้ค่า
 MIGRATED_EQUALIZER = ("แบบนี้บันทึกจากโปรแกรมรุ่นก่อน 2.7 ซึ่งยังไม่มีตัวเลือกโตงเตง — คิดเป็นไม่มีโตงเตง "
                       "(หูแหนบ 2 จุด) ให้ได้ผลเท่ากับตอนบันทึก ตรวจกับรถจริงว่ามีโตงเตงหรือไม่")
 MIGRATED_EXTRA_AT = ("แบบนี้บันทึกจากโปรแกรมรุ่นก่อน 2.12 ซึ่งแผ่น้ำหนักส่วนที่ไม่อยู่ในโมเดลทั่วพื้น — คงไว้ให้ได้ผลเท่ากับตอนบันทึก "
                      "ถ้าน้ำหนักนี้เป็นผนัง ตู้ หรือฝา ให้เลือกวางรอบขอบพื้น")
+
+MIGRATED_BALL = ("เกณฑ์แรงกดลูกบอลเปลี่ยนตามข้อกำหนดใหม่เป็น 10–15 % ของน้ำหนักรวม (เดิมตั้งไว้ 4–10 %) "
+                 "— ผลตรวจแรงกดลูกบอลของแบบนี้อาจเปลี่ยน ถ้าลูกค้ากำหนดค่าอื่น ให้แก้ที่ข้อกำหนดน้ำหนัก")
+OLD_BALL = (4.0, 10.0)     # ค่าตั้งต้นเดิมก่อน 2.14 — แบบที่ตั้งค่าเองเป็นอย่างอื่นคงไว้ตามเดิม
 
 
 EXAMPLE_ASSUMED = {
@@ -96,6 +100,17 @@ def migrate_saved(spec):
     if ver < 2 and is_dump_example(out) and not any(isinstance(a, dict) and a.get("k") == "example"
                                                     for a in out.get("assumed") or []):
         notes.extend(dict(a) for a in EXAMPLE_ASSUMED["dump"])
+    # รุ่น 2 → 3: ข้อกำหนดแรงกดลูกบอลของโรงงานเปลี่ยนเป็น 10–15 % — แบบที่ยังใช้ค่าตั้งต้นเดิม 4–10 % เปลี่ยนตาม
+    ru = out.get("rules")
+    if ver < 3 and out.get("kind") == "trailer" and isinstance(ru, dict):
+        def _f(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+        if (_f(ru.get("ball_min")), _f(ru.get("ball_max"))) == OLD_BALL:
+            ru["ball_min"], ru["ball_max"] = 10.0, 15.0
+            notes.append({"t": MIGRATED_BALL, "p": ["rules.ball_min", "rules.ball_max"], "k": "migrated"})
     if notes:
         have = {a.get("t") for a in out.get("assumed") or [] if isinstance(a, dict)}
         out["assumed"] = list(out.get("assumed") or []) + [a for a in notes if a["t"] not in have]

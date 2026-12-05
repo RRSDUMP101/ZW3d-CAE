@@ -38,6 +38,8 @@ MATERIALS = {
 }
 
 LIMITS = {"sf": 1.5, "floor_ratio": 150.0, "beam_ratio": 250.0, "cantilever_ratio": 125.0}
+# แรงกดลูกบอลของหางลาก (% ของน้ำหนักรวม) ตามข้อกำหนดของโรงงาน (2.14): 10–15 % · ช่องที่ไม่กรอก = ค่ามาตรฐานนี้
+BALL_MIN, BALL_MAX = 10.0, 15.0
 
 GROUP_LABEL = {
     "floor": "แผ่นพื้น", "cross": "คานขวาง/กระดูกรองพื้น", "rail": "คานยาว", "edge": "คานขอบพื้น",
@@ -185,7 +187,7 @@ def defaults(kind: str = "dump") -> dict:
                     "drawbar": "box 100x50x3", "attach_x": 700, "tongue": True, "cross": "box 100x50x3"},
             "pallets": [{"kg": 1600, "x": 1425, "a": 1200, "b": 1000},
                         {"kg": 1600, "x": 4275, "a": 1200, "b": 1000}],
-            "rules": {"gross_max": 4500, "tare_max": 1300, "ball_min": 4.0, "ball_max": 10.0,
+            "rules": {"gross_max": 4500, "tare_max": 1300, "ball_min": BALL_MIN, "ball_max": BALL_MAX,
                       "tail_drop": 20.0},
         }
     raise ValueError(f"ไม่รู้จักชนิดงาน '{kind}'")
@@ -294,6 +296,17 @@ def normalize(spec: dict) -> dict:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
     s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    if kind == "trailer":
+        # แรงกดลูกบอล: ไม่กรอก = มาตรฐาน 10 % (ต่ำสุด) และ 15 % (สูงสุด) — ไม่ใช่ปิดการตรวจ
+        ru = s["rules"] = dict(s.get("rules") or {})
+        for k, d in (("ball_min", BALL_MIN), ("ball_max", BALL_MAX)):
+            if ru.get(k) is None or ru.get(k) == "":
+                ru[k] = d
+        b0 = _num(s, "rules.ball_min", "แรงกดลูกบอลต่ำสุด", lo=0, hi=100, unit="%")
+        b1 = _num(s, "rules.ball_max", "แรงกดลูกบอลสูงสุด", lo=0, hi=100, lo_open=True, unit="%")
+        if b0 >= b1:
+            raise ValueError(f"แรงกดลูกบอลต่ำสุด ({b0:g} %) ต้องน้อยกว่าสูงสุด ({b1:g} %) — มาตรฐาน 10–15 %")
+        ru["ball_min"], ru["ball_max"] = b0, b1
     L, W = s["L"], s["W"]
     _num(s, "limits.sf", "ค่าความปลอดภัยที่ต้องการ", lo=1.0, unit="")
     for k, lab in (("floor_ratio", "เกณฑ์ระยะยุบแผ่นพื้น (ช่วง/…)"), ("beam_ratio", "เกณฑ์ระยะยุบคาน (ช่วง/…)"),
@@ -2655,7 +2668,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                               ("pallet", "พาเลทตามที่กำหนด")):
                 if key in by:
                     _rule_row(rows, f"แรงกดลูกบอล — {name}", by[key]["trailer"]["ball_pct"],
-                              ru["ball_max"], "%", lower=ru.get("ball_min", 0),
+                              ru["ball_max"], "%", lower=ru.get("ball_min", BALL_MIN),
                               note=f"{by[key]['trailer']['ball_kg']:,.0f} กก.", key=f"ball_{key}", src=key)
         return rows
     lift = s.get("lift") or {}

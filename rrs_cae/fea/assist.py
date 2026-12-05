@@ -729,6 +729,55 @@ def worklist(before: dict, after: dict) -> dict:
     return {"rows": rows, "moves": moves, "plan": plan, "total_kg": round(sum(r["kg"] for r in rows), 1)}
 
 
+def _item_id(k: dict) -> str:
+    """รหัสรายการตรวจที่ไม่ขึ้นกับกรณีโหลด (ชิ้นส่วน|ชนิดรายการ) — ใช้จับคู่ก่อน-หลังแก้ และโยงกับทางแก้"""
+    _, part, key = check_key(k)
+    return f"{part}|{key}"
+
+
+def _item_group(i: str) -> str:
+    """กลุ่มของรายการ: ชิ้นส่วนเดียวกัน (ทุกชนิดรายการ) · ข้อกำหนดแยกตามเรื่อง (แรงกดลูกบอลทุกกรณีเป็นกลุ่มเดียว)"""
+    part, _, key = i.partition("|")
+    return f"rule|{key.split('_')[0]}" if part == "rule" else part
+
+
+def items(first: dict, final: dict, changes: list, hint: dict | None = None) -> list:
+    """รายการตรวจที่ไม่ผ่านหรือก้ำกึ่ง (ก่อนหรือหลังแก้) เทียบก่อน-หลัง และบอกว่าทางแก้ไหนช่วยรายการนั้น
+
+    แต่ละรายการเอากรณีโหลดที่หนักที่สุด · เรียงจากที่ยังไม่ผ่านหลังแก้ แล้วตามการใช้กำลังก่อนแก้"""
+    titles = {c["key"]: c.get("title", c["key"]) for r in (first, final) for c in r["cases"]}
+    titles["rules"] = "ข้อกำหนด"
+
+    def worst(r):
+        out = {}
+        for k in _judged(r):
+            i = _item_id(k)
+            if i not in out or k["util"] > out[i]["util"]:
+                out[i] = k
+        return out
+
+    def snap(k):
+        if not k:
+            return None
+        return {"value": float(k["value"]), "limit": float(k["limit"]), "unit": k.get("unit", ""), "util": float(k["util"]),
+                "status": k["status"], "lower": k.get("lower"), "case": k["case"], "case_title": titles.get(k["case"], k["case"]),
+                "where": k.get("where", "")}
+    a, b = worst(first), worst(final)
+    rank = {"fail": 0, "marginal": 1, "pass": 2}
+    out = []
+    for i in dict.fromkeys(list(a) + list(b)):
+        k0, k1 = a.get(i), b.get(i)
+        if all((k or {}).get("status", "pass") == "pass" for k in (k0, k1)):
+            continue
+        k = k1 or k0
+        grp = _item_group(i)
+        by = [c["part"] for c in changes if any(_item_group(st.get("id", "")) == grp for st in c.get("steps", []))]
+        out.append({"id": i, "part": k["part"], "label": k["label"], "what": k["what"], "kind": k.get("kind", ""),
+                    "before": snap(k0), "after": snap(k1), "fixed_by": by, "hint": (hint or {}).get(i, "")})
+    out.sort(key=lambda x: (rank.get((x["after"] or x["before"])["status"], 2), -(x["before"] or x["after"])["util"]))
+    return out
+
+
 def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_runs: int = 44,
            max_steps: int | None = None) -> dict:
     """แก้แบบให้ผ่านทุกรายการตรวจด้วยเหล็กในสต็อก โดยเพิ่มน้ำหนักน้อยที่สุด
@@ -789,13 +838,20 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         return [k for k in r["rules"] if k["status"] == "fail" and k.get("lower") is None
                 and "กระบอก" not in k["what"]]
 
-    def record(key, label, frm, to, why, how, kind="fix"):
+    def record(key, label, frm, to, why, how, kind="fix", step=None):
+        if key in changes and step:
+            old = next((q for q in changes[key].setdefault("steps", []) if q["id"] == step["id"]), None)
+            if old:                                     # ชิ้นเดียวกันแก้รายการเดิมซ้ำ: คงค่าก่อนแก้ครั้งแรก ค่าหลังเป็นค่าล่าสุด
+                old["util"][1], old["value"][1] = step["util"][1], step["value"][1]
+            else:
+                changes[key]["steps"].append(step)
         if key in changes:
             changes[key].update(to=to, how=how)
             if kind == "fix":
                 changes[key]["why"] = changes[key]["why"] if why in changes[key]["why"] else changes[key]["why"] + " · " + why
         else:
-            changes[key] = {"part": label, "from": frm, "to": to, "why": why, "how": how, "kind": kind}
+            changes[key] = {"part": label, "from": frm, "to": to, "why": why, "how": how, "kind": kind,
+                            "steps": [step] if step else []}
 
     # ---------- ทางแก้ของคาน: เลือกหน้าตัดเบาที่สุดจากสต็อกที่แข็งแรงพอ
     def beam_moves(path, need_z, need_i, why, limit=3):
@@ -906,7 +962,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         ru = cur.get("rules") or {}
         if cur["kind"] != "trailer" or not ru.get("ball_max") or retro:
             return []
-        target = (float(ru.get("ball_min", 4)) + float(ru["ball_max"])) / 2
+        target = (float(ru.get("ball_min", body.BALL_MIN)) + float(ru["ball_max"])) / 2
         a0 = float(cur["tow"]["axle_x"])
         ball = lambda r: next(c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] == "uniform")
         b0 = ball(res)
@@ -955,11 +1011,11 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 out += beam_moves(path, max(hz, 1.0), max(hi, 1.0), why, limit=1)
         return [m for m in out if m["id"] not in tried]
 
-    def commit(m):
+    def commit(m, step=None):
         if m["key"] == "floor":
             if abs(m["t"] - float(start["floor"]["t"])) > 1e-6:
                 record(("floor", "t"), "แผ่นพื้น (ความหนา)", f'{float(start["floor"]["t"]):g} มม.', f'{m["t"]:g} มม.',
-                       m["why"], "เปลี่ยนแผ่นพื้นเป็น")
+                       m["why"], "เปลี่ยนแผ่นพื้นเป็น", step=step)
             if m["x"]:
                 n0_ = len(_cross_x(start))
                 gaps = [b - a for a, b in zip(m["x"], m["x"][1:])]
@@ -967,9 +1023,9 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 how = (f'เพิ่มคานขวาง {len(m["x"]) - n0_} เส้น ขนาดเดิม แทรกในช่องที่กว้าง' if retro else
                        f'วางคานขวางใหม่ทั้งชุด {len(m["x"])} เส้น ขนาดเดิม ห่างเท่ากันทุก {min(gaps):,.0f} มม.')
                 record(("cross", "x"), "จำนวนคานขวาง", f"{n0_} เส้น", f'{len(m["x"])} เส้น (ช่องกว้างสุด {gap:,.0f} มม.)',
-                       m["why"], how)
+                       m["why"], how, step=step)
         else:
-            record(m["key"], m["label"], m["from"], m["to"], m["why"], m["how"])
+            record(m["key"], m["label"], m["from"], m["to"], m["why"], m["how"], step=step)
 
     # ---------- วนแก้: รายการที่เกินมากสุดก่อน ทุกทางแก้ต้องผ่านการคำนวณยืนยัน
     def fix_loop(budget):
@@ -997,7 +1053,14 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 worse = max((q["util"] for q in fails_of(r2)), default=0.0) > max((q["util"] for q in fails_of(res)), default=0.0) * 1.05 + 0.02
                 if after < before * 0.97 and not worse:
                     cur, res = trial, r2
-                    commit(m)
+                    # ข้อความ "what" ของบางรายการมีระยะช่วงที่เปลี่ยนตามแบบ — ค่าหลังแก้จับคู่ด้วยรหัสรายการ
+                    q2 = max((q for q in _judged(r2) if _item_id(q) == _item_id(k) and q["case"] == k["case"]),
+                             key=lambda q: q["util"], default=None)
+                    what = re.sub(r"\s*\([^)]*\d[^)]*\)", "", k["what"])
+                    commit(m, {"id": _item_id(k), "what": f'{k["label"]} — {what}', "unit": k.get("unit", ""),
+                               "lower": k.get("lower"), "limit": k.get("limit"),
+                               "util": [round(before, 4), round(q2["util"] if q2 else after, 4)],
+                               "value": [round(float(k["value"]), 2), round(float(q2["value"]), 2) if q2 else None]})
                     log.append({"move": str(m["id"]), "result": f"{before * 100:.0f} → {after * 100:.0f} %"})
                     done = True
                     break
@@ -1092,11 +1155,12 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             c["sec"] = cur[key[0]][key[1]]
         out_changes.append(c)
     left = fails_of(final)
-    notes, seen = [], set()
+    notes, seen, hint = [], set(), {}
     for k in left:
         if (k["part"], k["what"]) in seen:
             continue
         seen.add((k["part"], k["what"]))
+        n_before = len(notes)
         if k["part"] == "rule":
             if "กระบอก" in k["what"]:
                 notes.append(f'{k["what"]}: เกินพิกัดกระบอก {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกที่พิกัดสูงขึ้น '
@@ -1111,6 +1175,8 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         else:
             notes.append(f'{k["label"]}: {k["what"]} ยังเกิน ({body.pct(k["util"])} %) — ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว '
                          f'ยังไม่พอภายในความลึกที่ยอมให้')
+        if len(notes) > n_before:
+            hint.setdefault(_item_id(k), notes[-1])
     fallback = None
     if left:
         # ยังไม่ผ่าน: บอกน้ำหนักบรรทุกสูงสุดที่แบบที่ดีที่สุดนี้รับได้จริง
@@ -1131,6 +1197,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 "worst": ({"label": w["label"], "what": w["what"], "util": w["util"]} if w else None),
                 "min_sf": (r.get("min_sf") or {}).get("value")}
     return {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
+            "items": items(first, final, out_changes, hint),
             "work": worklist(start, cur) if out_changes else None,
             "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback,
             "stock": stock, "log": log[-40:], "runs": state["runs"], "seconds": round(time.time() - t0, 1)}

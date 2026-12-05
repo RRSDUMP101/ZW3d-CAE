@@ -200,20 +200,28 @@ const FEA = (() => {
   const MODE_TH = { redesign: "ยังไม่ผลิต เปลี่ยนขนาดได้", retrofit: "ผลิตแล้ว เสริมอย่างเดียว" };
   // แก้แบบด้วยเหล็กในสต็อก: งานรันเบื้องหลังที่เครื่อง แล้วถามความคืบหน้าเป็นระยะ
   const advise = (mode = "redesign") => assist("กำลังแก้แบบด้วยเหล็กในสต็อก…", async () => {
-    const { job } = await post("/api/fea/advise", { spec: st.spec, mode });
-    st.prog = { text: "เริ่มคำนวณ", runs: 0 }; renderDocs();
-    for (;;) {
-      await sleep(700);
-      const j = await get(`/api/fea/job?id=${job}`);
-      st.prog = { ...j.progress, seconds: j.seconds };
-      const el = $("#feaProg");
-      if (el) el.innerHTML = progHtml(); else renderDocs();
-      if (!j.done) continue;
-      st.prog = null;
-      if (j.error) throw new Error(j.error);
-      st.adv = j.result;
-      break;
-    }
+    // หน้าต่างผู้ช่วย: เปิดทันทีที่กด บอกสถานะระหว่างคำนวณ แล้วสรุปผลกับทางแก้ในหน้าต่างเดียวกัน
+    st.adv = null; st.advRun = { mode, log: [], err: "", start: issues(st.res) }; st.prog = { text: "เริ่มคำนวณ", runs: 0 };
+    dlgOpen(); renderDocs();
+    try {
+      const { job } = await post("/api/fea/advise", { spec: st.spec, mode });
+      for (;;) {
+        await sleep(700);
+        const j = await get(`/api/fea/job?id=${job}`);
+        st.prog = { ...j.progress, seconds: j.seconds };
+        const t = st.prog.text, lg = st.advRun.log;
+        if (t && lg[lg.length - 1] !== t) lg.push(t);
+        const el = $("#feaProg");
+        if (el) el.innerHTML = progHtml(); else renderDocs();
+        dlgRender();
+        if (!j.done) continue;
+        st.prog = null;
+        if (j.error) throw new Error(j.error);
+        st.adv = j.result;
+        break;
+      }
+    } catch (e) { st.prog = null; st.advRun.err = e.message; dlgRender(); throw e; }
+    dlgRender();
     const a = st.adv;
     log(a.changes.length ? `ผู้ช่วยแก้แบบ (${MODE_TH[a.mode]}): ${a.changes.length} รายการ → ${STL[a.after.status]} · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก. · คำนวณ ${a.runs} รอบ ${a.seconds} วินาที`
       : (a.before.status === "fail" ? "ผู้ช่วยแก้แบบ: ไม่มีทางแก้จากเหล็กในสต็อก" : "ผู้ช่วยแก้แบบ: แบบนี้ผ่านอยู่แล้ว"), a.after.status === "fail" ? "w" : "o");
@@ -223,6 +231,132 @@ const FEA = (() => {
     if (!p) return "";
     return `<span class="working">${esc(p.text || "กำลังคำนวณ")}</span>
       <small>คำนวณแล้ว ${p.runs || 0} รอบ · ${f(p.seconds || 0, 0)} วินาที${p.fails != null ? ` · เหลือรายการไม่ผ่าน ${p.fails}` : ""}${p.worst ? ` (สูงสุด ${Math.round(p.worst * 100)} %)` : ""}</small>`;
+  }
+  /* ---------- หน้าต่างผู้ช่วย: สถานะ → ผลลัพธ์ → ทางแก้ทีละชิ้น → ทางเลือกเมื่อแก้ไม่ได้ครบ ---------- */
+  // รายการที่ไม่ผ่าน/ก้ำกึ่งของผลวิเคราะห์ล่าสุด (กรณีที่หนักสุดของแต่ละรายการ) — แสดงระหว่างรอผู้ช่วยคำนวณ
+  function issues(r) {
+    if (!r) return [];
+    const m = new Map();
+    [...r.cases.flatMap(c => c.checks), ...(r.rules || [])].filter(k => k.status === "fail" || k.status === "marginal").forEach(k => {
+      const id = `${k.part}|${k.key || k.what}`;
+      if (!m.has(id) || k.util > m.get(id).util) m.set(id, k);
+    });
+    return [...m.values()].sort((a, b) => (a.status === b.status ? b.util - a.util : a.status === "fail" ? -1 : 1));
+  }
+  const DLG_STEPS = ["ตรวจแบบปัจจุบัน", "หาทางแก้ด้วยเหล็กในสต็อก", "ยืนยันผลด้วยการคำนวณ", "สรุปผลและข้อเสนอ"];
+  function dlgStep() {
+    if (st.adv) return 4;
+    const t = (st.prog && st.prog.text) || "";
+    if (/ยืนยัน|หาน้ำหนักบรรทุก|สรุป/.test(t)) return 3;
+    if (/^ลอง|ลดน้ำหนัก/.test(t)) return 2;
+    return 1;
+  }
+  const caseName = k => (k.case === "rules" ? "ข้อกำหนด" : ((st.res && st.res.cases.find(c => c.key === k.case)) || {}).title || k.case_title || k.case);
+  // ค่าเทียบเกณฑ์: แรงกดลูกบอลเป็นช่วง ต่ำสุด–สูงสุด · อื่น ๆ ค่า / เกณฑ์
+  function valTxt(k) {
+    if (!k) return "—";
+    const d = k.unit === "มม." ? 1 : k.unit === "%" ? 1 : 0;
+    const lim = k.lower != null ? `ช่วง ${f(k.lower, 0)}–${f(k.limit, 0)} ${k.unit}` : `เกณฑ์ ${f(k.limit, d)} ${k.unit}`;
+    return `<b>${f(k.value, d)} ${esc(k.unit)}</b> <small>${lim}</small>`;
+  }
+  function utilBar(k) {
+    if (!k) return `<span class="ubar none">—</span>`;
+    const u = k.util, w = Math.min(100, u / 1.5 * 100);
+    return `<span class="ubar ${tagc(k.status)}" title="ใช้กำลัง ${upct(u)} % ของเกณฑ์"><i style="width:${w.toFixed(1)}%"></i><em style="left:${(100 / 1.5).toFixed(1)}%"></em></span>
+      <span class="upct">${k.lower != null ? "" : `${upct(u)} %`}</span> ${tag(k.status)}`;
+  }
+  function dlgOpen() {
+    let d = $("#advDlg");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "advDlg"; d.className = "dlg-back";
+      d.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="advDlgT" tabindex="-1"></div>`;
+      document.body.appendChild(d);
+      d.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); dlgClose(); } }, true);
+    }
+    d.hidden = false;
+    st.dlg = true;
+    dlgRender();
+    $(".dlg", d).focus();
+  }
+  function dlgClose() { const d = $("#advDlg"); if (d) d.hidden = true; st.dlg = false; renderDocs(); }
+  function dlgRender() {
+    const d = $("#advDlg");
+    if (!d || d.hidden) return;
+    const box = $(".dlg", d), keepScroll = ($(".dlg-body", box) || {}).scrollTop || 0;
+    const run = st.advRun || { mode: (st.adv && st.adv.mode) || "redesign", log: [], start: [] };
+    const a = st.adv, step = run.err ? 0 : dlgStep(), title = run.mode === "retrofit" ? "ผู้ช่วยเสริมของที่ผลิตแล้ว" : "ผู้ช่วยแก้แบบให้ผ่าน";
+    const steps = `<ol class="dlg-steps">${DLG_STEPS.map((t, i) => `<li class="${i + 1 < step || (a && i + 1 === step) ? "done" : i + 1 === step ? "now" : ""}"><span>${a && i + 1 <= step || i + 1 < step ? "✓" : i + 1}</span>${t}</li>`).join("")}</ol>`;
+    let body = "";
+    if (run.err) {
+      body = `<div class="verdict fail"><b>ผู้ช่วยหยุดทำงาน</b><p>${esc(run.err)}</p><p>ตรวจค่าแบบแล้วลองกดใหม่อีกครั้ง</p></div>`;
+    } else if (!a) {
+      const p = st.prog || {}, pc = Math.min(95, Math.max(4, (p.runs || 0) / 50 * 100));
+      body = `<div class="dlg-live"><div class="pbar"><i style="width:${pc.toFixed(0)}%"></i></div>
+          <p class="now"><span class="spin"></span>${esc(p.text || "กำลังเริ่ม")}</p>
+          <div class="kpis"><div><small>คำนวณแล้ว</small><b>${p.runs || 0} รอบ</b></div><div><small>เวลา</small><b>${f(p.seconds || 0, 0)} วินาที</b></div>
+            <div><small>รายการที่ยังไม่ผ่าน</small><b>${p.fails != null ? p.fails : "—"}</b></div><div><small>เกินเกณฑ์มากสุด</small><b>${p.worst ? `${upct(p.worst)} %` : "—"}</b></div></div>
+          <p class="note">ทุกทางแก้ที่ลองถูกคำนวณไฟไนต์เอลิเมนต์จริงก่อนเลือก · ปกติใช้เวลาไม่เกิน 1–3 นาที · ปิดหน้าต่างนี้ได้ โปรแกรมยังคำนวณต่อ แล้วเปิดดูผลได้จากปุ่ม "หน้าต่างผู้ช่วย"</p>
+          ${run.log.length ? `<details class="dlg-log" open><summary>สิ่งที่ผู้ช่วยกำลังทำ (ล่าสุดอยู่บน)</summary><ul>${run.log.slice(-8).reverse().map((t, i) => `<li class="${i ? "" : "now"}">${esc(t)}</li>`).join("")}</ul></details>` : ""}</div>`;
+      if (run.start.length) body += `<h4>ปัญหาของแบบปัจจุบันที่ผู้ช่วยกำลังแก้ (${run.start.length} รายการ)</h4>
+          <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ค่าที่ได้</th><th>เทียบเกณฑ์</th></tr></thead><tbody>
+          ${run.start.map(k => `<tr><td><b>${esc(k.label)}</b> — ${esc(k.what)}<br><small>${esc(caseName(k))}</small></td><td>${valTxt(k)}</td><td>${utilBar(k)}</td></tr>`).join("")}</tbody></table></div>`;
+    } else body = dlgResult(a);
+    const foot = a ? `${a.changes.length && a.spec ? `<button class="btn" data-dlg="apply">${icon("refresh")}ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>` : ""}
+        ${a.work && (a.work.rows.length || a.work.moves.length) ? `<button class="btn ghost" data-dlg="print">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button>` : ""}
+        ${a.after.status === "fail" ? `<button class="btn ghost" data-dlg="edit">${icon("body")}แก้ค่าแบบ / ข้อกำหนดเอง</button>` : ""}
+        <button class="btn ghost" data-dlg="close">ปิด</button>`
+      : `<button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
+    box.innerHTML = `<div class="dlg-head">${icon(run.mode === "retrofit" ? "link" : "help")}<div><h2 id="advDlgT">${title}</h2>
+        <small>${run.mode === "retrofit" ? "งานที่ผลิตแล้ว: เชื่อมเหล็กเสริมจากสต็อก ไม่รื้อชิ้นเดิม ไม่ย้ายเพลา" : "แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก"}${st.spec && st.spec.name ? ` · ${esc(st.spec.name)}` : ""}</small></div>
+        <button class="okx x" data-dlg="close" title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
+      ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
+    const nb = $(".dlg-body", box);
+    if (nb && a) nb.scrollTop = 0; else if (nb) nb.scrollTop = keepScroll;
+    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint,
+                   edit: () => { dlgClose(); openCmd("feaspec"); } };
+    $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
+    $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
+  }
+  function dlgResult(a) {
+    const b = a.before, af = a.after, dk = af.body_kg - b.body_kg, fb = a.fallback, items = a.items || [];
+    const left = items.filter(x => x.after && x.after.status === "fail");
+    let v;
+    if (!a.changes.length && b.status !== "fail") v = { c: b.status === "pass" ? "pass" : "warn", h: b.status === "pass" ? "แบบนี้ผ่านทุกรายการอยู่แล้ว ไม่ต้องแก้" : "แบบนี้ผ่าน มีบางรายการก้ำกึ่ง",
+      p: b.status === "pass" ? "ผลวิเคราะห์ CAE และข้อกำหนดทุกข้อผ่าน ผลิตตามแบบได้" : "ยังผ่านเกณฑ์ ถ้าต้องการเผื่อมากขึ้นให้ดูรายการก้ำกึ่งด้านล่าง" };
+    else if (!a.changes.length) v = { c: "fail", h: "ยังไม่มีทางแก้ด้วยเหล็กในสต็อก", p: "ผู้ช่วยลองครบทุกทางเลือกแล้วไม่มีทางที่ทำให้ดีขึ้น — ดูสาเหตุและทางเลือกอื่นด้านล่าง" };
+    else if (af.status === "pass") v = { c: "pass", h: "แก้แล้วผ่านทุกรายการ", p: `ทำตาม ${a.changes.length} ข้อด้านล่าง แล้วแบบนี้ผ่านทั้งการวิเคราะห์ CAE และข้อกำหนดที่ตั้งไว้` };
+    else if (af.status === "marginal") v = { c: "warn", h: "แก้แล้วผ่าน (บางรายการก้ำกึ่ง)", p: `ทำตาม ${a.changes.length} ข้อด้านล่าง แล้วไม่มีรายการไม่ผ่าน · รายการก้ำกึ่งยังอยู่ในเกณฑ์แต่เหลือเผื่อน้อย` };
+    else v = { c: "fail", h: "ยังผ่านไม่ครบ — นี่คือแบบที่ใกล้เคียงที่สุดที่ทำได้", p: `ทำตาม ${a.changes.length} ข้อด้านล่างแล้วรายการไม่ผ่านลดจาก ${b.fails} เหลือ ${af.fails} · ส่วนที่เหลือต้องใช้ทางเลือกในข้อ 3` };
+    let h = `<div class="verdict ${v.c}"><b>${v.h}</b><p>${v.p}</p></div>
+      <div class="kpis"><div><small>ผลรวม ก่อน → หลังแก้</small><b>${tag(b.status)} → ${tag(af.status)}</b></div>
+        <div><small>รายการไม่ผ่าน</small><b>${b.fails} → ${af.fails}</b></div>
+        <div><small>น้ำหนักโครง</small><b>${n0(b.body_kg)} → ${n0(af.body_kg)} กก.</b><small>${dk >= 0 ? "+" : ""}${n0(dk)} กก.</small></div>
+        <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? f(b.min_sf, 2) : "—"} → ${af.min_sf ? f(af.min_sf, 2) : "—"}</b></div></div>`;
+    if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4><ol class="fixes">${a.changes.map(x => `<li class="${x.kind === "trim" ? "trim" : ""}">
+        <div class="fx-h"><b>${esc(x.part)}</b>${x.kind === "trim" ? ` <span class="tag info">ลดน้ำหนัก</span>` : ""}</div>
+        <div class="fx-ft"><span class="from">${esc(x.from)}</span><span class="arr">→</span><span class="to">${esc(x.to)}</span></div>
+        <p>${esc(x.how || "เปลี่ยนเป็น")} <b>${esc(x.to)}</b>${x.sec ? ` <code>${esc(x.sec)}</code>` : ""}</p>
+        ${(x.steps || []).length ? `<ul class="fx-why">${x.steps.map(s => s.lower != null && s.value ? `<li><b>${esc(s.what)}</b> จาก ${f(s.value[0], 1)} ${esc(s.unit)} เป็น ${f(s.value[1], 1)} ${esc(s.unit)} (เกณฑ์ ${f(s.lower, 0)}–${f(s.limit, 0)} ${esc(s.unit)})</li>` : `<li>${s.util[1] < s.util[0] ? `ช่วย <b>${esc(s.what)}</b> ลดจาก ${upct(s.util[0])} % เหลือ ${upct(s.util[1])} % ของเกณฑ์` : `<b>${esc(s.what)}</b> ${upct(s.util[0])} % → ${upct(s.util[1])} % ของเกณฑ์`}</li>`).join("")}</ul>`
+          : `<p class="fx-why1"><small>เพราะ ${esc(x.why)}</small></p>`}</li>`).join("")}</ol>`;
+    if (items.length) h += `<h4>${a.changes.length ? "2." : "1."} รายการตรวจที่เกี่ยวข้อง ก่อน → หลังแก้</h4>
+      <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ก่อนแก้</th><th>หลังแก้</th><th>แก้ด้วย / สาเหตุที่เหลือ</th><th></th></tr></thead><tbody>
+      ${items.map(x => { const k = x.after || x.before; return `<tr class="${x.after && x.after.status === "fail" ? "left" : ""}"><td><b>${esc(x.label)}</b> — ${esc(x.what)}<br><small>${esc(caseName(k))}</small></td>
+        <td>${valTxt(x.before)}<br>${utilBar(x.before)}</td><td>${valTxt(x.after)}<br>${utilBar(x.after)}</td>
+        <td>${x.fixed_by.length ? x.fixed_by.map(p => `<span class="chip on">${esc(p)}</span>`).join(" ") : ""}${x.hint ? `<small class="hint">${esc(x.hint)}</small>` : (!x.fixed_by.length && x.after && x.after.status !== "fail" && x.before && x.before.status === "fail" ? "<small>ผ่านเพราะชิ้นที่แก้ข้างเคียง</small>" : "")}</td>
+        <td>${k.case !== "rules" ? `<button class="btn ghost sm" data-dlg-pick="${esc(k.case)}">ดูบนภาพ</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+    if (af.status === "fail" || left.length) {
+      h += `<h4>${a.changes.length ? "3." : "2."} ส่วนที่ยังไม่ผ่าน และทางเลือกให้ผ่าน</h4><div class="alts">`;
+      if (a.notes.length) h += `<div class="warnbar"><b>เหล็กในสต็อกแก้ไม่ได้:</b><ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+      if (fb) h += `<div class="infobar"><b>ทางเลือก — ลดน้ำหนักบรรทุกพิกัด:</b> ${fb.payload_max > 0 && fb.status_at_max !== "fail"
+          ? `${a.changes.length ? "ใช้แบบที่แก้แล้ว และ" : ""}ลดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> คำนวณยืนยันแล้ว รายการที่ขึ้นกับน้ำหนักบรรทุกผ่านทั้งหมด${fb.payload_min > 0 ? ` (ต้องบรรทุกอย่างน้อย ${n0(fb.payload_min)} กก.)` : ""}${fb.governed ? ` · ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)}` : ""}`
+          : fb.payload_max > 0 ? `ลดเหลือ ${n0(fb.payload_max)} กก. แล้วคำนวณยืนยัน ยังมีรายการไม่ผ่าน — ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ` : "ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ ยังมีรายการไม่ผ่าน"}
+          ${(fb.fixed || []).map(q => `<br>· ${esc(q.what)} ${n0(q.value)} ${esc(q.unit)} เกินเกณฑ์ ${n0(q.limit)} ${esc(q.unit)} โดยไม่ขึ้นกับน้ำหนักบรรทุก`).join("")}</div>`;
+      h += `<div class="infobar"><b>ทางเลือกอื่น:</b> เพิ่มขนาดเหล็กใน "สต็อกเหล็ก" แล้วให้ผู้ช่วยลองใหม่ · ปรับตำแหน่งชุดเพลา/ตำแหน่งวางของ · หรือทบทวนเกณฑ์ในข้อกำหนดกับวิศวกร (กด "แก้ค่าแบบ / ข้อกำหนดเอง")</div></div>`;
+    }
+    h += `<p class="note">คำนวณยืนยัน ${a.runs} รอบ ใน ${a.seconds} วินาที · ใช้เฉพาะเหล็กในสต็อก ไม่เปลี่ยนเกรดเหล็ก · เลือกทางที่เพิ่มน้ำหนักน้อยที่สุด
+      · ${a.changes.length ? "กด \"ใช้แบบที่แก้แล้ว\" เพื่อวิเคราะห์ใหม่และบันทึกเป็นแบบ ก่อนสั่งผลิตให้วิศวกรตรวจรายการตัดเหล็ก" : "ไม่มีการเปลี่ยนแปลงแบบ"}</p>`;
+    return h;
   }
   /* สต็อกเหล็ก: รายการที่ผู้ช่วยแก้แบบเลือกใช้ได้ */
   async function stockOpen() {
@@ -847,7 +981,7 @@ const FEA = (() => {
   }
   function applyAdvice() {
     if (!st.adv || !st.adv.spec) return;
-    st.spec = st.adv.spec; st.dirty = true; st.touched = true; st.adv = null; keep();
+    st.spec = st.adv.spec; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; keep();
     log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่", "o");
     run(false);
   }
@@ -1081,7 +1215,7 @@ const FEA = (() => {
         + fld("ฐานล้อ", N("chassis.wheelbase", "mm", 5))
         + fld("เพลาหลัง ห่างจากหน้ากระบะ", N("chassis.rear_axle_x", "mm", 5))
         + `<p class="cmd-note">ไม่มีข้อมูลแชสซี = ตัดสินที่จุดยึดแข็ง และแสดงความเค้นคานยาวเป็นช่วง ถึงค่าที่แชสซีรถอ่อนตัว (แชสซีสมมติ) ถ้าค่าบนเกินเกณฑ์ จะขึ้นว่า "ต้องมีข้อมูลแชสซี"</p>`);
-      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้า, ยาว, กว้าง)",
+      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากขอบหน้าพื้น มม., ยาวตามรถ, กว้างตามขวาง — วางกลางความกว้างพื้น)",
         `<div class="fld full"><textarea rows="3" data-pallets placeholder="เว้นว่าง = พาเลท 1.2 × 1.0 ม. วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน">${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea>
         <small>เว้นว่าง = พาเลท 1.2 × 1.0 ม. จำนวน ${Math.max(0, Math.floor((s.L || 0) / 1200))} ใบ วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน — กรณี "พาเลท" ใช้ตัดสินแบบ</small></div>`, false);
       h += sec("พาเลท/ของหนักชิ้นเดียว",
@@ -1115,11 +1249,11 @@ const FEA = (() => {
         + `<p class="cmd-note">ผนังข้างยืนบนขอบพื้นสองข้าง: เสาเป็นคานตั้ง ขอบบนเป็นคานตามยาว แผ่นผนังเป็นแผ่น — น้ำหนักของผนังส่วนนี้หักออกจากรายการน้ำหนักตู้/ส่วนที่ไม่อยู่ในโมเดลให้เอง ไม่นับซ้ำ
           · ยังไม่ได้ปรับเทียบ = ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน) และแสดง<b>ขอบเขต</b>เมื่อแผ่นผนังช่วยรับเต็มที่ (ตัวคูณ 1) — ช่วงนี้ไม่ใช่คำตัดสิน
           · ตัวคูณได้จากการปรับเทียบ "ผนังตู้" กับท้ายตกที่วัดจากหางจริง ไม่ต้องกรอกเอง${s.calib && s.calib.box ? " · <b>ปรับเทียบแล้ว</b>" : ""}</p>`, !!bxOn);
-      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากหน้าตู้, ยาว, กว้าง)",
+      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากขอบหน้าพื้น มม., ยาวตามหาง, กว้างตามขวาง — วางกลางความกว้างพื้น)",
         `<div class="fld full"><textarea rows="3" data-pallets>${(s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].join("  ")).join("\n")}</textarea></div>`);
       h += sec("ข้อกำหนดน้ำหนัก",
         fld("น้ำหนักรวมสูงสุด", N("rules.gross_max", "kg", 50)) + fld("น้ำหนักเปล่าสูงสุด", N("rules.tare_max", "kg", 50))
-        + fld("แรงกดลูกบอล ต่ำสุด–สูงสุด", `<div class="unit">${N("rules.ball_min")}${N("rules.ball_max", "%")}</div>`)
+        + fld("แรงกดลูกบอล ต่ำสุด–สูงสุด (% ของน้ำหนักรวม · ไม่กรอก = มาตรฐาน 10–15)", `<div class="unit">${N("rules.ball_min")}${N("rules.ball_max", "%")}</div>`)
         + fld("ท้ายตกไม่เกิน", N("rules.tail_drop", "mm", 1)));
     } else {
       h += sec("รถที่ติดตั้ง (น้ำหนักลงเพลา)",
@@ -1169,6 +1303,7 @@ const FEA = (() => {
           if (root === "vehicle" || p === "mounts.k" || root === "chassis") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
+          else if (p === "rules.ball_min" || p === "rules.ball_max") setp(s, p, null);   // ว่าง = มาตรฐาน 10 / 15 % (2.14)
           else if (gp(st.spec, p) != null && p !== "cross.first") errs.push([el, "ช่องนี้ว่าง — ใส่ตัวเลข"]);
           return;
         }
@@ -2124,7 +2259,7 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
       <small class="assist-note"><b>แก้แบบให้ผ่าน</b> = แบบที่ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · <b>เสริมของที่ผลิตแล้ว</b> = งานที่สร้างเสร็จแล้ว เชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · ทั้งสองใช้เฉพาะเหล็กใน "สต็อกเหล็ก"</small>
-      ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
+      ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>${st.advRun && !st.dlg ? `<button class="btn ghost sm" data-fea="advdlg">หน้าต่างผู้ช่วย</button>` : ""}` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
     h += stockHtml();
     h += measHtml();
     const c = st.cap;
@@ -2141,7 +2276,8 @@ const FEA = (() => {
     const a = st.adv;
     if (a) {
       const dk = a.after.body_kg - a.before.body_kg, fb = a.fallback;
-      h += `<div class="panel adv"><h3>ผู้ช่วยแก้แบบด้วยเหล็กในสต็อก <small>(${MODE_TH[a.mode] || ""})</small> — ก่อนแก้: ${tag(a.before.status)} → หลังแก้: ${tag(a.after.status)}</h3>`;
+      h += `<div class="panel adv"><h3>ผู้ช่วยแก้แบบด้วยเหล็กในสต็อก <small>(${MODE_TH[a.mode] || ""})</small> — ก่อนแก้: ${tag(a.before.status)} → หลังแก้: ${tag(a.after.status)}
+        <button class="btn ghost sm" data-fea="advdlg">${icon("result")}เปิดหน้าต่างสรุปผู้ช่วย</button></h3>`;
       if (!a.changes.length) h += `<p>${a.before.status === "fail" ? "ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว ยังไม่มีทางที่ทำให้ดีขึ้น" : "แบบนี้ผ่านอยู่แล้ว ไม่ต้องแก้"}</p>`;
       else h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>ของเดิม</th><th>สิ่งที่ต้องทำ</th><th>เพราะ</th></tr></thead><tbody>
           ${a.changes.map(x => `<tr class="${x.kind === "trim" ? "trim" : ""}"><td>${esc(x.part)}</td><td>${esc(x.from)}</td>
@@ -2484,7 +2620,7 @@ const FEA = (() => {
                    impedit: () => importApply(true), cmprun: cmpRun, workprint: workPrint, savecopy: saveCopy,
                    impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
                    impflip: () => importAgain({ flip: !st.imp.info.flip }),
-                   ccx: ccxCheck, apply: applyAdvice, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
+                   ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     $$("[data-measrun]", pg).forEach(b => b.onclick = () => measRun(+b.dataset.measrun));
@@ -2548,5 +2684,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw, _proj: () => proj };
+  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw, _proj: () => proj, _dlg: dlgOpen };
 })();

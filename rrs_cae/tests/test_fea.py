@@ -237,11 +237,12 @@ near("แบบเดิม ชั่งได้ 1,300 กก.: ปรับเ
      {c["key"]: c for c in _t13["cases"]}["empty"]["trailer"]["gross_kg"], 1300, 0.1)
 ok("แบบเดิม ชั่งแล้ว: ข้อกำหนดน้ำหนักบอกที่มา \"ชั่งจริง\"", all(r.get("basis") == "ชั่งจริง" for r in _t13["rules"]))
 _FIX = {"kind": "trailer", "rails": {"sec": "c 180x70x20x3", "mat": "S700MC"},
-        "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3180}}
+        "floor": {"t": 4, "mat": "AL5052_H32"}, "tow": {"axle_x": 3450}}
 fix = body.analyze(_FIX, detail=False)
 fb = {c["key"]: c for c in fix["cases"]}
-ok("แบบแก้ (เพลาหลังกึ่งกลาง 330 มม.): แรงกดลูกบอลอยู่ในช่วง 4–10 % ทั้งเปล่าและบรรทุกเต็ม",
-   4 <= fb["uniform"]["trailer"]["ball_pct"] <= 10 and 4 <= fb["empty"]["trailer"]["ball_pct"] <= 10,
+# 2.14: เกณฑ์ 10–15 % (เดิม 4–10 % ใช้เพลาหลังกึ่งกลาง 330 มม. ได้ 8.8 / 7.4 %) — เพลาหลังกึ่งกลาง 600 มม. ได้กลางช่วง
+ok("แบบแก้ (เพลาหลังกึ่งกลาง 600 มม.): แรงกดลูกบอลอยู่ในช่วง 10–15 % ทั้งเปล่าและบรรทุกเต็ม",
+   10 <= fb["uniform"]["trailer"]["ball_pct"] <= 15 and 10 <= fb["empty"]["trailer"]["ball_pct"] <= 15,
    f'{fb["empty"]["trailer"]["ball_pct"]:.1f} / {fb["uniform"]["trailer"]["ball_pct"]:.1f} %')
 ok("แบบแก้: น้ำหนักหางเปล่าไม่เกิน 1,300 กก.", fb["empty"]["trailer"]["gross_kg"] <= 1300,
    f'{fb["empty"]["trailer"]["gross_kg"]:.0f} กก.')
@@ -781,7 +782,7 @@ ok("แบบเก่า (ไม่มีเลขรุ่น): เติม�
    _mg["tow"]["equalizer"] is False and _mg["v"] == specver.SPEC_VERSION
    and any(a["p"] == ["tow.equalizer"] for a in _mg["assumed"]) and "equalizer" not in _old26["tow"])
 ok("แปลงซ้ำไม่เพิ่มรายการซ้ำ และแบบรุ่นปัจจุบันไม่ถูกแตะ", specver.migrate_saved(_mg) is _mg
-   and len(specver.migrate_saved({**_old26, "assumed": _mg["assumed"]})["assumed"]) == len(_mg["assumed"]) == 2)
+   and len(specver.migrate_saved({**_old26, "assumed": _mg["assumed"]})["assumed"]) == len(_mg["assumed"]) == 3)
 ok("ค่าแบบที่ไม่มีเลขรุ่นในการคำนวณปกติ = แบบรุ่นนี้ (ยังมีโตงเตงตามแบบจริง)",
    body.normalize({"kind": "trailer"})["tow"]["equalizer"] is True and body.normalize({"kind": "dump"})["v"] == specver.SPEC_VERSION)
 _rail = lambda r: max(k["value"] for c in r["cases"] for k in c["checks"] if k["part"] == "rail" and k["kind"] == "stress")
@@ -1978,7 +1979,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.13")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.14")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2309,6 +2310,64 @@ ok("ตู้ทึบจากแบบ: ผนังข้างคิดเ�
 _rf = recognize.recognize(step.read(stepgen.box_trailer(), faces=True), "flat")
 ok("ตู้บนกระบะพื้นเรียบ: ยังคิดเป็นน้ำหนักอย่างเดียว (ผนังเป็นโครงสร้างเฉพาะหางลาก)",
    (_rf["spec"].get("box") or {}).get("enabled") is False and body.box_model(body.normalize(_rf["spec"])) is None)
+
+# ------------------------------------------------------------------ 2.14 เกณฑ์แรงกดลูกบอล 10–15 % · หน้าต่างผู้ช่วย
+print("\n[2.14] เกณฑ์แรงกดลูกบอล 10–15 % (ไม่กรอก = มาตรฐาน) · ผลผู้ช่วยแยกรายการก่อน-หลังแก้")
+_ru = lambda sp: {k: body.normalize(sp)["rules"][k] for k in ("ball_min", "ball_max")}
+ok("หางลากไม่กรอกเกณฑ์แรงกดลูกบอล: ใช้มาตรฐาน ต่ำสุด 10 % สูงสุด 15 %",
+   _ru({"kind": "trailer"}) == {"ball_min": 10.0, "ball_max": 15.0}
+   and body.defaults("trailer")["rules"]["ball_min"] == 10.0 and body.defaults("trailer")["rules"]["ball_max"] == 15.0)
+ok("ช่องว่าง/ลบค่าในฟอร์ม (None, \"\"): กลับเป็นมาตรฐาน 10 / 15 %",
+   _ru({"kind": "trailer", "rules": {"ball_min": None, "ball_max": ""}}) == {"ball_min": 10.0, "ball_max": 15.0}
+   and _ru({"kind": "trailer", "rules": {"ball_max": 14}}) == {"ball_min": 10.0, "ball_max": 14.0})
+ok("ค่าที่ผู้ใช้กรอกเองไม่ถูกเปลี่ยน", _ru({"kind": "trailer", "rules": {"ball_min": 8, "ball_max": 12}}) == {"ball_min": 8.0, "ball_max": 12.0})
+try:
+    body.normalize({"kind": "trailer", "rules": {"ball_min": 15, "ball_max": 12}})
+    _berr = ""
+except ValueError as e:
+    _berr = str(e)
+ok("ต่ำสุดไม่น้อยกว่าสูงสุด: แจ้งเป็นภาษาไทยพร้อมค่ามาตรฐาน", "ต้องน้อยกว่าสูงสุด" in _berr and "10–15" in _berr, _berr)
+_rb = []
+for _v in (9.9, 10.0, 12.5, 15.0, 15.1):
+    body._rule_row(_rb, "ทดสอบลูกบอล", _v, 15.0, "%", lower=10.0)
+ok("ตัดสิน: 9.9 % ไม่ผ่าน · 10 / 12.5 / 15 % ผ่าน · 15.1 % ไม่ผ่าน",
+   [r["status"] for r in _rb] == ["fail", "pass", "pass", "pass", "fail"], str([r["status"] for r in _rb]))
+_rd = body.analyze({"kind": "trailer", "mesh": 120}, detail=False)
+_brows = [k for k in _rd["rules"] if "ลูกบอล" in k["what"]]
+ok("หางลากตั้งต้น: แถวแรงกดลูกบอลใช้ช่วง 10–15 %", len(_brows) == 3
+   and all(k["lower"] == 10.0 and k["limit"] == 15.0 for k in _brows), str([(k["lower"], k["limit"]) for k in _brows]))
+_m3 = specver.migrate_saved({"kind": "trailer", "v": 2, "rules": {"gross_max": 4500, "ball_min": 4.0, "ball_max": 10.0}})
+ok("แบบที่บันทึกด้วยค่าตั้งต้นเดิม 4–10 %: เปลี่ยนเป็น 10–15 % และขึ้นรายการให้ตรวจ",
+   _m3["rules"]["ball_min"] == 10.0 and _m3["rules"]["ball_max"] == 15.0 and _m3["v"] == specver.SPEC_VERSION == 3
+   and any(a["k"] == "migrated" and "10–15" in a["t"] and a["p"] == ["rules.ball_min", "rules.ball_max"] for a in _m3["assumed"]))
+_m4 = specver.migrate_saved({"kind": "trailer", "v": 2, "rules": {"ball_min": 6.0, "ball_max": 10.0}})
+ok("แบบที่ตั้งเกณฑ์เอง (6–10 %) หรือแบบรุ่นปัจจุบัน: ไม่ถูกแตะ",
+   _m4["rules"] == {"ball_min": 6.0, "ball_max": 10.0} and not _m4.get("assumed")
+   and specver.migrate_saved({"kind": "trailer", "v": 3, "rules": {"ball_min": 4.0, "ball_max": 10.0}})["rules"]["ball_min"] == 4.0)
+ok("ดั้มพ์/พื้นเรียบไม่มีเกณฑ์ลูกบอล", "ball_min" not in (body.normalize({"kind": "dump"}).get("rules") or {}))
+
+# ผลของผู้ช่วยสำหรับหน้าต่างสรุป: รายการตรวจก่อน → หลังแก้ และทางแก้แต่ละข้อช่วยรายการไหนจากกี่ % เหลือกี่ %
+_it = adv["items"]
+ok("ผู้ช่วย (ดั้มพ์โครงบาง): รายการตรวจที่ไม่ผ่านก่อนแก้ มีค่าหลังแก้ และไม่มีรายการไม่ผ่านเหลือ",
+   any(x["before"] and x["before"]["status"] == "fail" for x in _it)
+   and all(x["after"] and x["after"]["status"] != "fail" for x in _it if x["before"] and x["before"]["status"] == "fail"),
+   str([(x["id"], (x["before"] or {}).get("status"), (x["after"] or {}).get("status")) for x in _it]))
+ok("ผู้ช่วย: ทางแก้บอกรายการที่ช่วย และการใช้กำลังลดลงจริง",
+   all(c["steps"] and all(st_["util"][1] < st_["util"][0] for st_ in c["steps"]) for c in adv["changes"] if c["kind"] == "fix")
+   and any(x["fixed_by"] for x in _it), str([(c["part"], c["steps"]) for c in adv["changes"]])[:300])
+ok("ผู้ช่วย: รายการตรวจโยงกับทางแก้ที่มีอยู่จริง และเรียงที่ยังไม่ผ่านก่อน",
+   all(p in [c["part"] for c in adv["changes"]] for x in _it for p in x["fixed_by"])
+   and _json.loads(_json.dumps(adv))["items"] == _it)
+_tit = {x["id"]: x for x in tadv["items"]}
+_tball = [x for x in tadv["items"] if x["part"] == "rule" and "ลูกบอล" in x["what"]]
+ok("ผู้ช่วย (หางลาก): แรงกดลูกบอลก่อนแก้ไม่ผ่าน หลังย้ายเพลาผ่าน และโยงกับตำแหน่งชุดเพลา",
+   _tball and all(x["before"]["status"] == "fail" and x["after"]["status"] == "pass" for x in _tball)
+   and any("ตำแหน่งชุดเพลา" in x["fixed_by"] for x in _tball),
+   str([(x["what"], x["before"]["value"], x["after"]["value"], x["fixed_by"]) for x in _tball]))
+_tleft = [x for x in tadv["items"] if x["after"] and x["after"]["status"] == "fail"]
+ok("ผู้ช่วย (หางลาก): รายการที่ยังไม่ผ่านขึ้นก่อน และบอกสาเหตุที่เหลือ",
+   all(tadv["items"].index(x) < len(_tleft) for x in _tleft) and all(x["hint"] for x in _tleft),
+   str([(x["label"], x["hint"][:40]) for x in _tleft]))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
