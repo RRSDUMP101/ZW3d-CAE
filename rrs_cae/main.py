@@ -594,9 +594,7 @@ def api_fea_images(_q, body):
 
 
 def api_fea_model_delete(q, _b):
-    repo.fea_model_delete(CON, int(q["id"][0]))
-    CON.commit()
-    return {"ok": True}
+    return service.fea_model_delete(CON, _id(q.get("id", ["0"])[0]))
 
 
 def _id(v, what="แบบ") -> int:
@@ -619,6 +617,24 @@ def api_fea_measure_save(_q, body):
 def api_fea_measure_delete(q, _b):
     mid = _id(q.get("id", ["0"])[0], "ผลวัด")
     return _fea_error(lambda: service.fea_measure_delete(CON, mid))
+
+
+def api_fea_measure_photos(q, _b):
+    return _fea_error(lambda: service.fea_measure_photos(CON, _id(q.get("model", ["0"])[0]),
+                                                         _id(q.get("id", ["0"])[0], "ผลวัด")))
+
+
+def api_fea_measure_photo_add(_q, body):
+    return _fea_error(lambda: service.fea_measure_photo_add(CON, body))
+
+
+def api_fea_measure_photo_caption(_q, body):
+    return _fea_error(lambda: service.fea_measure_photo_caption(CON, body))
+
+
+def api_fea_measure_photo_delete(q, _b):
+    return _fea_error(lambda: service.fea_measure_photo_delete(
+        CON, _id(q.get("model", ["0"])[0]), _id(q.get("id", ["0"])[0], "ผลวัด"), q.get("f", [""])[0]))
 
 
 def api_fea_measure_compare(_q, body):
@@ -650,7 +666,9 @@ def fea_report_html(mid: int, rev: int = 0) -> str:
         raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
     sp = r["spec"] or {}
     # ผลวัดจริงที่เทียบกับฉบับนี้แล้ว (2.12 B4): พิมพ์ตารางและประทับ "ตรวจเทียบกับการวัดจริง"
-    meas = [x["result"] for x in repo.fea_measures(CON, mid) if x.get("result") and x.get("result_rev") == r["rev"]]
+    # รูปถ่ายประกอบผลวัด (2.13): ภาพย่อฝังในหน้า พร้อมคำอธิบาย
+    meas = [dict(x["result"], photos=service.fea_measure_photos_report(CON, x))
+            for x in repo.fea_measures(CON, mid) if x.get("result") and x.get("result_rev") == r["rev"]]
     return report.html(r["summary"], {"measures": meas,
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
@@ -788,6 +806,10 @@ ROUTES = {
     ("GET", "/api/fea/measures"): api_fea_measures,
     ("POST", "/api/fea/measure"): api_fea_measure_save,
     ("DELETE", "/api/fea/measure"): api_fea_measure_delete,
+    ("GET", "/api/fea/measure/photos"): api_fea_measure_photos,
+    ("POST", "/api/fea/measure/photo"): api_fea_measure_photo_add,
+    ("PATCH", "/api/fea/measure/photo"): api_fea_measure_photo_caption,
+    ("DELETE", "/api/fea/measure/photo"): api_fea_measure_photo_delete,
     ("POST", "/api/fea/measure/compare"): api_fea_measure_compare,
     ("POST", "/api/fea/measure/calibrate"): api_fea_measure_calibrate,
     ("POST", "/api/fea/fy"): api_fea_fy,
@@ -805,7 +827,8 @@ ROUTES = {
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
 FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
               api_fea_advise}
-JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore}
+JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore,
+             api_fea_measure_photo_add, api_fea_measure_photo_caption}
 MAX_BACKUP = 2 * 1024 ** 3
 
 
@@ -925,6 +948,23 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self._json(api_upload_pdf(q.get("name", ["upload.pdf"])[0], data))
             return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/measure/photo":
+            # รูปถ่ายประกอบผลวัด: ต้องเป็นรูปในรายการของผลวัดนี้ และผลวัดเป็นของแบบนี้
+            with LOCK:
+                try:
+                    data, ctype = service.fea_measure_photo_file(
+                        CON, _id(q.get("model", ["0"])[0]), _id(q.get("id", ["0"])[0], "ผลวัด"),
+                        q.get("f", [""])[0], q.get("thumb", [""])[0] == "1")
+                except ValueError as e:
+                    raise ApiError(str(e), 404) from e
+            self._send(200, data, ctype, {"X-Content-Type-Options": "nosniff"})
+            return
+
+        if self.command == "POST" and u.path == "/api/fea/measure/photo":
+            from . import photos
+            if int(self.headers.get("Content-Length") or 0) > photos.MAX_REQUEST:
+                raise ApiError(f"รูปใหญ่เกิน {photos.MAX_MB} MB — ลดขนาดรูปหรือถ่ายด้วยความละเอียดต่ำลง", 413)
 
         if self.command == "POST" and u.path == "/api/fea/import":
             n = int(self.headers.get("Content-Length") or 0)

@@ -42,11 +42,13 @@ def _data_dir() -> Path:
 DATA_DIR = _data_dir()
 DB_PATH = DATA_DIR / "rrs.db"
 CERT_DIR = DATA_DIR / "certs"
+# รูปถ่ายประกอบผลวัด (2.13): data/measure_photos/<เลขที่ผลวัด>/<ไฟล์> — ไปกับไฟล์สำรอง ไม่ติดไปกับตัวโปรแกรม
+PHOTO_DIR = DATA_DIR / "measure_photos"
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"
 # ข้อมูลตั้งต้นที่แพ็กมากับโปรแกรม (build_exe.bat / build_mac.sh) — คัดลอกไปโฟลเดอร์ข้อมูลเฉพาะครั้งแรก
 SEED_DIR = ROOT / "starter_data"
 # โฟลเดอร์ย่อยที่เป็นข้อมูลของผู้ใช้ (นอกจาก rrs.db) — ccx และ backups สร้างใหม่ได้ ไม่ต้องย้าย
-DATA_SUBDIRS = ("certs", "cad", "exports")
+DATA_SUBDIRS = ("certs", "cad", "exports", "measure_photos")
 MOVED_NOTE = "ข้อมูลย้ายแล้ว_อ่านก่อน.txt"
 
 JSON_FIELDS = ("specimens", "products")
@@ -129,7 +131,7 @@ def seed() -> dict | None:
             return SEEDED
     if (SEED_DIR / "rrs.db").is_file():
         shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
-            "backups", "ccx", "cad", "exports", "install.json", "*.log", "*.db-wal", "*.db-shm"))
+            "backups", "ccx", "cad", "exports", "measure_photos", "install.json", "*.log", "*.db-wal", "*.db-shm"))
         SEEDED = {"origin": "seed", "from": ""}
         return SEEDED
     return None
@@ -571,6 +573,12 @@ def _jnum(o):
 def fea_measure_result(con, meas_id: int, result: dict | None, rev: int | None) -> None:
     con.execute("UPDATE fea_measure SET result=?, result_rev=? WHERE id=?",
                 (json.dumps(result, ensure_ascii=False, default=_jnum) if result is not None else None, rev, meas_id))
+
+
+def fea_measure_photos_set(con, meas_id: int, photos: list | None) -> None:
+    """เปลี่ยนเฉพาะรายการรูปถ่าย — ไม่ล้างผลเทียบ (รูปไม่เปลี่ยนค่าที่วัด)"""
+    con.execute("UPDATE fea_measure SET photos=?, updated_at=? WHERE id=?",
+                (json.dumps(photos, ensure_ascii=False) if photos else None, now(), meas_id))
 
 
 def fea_measure_delete(con, meas_id: int) -> None:

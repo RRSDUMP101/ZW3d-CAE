@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .calc import chemistry, load, plate
 from .db import repo
+from . import photos as _photos
 
 
 def grade_map(con) -> dict[str, dict]:
@@ -592,6 +593,7 @@ def _measure_view(row: dict) -> dict:
     row = dict(row)
     row["no"] = m.mno(row["id"])
     row["type_label"] = m.TYPES.get(row["type"], {}).get("label", row["type"])
+    row["photos"] = _photos.norm(row.get("photos"))
     return row
 
 
@@ -632,7 +634,8 @@ def fea_measure_save(con, data: dict) -> dict:
     raw = data.get("rec") or {}
     rec = m.clean(raw, full)
     rec["rev"] = _int(data.get("rev"), "ฉบับของแบบ") or row["rev"]
-    rec["photos"] = [str(p)[:200] for p in raw.get("photos") or []] or None
+    # รูปถ่ายจัดการผ่านปลายทางรูปเท่านั้น (2.13): แก้ผลวัดแล้วรูปเดิมยังอยู่ ฟอร์มที่เปิดค้างไว้ส่งรายการเก่ามาก็ไม่ทับรูปใหม่
+    rec["photos"] = (old or {}).get("photos") if meas_id else None
     meas_id = repo.fea_measure_save(con, mid, rec, meas_id)
     con.commit()
     return {"measure": _measure_view(repo.fea_measure_get(con, meas_id))}
@@ -641,7 +644,113 @@ def fea_measure_save(con, data: dict) -> dict:
 def fea_measure_delete(con, meas_id: int) -> dict:
     repo.fea_measure_delete(con, meas_id)
     con.commit()
+    _photos.remove_all(meas_id)
     return {"ok": True}
+
+
+def fea_model_delete(con, mid: int) -> dict:
+    ids = [r["id"] for r in repo.fea_measures(con, mid)]
+    repo.fea_model_delete(con, mid)
+    con.commit()
+    for i in ids:
+        _photos.remove_all(i)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ รูปถ่ายประกอบผลวัด (2.13 ขั้น 3)
+def _photo_owner(con, mid: int, meas_id: int) -> dict:
+    """ผลวัดต้องมีอยู่และเป็นของแบบที่เปิดอยู่ — ตรวจแบบเดียวกับการแก้ผลวัด"""
+    if not meas_id:
+        raise ValueError("บันทึกผลวัดก่อน แล้วจึงเพิ่มรูปถ่าย")
+    row = repo.fea_measure_get(con, meas_id)
+    if not row:
+        raise ValueError("ไม่พบผลวัดนี้ (อาจถูกลบไปแล้ว) — เปิดรายการผลวัดใหม่")
+    if int(row["model_id"]) != int(mid):
+        raise ValueError("ผลวัดนี้เป็นของแบบอื่น จัดการรูปจากแบบนี้ไม่ได้ — เปิดแบบที่บันทึกผลวัดนี้ไว้")
+    return row
+
+
+def _photo_find(row: dict, f: str) -> tuple[list, int]:
+    ps = _photos.norm(row.get("photos"))
+    i = next((k for k, p in enumerate(ps) if p.get("f") and p["f"] == f), -1)
+    if i < 0:
+        raise ValueError("ไม่พบรูปนี้ในผลวัดนี้ (อาจถูกลบไปแล้ว)")
+    return ps, i
+
+
+def fea_measure_photos(con, mid: int, meas_id: int) -> dict:
+    row = _photo_owner(con, mid, meas_id)
+    return {"photos": _photos.norm(row.get("photos")), "max_n": _photos.MAX_N, "max_mb": _photos.MAX_MB}
+
+
+def fea_measure_photo_add(con, data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError("ข้อมูลรูปไม่ถูกต้อง — เพิ่มรูปจากหน้าผลวัดจริง")
+    mid = _int(data.get("model_id"), "เลขที่แบบ")
+    meas_id = _int(data.get("id"), "เลขที่ผลวัด")
+    row = _photo_owner(con, mid, meas_id)
+    ps = _photos.norm(row.get("photos"))
+    if sum(1 for p in ps if p.get("f")) >= _photos.MAX_N:
+        raise ValueError(f"ผลวัดชุดนี้มีรูปครบ {_photos.MAX_N} รูปแล้ว — ลบรูปที่ไม่ใช้ก่อน หรือแยกเป็นผลวัดอีกชุด")
+    img = _photos.decode(data.get("data"))
+    th = None
+    if data.get("thumb"):
+        try:
+            th = _photos.decode(data.get("thumb"), "ภาพย่อ")
+        except ValueError:
+            th = None
+    p = _photos.store(meas_id, img, th, str(data.get("name") or ""), data.get("caption"))
+    ps.append(p)
+    try:
+        repo.fea_measure_photos_set(con, meas_id, ps)
+        con.commit()
+    except Exception:
+        _photos.remove(meas_id, p)
+        raise
+    return {"photo": p, "photos": ps}
+
+
+def fea_measure_photo_caption(con, data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError("ข้อมูลรูปไม่ถูกต้อง")
+    mid = _int(data.get("model_id"), "เลขที่แบบ")
+    meas_id = _int(data.get("id"), "เลขที่ผลวัด")
+    row = _photo_owner(con, mid, meas_id)
+    ps, i = _photo_find(row, str(data.get("f") or ""))
+    ps[i] = {**ps[i], "caption": _photos.caption(data.get("caption"))}
+    repo.fea_measure_photos_set(con, meas_id, ps)
+    con.commit()
+    return {"photo": ps[i], "photos": ps}
+
+
+def fea_measure_photo_delete(con, mid: int, meas_id: int, f: str) -> dict:
+    row = _photo_owner(con, mid, meas_id)
+    ps, i = _photo_find(row, f)
+    p = ps.pop(i)
+    repo.fea_measure_photos_set(con, meas_id, ps)
+    con.commit()
+    _photos.remove(meas_id, p)
+    return {"ok": True, "photos": ps}
+
+
+def fea_measure_photo_file(con, mid: int, meas_id: int, f: str, thumb: bool = False) -> tuple[bytes, str]:
+    """ไฟล์รูป (หรือภาพย่อ) — ต้องเป็นรูปในรายการของผลวัดนี้ และผลวัดเป็นของแบบนี้"""
+    row = _photo_owner(con, mid, meas_id)
+    ps, i = _photo_find(row, f)
+    name = (ps[i].get("t") or ps[i]["f"]) if thumb else ps[i]["f"]
+    try:
+        return _photos.read(meas_id, name)
+    except FileNotFoundError:
+        raise ValueError("ไฟล์รูปนี้หายจากโฟลเดอร์ข้อมูล (อาจกู้คืนข้อมูลที่ไม่มีรูปมา) — ลบรายการรูปนี้แล้วเพิ่มใหม่") from None
+
+
+def fea_measure_photos_report(con, row: dict) -> list[dict]:
+    """รูปของผลวัด 1 ชุดสำหรับรายงาน: ภาพฝังในหน้า + คำอธิบาย (ไฟล์หาย = บอกว่าหาย ไม่ล่ม)"""
+    out = []
+    for k, p in enumerate(_photos.norm(row.get("photos")), 1):
+        src = _photos.data_url(row["id"], p) if p.get("f") else None
+        out.append({"i": k, "src": src, "caption": p.get("caption") or "", "file": bool(p.get("f"))})
+    return out
 
 
 def _measure_load(con, meas_id: int, spec: dict | None):

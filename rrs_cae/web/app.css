@@ -571,6 +571,19 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .meas-res td{white-space:normal;overflow-wrap:anywhere}
 .meas-res td.num{white-space:nowrap}
 .meas-res td:nth-child(2){min-width:9em}
+/* รูปถ่ายประกอบผลวัด (2.13): ภาพย่อ + คำอธิบาย · กดดูรูปใหญ่ */
+.mph-panel{border:1px solid var(--line);border-radius:3px;padding:6px 10px 10px;margin:8px 0;background:var(--surface)}
+.mph-panel label.btn{cursor:pointer;display:inline-block}
+.mph-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:6px}
+.mph{margin:0;border:1px solid var(--line);border-radius:3px;background:var(--surface-2);display:flex;flex-direction:column}
+.mph img{display:block;width:100%;height:130px;object-fit:contain;background:#1b2027;cursor:zoom-in}
+.mph figcaption{padding:4px 6px;font-size:11.5px;display:flex;flex-direction:column;gap:3px}
+.mph figcaption input{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--ink)}
+.mph figcaption .btn{align-self:flex-start}
+.mph.txt div{height:130px;display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-size:11.5px;text-align:center;padding:6px}
+.mph-box{position:fixed;inset:0;z-index:1000;background:rgba(8,12,18,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px}
+.mph-box img{max-width:100%;max-height:calc(100vh - 90px);object-fit:contain;background:#fff}
+.mph-box .cap{color:#fff;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center}
 .fea-tbl tr.gauge td{background:var(--accent-soft)}
 .fea-tbl small.calib{display:block;color:var(--ink-3);font-size:11px}
 .fea-tbl small.calib.todo{color:var(--amber)}

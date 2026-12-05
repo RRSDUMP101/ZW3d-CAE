@@ -204,7 +204,8 @@ try:
     ok("ไม่มีเครื่องหมาย ใช้ชื่อ Release", system.update_parse({"name": "RRS CAE 3.1 · Windows"})[0] == "3.1")
     from rrs_cae.db import repo as _repo
     _st = T / "unit_starter"
-    for _f in ("cad/abc-flat.json", "exports/Study/traceability.csv", "certs/c.pdf", "ccx/j.inp"):
+    for _f in ("cad/abc-flat.json", "exports/Study/traceability.csv", "certs/c.pdf", "ccx/j.inp",
+               "measure_photos/3/20261205_000000_0123abcd.jpg"):
         (_st / _f).parent.mkdir(parents=True, exist_ok=True)
         (_st / _f).write_bytes(b"x")
     shutil.copy2(SEED / "rrs.db", _st / "rrs.db")
@@ -217,7 +218,7 @@ try:
         _repo.SEED_DIR, _repo.DATA_DIR, _repo.DB_PATH, _repo.legacy_dirs = _keep
         _repo.SEEDED = None
     _got = sorted(f.relative_to(T / "unit_seeded").as_posix() for f in (T / "unit_seeded").rglob("*") if f.is_file())
-    ok("ข้อมูลตั้งต้นที่คัดลอกให้ผู้ใช้ใหม่: ไม่มี Mesh จากไฟล์แบบ (cad) ไฟล์ส่งออก (exports) และไฟล์ทำงาน ccx",
+    ok("ข้อมูลตั้งต้นที่คัดลอกให้ผู้ใช้ใหม่: ไม่มี Mesh จากไฟล์แบบ (cad) ไฟล์ส่งออก (exports) ไฟล์ทำงาน ccx และรูปถ่ายผลวัด",
        _got == ["certs/c.pdf", "rrs.db"], str(_got))
     del os.environ["RRS_CAE_DATA"]
 
@@ -240,6 +241,9 @@ try:
     # ---------------------------------------------------------------- ย้ายข้อมูลรุ่นเก่า
     print("\n[3] ข้อมูลของรุ่น 2.7 ลงไป (โฟลเดอร์ data ข้างไฟล์โปรแกรม)")
     L = make_data(T / "old_program" / "data", 4321)
+    PH = "measure_photos/5/20261205_000000_89abcdef.jpg"          # รูปถ่ายผลวัด (2.13) ต้องย้ายตามมาด้วย
+    (L / PH).parent.mkdir(parents=True, exist_ok=True)
+    (L / PH).write_bytes(b"\xff\xd8\xff photo")
     D = T / "data"
     env = {"RRS_CAE_DATA": str(D), "RRS_CAE_LEGACY": str(L), "RRS_CAE_SCAN": "",
            "RRS_CAE_UPDATE_URL": UPD + "/github"}
@@ -247,6 +251,7 @@ try:
     app = call("/api/app")
     ok("ย้ายมาเองตอนเปิดครั้งแรก", abs(payload() - 4321) < 1e-6, payload())
     ok("ใบเซอร์ตามมาด้วย", (D / "certs" / "mark.pdf").is_file())
+    ok("รูปถ่ายผลวัดตามมาด้วย", (D / PH).is_file() and (D / PH).read_bytes() == b"\xff\xd8\xff photo")
     ok("แจ้งว่าย้ายจากที่ไหน", (app["notice"] or {}).get("kind") == "migrated"
        and app["notice"].get("from") == str(L.resolve()), app["notice"])
     ok("ทิ้งโน้ตไว้ในโฟลเดอร์เก่า และไม่ลบของเดิม", any(f.suffix == ".txt" for f in L.iterdir())
@@ -279,10 +284,11 @@ try:
     blob = call("/api/backup", want_raw=True)
     z = zipfile.ZipFile(io.BytesIO(blob))
     man = json.loads(z.read("backup.json"))
-    ok("ไฟล์สำรองมีฐานข้อมูล ใบเซอร์ และสรุป", {"rrs.db", "backup.json", "certs/mark.pdf"} <= set(z.namelist())
+    ok("ไฟล์สำรองมีฐานข้อมูล ใบเซอร์ รูปถ่ายผลวัด และสรุป", {"rrs.db", "backup.json", "certs/mark.pdf", PH} <= set(z.namelist())
        and man["summary"]["heats"] >= 11 and man["version"] == st["version"], z.namelist()[:6])
     call("/api/body", "POST", {"payload_kg": 6000})
     (D / "certs" / "mark.pdf").unlink()
+    shutil.rmtree(D / "measure_photos")
     info = call("/api/backup/upload?name=my.zip", "POST", raw=blob, ctype="application/zip")
     ok("ส่งไฟล์สำรองแล้วเห็นสรุปก่อน ยังไม่แตะข้อมูล", info["summary"]["heats"] == man["summary"]["heats"]
        and info["version"] == man["version"] and abs(payload() - 6000) < 1e-6, info)
@@ -292,6 +298,7 @@ try:
     res = call("/api/backup/restore", "POST", {"token": info["token"]})
     ok("กู้คืนแล้วได้ค่าตอนสำรอง", abs(payload() - 5000) < 1e-6 and res["ok"], payload())
     ok("ใบเซอร์ที่หายไปกลับมา", (D / "certs" / "mark.pdf").is_file())
+    ok("รูปถ่ายผลวัดที่หายไปกลับมา", (D / PH).is_file() and info["files"] >= 2, info.get("files"))
     ok("เก็บสำรองของข้อมูลก่อนกู้คืนไว้ให้", (D / "backups" / res["undo"]).is_file(), res["undo"])
     ok("ใช้ชุดเดิมซ้ำไม่ได้", refused("/api/backup/restore", body={"token": info["token"]})[0] == 400)
     undo = call("/api/backup/stage", "POST", {"file": res["undo"]})
@@ -319,12 +326,14 @@ try:
         ok(f"{name}", code == 400 and len(msg) > 10, f"{code} {msg[:70]}")
     ok("ข้อมูลเดิมไม่ถูกแตะ", abs(payload() - 6000) < 1e-6)
     evil = zip_bytes({"data/rrs.db": seed_db, "data/certs/../../evil.txt": b"x", "data/certs/ok.pdf": b"%PDF",
-                      "/abs.txt": b"x", "data/../up.txt": b"x"})
+                      "/abs.txt": b"x", "data/../up.txt": b"x", "data/measure_photos/../../evil.txt": b"x",
+                      "data/measure_photos/9/20261205_000000_00000001.jpg": b"\xff\xd8\xff"})
     info = call("/api/backup/upload?name=evil.zip", "POST", raw=evil, ctype="application/zip")
     call("/api/backup/restore", "POST", {"token": info["token"]})
     stray = [f for f in T.rglob("*") if f.name in ("evil.txt", "abs.txt", "up.txt")]
     ok("zip ของโฟลเดอร์ data รุ่นเก่ากู้คืนได้ และไฟล์ที่ชี้ออกนอกโฟลเดอร์ถูกทิ้ง",
-       (D / "certs" / "ok.pdf").is_file() and not stray and abs(payload() - 1800) < 1e-6, f"{stray} {payload()}")
+       (D / "certs" / "ok.pdf").is_file() and (D / "measure_photos" / "9" / "20261205_000000_00000001.jpg").is_file()
+       and not stray and abs(payload() - 1800) < 1e-6, f"{stray} {payload()}")
     left = [f.relative_to(D / "backups" / ".stage").as_posix() for f in (D / "backups" / ".stage").rglob("*")]
     ok("ไม่เหลือไฟล์พักหลังกู้คืน", not left, left[:8])
 

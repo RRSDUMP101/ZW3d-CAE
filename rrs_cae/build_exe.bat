@@ -15,6 +15,9 @@ if exist "data\backups" rmdir /s /q "data\backups"
 if exist "data\ccx" rmdir /s /q "data\ccx"
 if exist "data\cad" rmdir /s /q "data\cad"
 if exist "data\cad" goto dirty
+REM รูปถ่ายประกอบผลวัด (2.13) เป็นรูปของคันที่ผลิตจริง ห้ามติดไปกับตัวโปรแกรม
+if exist "data\measure_photos" rmdir /s /q "data\measure_photos"
+if exist "data\measure_photos" goto dirty
 
 REM ข้อมูลตั้งต้นต้องตรงกับใน git ทุกไฟล์ (ฐานข้อมูลที่ถูกแก้ หรือไฟล์ส่งออกที่เพิ่มมา = ไม่สร้าง)
 git --version >nul 2>nul

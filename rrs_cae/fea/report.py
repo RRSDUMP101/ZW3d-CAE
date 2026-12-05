@@ -131,8 +131,23 @@ def _measures(ms: list) -> str:
         out.append(f'<p>{head}</p><table><tr><th>จุด</th><th>วัดอะไร</th><th>ตำแหน่ง</th><th class="r">วัดได้</th>'
                    f'<th class="r">โปรแกรม (เชิงเส้น)</th><th class="r">ช่วงที่คาด</th><th class="r">คลาด (โปรแกรม − วัดได้ จากช่วงที่คาด ถ้ามี)</th><th>เกณฑ์ยอมรับ</th>'
                    f'<th>ผล</th></tr>{"".join(rows)}</table>'
-                   f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>')
+                   f'<p class="note">สรุป: {_tag(m.get("status", "info"))} ผ่านเกณฑ์ {m.get("n", 0) - m.get("n_fail", 0)} จาก {m.get("n", 0)} จุด</p>'
+                   + _mphotos(m))
     return "".join(out)
+
+
+def _mphotos(m: dict) -> str:
+    """รูปถ่ายประกอบผลวัด (2.13): ภาพย่อพร้อมคำอธิบาย — ไฟล์หายบอกว่าหาย ไม่ซ่อน"""
+    ps = m.get("photos") or []
+    if not ps:
+        return ""
+    no = e(m.get("no", ""))
+    figs = "".join(
+        f'<figure><img src="{e(p["src"])}" alt=""><figcaption>รูป {no}-{p["i"]}'
+        f'{" · " + e(p["caption"]) if p.get("caption") else ""}</figcaption></figure>' if p.get("src") else
+        f'<figure class="miss"><div>{"ไม่พบไฟล์รูป" if p.get("file") else "บันทึกเป็นข้อความ"}</div><figcaption>รูป {no}-{p["i"]}'
+        f'{" · " + e(p["caption"]) if p.get("caption") else ""}</figcaption></figure>' for p in ps)
+    return f'<p class="note"><b>รูปถ่ายประกอบผลวัด {no}</b> ({len(ps)} รูป)</p><div class="figs mphotos">{figs}</div>'
 
 
 def html(res: dict, meta: dict | None = None) -> str:
@@ -349,6 +364,8 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
 .figs{{display:grid;grid-template-columns:1fr 1fr;gap:8px}} .figs figure{{margin:0;border:1px solid #c3cad3;break-inside:avoid}}
 .figs img{{display:block;width:100%}} .figs figcaption{{font-size:11px;padding:2px 6px;background:#eef1f5}}
+.figs.mphotos{{grid-template-columns:repeat(4,1fr);margin-bottom:8px}} .figs.mphotos img{{height:42mm;object-fit:contain;background:#f4f6f8}}
+.figs.mphotos .miss div{{height:42mm;display:flex;align-items:center;justify-content:center;color:#6b7480;font-size:11px}}
 @media print{{body{{margin:0}} h3{{break-after:avoid}} tr{{break-inside:avoid}} .noprint{{display:none}}}}
 </style></head><body>
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>

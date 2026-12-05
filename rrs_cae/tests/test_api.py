@@ -390,6 +390,146 @@ try:
     for m_ in call(f"/api/fea/measures?id={fm['id']}")["measures"]:
         call(f"/api/fea/measure?id={m_['id']}", "DELETE")
 
+    # 2.13 ขั้น 3: รูปถ่ายประกอบผลวัด — เพิ่ม ดู คำอธิบาย ลบ ขนาด ชนิดไฟล์ ความเป็นเจ้าของ รายงาน และไฟล์สำรอง
+    print("\n[2.13-3] รูปถ่ายประกอบผลวัด")
+    import base64 as _b64
+    import http.client as _hc
+    import io as _io
+    import struct as _st
+    import zipfile as _zf
+    import zlib as _zl
+
+    def _png(w, h):
+        rows = b"".join(b"\x00" + b"".join(bytes([(x * 7) % 256, (y * 5) % 256, 90]) for x in range(w)) for y in range(h))
+        ch = lambda t, d: _st.pack(">I", len(d)) + t + d + _st.pack(">I", _zl.crc32(t + d) & 0xFFFFFFFF)
+        return (b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", _st.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + ch(b"IDAT", _zl.compress(rows)) + ch(b"IEND", b""))
+
+    # ส่วนหัว JPEG พอให้ตรวจชนิดและขนาดได้ (โปรแกรมไม่ถอดรหัสรูป)
+    _jpg = (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x03\x00\x04\x00\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01\xff\xd9")
+    _du = lambda b_, m_="image/png": f"data:{m_};base64," + _b64.b64encode(b_).decode()
+    _dd = Path(call("/api/app")["data_dir"]) / "measure_photos"
+
+    def photo_add(mid_, meas_, data, **kw):
+        return bad_post("/api/fea/measure/photo", {"model_id": mid_, "id": meas_, "data": data, **kw})
+
+    def raw_get(path):
+        try:
+            with urllib.request.urlopen(BASE + path, timeout=20) as r_:
+                return r_.status, r_.read(), r_.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), ""
+
+    pm = long_post("/api/fea/measure", {"model_id": fm["id"], "rec": {**rs, "serial_no": "F-PHOTO"}})["measure"]
+    ok("ผลวัดใหม่ยังไม่มีรูป", pm["photos"] == [], str(pm["photos"]))
+    img = _png(64, 48)
+    r_ = long_post("/api/fea/measure/photo", {"model_id": fm["id"], "id": pm["id"], "name": "C:\\รูป\\IMG_0001.png",
+                                              "caption": "  จุด F1   เกจ  ", "data": _du(img), "thumb": _du(_png(16, 12))})
+    ph = r_["photo"]
+    ok("เพิ่มรูป PNG: ชื่อไฟล์สุ่มใหม่ ขนาดอ่านจากไฟล์ คำอธิบายตัดช่องว่าง เก็บชื่อเดิมเฉพาะชื่อไฟล์",
+       ph["f"].endswith(".png") and ph["t"] and (ph["w"], ph["h"]) == (64, 48) and ph["caption"] == "จุด F1 เกจ"
+       and "IMG_0001" in ph["name"] and "\\" not in ph["name"] and "IMG" not in ph["f"], str(ph))
+    ok("ไฟล์รูปอยู่ในโฟลเดอร์ข้อมูล measure_photos/<เลขที่ผลวัด>", (_dd / str(pm["id"]) / ph["f"]).is_file()
+       and (_dd / str(pm["id"]) / ph["t"]).is_file())
+    q_ = f"model={fm['id']}&id={pm['id']}&f={ph['f']}"
+    code, body_, ct = raw_get(f"/api/fea/measure/photo?{q_}")
+    ok("ดูรูปเต็มได้ ไฟล์ตรงกับที่ส่ง ชนิด image/png", code == 200 and body_ == img and ct == "image/png", f"{code} {ct}")
+    code, body_, ct = raw_get(f"/api/fea/measure/photo?{q_}&thumb=1")
+    ok("ดูภาพย่อได้ (เล็กกว่ารูปเต็ม)", code == 200 and 0 < len(body_) < len(img), f"{code} {len(body_)}")
+    lj = long_post("/api/fea/measure/photo", {"model_id": fm["id"], "id": pm["id"], "data": _du(_jpg, "image/jpeg")})["photo"]
+    ok("เพิ่มรูป JPEG ไม่มีภาพย่อได้ ขนาดอ่านจากส่วนหัว 1024×768", lj["f"].endswith(".jpg") and lj["t"] is None
+       and (lj["w"], lj["h"]) == (1024, 768), str(lj))
+    code, body_, ct = raw_get(f"/api/fea/measure/photo?model={fm['id']}&id={pm['id']}&f={lj['f']}&thumb=1")
+    ok("ไม่มีภาพย่อ: ส่งรูปเต็มแทน", code == 200 and body_ == _jpg and ct == "image/jpeg", f"{code} {ct}")
+    lst = call(f"/api/fea/measure/photos?model={fm['id']}&id={pm['id']}")
+    ok("รายการรูปของผลวัด: 2 รูป เรียงตามที่เพิ่ม และบอกขีดจำกัด", [x["f"] for x in lst["photos"]] == [ph["f"], lj["f"]]
+       and lst["max_mb"] == 15 and lst["max_n"] >= 20, str(lst)[:200])
+    ok("รายการผลวัดส่งรูปมาด้วย", [x["f"] for x in next(m_ for m_ in call(f"/api/fea/measures?id={fm['id']}")["measures"]
+                                                       if m_["id"] == pm["id"])["photos"]] == [ph["f"], lj["f"]])
+    rq = urllib.request.Request(BASE + "/api/fea/measure/photo", method="PATCH", headers={"Content-Type": "application/json"},
+                                data=json.dumps({"model_id": fm["id"], "id": pm["id"], "f": ph["f"], "caption": "ใบชั่ง 1234"}).encode())
+    with urllib.request.urlopen(rq, timeout=20) as r2:
+        cp_ = json.loads(r2.read())
+    ok("แก้คำอธิบายรูปได้", cp_["photo"]["caption"] == "ใบชั่ง 1234" and cp_["photos"][1]["f"] == lj["f"], str(cp_["photo"]))
+    # ชนิดไฟล์ที่ไม่รับ ขนาด และความเป็นเจ้าของ
+    code, msg = photo_add(fm["id"], pm["id"], _du(b"\x00\x00\x00\x18ftypheic" + b"0" * 64, "image/heic"))
+    ok("HEIC ถูกปฏิเสธพร้อมวิธีแก้เป็นภาษาไทย", code == 400 and "HEIC" in msg and "JPEG" in msg, msg)
+    code, msg = photo_add(fm["id"], pm["id"], _du(b"GIF89a" + b"0" * 64, "image/gif"))
+    ok("GIF ถูกปฏิเสธ: รับเฉพาะ JPEG/PNG/WebP", code == 400 and "JPEG" in msg, msg)
+    code, msg = photo_add(fm["id"], pm["id"], _du(b"%PDF-1.4 not an image", "image/png"))
+    ok("ไฟล์ที่ไม่ใช่รูป (บอกชนิดผิด) ถูกปฏิเสธจากเนื้อไฟล์", code == 400 and "ไม่ใช่รูป" in msg, msg)
+    code, msg = photo_add(fm["id"], pm["id"], "")
+    ok("ไม่ได้ส่งรูป: ข้อความไทย", code == 400 and "รูป" in msg, msg)
+    code, msg = photo_add(fm["id"], pm["id"], _du(_jpg[:-2] + b"\x00" * (15 * 1024 * 1024 + 10), "image/jpeg"))
+    ok("รูปใหญ่เกิน 15 MB ถูกปฏิเสธ", code == 400 and "15 MB" in msg, msg)
+    cn = _hc.HTTPConnection("127.0.0.1", int(BASE.rsplit(":", 1)[1]), timeout=20)
+    try:
+        cn.putrequest("POST", "/api/fea/measure/photo")
+        cn.putheader("Content-Type", "application/json")
+        cn.putheader("Content-Length", str(40 * 1024 * 1024))
+        cn.endheaders()
+        rr = cn.getresponse()
+        big = (rr.status, json.loads(rr.read()).get("error", ""))
+    except OSError as e:
+        big = (0, str(e))
+    finally:
+        cn.close()
+    ok("คำขอใหญ่เกินขีดจำกัด: 413 ก่อนรับข้อมูล", big[0] == 413 and "15 MB" in big[1], str(big))
+    other = long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 120, "name": "ทดสอบ API รูปแบบอื่น"}, "save": True, "detail": False})
+    code, msg = photo_add(other["id"], pm["id"], _du(img))
+    ok("เพิ่มรูปให้ผลวัดของแบบอื่นไม่ได้", code == 400 and "แบบอื่น" in msg, msg)
+    code, body_, _ = raw_get(f"/api/fea/measure/photo?model={other['id']}&id={pm['id']}&f={ph['f']}")
+    ok("ดูรูปผ่านแบบอื่นไม่ได้", code == 404 and "แบบอื่น" in json.loads(body_)["error"], body_[:120].decode("utf-8", "replace"))
+    code, body_, _ = raw_get(f"/api/fea/measure/photo?model={fm['id']}&id={pm['id']}&f=../../rrs.db")
+    ok("ชื่อไฟล์ที่ไม่อยู่ในรายการ (ชี้ออกนอกโฟลเดอร์) ไม่ถูกส่ง", code == 404 and b"SQLite" not in body_)
+    code, msg = photo_add(fm["id"], 0, _du(img))
+    ok("ผลวัดที่ยังไม่บันทึก: บอกให้บันทึกก่อน", code == 400 and "บันทึกผลวัดก่อน" in msg, msg)
+    code, msg = bad_post("/api/fea/measure/photo", {"model_id": fm["id"], "id": "abc", "data": _du(img)})
+    ok("เลขที่ผลวัดไม่ใช่ตัวเลข: ข้อความไทย", code == 400 and "ตัวเลข" in msg, msg)
+    tp = urllib.request.Request(BASE + "/api/fea/measure/photo", method="POST", headers={"Content-Type": "text/plain"},
+                                data=json.dumps({"model_id": fm["id"], "id": pm["id"], "data": _du(img)}).encode())
+    try:
+        urllib.request.urlopen(tp, timeout=20).read()
+        code = 200
+    except urllib.error.HTTPError as e:
+        code = e.code
+    ok("เพิ่มรูปต้องส่งแบบ JSON (กันเว็บอื่นส่งฟอร์มมา)", code == 415, str(code))
+    ok("หลังถูกปฏิเสธทุกแบบ ยังมีรูปครบ 2 รูป", len(call(f"/api/fea/measure/photos?model={fm['id']}&id={pm['id']}")["photos"]) == 2)
+    # แก้ผลวัดแล้วรูปเดิมยังอยู่ (ฟอร์มไม่ส่งรูป หรือส่งรายการเก่ามาก็ไม่ทับ)
+    ed = long_post("/api/fea/measure", {"model_id": fm["id"], "id": pm["id"], "rec": {**rs, "serial_no": "F-PHOTO-2", "photos": ["x"]}})
+    ok("แก้ผลวัดแล้วรูปเดิมยังอยู่", ed["measure"]["serial_no"] == "F-PHOTO-2"
+       and [x["f"] for x in ed["measure"]["photos"]] == [ph["f"], lj["f"]], str(ed["measure"]["photos"])[:160])
+    # รายงาน: ภาพย่อฝังในหน้าพร้อมคำอธิบาย
+    long_post("/api/fea/measure/compare", {"id": pm["id"]})
+    rep_p = call(f"/api/fea/report?id={fm['id']}", raw=True).decode("utf-8")
+    ok("รายงาน: พิมพ์รูปถ่ายประกอบผลวัดพร้อมคำอธิบาย (ฝังในหน้า)", f"รูปถ่ายประกอบผลวัด {pm['no']}" in rep_p
+       and "ใบชั่ง 1234" in rep_p and "data:image/png;base64," in rep_p and "data:image/jpeg;base64," in rep_p
+       and "/api/fea/measure/photo" not in rep_p)
+    # ไฟล์สำรองฉบับเต็มมีรูป
+    zb = call("/api/backup", raw=True)
+    zn = _zf.ZipFile(_io.BytesIO(zb)).namelist()
+    ok("ไฟล์สำรองข้อมูลมีรูปถ่ายผลวัด", f"measure_photos/{pm['id']}/{ph['f']}" in zn and f"measure_photos/{pm['id']}/{ph['t']}" in zn
+       and f"measure_photos/{pm['id']}/{lj['f']}" in zn, str([n for n in zn if "photo" in n]))
+    # ลบรูป · ลบผลวัด · ลบแบบ = ไฟล์ถูกลบด้วย
+    rq = urllib.request.Request(f"{BASE}/api/fea/measure/photo?model={fm['id']}&id={pm['id']}&f={ph['f']}", method="DELETE")
+    with urllib.request.urlopen(rq, timeout=20) as r2:
+        dl = json.loads(r2.read())
+    ok("ลบรูปได้ ไฟล์และภาพย่อถูกลบ รูปอื่นยังอยู่", [x["f"] for x in dl["photos"]] == [lj["f"]]
+       and not (_dd / str(pm["id"]) / ph["f"]).exists() and not (_dd / str(pm["id"]) / ph["t"]).exists()
+       and (_dd / str(pm["id"]) / lj["f"]).is_file())
+    code, _b, _c = raw_get(f"/api/fea/measure/photo?{q_}")
+    ok("รูปที่ลบแล้วดูไม่ได้", code == 404, str(code))
+    call(f"/api/fea/measure?id={pm['id']}", "DELETE")
+    ok("ลบผลวัดแล้วโฟลเดอร์รูปถูกลบ", not (_dd / str(pm["id"])).exists())
+    pm2 = long_post("/api/fea/measure", {"model_id": other["id"], "rec": rs})["measure"]
+    long_post("/api/fea/measure/photo", {"model_id": other["id"], "id": pm2["id"], "data": _du(img)})
+    urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={other['id']}", method="DELETE"), timeout=10).read()
+    ok("ลบแบบแล้วรูปของผลวัดในแบบนั้นถูกลบ", not (_dd / str(pm2["id"])).exists())
+    from rrs_cae import photos as _ph
+    ok("ผลวัดรุ่นก่อนที่เก็บรูปเป็นข้อความ: แสดงเป็นคำอธิบายที่ไม่มีไฟล์ ไม่ล่ม",
+       _ph.norm(["P1 เกจ", {"caption": "x"}, None, ""]) == [{"f": None, "caption": "P1 เกจ"}, {"f": None, "caption": "x"}])
+
     cp = long_post("/api/fea/capacity", {"spec": {"kind": "dump", "mesh": 100}})
     ok("หาน้ำหนักบรรทุกสูงสุดได้", cp["payload_max"] > 1800 and cp["governed"], f'{cp["payload_max"]} กก.')
     ok("บรรทุกสูงสุด: คำนวณยืนยันที่ค่านั้นแล้วผ่าน (บอกผ่านได้เฉพาะเมื่อยืนยันแล้ว)",

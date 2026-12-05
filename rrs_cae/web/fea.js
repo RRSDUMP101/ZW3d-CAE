@@ -288,8 +288,8 @@ const FEA = (() => {
                                                   dir: (p.dir_set || p.dir) ? String(p.dir) : "" })) };
   }
   async function measOpen() {
-    const keepCmp = st.meas && st.meas.cmp, keepEdit = st.meas && st.meas.edit;
-    st.meas = { open: true, list: [], M: null, edit: keepEdit || null, cmp: keepCmp || null, cal: null, fy: null };
+    const keepCmp = st.meas && st.meas.cmp, keepEdit = st.meas && st.meas.edit, keepPh = st.meas && st.meas.ph;
+    st.meas = { open: true, list: [], M: null, edit: keepEdit || null, cmp: keepCmp || null, cal: null, fy: null, ph: keepPh || null };
     if (st.id) {
       try {
         const r = await get(`/api/fea/measures?id=${st.id}`);
@@ -337,7 +337,8 @@ const FEA = (() => {
           <td><button class="btn sm ghost" data-measdel="${i}" title="ลบจุดนี้">ลบ</button></td></tr>`; }).join("")}
       </tbody></table></div>
       <div class="row"><button class="btn sm ghost" data-fea="measrow">+ เพิ่มจุดวัด</button>
-        <button class="btn" data-fea="meassave">บันทึกผลวัด</button> <button class="btn ghost" data-fea="measclose">ยกเลิก</button></div>
+        <button class="btn" data-fea="meassave">บันทึกผลวัด</button> <button class="btn ghost" data-fea="measclose">ยกเลิก</button>
+        <small class="muted">${e.id ? "รูปถ่ายของผลวัดนี้: ปุ่ม \"รูป\" ในรายการด้านบน (แก้ผลวัดแล้วรูปเดิมยังอยู่)" : "รูปถ่าย (จุดวัด หน้าปัดเกจ ใบชั่ง) เพิ่มได้หลังบันทึกผลวัด"}</small></div>
       <p class="note">ตำแหน่ง: x จากขอบหน้าพื้น · y จากกึ่งกลาง (ซ้ายติดลบ) · z ใส่เมื่อวัดที่คาน · ระยะยุบใส่บวกเมื่อยุบลง ·
         Strain gauge ใส่ไมโครสเตรน (µε) ดึงเป็นบวก ทิศ 0° = ตามแนวยาวรถ · เกจบนแผ่นพื้นติดกลางช่องระหว่างคาน · เกจบนคานติดตามแนวคาน (ทิศเว้นว่างได้) ตำแหน่งบนความกว้างผิว: คานยาวกรอก y · คานขวางกรอก x ตรงตำแหน่งจริง ·
         ระยะยุบตั้งเกจเป็นศูนย์ตอนตัวรถเปล่าก่อนวางของ · ตำแหน่งกรอกแบบมีจุลภาคได้ (1,594) · ชั่งน้ำหนักใส่ กก. · ความหนาใส่หลายค่าได้ (เฉลี่ยให้) ·
@@ -396,8 +397,10 @@ const FEA = (() => {
       ${S.list.map(m => `<tr><td>${esc(m.no)}</td><td>${esc(m.date)}</td><td>${esc(m.type_label)}</td><td>${esc(m.serial_no || "—")}</td>
         <td class="num">${(m.points || []).length}</td><td>${m.result ? `${tag(m.result.status)} <small>(ฉบับ R${m.result_rev})</small>` : "<small>ยังไม่เทียบ</small>"}</td>
         <td><button class="btn sm" data-measrun="${m.id}">เทียบกับโมเดล</button> <button class="btn sm ghost" data-measedit="${m.id}">แก้</button>
+          <button class="btn sm ghost ${S.ph === m.id ? "on" : ""}" data-measph="${m.id}" title="รูปถ่ายประกอบผลวัด: จุดวัด หน้าปัดเกจ ใบชั่ง การวางของ">รูป (${phN(m)})</button>
           <button class="btn sm ghost" data-measrm="${m.id}">ลบ</button></td></tr>`).join("")}</tbody></table></div>`
       : `<p class="note">ยังไม่มีผลวัดของแบบนี้ — ชั่งน้ำหนัก วัดระยะยุบ หรือติด Strain gauge แล้วกรอกที่นี่ โปรแกรมจะคำนวณค่าที่จุดเดียวกันมาเทียบ</p>`;
+    h += measPhotosHtml(S);
     if (S.edit) h += measForm(S.edit, M);
     else h += `<div class="row"><button class="btn" data-fea="measnew">+ เพิ่มผลวัด</button>
       <button class="btn ghost" data-fea="measfy" title="เทียบกำลังครากที่ใช้คำนวณกับใบเซอร์ในทะเบียน">ตรวจกำลังครากจากใบเซอร์</button>
@@ -412,6 +415,120 @@ const FEA = (() => {
     h += abHtml(M);
     return h + `<p class="note">เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก.
       · ปรับเทียบได้ทีละเรื่องในช่วงที่เป็นไปได้จริงเท่านั้น ถ้าเกินช่วง โปรแกรมจะไม่ปรับและแจ้ง "แบบกับของจริงไม่ตรงกัน ให้ตรวจ"</p></div>`;
+  }
+  /* ---------------- รูปถ่ายประกอบผลวัด (2.13 ขั้น 3) ----------------
+   * เบราว์เซอร์ย่อรูปก่อนส่ง (ด้านยาว 1600 px JPEG + ภาพย่อ 480 px) — วาดใหม่ลงผืนภาพจึงตัดข้อมูล EXIF/GPS ออกด้วย
+   * เปิดรูปไม่ได้ (เช่น HEIC บน Windows) ส่งไฟล์เดิม ให้โปรแกรมตรวจชนิดแล้วแจ้งเป็นภาษาไทย · ไม่ใช้ไลบรารีจากเน็ต */
+  const PH_MAX = 1600, PH_THUMB = 480, PH_MB = 15;
+  const phN = m => (m.photos || []).filter(p => p.f).length;
+  const phUrl = (mid, p, thumb) => `/api/fea/measure/photo?model=${st.id}&id=${mid}&f=${encodeURIComponent(p.f)}${thumb ? "&thumb=1" : ""}`;
+  function measPhotosHtml(S) {
+    const m = S.ph && S.list.find(x => x.id === S.ph);
+    if (!m) return "";
+    const ps = m.photos || [], n = phN(m);
+    const figs = ps.map((p, i) => p.f
+      ? `<figure class="mph"><img src="${phUrl(m.id, p, true)}" alt="รูป ${esc(m.no)}-${i + 1}" loading="lazy" data-mph-big="${esc(p.f)}" title="กดเพื่อดูรูปใหญ่">
+          <figcaption><b>รูป ${i + 1}</b>${p.w ? ` <small>${p.w}×${p.h}</small>` : ""}
+            <input type="text" data-mph-cap="${esc(p.f)}" value="${esc(p.caption || "")}" maxlength="200" placeholder="คำอธิบาย เช่น จุด P3 · เกจ 0.01 · ใบชั่ง 1234">
+            <button class="btn sm ghost" data-mph-del="${esc(p.f)}">ลบรูป</button></figcaption></figure>`
+      : `<figure class="mph txt"><div>บันทึกเป็นข้อความ (ไม่มีไฟล์รูป)</div><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("");
+    return `<div class="mph-panel" data-mph-panel="${m.id}"><h4>รูปถ่ายประกอบผลวัด ${esc(m.no)} — ${n} รูป</h4>
+      <p class="note">ถ่ายจุดที่ทำเครื่องหมาย หน้าปัดเกจหรือตาชั่ง ใบชั่ง และการวางของ แล้วใส่คำอธิบายใต้รูป (จุดไหน เครื่องมืออะไร ใบชั่งเลขที่เท่าไร)
+        · โปรแกรมย่อรูปเหลือด้านยาว ${PH_MAX} px และตัดพิกัด GPS ในรูปออกก่อนเก็บ · รูปละไม่เกิน ${PH_MB} MB รับ JPEG / PNG / WebP
+        · รูปพิมพ์ในรายงานพร้อมตารางผลวัด เมื่อเทียบผลวัดนี้กับฉบับที่บันทึกแล้ว · เก็บในโฟลเดอร์ข้อมูลและไปกับไฟล์สำรองข้อมูล</p>
+      <div class="row"><label class="btn sm">+ เพิ่มรูปจากเครื่อง<input type="file" accept="image/*" multiple data-mph-file hidden></label>
+        <label class="btn sm ghost" title="เครื่องที่มีกล้อง (แท็บเล็ต/โน้ตบุ๊ก) เปิดกล้องถ่ายได้เลย">ถ่ายรูปด้วยกล้อง<input type="file" accept="image/*" capture="environment" data-mph-file hidden></label>
+        <button class="btn sm ghost" data-mph-close>ปิดรูป</button></div>
+      ${ps.length ? `<div class="mph-grid">${figs}</div>` : `<p class="note">ยังไม่มีรูปของผลวัดนี้</p>`}</div>`;
+  }
+  function phLoad(src) {
+    return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("เปิดรูปไม่ได้")); im.src = src; });
+  }
+  function phCanvas(src, w, h, max, q) {
+    const k = Math.min(1, max / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+    const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cw, ch); g.drawImage(src, 0, 0, cw, ch);
+    return c.toDataURL("image/jpeg", q);
+  }
+  async function phShrink(file) {           // {data, thumb} หรือ null เมื่อเบราว์เซอร์เปิดรูปนี้ไม่ได้
+    let src = null, w = 0, h = 0, done = () => {};
+    try {
+      if (window.createImageBitmap) { src = await createImageBitmap(file); w = src.width; h = src.height; done = () => src.close && src.close(); }
+    } catch (e) { src = null; }
+    if (!src) {
+      const url = URL.createObjectURL(file);
+      try { src = await phLoad(url); w = src.naturalWidth; h = src.naturalHeight; } catch (e) { URL.revokeObjectURL(url); return null; }
+      done = () => URL.revokeObjectURL(url);
+    }
+    try {
+      if (!(w > 0 && h > 0)) return null;
+      return { data: phCanvas(src, w, h, PH_MAX, 0.85), thumb: phCanvas(src, w, h, PH_THUMB, 0.8) };
+    } catch (e) { return null; } finally { done(); }
+  }
+  const phRaw = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("อ่านไฟล์ไม่ได้")); r.readAsDataURL(file); });
+  function phSet(mid, photos) { const m = st.meas && st.meas.list.find(x => x.id === mid); if (m) m.photos = photos; }
+  async function phAdd(mid, files) {
+    files = [...files].filter(Boolean);
+    let okN = 0;
+    for (let i = 0; i < files.length; i++) {
+      const fl = files[i];
+      st.work = `กำลังเพิ่มรูป ${i + 1}/${files.length}…`; renderDocs();
+      try {
+        let body = await phShrink(fl);
+        if (!body) {
+          if (fl.size > PH_MB * 1048576) throw new Error(`รูปใหญ่เกิน ${PH_MB} MB และเบราว์เซอร์นี้ย่อรูปนี้ไม่ได้ — ลดขนาดรูปหรือส่งเป็น JPEG`);
+          body = { data: await phRaw(fl) };
+        }
+        const r = await post("/api/fea/measure/photo", { model_id: st.id, id: mid, name: fl.name, caption: "", ...body });
+        phSet(mid, r.photos); okN++;
+      } catch (e) { toast(`${fl.name}: ${e.message}`, 8000); }
+    }
+    st.work = ""; renderDocs();
+    if (okN) toast(`เพิ่มรูปแล้ว ${okN} รูป — ใส่คำอธิบายใต้รูป`, 4000);
+  }
+  function phBig(mid, f) {
+    const m = st.meas && st.meas.list.find(x => x.id === mid), ps = (m && m.photos || []).filter(p => p.f);
+    let i = ps.findIndex(p => p.f === f);
+    if (i < 0) return;
+    const box = document.createElement("div");
+    box.className = "mph-box"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "รูปถ่ายประกอบผลวัด");
+    const draw = () => {
+      const p = ps[i], k = (m.photos || []).indexOf(p) + 1;
+      box.innerHTML = `<img src="${phUrl(mid, p, false)}" alt="รูป ${esc(m.no)}-${k}">
+        <div class="cap"><b>รูป ${esc(m.no)}-${k}</b>${p.caption ? ` · ${esc(p.caption)}` : ""}${p.w ? ` · ${p.w}×${p.h} px` : ""}
+          ${ps.length > 1 ? `<button class="btn sm ghost" data-mph-prev>‹ ก่อนหน้า</button> <button class="btn sm ghost" data-mph-next>ถัดไป ›</button>` : ""}
+          <button class="btn sm" data-mph-x>ปิด ✕</button></div>`;
+    };
+    const step = d => { i = (i + d + ps.length) % ps.length; draw(); };
+    const close = () => { box.remove(); document.removeEventListener("keydown", key); };
+    const key = ev => { if (ev.key === "Escape") close(); else if (ev.key === "ArrowRight") step(1); else if (ev.key === "ArrowLeft") step(-1); };
+    box.onclick = ev => {
+      if (ev.target.closest("[data-mph-prev]")) step(-1);
+      else if (ev.target.closest("[data-mph-next]")) step(1);
+      else close();
+    };
+    document.addEventListener("keydown", key);
+    draw(); document.body.appendChild(box);
+  }
+  function phWire(pg) {
+    const panel = $("[data-mph-panel]", pg);
+    if (!panel) return;
+    const mid = +panel.dataset.mphPanel;
+    $$("[data-mph-file]", panel).forEach(inp => inp.onchange = () => { const fl = [...inp.files]; inp.value = ""; if (fl.length) phAdd(mid, fl); });
+    $$("[data-mph-close]", panel).forEach(b => b.onclick = () => { st.meas.ph = null; renderDocs(); });
+    $$("[data-mph-big]", panel).forEach(im => im.onclick = () => phBig(mid, im.dataset.mphBig));
+    $$("[data-mph-cap]", panel).forEach(inp => inp.onchange = async () => {
+      try { const r = await patch("/api/fea/measure/photo", { model_id: st.id, id: mid, f: inp.dataset.mphCap, caption: inp.value }); phSet(mid, r.photos); toast("บันทึกคำอธิบายรูปแล้ว", 2500); }
+      catch (e) { toast(e.message, 6000); }
+    });
+    $$("[data-mph-del]", panel).forEach(b => b.onclick = async () => {
+      if (!confirm("ลบรูปนี้? (ลบแล้วกู้คืนได้จากไฟล์สำรองข้อมูลเท่านั้น)")) return;
+      try { const r = await del(`/api/fea/measure/photo?model=${st.id}&id=${mid}&f=${encodeURIComponent(b.dataset.mphDel)}`); phSet(mid, r.photos); renderDocs(); }
+      catch (e) { toast(e.message, 6000); }
+    });
+    // ลากรูปมาวางที่แผงรูป (ไม่ไปถึงตัวรับไฟล์แบบของทั้งหน้า)
+    panel.ondragover = e => { if ([...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); };
+    panel.ondrop = e => { const fl = [...(e.dataTransfer.files || [])]; if (fl.length && !isCad(fl[0].name)) { e.preventDefault(); e.stopPropagation(); phAdd(mid, fl); } };
   }
   /* ของที่ผลิตจริง (B6): ความหนาผนัง/รัศมีมุมที่วัดได้ต่อชิ้นส่วน การเชื่อมแผ่นพื้นที่ตรวจจริง และหมายเลขคัน
    * โปรแกรมใช้ค่าวัดแทนค่าในแบบเอง (หน้าตัดในโมเดล) — ค่าในแบบยังเก็บไว้แสดงคู่กัน */
@@ -489,8 +606,9 @@ const FEA = (() => {
                   operator: e.operator, support: e.support, load_desc: e.load_desc, loads, steps: nums(e.steps, "ขั้นการวางของ"), points: pts };
     try {
       const r = await post("/api/fea/measure", { model_id: st.id, id: e.id, rec });
-      toast(`บันทึกผลวัด ${r.measure.no} แล้ว`);
+      toast(`บันทึกผลวัด ${r.measure.no} แล้ว${e.id ? "" : " — เพิ่มรูปถ่ายประกอบได้ที่แผงรูปด้านบน"}`, 4000);
       st.meas.edit = null;
+      if (!e.id) st.meas.ph = r.measure.id;
       await measOpen();
       await measRun(r.measure.id);
     } catch (err) { toast(err.message, 7000); }
@@ -2365,6 +2483,8 @@ const FEA = (() => {
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     $$("[data-measrun]", pg).forEach(b => b.onclick = () => measRun(+b.dataset.measrun));
+    $$("[data-measph]", pg).forEach(b => b.onclick = () => { const id = +b.dataset.measph; st.meas.ph = st.meas.ph === id ? null : id; renderDocs(); if (st.meas.ph) showView(".mph-panel"); });
+    phWire(pg);
     $$("[data-measedit]", pg).forEach(b => b.onclick = () => {
       const m = st.meas.list.find(x => x.id === +b.dataset.measedit);
       if (m) { st.meas.edit = measFromRow(m); st.meas.cal = null; renderDocs(); showView(".meas-form"); }
@@ -2372,7 +2492,7 @@ const FEA = (() => {
     $$("[data-measrm]", pg).forEach(b => b.onclick = async () => {
       const m = st.meas.list.find(x => x.id === +b.dataset.measrm);
       if (!m || !confirm(`ลบผลวัด ${m.no}?`)) return;
-      try { await del(`/api/fea/measure?id=${m.id}`); if (st.meas.cmp && st.meas.cmp.id === m.id) st.meas.cmp = null; await measOpen(); }
+      try { await del(`/api/fea/measure?id=${m.id}`); if (st.meas.cmp && st.meas.cmp.id === m.id) st.meas.cmp = null; if (st.meas.ph === m.id) st.meas.ph = null; await measOpen(); }
       catch (e) { toast(e.message, 6000); }
     });
     $$("[data-measdel]", pg).forEach(b => b.onclick = () => { measRead(); const e = st.meas.edit; e.points.splice(+b.dataset.measdel, 1); if (!e.points.length) e.points.push(mpBlank(0)); renderDocs(); });

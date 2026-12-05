@@ -33,6 +33,8 @@ STAGE = BACKUPS / ".stage"
 META = repo.DATA_DIR / "install.json"
 KEEP = {"auto": 14, "update": 6, "before_restore": 6}
 MAX_UNZIP = 4 * 1024 ** 3
+# โฟลเดอร์ไฟล์ของผู้ใช้ที่ไปกับไฟล์สำรองฉบับเต็มและการกู้คืน: ใบเซอร์ · Mesh จากไฟล์แบบ · รูปถ่ายประกอบผลวัด (2.13)
+FILE_SUBS = ("certs", "cad", "measure_photos")
 REPLACED = ""                 # รุ่นของตัวที่ค้างรันอยู่และถูกปิดให้ตอนเปิดรุ่นนี้
 
 
@@ -159,7 +161,7 @@ def _stamp() -> str:
 
 
 def backup_write(con, dest: Path, full: bool, kind: str, note: str = "") -> dict:
-    """ภาพนิ่งของฐานข้อมูล (และใบเซอร์กับภาพ 3 มิติถ้า full) ลงไฟล์ zip — เขียนไฟล์ชั่วคราวก่อนแล้วเปลี่ยนชื่อ"""
+    """ภาพนิ่งของฐานข้อมูล (และใบเซอร์ ภาพ 3 มิติ รูปถ่ายผลวัด ถ้า full) ลงไฟล์ zip — เขียนไฟล์ชั่วคราวก่อนแล้วเปลี่ยนชื่อ"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmpdb = dest.with_name(dest.name + ".db")
     part = dest.with_name(dest.name + ".part")
@@ -179,7 +181,7 @@ def backup_write(con, dest: Path, full: bool, kind: str, note: str = "") -> dict
             z.writestr("backup.json", json.dumps(info, ensure_ascii=False, indent=1))
             z.write(tmpdb, "rrs.db")
             if full:
-                for sub in ("certs", "cad"):
+                for sub in FILE_SUBS:
                     base = repo.DATA_DIR / sub
                     for f in (sorted(base.rglob("*")) if base.is_dir() else []):
                         if f.is_file():
@@ -249,7 +251,7 @@ def _stage(root: Path, tmp: Path | None, source: str, label: str) -> dict:
     for tok in sorted(STAGED, key=lambda k: STAGED[k]["t0"])[:-3]:      # เก็บไว้แค่ชุดล่าสุด
         _unstage(tok)
     tok = secrets.token_hex(8)
-    files = sum(1 for sub in ("certs", "cad") if (root / sub).is_dir()
+    files = sum(1 for sub in FILE_SUBS if (root / sub).is_dir()
                 for f in (root / sub).rglob("*") if f.is_file())
     info = {"token": tok, "source": source, "label": label, "summary": summ, "files": files,
             "version": man.get("version") or "", "created_at": man.get("created_at") or "",
@@ -285,7 +287,7 @@ def stage_zip(zpath: Path, label: str) -> dict:
             parts = PurePosixPath(rel).parts
             if not parts or any(p in ("..", ".") or ":" in p or p.startswith("/") for p in parts):
                 continue
-            if rel in ("rrs.db", "rrs.db-wal", "rrs.db-shm", "backup.json") or parts[0] in ("certs", "cad"):
+            if rel in ("rrs.db", "rrs.db-wal", "rrs.db-shm", "backup.json") or parts[0] in FILE_SUBS:
                 want[rel] = i
         if sum(i.file_size for i in want.values()) > MAX_UNZIP:
             raise Refuse("ไฟล์สำรองใหญ่เกิน 4 GB เมื่อแตกออก")
@@ -351,7 +353,7 @@ def restore(con, token: str) -> dict:
     finally:
         src.close()
     repo.init(con)                         # ตารางที่รุ่นของข้อมูลชุดนั้นยังไม่มี
-    for sub in ("certs", "cad"):
+    for sub in FILE_SUBS:
         if (root / sub).is_dir():
             shutil.copytree(root / sub, repo.DATA_DIR / sub, dirs_exist_ok=True)
     m = meta()

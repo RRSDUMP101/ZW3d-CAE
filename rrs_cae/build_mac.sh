@@ -14,7 +14,8 @@ python3 -m pip install --upgrade pyinstaller pdfplumber numpy
 python3 -m pip install --force-reinstall --no-deps --only-binary=:all: cryptography
 
 # ไฟล์ค้างจากการรันจากซอร์สต้องไม่ติดไปเป็นข้อมูลตั้งต้น — data/cad คือ Mesh จากไฟล์แบบของลูกค้า ห้ามติดไปเด็ดขาด
-rm -rf data/*.db-wal data/*.db-shm data/*.log data/install.json data/backups data/ccx data/cad
+# รูปถ่ายประกอบผลวัด (2.13) เป็นรูปของคันที่ผลิตจริง ห้ามติดไปกับตัวโปรแกรม
+rm -rf data/*.db-wal data/*.db-shm data/*.log data/install.json data/backups data/ccx data/cad data/measure_photos
 
 # ข้อมูลตั้งต้นต้องตรงกับใน git ทุกไฟล์ (ฐานข้อมูลที่ถูกแก้ หรือไฟล์ส่งออกที่เพิ่มมา = ไม่สร้าง)
 if ! command -v git >/dev/null 2>&1; then
