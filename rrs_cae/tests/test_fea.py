@@ -1,4 +1,5 @@
 """ทดสอบตัวแก้ RRS FEA เทียบสูตรตำรา และตรึงผลของกรณีใช้งานจริง — รัน: python -m rrs_cae.tests.test_fea"""
+import math
 import sys
 from pathlib import Path
 
@@ -1979,7 +1980,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.16")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.17")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2537,6 +2538,67 @@ with ms.reporting(lambda p, t, to=None: _ev3.append((p, t, p if to is None else 
 ok("เทียบผลวัด: แจ้งความคืบหน้าทีละรอบคำนวณ ร้อยละไม่ถอยหลัง · จบแล้วไม่แจ้งต่อ ผลเท่าเดิม",
    _steady(_ev3) and _ev3 and all("รอบที่" in t for _p, t, _o in _ev3) and ms._PROG["fn"] is None
    and _m1["status"] == _bcu["status"] and len(_m1["rows"]) == len(_bcu["rows"]), str(sorted({t for _p, t, _o in _ev3})))
+
+print("\n[2.17] ข้อเสนอทางเลือก: น้ำหนักบรรทุกที่แนะนำ และเกณฑ์ที่ต้องขอปรับ")
+_pr = tadv.get("proposal")
+ok("หางลาก (แก้แบบแล้วยังไม่ผ่านข้อกำหนดน้ำหนัก): ผู้ช่วยให้ข้อเสนอทางเลือก บอกพิกัดเดิมและข้อที่ยังไม่ผ่าน",
+   bool(_pr) and abs(_pr["rated"] - 3200.0) < 1e-6 and _pr["now"]["struct_ok"] and len(_pr["now"]["asks"]) >= 1
+   and _pr["design"] == "แบบที่ผู้ช่วยแก้แล้ว" and not _pr["weighed"], str(_pr and [a["key"] for a in _pr["now"]["asks"]]))
+_po = _pr["options"]
+ok("ทางเลือกเรียง ก ข … ใบแรกเป็นใบที่แนะนำ (ขอปรับเกณฑ์น้อยข้อที่สุด แล้วจึงลดน้ำหนักบรรทุกน้อยที่สุด) พร้อมเหตุผล",
+   len(_po) >= 2 and [o["letter"] for o in _po] == list("กขคง")[:len(_po)] and [o["recommended"] for o in _po] == [True] + [False] * (len(_po) - 1)
+   and bool(_po[0].get("why")) and all((len(a["asks"]), a["cut_kg"]) <= (len(b["asks"]), b["cut_kg"]) for a, b in zip(_po, _po[1:])),
+   str([(o["id"], o["payload"], len(o["asks"])) for o in _po]))
+ok("ทุกทางเลือก: ความแข็งแรงผ่าน (คำนวณยืนยันที่น้ำหนักบรรทุกนั้น) · ลดกี่ กก. และกี่ % ตรงกับพิกัดเดิม",
+   all(o["struct_ok"] and o["struct_util"] <= 1.0 + 1e-9 and not o["struct_fails"]
+       and abs(o["cut_kg"] - (_pr["rated"] - o["payload"])) < 1e-6 and abs(o["cut_pct"] - 100.0 * o["cut_kg"] / _pr["rated"]) < 1e-6 for o in _po))
+_cut = next(o for o in _po if o["id"] == "cut")
+_keep = next(o for o in _po if o["id"] == "keep")
+ok("ทางเลือก \"ลดน้ำหนักบรรทุก\": ต่ำกว่าพิกัดเดิม ข้อที่ขึ้นกับน้ำหนักบรรทุก (น้ำหนักรวม) ผ่าน · เหลือขอปรับเฉพาะข้อที่ลดน้ำหนักบรรทุกช่วยไม่ได้ (น้ำหนักหางเปล่า)",
+   0 < _cut["payload"] < _pr["rated"] and [a["key"] for a in _cut["asks"]] == ["tare"]
+   and _cut["gross_kg"] <= 4500.0 + 1e-6 and abs(_cut["gross_kg"] - _cut["tare_kg"] - _cut["payload"]) < 1.0
+   and bool(_cut.get("limited_by")), f'{_cut["payload"]:.0f} กก. · รวม {_cut["gross_kg"]:.0f}')
+ok("ทางเลือก \"คงน้ำหนักบรรทุก\": พิกัดเท่าเดิม ขอปรับข้อกำหนดน้ำหนักที่เกินทั้งหมด",
+   abs(_keep["payload"] - _pr["rated"]) < 1e-6 and _keep["cut_kg"] == 0 and {a["key"] for a in _keep["asks"]} == {a["key"] for a in _pr["now"]["asks"]}
+   and "gross" in {a["key"] for a in _keep["asks"]})
+ok("เกณฑ์ที่ต้องขอปรับ: ค่าต่ำสุดที่ต้องได้ ≥ ค่าที่คำนวณได้ > เกณฑ์เดิม · ค่าที่เสนอปัดขึ้นทีละ 50 กก. และไม่ต่ำกว่าค่าต่ำสุด",
+   all(a["side"] == "upper" and a["limit"] < a["value"] <= a["need"] <= a["propose"] and a["need"] - a["value"] < 1.0
+       and abs(a["propose"] % 50) < 1e-9 and a["propose"] - a["need"] < 50 and abs(a["over"] - (a["value"] - a["limit"])) < 1e-6
+       for o in _po for a in o["asks"]), str([(a["key"], round(a["value"]), a["need"], a["propose"]) for a in _keep["asks"]]))
+ok("ตารางเทียบ: แถวพิกัดเดิมและทุกทางเลือก เรียงจากมากไปน้อย ทุกแถวมาจากการคำนวณ · บอกน้ำหนักส่วนประกอบที่ต้องลดถ้าไม่ขอปรับน้ำหนักหางเปล่า",
+   _pr["table"][0]["tag"] == "พิกัดเดิม" and all(a["payload"] > b["payload"] for a, b in zip(_pr["table"], _pr["table"][1:]))
+   and {round(o["payload"]) for o in _po} <= {round(t["payload"]) for t in _pr["table"]}
+   and all(t["struct_util"] > 0 for t in _pr["table"])
+   and _pr["tare_cut"] == float(math.ceil(next(a for a in _pr["now"]["asks"] if a["key"] == "tare")["over"])), str(len(_pr["table"])))
+ok("ข้อความสำหรับคัดลอก: มีทางเลือก น้ำหนักที่แนะนำ เกณฑ์ที่ขอปรับ และหมายเหตุว่าเกณฑ์ความแข็งแรงไม่เสนอให้ผ่อน",
+   "ทางเลือก ก (แนะนำ)" in _pr["text"] and f'{_cut["payload"]:,.0f} กก.' in _pr["text"] and "ขอปรับเป็นอย่างน้อย" in _pr["text"]
+   and "หมายเหตุ" in _pr["text"] and _pr["text"] == assist.proposal_text(_pr))
+_trp = _tr.get("proposal")
+_tro = _trp["options"] if _trp else []
+ok("เสริมของที่ผลิตแล้ว (ความแข็งแรงยังไม่ผ่านที่พิกัดเดิม): ไม่เสนอให้คงพิกัด · น้ำหนักบรรทุกที่แนะนำต่ำกว่าพิกัดและความแข็งแรงผ่าน บอกตัวจำกัด",
+   bool(_trp) and not _trp["now"]["struct_ok"] and len(_trp["now"]["struct_fails"]) >= 1 and len(_tro) >= 1
+   and all(o["id"] != "keep" and o["struct_ok"] and o["payload"] < _trp["rated"] for o in _tro)
+   and bool(_tro[0].get("limited_by")) and _trp["table"][0]["struct_ok"] is False,
+   str(_trp and [(o["id"], o["payload"]) for o in _tro]))
+ok("แบบที่ผ่านทุกข้ออยู่แล้ว: ไม่มีข้อเสนอทางเลือก", fadv.get("proposal") is None and assist.proposal(fadv["spec"]) is None)
+_fp = assist.proposal({"kind": "flat", "mesh": 150})
+ok("แบบที่ยังไม่แก้ (พื้นเรียบตามแบบ ความแข็งแรงไม่ผ่าน): เสนอได้เฉพาะลดน้ำหนักบรรทุก ไม่ต้องขอปรับเกณฑ์ข้อใด · ระบุว่าเป็นแบบปัจจุบัน",
+   bool(_fp) and _fp["design"] == "แบบปัจจุบัน" and not _fp["now"]["struct_ok"] and [o["id"] for o in _fp["options"]] == ["cut"]
+   and _fp["options"][0]["asks"] == [] and 0 < _fp["options"][0]["payload"] < _fp["rated"] and "ไม่ต้องขอปรับ" in _fp["options"][0]["why"]
+   and _fp["tare_cut"] is None, str(_fp and [(o["id"], o["payload"]) for o in _fp["options"]]))
+_sh = {}
+_ca = assist.capacity({"kind": "trailer", "mesh": 150}, ignore_fixed=True, cache=_sh)
+_n1 = len(_sh)
+_cb = assist.capacity({"kind": "trailer", "mesh": 150}, ignore_fixed=True, cache=_sh)
+_cs = assist.capacity({"kind": "trailer", "mesh": 150}, ignore_fixed=True, cache=_sh, only=lambda k: k["part"] != "rule")
+ok("น้ำหนักบรรทุกสูงสุด: ใช้ผลคำนวณร่วมกันได้ (รอบซ้ำไม่คำนวณใหม่ ผลเท่าเดิม) · คิดเฉพาะความแข็งแรงได้ค่าไม่น้อยกว่าคิดทุกข้อ",
+   _n1 >= 2 and _cb["runs"] == 0 and abs(_ca["payload_max"] - _cb["payload_max"]) < 1e-9
+   and _cs["payload_max"] >= _ca["payload_max"] - 1e-9, f'{_ca["payload_max"]:.0f} / {_cs["payload_max"]:.0f} · {_n1} รอบ')
+_ak = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล", "value": 8.34, "limit": 15.0, "lower": 10.0, "unit": "%"})
+_ac = assist._ask({"key": "cyl_lift", "what": "พิกัดกระบอก", "value": 5210.0, "limit": 5000.0, "unit": "กก."})
+ok("เกณฑ์ที่มีขีดล่าง (แรงกดลูกบอล): ขอปรับขีดล่างลง ปัดทีละ 0.5 % ไปทางที่ผ่าน · พิกัดกระบอกจัดเป็นอุปกรณ์ที่ต้องเปลี่ยน ไม่ใช่เกณฑ์ที่ขอปรับ",
+   _ak["side"] == "lower" and abs(_ak["limit"] - 10.0) < 1e-9 and abs(_ak["need"] - 8.3) < 1e-9 and abs(_ak["propose"] - 8.0) < 1e-9 and not _ak["equip"]
+   and _ac["equip"] and _ac["side"] == "upper" and abs(_ac["propose"] - 5250.0) < 1e-9 and "เปลี่ยนเป็นกระบอก" in assist._ask_txt(_ac))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

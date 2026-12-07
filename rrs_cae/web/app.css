@@ -694,6 +694,36 @@ a{color:var(--accent)}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent-soft);border-top-color:var(--accent);animation:dlgspin .8s linear infinite;flex:none}
 @keyframes dlgspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}.pbar i{transition:none}}
+/* ข้อเสนอทางเลือกของผู้ช่วย (รุ่น 2.17): น้ำหนักบรรทุกที่แนะนำ และเกณฑ์ที่ต้องขอปรับ */
+.prop{border:1px solid var(--line);border-radius:5px;padding:12px 14px;margin:8px 0;background:var(--surface)}
+.prop-top{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.prop h5{font-size:14.5px;margin:0 0 2px}
+.prop h6{font-size:13px;margin:14px 0 6px}
+.prop-top p{margin:0;color:var(--ink-2)}
+.prop-acts{display:flex;gap:6px;flex-wrap:wrap}
+.prop-acts .btn svg{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
+.prop-now{margin:6px 0 10px;padding-left:18px}
+.prop-now li{margin:2px 0}
+.prop-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:10px}
+.prop-opt{border:1px solid var(--line);border-radius:5px;padding:10px 12px;background:var(--surface-2);display:flex;flex-direction:column;gap:2px}
+.prop-opt.rec{border:2px solid var(--pass);background:var(--pass-soft)}
+.prop-h{display:flex;gap:10px;align-items:flex-start}
+.prop-h small{display:block;color:var(--ink-2);font-size:12px;margin-top:1px}
+.prop-l{flex:none;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:15px}
+.prop-opt.rec .prop-l{background:var(--pass);color:var(--surface)}
+.prop-big{margin:8px 0 2px;font-size:14px}
+.prop-big>b{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+.prop-big small{color:var(--ink-2);font-size:12.5px;margin-left:4px}
+.prop-kv,.prop-ask,.prop-why{margin:3px 0;font-size:12.5px}
+.prop-ask.ok{color:var(--pass)}
+.prop-asks{margin:0 0 4px;padding-left:18px;font-size:12.5px}
+.prop-asks li{margin:3px 0}
+.prop-sug{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:0 5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.prop-why{color:var(--pass);font-weight:600}
+.prop-opt .bal-btns{margin-top:auto;padding-top:6px}
+.prop-alt{margin:10px 0 0;font-size:12.5px}
+.prop-tbl td{vertical-align:top;white-space:normal}
+.prop-tbl .num{white-space:nowrap}
 /* หน้าต่างสถานะการคำนวณ (รุ่น 2.16): ร้อยละ แถบ ขั้นตอน เวลา — เด้งทันทีที่กดปุ่มที่ต้องคำนวณ */
 #swDlg{z-index:70}
 .dlg.sw{width:min(560px,100%)}

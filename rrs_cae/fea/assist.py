@@ -340,7 +340,7 @@ def check_key(k: dict) -> tuple:
     return (k.get("case"), k.get("part"), key)
 
 
-def _band(ra: dict, pa: float, rb: dict, pb: float) -> tuple:
+def _band(ra: dict, pa: float, rb: dict, pb: float, only=None) -> tuple:
     """ช่วงน้ำหนักบรรทุกที่ข้อมีขีดล่าง (แรงกดลูกบอล %) ผ่าน — แรงลงลูกบอล (กก.) และน้ำหนักรวม (กก.) เป็นเส้นตรงกับ
     น้ำหนักบรรทุก แต่ร้อยละไม่เป็นเส้นตรง จึงหาจาก กก. ทั้งสองค่าแล้วแก้อสมการ ล่าง·รวม ≤ 100·ลูกบอล ≤ บน·รวม
 
@@ -350,7 +350,7 @@ def _band(ra: dict, pa: float, rb: dict, pb: float) -> tuple:
     for k in ra["rules"]:
         src = k.get("src")
         if k.get("lower") is None or k["status"] == "info" or src not in ca or src not in cb \
-                or "trailer" not in ca[src] or "trailer" not in cb[src]:
+                or "trailer" not in ca[src] or "trailer" not in cb[src] or (only is not None and not only(k)):
             continue
         ta, tb = ca[src]["trailer"], cb[src]["trailer"]
         b1 = (ta["ball_kg"] - tb["ball_kg"]) / (pa - pb)
@@ -373,12 +373,14 @@ def _band(ra: dict, pa: float, rb: dict, pb: float) -> tuple:
 CAP_RUNS = 5      # จำนวนรอบคำนวณโดยประมาณของการหาน้ำหนักบรรทุกสูงสุด (2 รอบตั้งต้น + ปรับซ้ำ + ยืนยัน) — ใช้แบ่งร้อยละ
 
 
-def capacity(spec: dict, ignore_fixed: bool = False, progress=None) -> dict:
+def capacity(spec: dict, ignore_fixed: bool = False, progress=None, only=None, cache: dict | None = None) -> dict:
     """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 2-3 รอบแล้วประมาณเชิงเส้น แล้วคำนวณยืนยันที่ค่าที่ได้
 
     แรงกดลูกบอลของหางลากมีทั้งขีดล่างและขีดบน: หาช่วงน้ำหนักบรรทุกที่ผ่าน (payload_min–payload_max)
     ignore_fixed: ข้ามรายการที่เกินเกณฑ์โดยไม่ขึ้นกับน้ำหนักบรรทุก (เช่น น้ำหนักเปล่า) แล้วรายงานแยกใน "fixed"
     status_at_max: ผลจากการคำนวณยืนยันที่ payload_max (ไม่นับรายการใน fixed)
+    only(รายการตรวจ) -> bool: คิดเฉพาะรายการที่เลือก (เช่น เฉพาะความแข็งแรง ไม่นับข้อกำหนดน้ำหนัก) — รุ่น 2.17
+    cache: {น้ำหนักบรรทุก: ผลคำนวณ} ใช้ร่วมกับการเรียกครั้งอื่นบนแบบเดียวกัน ไม่คำนวณซ้ำที่น้ำหนักเดิม
     """
     t0 = time.time()
     base = body.normalize(spec)
@@ -386,6 +388,10 @@ def capacity(spec: dict, ignore_fixed: bool = False, progress=None) -> dict:
     state = {"runs": 0}
 
     def run(p):
+        ck = round(float(p), 3)
+        if cache is not None and ck in cache:
+            rows_, r_ = cache[ck]
+            return ({key: k for key, k in rows_.items() if only is None or only(k)}, r_)
         i = state["runs"]
         state["runs"] += 1
         sub = None
@@ -396,7 +402,10 @@ def capacity(spec: dict, ignore_fixed: bool = False, progress=None) -> dict:
             def sub(pct, _t, to=None):
                 progress(lo + (hi - lo) * pct / 100.0, text, lo + (hi - lo) * (to if to is not None else pct) / 100.0)
         r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False, progress=sub)     # ช่วงแชสซีไม่ใช้ตัดสิน
-        return {(*check_key(k), k["kind"]): k for k in _judged(r)}, r
+        rows_ = {(*check_key(k), k["kind"]): k for k in _judged(r)}
+        if cache is not None:
+            cache[ck] = (rows_, r)
+        return ({key: k for key, k in rows_.items() if only is None or only(k)}, r)
 
     rows1, r1 = run(p1)
     rows2, r2 = run(p1 / 2)
@@ -432,7 +441,7 @@ def capacity(spec: dict, ignore_fixed: bool = False, progress=None) -> dict:
                 best, gov = p, k
         return best, gov
 
-    lo, hi, glo, ghi, stuck = _band(r1, p1, r2, p1 / 2)
+    lo, hi, glo, ghi, stuck = _band(r1, p1, r2, p1 / 2, only)
     p_est, gov = estimate(rows1, p1, rows2, p1 / 2)
     if gov is not None and 0 < p_est < math.inf and abs(p_est - p1) > 0.02 * p1:
         rows3, _ = run(p_est)                    # ปรับซ้ำใกล้คำตอบ เพราะความเค้นรวมไม่เป็นเส้นตรงพอดี
@@ -494,6 +503,204 @@ def _scaled(spec: dict, payload: float, rated: float) -> dict:
         for p in s["pallets"]:
             p["kg"] = float(p["kg"]) * payload / rated
     return s
+
+
+# ------------------------------------------------------------------ ข้อเสนอทางเลือก (รุ่น 2.17)
+def _ask(k: dict) -> dict:
+    """เกณฑ์ที่ต้องขอปรับเพื่อให้ข้อกำหนดข้อนี้ผ่านที่ค่าปัจจุบัน: ค่าต่ำสุดที่ต้องได้ และค่าที่เสนอ (ปัดให้มีเผื่อ)
+
+    น้ำหนัก (กก.): เสนอปัดขึ้นทีละ 50 กก. · ร้อยละ (แรงกดลูกบอล): ปัดทีละ 0.5 % ไปทางที่ผ่าน"""
+    v, unit = float(k["value"]), k["unit"]
+    low = k.get("lower") is not None and v < float(k["lower"])
+    cur = float(k["lower"]) if low else float(k["limit"])
+    if unit == "%":
+        need = math.floor(v * 10 + 1e-9) / 10 if low else math.ceil(v * 10 - 1e-9) / 10
+        prop = math.floor(v * 2 + 1e-9) / 2 if low else math.ceil(v * 2 - 1e-9) / 2
+    else:
+        need = float(math.ceil(v - 1e-9))
+        prop = float(math.ceil((v - 1e-9) / 50.0) * 50)
+    return {"key": k.get("key") or k["what"], "what": k["what"], "unit": unit, "side": "lower" if low else "upper",
+            "equip": str(k.get("key") or "").startswith("cyl_"),
+            "value": v, "limit": cur, "need": need, "propose": prop, "over": abs(v - cur),
+            "basis": k.get("basis", "")}
+
+
+def _prop_row(r: dict, p: float, rated: float) -> dict:
+    """สรุปผลคำนวณที่น้ำหนักบรรทุก p: ความแข็งแรง (ไม่ต่อรอง) แยกจากข้อกำหนดน้ำหนัก (ต่อรองได้)"""
+    judged = _judged(r)
+    titles = {c["key"]: c["title"] for c in r["cases"]}
+    struct = [k for k in judged if k["part"] != "rule"]
+    worst: dict = {}
+    for k in struct:
+        if k["status"] == "fail":
+            key = (k["part"], check_key(k)[2])
+            if key not in worst or k["util"] > worst[key]["util"]:
+                worst[key] = k
+    top = max(struct, key=lambda k: k["util"], default=None)
+    rules = [k for k in judged if k["part"] == "rule"]
+    by = {c["key"]: c for c in r["cases"]}
+    tr = {}
+    if r["kind"] == "trailer" and "trailer" in by.get("empty", {}) and "trailer" in by.get("uniform", {}):
+        tr = {"tare_kg": float(by["empty"]["trailer"]["gross_kg"]), "gross_kg": float(by["uniform"]["trailer"]["gross_kg"]),
+              "ball": {key: float(by[key]["trailer"]["ball_pct"]) for key in ("empty", "uniform", "pallet")
+                       if "trailer" in by.get(key, {})}}
+    return {"payload": float(p), "cut_kg": float(rated - p), "cut_pct": 100.0 * (rated - p) / rated if rated else 0.0,
+            "struct_ok": not worst, "struct_util": float(top["util"]) if top else 0.0,
+            "struct_top": ({"label": top["label"], "what": top["what"], "case": titles.get(top["case"], "")} if top else None),
+            "struct_fails": [{"label": k["label"], "what": k["what"], "util": float(k["util"]),
+                              "case": titles.get(k["case"], "")} for k in sorted(worst.values(), key=lambda q: -q["util"])[:4]],
+            "asks": [_ask(k) for k in rules if k["status"] == "fail"],
+            "rules": [{"key": k.get("key") or k["what"], "what": k["what"], "value": float(k["value"]), "limit": float(k["limit"]),
+                       "lower": k.get("lower"), "unit": k["unit"], "status": k["status"]} for k in rules],
+            **tr}
+
+
+def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fixed_design: bool = False,
+             budget_s: float = 25.0) -> dict | None:
+    """ข้อเสนอทางเลือกเมื่อแบบ (ที่แก้ดีที่สุดแล้ว) ยังผ่านไม่ครบ — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า
+
+    แยกเกณฑ์เป็นสองพวก: ความแข็งแรง (ความเค้น ระยะยุบ — ไม่เสนอให้ผ่อน) กับข้อกำหนดน้ำหนัก (น้ำหนักเปล่า น้ำหนักรวม
+    แรงกดลูกบอล พิกัดรถ พิกัดกระบอก — ตกลงกับลูกค้า/ผู้ผลิตรถได้) แล้วเสนอ:
+      ก. ลดน้ำหนักบรรทุกพิกัดจนทุกข้อที่ขึ้นกับน้ำหนักบรรทุกผ่าน (คงเกณฑ์เดิมให้มากที่สุด)
+      ข. คงน้ำหนักบรรทุกพิกัด ขอปรับข้อกำหนดน้ำหนักที่เกิน (ทำได้เมื่อความแข็งแรงผ่านที่พิกัดเดิม)
+      ค. ลดน้ำหนักบรรทุกเท่าที่ความแข็งแรงต้องการ แล้วขอปรับข้อกำหนดน้ำหนักส่วนที่เหลือ
+    ทุกตัวเลือกคำนวณไฟไนต์เอลิเมนต์ยืนยันที่น้ำหนักบรรทุกนั้นจริง · คืน None ถ้าที่พิกัดเดิมไม่มีข้อไม่ผ่าน"""
+    t0 = time.time()
+    base = body.normalize(spec)
+    p1 = float(base["payload_kg"]) or 1000.0
+    cache = {} if cache is None else cache
+
+    def at(p):
+        key = round(float(p), 3)
+        if key not in cache:
+            r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False)
+            cache[key] = ({(*check_key(k), k["kind"]): k for k in _judged(r)}, r)
+        return cache[key][1]
+
+    now = _prop_row(at(p1), p1, p1)
+    if now["struct_ok"] and not now["asks"]:
+        return None
+    cap = cap or capacity(spec, ignore_fixed=True, cache=cache)
+    p_all = float(cap["payload_max"]) if cap["payload_max"] > 0 and cap["status_at_max"] != "fail" else None
+    p_struct, cap_s = p1, None
+    if not now["struct_ok"]:
+        cap_s = capacity(spec, ignore_fixed=True, cache=cache, only=lambda k: k["part"] != "rule")
+        p_struct = float(cap_s["payload_max"]) if cap_s["payload_max"] > 0 and cap_s["status_at_max"] != "fail" else None
+        if p_struct is not None and p_struct > p1:
+            p_struct = p1
+    opts = []
+
+    def add(oid, title, p, how):
+        row = _prop_row(at(p), p, p1)
+        if not row["struct_ok"] or any(abs(o["payload"] - p) < 1e-6 for o in opts):
+            return
+        opts.append({"id": oid, "title": title, "how": how, **row})
+
+    if p_all is not None and p_all < p1:
+        add("cut", "ลดน้ำหนักบรรทุกพิกัด คงเกณฑ์เดิมให้มากที่สุด", p_all,
+            "ลดน้ำหนักบรรทุกพิกัดจนทุกรายการที่ขึ้นกับน้ำหนักบรรทุกผ่าน")
+        if opts and opts[-1]["id"] == "cut" and cap.get("governed"):
+            opts[-1]["limited_by"] = cap["governed"]
+    if now["struct_ok"]:
+        add("keep", "คงน้ำหนักบรรทุกพิกัด ขอปรับข้อกำหนดน้ำหนัก", p1,
+            "ความแข็งแรงผ่านที่น้ำหนักบรรทุกพิกัดเดิม — ไม่ผ่านเฉพาะข้อกำหนดน้ำหนัก จึงขอปรับเกณฑ์ข้อนั้นแทนการลดน้ำหนักบรรทุก")
+    elif p_struct is not None and (p_all is None or p_struct > p_all + 10):
+        add("mid", "ลดน้ำหนักบรรทุกเท่าที่ความแข็งแรงต้องการ ขอปรับข้อกำหนดน้ำหนักส่วนที่เหลือ", p_struct,
+            "ลดน้ำหนักบรรทุกเฉพาะเท่าที่ทำให้ความแข็งแรงผ่านทุกรายการ แล้วขอปรับข้อกำหนดน้ำหนักที่ยังเกิน")
+        if opts and opts[-1]["id"] == "mid" and cap_s and cap_s.get("governed"):
+            opts[-1]["limited_by"] = cap_s["governed"]
+    # ลำดับ: ขอปรับเกณฑ์น้อยข้อที่สุดก่อน แล้วจึงลดน้ำหนักบรรทุกน้อยที่สุด
+    opts.sort(key=lambda o: (len(o["asks"]), o["cut_kg"]))
+    for i, o in enumerate(opts):
+        o["letter"] = "กขคง"[i]
+        o["recommended"] = i == 0
+    if opts:
+        o = opts[0]
+        o["why"] = ("ผ่านทุกเกณฑ์เดิมโดยไม่ต้องขอปรับข้อใด" if not o["asks"] else
+                    f'ขอปรับเกณฑ์น้อยข้อที่สุด ({len(o["asks"])} ข้อ)'
+                    + (f' และลดน้ำหนักบรรทุก {o["cut_kg"]:,.0f} กก. ({o["cut_pct"]:.1f} %)' if o["cut_kg"] > 0
+                       else " โดยไม่ต้องลดน้ำหนักบรรทุก"))
+    # ตารางเทียบ: พิกัดเดิม · ทุกตัวเลือก · ค่ากลางระหว่างทาง (ถ้าเวลาคำนวณพอ) — ทุกแถวมาจากการคำนวณจริง
+    pts = {round(p1, 3): "พิกัดเดิม"}
+    for o in opts:
+        pts.setdefault(round(o["payload"], 3), f'ทางเลือก {o["letter"]}')
+    lo = min(pts)
+    per_run = (time.time() - t0) / max(1, len(cache))
+    if lo < p1 - 60 and len(pts) < 5:
+        n = min(5 - len(pts), 2)
+        if per_run * n <= max(0.0, budget_s - (time.time() - t0)):
+            for i in range(1, n + 1):
+                step = 50.0 if p1 - lo >= 150 else 10.0
+                mid = round((lo + (p1 - lo) * i / (n + 1)) / step) * step
+                if all(abs(mid - q) >= 20 for q in pts):
+                    pts[round(mid, 3)] = ""
+    table = [{"tag": tag, **_prop_row(at(p), p, p1)} for p, tag in sorted(pts.items(), reverse=True)]
+    basis = next((k.get("basis") for k in at(p1)["rules"] if k.get("basis")), "")
+    # ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักเปล่า: ลดน้ำหนักส่วนประกอบบนโครง (เหล็กโครงลดต่อไม่ได้แล้วโดยที่ยังผ่าน)
+    tare = next((a for a in now["asks"] if a["key"] == "tare"), None)
+    out = {"rated": p1, "design": "แบบที่ผู้ช่วยแก้แล้ว" if fixed_design else "แบบปัจจุบัน", "now": now, "options": opts,
+           "table": table, "payload_all": p_all, "payload_struct": p_struct if not now["struct_ok"] else None,
+           "payload_min": cap.get("payload_min") or 0,
+           "governed": cap.get("governed"), "struct_governed": (cap_s or {}).get("governed"),
+           "basis": basis, "weighed": basis == "ชั่งจริง", "kind": base["kind"], "name": base.get("name", ""),
+           "tare_cut": float(math.ceil(tare["over"])) if tare else None,
+           "runs": len(cache), "seconds": round(time.time() - t0, 1)}
+    out["text"] = proposal_text(out)
+    return out
+
+
+def _ask_txt(a: dict) -> str:
+    d = 1 if a["unit"] == "%" else 0
+    if a.get("equip"):                       # พิกัดกระบอกยก: ไม่ใช่เกณฑ์ที่ขอปรับ — ต้องเปลี่ยนอุปกรณ์
+        return (f'{a["what"]}: ต้องใช้ {a["value"]:,.0f} กก. · พิกัดกระบอกเดิม {a["limit"]:,.0f} กก. → เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย '
+                f'{a["need"]:,.0f} กก.')
+    side = "ขีดล่าง" if a["side"] == "lower" else "เกณฑ์"
+    way = "ไม่เกิน" if a["side"] == "lower" else "อย่างน้อย"
+    return (f'{a["what"]}: ได้ {a["value"]:,.{d}f} {a["unit"]} · {side}เดิม {a["limit"]:,.{d}f} {a["unit"]} → ขอปรับเป็น{way} '
+            f'{a["need"]:,.{d}f} {a["unit"]} (เสนอ {a["propose"]:,.{d}f} {a["unit"]})')
+
+
+def proposal_text(pr: dict) -> str:
+    """ข้อเสนอทางเลือกเป็นข้อความ — วางในไลน์/อีเมล หรือใช้ประกอบการประชุมกับผู้บริหารและลูกค้า"""
+    now = pr["now"]
+    L = [f'ข้อเสนอทางเลือกน้ำหนักบรรทุกและเกณฑ์ — {pr["name"] or "แบบนี้"} ({pr["design"]})',
+         f'น้ำหนักบรรทุกพิกัดปัจจุบัน {pr["rated"]:,.0f} กก. — ยังไม่ผ่าน {len(now["struct_fails"]) + len(now["asks"])} ข้อ:']
+    for k in now["struct_fails"]:
+        L.append(f'  · ความแข็งแรง: {k["label"]} — {k["what"]} ใช้ไป {body.pct(k["util"])} % ของเกณฑ์ ({k["case"]})')
+    for a in now["asks"]:
+        d = 1 if a["unit"] == "%" else 0
+        L.append(f'  · ข้อกำหนด: {a["what"]} {a["value"]:,.{d}f} {a["unit"]} ({"ต่ำกว่าขีดล่าง" if a["side"] == "lower" else "เกินเกณฑ์"} '
+                 f'{a["limit"]:,.{d}f} {a["unit"]} อยู่ {a["over"]:,.{d}f} {a["unit"]})')
+    if not pr["options"]:
+        L.append("ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้าง "
+                 "(เพิ่มขนาดเหล็กในสต็อก หรือเปลี่ยนแบบ) ก่อนเสนอทางเลือกได้")
+    for o in pr["options"]:
+        L.append("")
+        L.append(f'ทางเลือก {o["letter"]}{" (แนะนำ)" if o["recommended"] else ""} — {o["title"]}')
+        L.append(f'  น้ำหนักบรรทุกพิกัด {o["payload"]:,.0f} กก.'
+                 + (f' (ลดจากเดิม {o["cut_kg"]:,.0f} กก. = {o["cut_pct"]:.1f} %)' if o["cut_kg"] > 0 else " (เท่าเดิม)"))
+        if o.get("gross_kg"):
+            L.append(f'  น้ำหนักหางเปล่า {o["tare_kg"]:,.0f} กก. · น้ำหนักรวมบรรทุกเต็ม {o["gross_kg"]:,.0f} กก.')
+        if o.get("limited_by"):
+            g = o["limited_by"]
+            L.append(f'  ตัวจำกัดน้ำหนักบรรทุก: {g["label"]} — {g["what"]}' + (f' ({g["case"]})' if g.get("case") else ""))
+        L.append(f'  ความแข็งแรง: ผ่านทุกรายการ (ใช้กำลังสูงสุด {body.pct(o["struct_util"])} % ของเกณฑ์) — คำนวณยืนยันแล้ว')
+        if o["asks"]:
+            L.append("  เกณฑ์ที่ต้องขอปรับ:")
+            L += [f"    · {_ask_txt(a)}" for a in o["asks"]]
+        else:
+            L.append("  ไม่ต้องขอปรับเกณฑ์ข้อใด")
+        if o.get("why"):
+            L.append(f'  เหตุที่แนะนำ: {o["why"]}')
+    if pr.get("tare_cut"):
+        L.append("")
+        L.append(f'ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า: ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย '
+                 f'{pr["tare_cut"]:,.0f} กก. — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน')
+    L.append("")
+    L.append("หมายเหตุ: " + ("น้ำหนักอ้างอิงใบชั่งจริง" if pr["weighed"] else
+                             "น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่ชั่ง) — ชั่งของจริงก่อนตกลงตัวเลขสุดท้าย")
+             + " · เกณฑ์ความแข็งแรง (ความเค้น ระยะยุบ) ไม่เสนอให้ผ่อน · ตัวเลขที่เสนอปัดให้มีเผื่อ ค่าต่ำสุดที่ต้องได้อยู่หน้าวงเล็บ")
+    return "\n".join(L)
 
 
 # ------------------------------------------------------------------ แก้แบบให้ผ่านด้วยเหล็กในสต็อก
@@ -1447,18 +1654,27 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                          f'ยังไม่พอภายในความลึกที่ยอมให้')
         if len(notes) > n_before:
             hint.setdefault(_item_id(k), notes[-1])
-    fallback = None
+    fallback, prop = None, None
     if left:
         # ยังไม่ผ่าน: บอกน้ำหนักบรรทุกสูงสุดที่แบบที่ดีที่สุดนี้รับได้จริง
         say("หาน้ำหนักบรรทุกที่ผ่านได้จริง", final)
+        full = {**cur, **({"materials": mats} if mats else {})}
+        shared: dict = {}
         try:
-            cap = capacity({**cur, **({"materials": mats} if mats else {})}, ignore_fixed=True)
-            state["runs"] += cap["runs"]
+            cap = capacity(full, ignore_fixed=True, cache=shared)
             fallback = {"payload_max": cap["payload_max"], "rated": cap["rated"], "governed": cap["governed"],
                         "fixed": cap["fixed"], "payload_min": cap["payload_min"],
                         "status_at_max": cap["status_at_max"], "confirm_fails": cap["confirm_fails"]}
         except ValueError:
             fallback = None
+        else:
+            # ข้อเสนอทางเลือกสำหรับผู้บริหาร/ลูกค้า: ลดน้ำหนักบรรทุกเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร (รุ่น 2.17)
+            say("จัดทำข้อเสนอทางเลือก (น้ำหนักบรรทุกที่แนะนำ และเกณฑ์ที่ต้องขอปรับ)", final)
+            try:
+                prop = proposal(full, cap, shared, fixed_design=bool(out_changes))
+            except ValueError:
+                prop = None
+        state["runs"] += len(shared)
 
     def brief(r):
         w = r.get("worst")
@@ -1469,7 +1685,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     out = {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
             "items": items(first, final, out_changes, hint),
             "work": work if out_changes else None,
-            "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback,
+            "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback, "proposal": prop,
             "stock": stock, "log": log[-40:], "runs": state["runs"], "seconds": round(time.time() - t0, 1)}
     out["text"] = designer_text(cur, out)
     return out

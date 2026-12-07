@@ -453,6 +453,8 @@ const FEA = (() => {
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
+    $$("[data-prop]", box).forEach(b => b.onclick = () => ({ print: propPrint, copy: propCopy })[b.dataset.prop]());
+    $$("[data-prop-use]", box).forEach(b => b.onclick = () => propUse(+b.dataset.propUse));
   }
   /* ---------- รูปประกอบคำแนะนำ: วาดด้วย SVG ใช้ชั้นสี sk-* (หน้าต่างผู้ช่วยและใบสั่งงานใช้ชุดเดียวกัน) ---------- */
   const SK_CSS = `.sk{width:100%;height:auto;display:block}.sk text{font-size:11px;fill:#16202a;font-family:inherit}.sk .sk-ink{stroke:#16202a;fill:none}.sk .sk-body{fill:#e8ecf1;stroke:#16202a}
@@ -619,6 +621,115 @@ const FEA = (() => {
     catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
     toast("คัดลอกสรุปทางแก้แล้ว — วางในไลน์หรืออีเมลถึงผู้เขียนแบบได้เลย", 4000);
   }
+  /* ---------- ข้อเสนอทางเลือก (รุ่น 2.17): ลดน้ำหนักบรรทุกเหลือเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร ----------
+     ใช้เสนอผู้บริหารและปรึกษาลูกค้า — ทุกตัวเลือกคำนวณยืนยันแล้วที่น้ำหนักบรรทุกนั้น · เกณฑ์ความแข็งแรงไม่เสนอให้ผ่อน */
+  const nk = (v, d = 0) => (v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const askD = a => (a.unit === "%" ? 1 : 0);
+  function askHtml(a) {
+    const d = askD(a);
+    if (a.equip) return `<li><b>${esc(a.what)}</b>: ต้องใช้ ${nk(a.value)} กก. · พิกัดกระบอกเดิม ${nk(a.limit)} กก. → <b>เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย ${nk(a.need)} กก.</b></li>`;
+    return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} ${a.unit} · ${a.side === "lower" ? "ขีดล่าง" : "เกณฑ์"}เดิม ${nk(a.limit, d)} ${a.unit}
+      → ขอปรับเป็น${a.side === "lower" ? "ไม่เกิน" : "อย่างน้อย"} <b>${nk(a.need, d)} ${a.unit}</b> <span class="prop-sug">เสนอ ${nk(a.propose, d)} ${a.unit}</span></li>`;
+  }
+  const askShort = a => (a.equip ? `กระบอก ≥ ${nk(a.need)} กก.` : `${esc(a.what.replace(/บรรทุกเต็มพิกัด/, "").trim())} ${a.side === "lower" ? "≤" : "≥"} ${nk(a.need, askD(a))} ${a.unit}`);
+  const propNow = pr => [...pr.now.struct_fails.map(k => `<li><span class="tag fail">ความแข็งแรง</span> <b>${esc(k.label)}</b> — ${esc(k.what)} ใช้ไป <b>${upct(k.util)} %</b> ของเกณฑ์ <small>(${esc(k.case)})</small></li>`),
+    ...pr.now.asks.map(a => `<li><span class="tag warn">ข้อกำหนด</span> <b>${esc(a.what)}</b> ${nk(a.value, askD(a))} ${a.unit} — ${a.side === "lower" ? "ต่ำกว่าขีดล่าง" : "เกินเกณฑ์"} ${nk(a.limit, askD(a))} ${a.unit} อยู่ <b>${nk(a.over, askD(a))} ${a.unit}</b></li>`)].join("");
+  function propOpt(o, use) {
+    return `<div class="prop-opt${o.recommended ? " rec" : ""}" data-prop-opt="${o.id}">
+      <div class="prop-h"><span class="prop-l">${o.letter}</span><div><b>${esc(o.title)}</b>${o.recommended ? ' <span class="tag pass">แนะนำ</span>' : ""}<small>${esc(o.how)}</small></div></div>
+      <div class="prop-big"><b>${nk(o.payload)}</b> กก. <small>น้ำหนักบรรทุกพิกัด · ${o.cut_kg > 0 ? `ลดจากเดิม <b>${nk(o.cut_kg)} กก.</b> (${f(o.cut_pct, 1)} %)` : "เท่าเดิม ไม่ต้องลด"}</small></div>
+      <p class="prop-kv">${o.gross_kg ? `น้ำหนักหางเปล่า ${nk(o.tare_kg)} กก. · น้ำหนักรวมบรรทุกเต็ม ${nk(o.gross_kg)} กก. · ` : ""}ความแข็งแรง ${tag("pass")} ใช้กำลังสูงสุด ${upct(o.struct_util)} % ของเกณฑ์ <small>(คำนวณยืนยันแล้ว)</small></p>
+      ${o.limited_by ? `<p class="prop-kv"><small>ตัวจำกัดน้ำหนักบรรทุก: ${esc(o.limited_by.label)} — ${esc(o.limited_by.what)}${o.limited_by.case ? ` (${esc(o.limited_by.case)})` : ""}</small></p>` : ""}
+      ${o.asks.length ? `<p class="prop-ask"><b>เกณฑ์ที่ต้องขอปรับ ${o.asks.length} ข้อ</b></p><ul class="prop-asks">${o.asks.map(askHtml).join("")}</ul>` : `<p class="prop-ask ok"><b>ไม่ต้องขอปรับเกณฑ์ข้อใด</b> — ผ่านทุกเกณฑ์เดิม</p>`}
+      ${o.why ? `<p class="prop-why">เหตุที่แนะนำ: ${esc(o.why)}</p>` : ""}
+      ${use ? `<div class="bal-btns"><button class="btn ${o.recommended ? "" : "ghost"} sm" data-prop-use="${o.payload}" title="ตั้งน้ำหนักบรรทุกพิกัดของแบบเป็นค่านี้ (พร้อมแบบที่ผู้ช่วยแก้) แล้ววิเคราะห์ใหม่ — เกณฑ์ในข้อกำหนดไม่ถูกแก้">ใช้น้ำหนักบรรทุก ${nk(o.payload)} กก. และวิเคราะห์ใหม่</button></div>` : ""}</div>`;
+  }
+  function propTable(pr) {
+    const tr = pr.kind === "trailer";
+    return `<table class="fea-tbl prop-tbl"><thead><tr><th>น้ำหนักบรรทุกพิกัด</th><th>ลดจากเดิม</th>${tr ? "<th>น้ำหนักรวม</th>" : ""}<th>ความแข็งแรง</th><th>เกณฑ์ที่ต้องขอปรับ (ค่าต่ำสุดที่ต้องได้)</th></tr></thead><tbody>
+      ${pr.table.map(r => `<tr class="${r.struct_ok ? "" : "left"}"><td class="num"><b>${nk(r.payload)} กก.</b>${r.tag ? `<br><small>${esc(r.tag)}</small>` : ""}</td>
+        <td class="num">${r.cut_kg > 0 ? `${nk(r.cut_kg)} กก.<br><small>${f(r.cut_pct, 1)} %</small>` : "—"}</td>${tr ? `<td class="num">${nk(r.gross_kg)} กก.</td>` : ""}
+        <td>${tag(r.struct_ok ? "pass" : "fail")} ${upct(r.struct_util)} %${r.struct_ok ? "" : `<br><small>${esc((r.struct_fails[0] || {}).label || "")} — ${esc((r.struct_fails[0] || {}).what || "")}</small>`}</td>
+        <td>${r.asks.length ? r.asks.map(askShort).join("<br>") : (r.struct_ok ? "ไม่ต้องขอปรับ" : "—")}</td></tr>`).join("")}</tbody></table>`;
+  }
+  const PROP_NOTE = pr => `${pr.weighed ? "น้ำหนักอ้างอิงใบชั่งจริง" : "<b>น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่ชั่ง)</b> — ชั่งของจริงก่อนตกลงตัวเลขสุดท้าย"}
+    · เกณฑ์ความแข็งแรง (ความเค้น ระยะยุบ) ไม่เสนอให้ผ่อน · ทุกแถวมาจากการคำนวณไฟไนต์เอลิเมนต์ที่น้ำหนักบรรทุกนั้นจริง · ค่า "เสนอ" ปัดขึ้นให้มีเผื่อ`;
+  function propHtml(a) {
+    const pr = a.proposal;
+    if (!pr) return "";
+    const n = pr.now.struct_fails.length + pr.now.asks.length;
+    return `<div class="prop" data-prop-box>
+      <div class="prop-top"><div><h5>ข้อเสนอทางเลือก — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า</h5>
+        <p>${esc(pr.design)} ที่น้ำหนักบรรทุกพิกัด <b>${nk(pr.rated)} กก.</b> ยังไม่ผ่าน ${n} ข้อ:</p></div>
+        <div class="prop-acts"><button class="btn sm" data-prop="print">${icon("sheet")}พิมพ์ใบเสนอทางเลือก</button><button class="btn ghost sm" data-prop="copy">${icon("list")}คัดลอกข้อความ</button></div></div>
+      <ul class="prop-now">${propNow(pr)}</ul>
+      ${pr.options.length ? `<div class="prop-opts">${pr.options.map(o => propOpt(o, true)).join("")}</div>`
+        : `<div class="warnbar"><b>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน</b> — ต้องแก้โครงสร้างก่อน (เพิ่มขนาดเหล็กใน "สต็อกเหล็ก" หรือเปลี่ยนแบบ)</div>`}
+      ${pr.tare_cut ? `<p class="prop-alt"><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b> — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน</p>` : ""}
+      ${pr.table.length > 1 ? `<h6>ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h6><div class="scroll">${propTable(pr)}</div>` : ""}
+      <p class="note">${PROP_NOTE(pr)}</p></div>`;
+  }
+  // ใช้ตัวเลือก: ตั้งน้ำหนักบรรทุกพิกัด (พาเลทปรับตามสัดส่วน) บนแบบที่ผู้ช่วยแก้ แล้ววิเคราะห์ใหม่ — ไม่แก้เกณฑ์ให้เอง
+  function propUse(p) {
+    const a = st.adv;
+    if (!a || !a.proposal || !(p > 0) || st.busy) return;
+    const s = JSON.parse(JSON.stringify(a.spec || st.spec)), r = a.proposal.rated;
+    if (Array.isArray(s.pallets) && r > 0) s.pallets.forEach(q => { q.kg = Number(q.kg) * p / r; });
+    s.payload_kg = p;
+    dlgClose();
+    st.spec = s; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; keep();
+    log(`ใช้ทางเลือกของผู้ช่วย: น้ำหนักบรรทุกพิกัด ${nk(r)} → ${nk(p)} กก.${a.changes.length ? " พร้อมแบบที่แก้แล้ว" : ""} · เกณฑ์ในข้อกำหนดยังเป็นค่าเดิม — แก้ที่ฟอร์มเมื่อตกลงกับลูกค้าแล้ว`, "o");
+    run(false);
+  }
+  async function propCopy() {
+    const t = (st.adv && st.adv.proposal && st.adv.proposal.text) || "";
+    if (!t) return;
+    try { await navigator.clipboard.writeText(t); }
+    catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
+    toast("คัดลอกข้อเสนอทางเลือกแล้ว — วางในไลน์ อีเมล หรือเอกสารประชุมได้เลย", 4000);
+  }
+  function propPrint() {
+    const a = st.adv, s = st.spec, pr = a && a.proposal;
+    if (!pr) return;
+    const win = window.open("", "_blank");
+    if (!win) { toast("เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาตป๊อปอัปของหน้านี้แล้วกดอีกครั้ง", 6000); return; }
+    win.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ใบเสนอทางเลือก — ${esc(s.name || "")}</title><style>
+      body{font-family:"IBM Plex Sans Thai","Noto Sans Thai",Tahoma,sans-serif;font-size:13px;color:#16202a;max-width:190mm;margin:12mm auto;line-height:1.5}
+      h1{font-size:19px;margin:0} h2{font-size:14.5px;margin:16px 0 6px;border-bottom:1.5px solid #1e3a55} h5,h6{display:none}
+      table{border-collapse:collapse;width:100%;font-size:12px} th,td{border:1px solid #c3cad3;padding:3px 6px;text-align:left;vertical-align:top}
+      th{background:#eef1f5} .num{text-align:right;white-space:nowrap} small,.note{color:#55606c;font-size:11.5px}
+      .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px}
+      .warn{background:#fbefd9;border-left:5px solid #b06d06;padding:6px 10px;margin:8px 0}
+      .tag{display:inline-block;border:1px solid #86909b;border-radius:3px;padding:0 5px;font-size:11px;font-weight:600}
+      .tag.pass{color:#24704a;border-color:#24704a} .tag.fail{color:#b3261e;border-color:#b3261e} .tag.warn{color:#b06d06;border-color:#b06d06}
+      ul{margin:4px 0;padding-left:18px}
+      .prop-opt{border:1px solid #c3cad3;border-radius:4px;padding:8px 12px;margin:8px 0;break-inside:avoid} .prop-opt.rec{border:2px solid #24704a}
+      .prop-h{display:flex;gap:10px;align-items:flex-start} .prop-h small{display:block}
+      .prop-l{flex:none;width:26px;height:26px;border-radius:50%;background:#1e3a55;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+      .prop-big{margin:6px 0 2px} .prop-big>b{font-size:24px} .prop-kv,.prop-ask,.prop-why{margin:3px 0}
+      .prop-sug{border:1px solid #1667c7;color:#1667c7;border-radius:3px;padding:0 5px;font-size:11.5px;white-space:nowrap}
+      .prop-why{color:#24704a} tr.left td{background:#f9e1df}
+      .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:44px} .sign div{border-top:1px solid #16202a;padding-top:4px;text-align:center}
+      @media print{body{margin:0} .noprint{display:none} tr{break-inside:avoid}}</style></head><body>
+      <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
+      <div class="head"><div><h1>ใบเสนอทางเลือก — น้ำหนักบรรทุกพิกัดและเกณฑ์</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
+        <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.<br>${esc(pr.design)}</div></div>
+      <div class="warn">เอกสารนี้ใช้ประกอบการตัดสินใจของผู้บริหารและการปรึกษากับลูกค้า เพื่อหาน้ำหนักบรรทุกพิกัดและเกณฑ์ที่ยอมรับร่วมกันได้ — ยังไม่ใช่ข้อตกลง
+        <br>${PROP_NOTE(pr)}</div>
+      <h2>1. สถานะปัจจุบัน — น้ำหนักบรรทุกพิกัด ${nk(pr.rated)} กก.</h2>
+      <p>${a.changes.length ? `ผู้ช่วยแก้แบบด้วยเหล็กในสต็อกแล้ว ${a.changes.length} ข้อ (รายการไม่ผ่าน ${a.before.fails} → ${a.after.fails}) ` : ""}ยังไม่ผ่าน ${pr.now.struct_fails.length + pr.now.asks.length} ข้อ:</p><ul>${propNow(pr)}</ul>
+      <h2>2. ทางเลือก</h2>
+      ${pr.options.length ? pr.options.map(o => propOpt(o, false)).join("") : "<p>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน</p>"}
+      ${pr.tare_cut ? `<p><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b></p>` : ""}
+      ${pr.table.length > 1 ? `<h2>3. ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h2>${propTable(pr)}` : ""}
+      <h2>${pr.table.length > 1 ? 4 : 3}. ผลการพิจารณา</h2>
+      <p>ทางเลือกที่ตกลง: ☐ ${pr.options.map(o => `ทางเลือก ${o.letter}`).join(" ☐ ")} ☐ อื่น ๆ ...............................................................</p>
+      <p>น้ำหนักบรรทุกพิกัดที่ตกลง ...................... กก. · เกณฑ์ที่ตกลงปรับ ......................................................................................</p>
+      <div class="sign"><div>ผู้จัดทำ (วิศวกร / ผู้เขียนแบบ)</div><div>ผู้อนุมัติ (ผู้บริหาร)</div><div>ลูกค้า</div></div>
+      <p class="note" style="margin-top:18px">จัดทำจากผู้ช่วยในโปรแกรม RRS CAE รุ่น ${esc((st.res && st.res.program_version) || "")} · คำนวณยืนยัน ${pr.runs} จุดน้ำหนักบรรทุก</p>
+      </body></html>`);
+    win.document.close();
+  }
   function dlgResult(a) {
     const b = a.before, af = a.after, dk = af.body_kg - b.body_kg, fb = a.fallback, items = a.items || [];
     const left = items.filter(x => x.after && x.after.status === "fail");
@@ -646,7 +757,8 @@ const FEA = (() => {
     if (af.status === "fail" || left.length) {
       h += `<h4>${a.changes.length ? "3." : "2."} ส่วนที่ยังไม่ผ่าน และทางเลือกให้ผ่าน</h4><div class="alts">`;
       if (a.notes.length) h += `<div class="warnbar"><b>เหล็กในสต็อกแก้ไม่ได้:</b><ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
-      if (fb) h += `<div class="infobar"><b>ทางเลือก — ลดน้ำหนักบรรทุกพิกัด:</b> ${fb.payload_max > 0 && fb.status_at_max !== "fail"
+      if (a.proposal) h += propHtml(a);
+      else if (fb) h += `<div class="infobar"><b>ทางเลือก — ลดน้ำหนักบรรทุกพิกัด:</b> ${fb.payload_max > 0 && fb.status_at_max !== "fail"
           ? `${a.changes.length ? "ใช้แบบที่แก้แล้ว และ" : ""}ลดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> คำนวณยืนยันแล้ว รายการที่ขึ้นกับน้ำหนักบรรทุกผ่านทั้งหมด${fb.payload_min > 0 ? ` (ต้องบรรทุกอย่างน้อย ${n0(fb.payload_min)} กก.)` : ""}${fb.governed ? ` · ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)}` : ""}`
           : fb.payload_max > 0 ? `ลดเหลือ ${n0(fb.payload_max)} กก. แล้วคำนวณยืนยัน ยังมีรายการไม่ผ่าน — ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ` : "ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ ยังมีรายการไม่ผ่าน"}
           ${(fb.fixed || []).map(q => `<br>· ${esc(q.what)} ${n0(q.value)} ${esc(q.unit)} เกินเกณฑ์ ${n0(q.limit)} ${esc(q.unit)} โดยไม่ขึ้นกับน้ำหนักบรรทุก`).join("")}</div>`;

@@ -585,6 +585,7 @@ try:
     av = long_post("/api/fea/advise", {"spec": weak, "wait": True})
     ok("ผู้ช่วยแก้แบบคืนรายการเปลี่ยนและสเปกใหม่", av["after"]["status"] != "fail" and av["changes"]
        and "materials" not in av["spec"], str([c["part"] for c in av["changes"]]))
+    ok("ผู้ช่วย: ผลมีคีย์ proposal เสมอ — แบบที่แก้แล้วผ่านครบไม่มีข้อเสนอทางเลือก (null)", "proposal" in av and av["proposal"] is None)
     jb = long_post("/api/fea/advise", {"spec": weak, "mode": "retrofit"})
     st = {"done": False}
     for _ in range(600):
