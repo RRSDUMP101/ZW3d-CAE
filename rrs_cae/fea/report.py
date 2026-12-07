@@ -307,6 +307,23 @@ def html(res: dict, meta: dict | None = None) -> str:
             f'<p class="note">แรงที่จุดรองรับ (ไม่คูณตัวคูณ): {reac}</p>{extra}{_checks(c["checks"])}')
 
     rules = f'<h2>5. ข้อกำหนดน้ำหนัก</h2>{_checks(res["rules"])}' if res["rules"] else ""
+    bal = res.get("balance")
+    if bal:                                     # หางลาก (2.15): สมดุลน้ำหนักและแรงกดลูกบอล พร้อมวิธีแก้เป็นภาษาคน
+        rows = "".join(
+            f'<tr><td>{e(c["name"])}</td><td class="r">{_n(c["gross_kg"])}</td><td class="r">{_n(c["cg_x"])}</td>'
+            f'<td class="r"><b>{_n(c["ball_kg"])} ({c["ball_pct"]:.1f} %)</b></td>'
+            f'<td class="r">{_n(c["ball_need_kg"][0])}–{_n(c["ball_need_kg"][1])}</td><td class="r">{_n(c["axle_kg"])}</td>'
+            f'<td>{"อยู่ในเกณฑ์" if c["state"] == "ok" else "หัวลากถูกยก" if c["ball_kg"] < 0 else "น้อยไป" if c["state"] == "low" else "มากไป"}</td></tr>'
+            for c in bal["cases"])
+        fixes = "".join(f'<li><b>{e(q["title"])}</b><ul>' + "".join(f"<li>{e(ln)}</li>" for ln in q["lines"]
+                                                                       if "ปุ่มด้านล่าง" not in ln) + "</ul></li>"
+                        for q in bal["fixes"])
+        rules += (f'<h3>น้ำหนักและแรงกดลูกบอล</h3><p><b>{e(bal["title"])}</b> — {e(bal["text"])}</p>'
+                  f'<table><tr><th>กรณี</th><th class="r">น้ำหนักรวม (กก.)</th><th class="r">จุดศูนย์ถ่วงจากขอบหน้าพื้น (มม.)</th>'
+                  f'<th class="r">แรงกดลูกบอล (กก.)</th><th class="r">ต้องได้ (กก.)</th><th class="r">ลงชุดเพลา (กก.)</th><th>ผล</th></tr>{rows}</table>'
+                  f'<p class="note">ศูนย์ชุดเพลาอยู่ที่ {_n(bal["axle_x"])} มม. จากขอบหน้าพื้น · ลูกบอลหัวลากที่ {_n(bal["xc"])} มม. · '
+                  f'เกณฑ์ {bal["pmin"]:g}–{bal["pmax"]:g} % ของน้ำหนักรวม</p>'
+                  + (f"<ol>{fixes}</ol>" if fixes else ""))
     sec_n = 6 if res["rules"] else 5
     meas = [m for m in meta.get("measures") or [] if m.get("rows")]
     measured = ""

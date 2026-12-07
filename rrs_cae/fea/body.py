@@ -2466,6 +2466,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
            "model": {"nodes": len(X), "shells": len(m.shells), "beams": len(m.beams),
                      "dof": 6 * len(X), "mesh": s["mesh"]}}
     _calib_tags(s, cases_out, out["rules"])
+    bal = balance(s, cases_out)
+    if bal:
+        out["balance"] = bal
     wc = calib_info(s).get("weigh")
     if wc and wc.get("steel_kg_at_weigh") is not None:
         # ชั่งแล้ว แก้แบบทีหลัง: น้ำหนักที่ควรชั่งได้ = ใบชั่ง + เหล็กที่เปลี่ยน (ส่วนที่ไม่อยู่ในโมเดลคงเดิม)
@@ -2576,6 +2579,160 @@ def _program_version() -> str:
 
 
 RULE_TOL_KG = 0.05      # น้ำหนักเกินเกณฑ์ไม่เกินเท่านี้ (เศษจากการคำนวณ) ถือว่าเท่าเกณฑ์
+
+
+def _axle_range(s: dict, cases: list, pmin: float, pmax: float) -> dict | None:
+    """ช่วงตำแหน่งศูนย์ชุดเพลาของหางลากที่แรงกดลูกบอลอยู่ในช่วง pmin–pmax % ทุกกรณี (หางเปล่า บรรทุกแผ่เต็มพื้น พาเลท)
+
+    สมดุลโมเมนต์รอบศูนย์ชุดเพลา: B·(a − xc) = Ws·(a − cg) · Ws = น้ำหนักบนโครง (ไม่รวมล้อเพลา) · เกณฑ์คิดเป็น % ของน้ำหนักรวม G
+    → ตำแหน่งที่ได้สัดส่วน p: a = (Ws·cg − p·G·xc) / (Ws − p·G) · ชุดเพลาที่ไม่มีโตงเตง (หูแหนบสองจุดรับแยกกัน) เป็นค่าประมาณ"""
+    tow = s.get("tow") or {}
+    a0, xc, dx, L = float(tow["axle_x"]), float(tow["coupling_x"]), float(tow.get("hanger_dx", 0)), float(s["L"])
+    per, lo, hi = [], -1e9, 1e9
+    for c in cases:
+        t = c.get("trailer")
+        if c["key"] not in ("empty", "uniform", "pallet") or not t:
+            continue
+        ws, g, bl = float(c["total_kg"]), float(t["gross_kg"]), float(t["ball_kg"])
+        if ws <= 0 or ws - pmax / 100 * g <= 0:
+            return None
+        cg = a0 - bl * (a0 - xc) / ws
+        at = lambda p: (ws * cg - p / 100 * g * xc) / (ws - p / 100 * g)
+        per.append({"case": c["key"], "title": c.get("title", c["key"]), "cg": round(cg), "lo": round(at(pmin)), "hi": round(at(pmax)),
+                    "ball_pct": round(float(t["ball_pct"]), 1)})
+        lo, hi = max(lo, at(pmin)), min(hi, at(pmax))
+    if not per:
+        return None
+    x_min, x_max = dx + 100, L - dx - 100                       # หูแหนบต้องอยู่บนคานยาว
+    ok = lo <= hi
+    best = min(max((lo + hi) / 2, x_min), x_max)
+    return {"lo": math.ceil(lo / 5) * 5, "hi": math.floor(hi / 5) * 5, "ok": ok and x_min <= hi and lo <= x_max, "best": best,
+            "pmin": pmin, "pmax": pmax, "per": per, "a0": a0, "L": L, "x_min": x_min, "x_max": x_max,
+            "approx": not bool(tow.get("equalizer")) and dx > 0}
+
+
+def axle_range(spec: dict, res: dict) -> dict | None:
+    """ช่วงตำแหน่งชุดเพลาที่ผ่านเกณฑ์แรงกดลูกบอลของแบบ (None = ไม่ใช่หางลาก หรือไม่ได้ตั้งเกณฑ์แรงกดลูกบอล)"""
+    ru = spec.get("rules") or {}
+    if spec.get("kind") != "trailer" or not ru.get("ball_max"):
+        return None
+    return _axle_range(spec, res["cases"], float(ru.get("ball_min", BALL_MIN)), float(ru["ball_max"]))
+
+
+BAL_NAME = {"empty": "หางเปล่า", "uniform": "บรรทุกเต็ม (แผ่เต็มพื้น)", "pallet": "บรรทุกพาเลทตามที่กำหนด"}
+
+
+def _mid_txt(x: float, L: float) -> str:
+    off = x - L / 2
+    return "ตรงกึ่งกลางความยาวพื้น" if abs(off) < 1 else f'{"หลัง" if off > 0 else "หน้า"}กึ่งกลางความยาวพื้น {abs(off):,.0f} มม.'
+
+
+def balance(s: dict, cases: list) -> dict | None:
+    """หางลาก: สมดุลน้ำหนักตามยาว (น้ำหนักรวม · จุดศูนย์ถ่วง · แรงกดลูกบอล · น้ำหนักลงชุดเพลา) ทุกกรณี พร้อมคำแนะนำวิธีแก้เป็นภาษาคน
+
+    หลักคิดเดียวกับกระดานหก: ชุดเพลาเป็นจุดหมุน — น้ำหนักที่อยู่หน้าเพลากดลูกบอลลง น้ำหนักที่อยู่หลังเพลายกลูกบอลขึ้น
+    แรงกดลูกบอล B = Ws·(a − cg)/(a − xc) · ระยะตามยาววัดจากขอบหน้าของพื้น"""
+    if s.get("kind") != "trailer" or not any(c.get("trailer") for c in cases):
+        return None
+    tow, ru = s.get("tow") or {}, s.get("rules") or {}
+    judged = bool(ru.get("ball_max"))
+    pmin, pmax = float(ru.get("ball_min") or BALL_MIN), float(ru.get("ball_max") or BALL_MAX)
+    a0, xc, L = float(tow["axle_x"]), float(tow["coupling_x"]), float(s["L"])
+    dx = float(tow.get("hanger_dx", 0))
+    rng = _axle_range(s, cases, pmin, pmax)
+    rows = []
+    for key in ("empty", "uniform", "pallet"):
+        c = next((c for c in cases if c["key"] == key and c.get("trailer")), None)
+        if not c:
+            continue
+        t = c["trailer"]
+        ws, g, bl = float(c["total_kg"]), float(t["gross_kg"]), float(t["ball_kg"])
+        cg = a0 - bl * (a0 - xc) / ws if ws > 0 else a0
+        pct_ = float(t["ball_pct"])
+        # จุดศูนย์ถ่วงต้องอยู่หน้าเพลาเท่าไรจึงได้ pmin–pmax: (a − cg) = p·G·(a − xc)/Ws
+        need = [p / 100 * g * (a0 - xc) / ws if ws > 0 else 0.0 for p in (pmin, pmax)]
+        rows.append({"key": key, "name": BAL_NAME[key], "title": c.get("title", key), "sprung_kg": ws, "gross_kg": g,
+                     "payload_kg": float(c.get("payload_kg") or 0.0), "ball_kg": bl, "ball_pct": pct_, "axle_kg": float(t["axle_kg"]),
+                     "cg_x": cg, "cg_ahead": a0 - cg, "cg_ahead_need": need,
+                     "ball_need_kg": [pmin / 100 * g, pmax / 100 * g],
+                     "state": "low" if pct_ < pmin - 1e-9 else "high" if pct_ > pmax + 1e-9 else "ok"})
+    if not rows:
+        return None
+    low, high = [r for r in rows if r["state"] == "low"], [r for r in rows if r["state"] == "high"]
+    state = "ok" if not (low or high) else "mixed" if (low and high) else "low" if low else "high"
+    neg = [r for r in rows if r["ball_kg"] < 0]
+    names = lambda rs: " · ".join(f'{r["name"]} {r["ball_pct"]:.1f} %' for r in rs)
+    band = f"{pmin:g}–{pmax:g} %"
+    if state == "ok":
+        title = f"แรงกดลูกบอลอยู่ในเกณฑ์ {band} ทุกกรณี"
+        text = "น้ำหนักกดหัวลากพอดี — ลากนิ่ง ไม่ส่าย และไม่กดท้ายรถลากมากเกิน"
+    elif state == "low":
+        title = (f"หัวลากถูกยกขึ้น (แรงกดลูกบอลติดลบ) — {names(neg)}" if neg
+                 else f"แรงกดลูกบอลน้อยกว่าเกณฑ์ {band} — {names(low)}")
+        text = ("น้ำหนักอยู่ค่อนไปทางท้ายของชุดเพลามากเกินไป: " + ("หัวลากดันลูกบอลขึ้นแทนที่จะกดลง " if neg else "หัวลากเบา ")
+                + "หางจะส่ายเมื่อวิ่งเร็วและเสี่ยงหลุดจากลูกบอล — ต้องให้น้ำหนักมาอยู่หน้าเพลามากขึ้น (ย้ายชุดเพลาไปทางท้าย หรือเลื่อนของมาทางหน้า)")
+    elif state == "high":
+        title = f"แรงกดลูกบอลมากกว่าเกณฑ์ {band} — {names(high)}"
+        text = ("น้ำหนักอยู่ค่อนไปทางหน้าของชุดเพลามากเกินไป: กดท้ายรถลากยุบ ล้อหน้ารถลากเบา พวงมาลัยและเบรกแย่ลง "
+                "— ต้องให้น้ำหนักมาอยู่หน้าเพลาน้อยลง (ย้ายชุดเพลามาทางหน้า หรือเลื่อนของไปทางท้าย)")
+    else:
+        title = f"แรงกดลูกบอลไม่อยู่ในเกณฑ์ {band} — น้อยไป: {names(low)} · มากไป: {names(high)}"
+        text = "ตอนเปล่ากับตอนบรรทุก จุดศูนย์ถ่วงอยู่ห่างกันมาก ตำแหน่งชุดเพลาเดียวจึงไม่พอดีทั้งสองกรณี — ต้องปรับตำแหน่งวางของร่วมด้วย"
+    fixes = []
+    # ---- ทางแก้ 1: ย้ายชุดเพลา (แก้ได้ทุกกรณีพร้อมกัน)
+    if rng and rng["ok"]:
+        best = round(rng["best"] / 5) * 5
+        after = []
+        for r in rows:
+            b1 = r["sprung_kg"] * (best - r["cg_x"]) / (best - xc)
+            after.append({"key": r["key"], "name": r["name"], "ball_kg": b1, "ball_pct": 100 * b1 / r["gross_kg"] if r["gross_kg"] else 0.0})
+        if state != "ok":
+            d = (rng["lo"] - a0) if a0 < rng["lo"] else (rng["hi"] - a0)
+            way = "ไปทางท้าย" if best > a0 else "มาทางหน้า"
+            fixes.append({"kind": "axle", "to": best, "move": best - a0, "after": after, "lo": rng["lo"], "hi": rng["hi"],
+                          "title": f"ย้ายชุดเพลาทั้งชุด{way} {abs(best - a0):,.0f} มม.",
+                          "lines": [f"ศูนย์ชุดเพลาใหม่ห่างขอบหน้าพื้น {best:,.0f} มม. (เดิม {a0:,.0f} มม.) = {_mid_txt(best, L)}",
+                                    f"ช่วงที่ผ่านทุกกรณี: {rng['lo']:,.0f}–{rng['hi']:,.0f} มม. จากขอบหน้าพื้น (ต้องย้ายอย่างน้อย {abs(d):,.0f} มม.) — ตำแหน่งที่แนะนำคือกลางช่วง เผื่อระยะทั้งสองด้าน",
+                                    (f"หูแหนบหน้าที่ {best - dx:,.0f} มม. · หูแหนบหลังที่ {best + dx:,.0f} มม. จากขอบหน้าพื้น" if dx > 0
+                                     else "จุดยึดชุดเพลาย้ายตามศูนย์ชุดเพลา"),
+                                    "จะได้แรงกดลูกบอล: " + " · ".join(f'{q["name"]} {q["ball_pct"]:.1f} %' for q in after)
+                                    + (" (ค่าประมาณจากสมดุลโมเมนต์ — ชุดเพลาไม่มีโตงเตง)" if rng["approx"] else ""),
+                                    "ย้ายเพลาแล้วแรงในคานยาวเปลี่ยน — ต้องวิเคราะห์ใหม่ทุกครั้ง (ปุ่มด้านล่างทำให้)"]})
+        else:
+            fixes.append({"kind": "room", "lo": rng["lo"], "hi": rng["hi"], "to": a0, "after": after,
+                          "title": "ไม่ต้องแก้ — ตำแหน่งชุดเพลาใช้ได้",
+                          "lines": [f"ศูนย์ชุดเพลาอยู่ที่ {a0:,.0f} มม. จากขอบหน้าพื้น ({_mid_txt(a0, L)})",
+                                    f"ยังขยับได้โดยแรงกดลูกบอลยังผ่าน: มาทางหน้าได้อีก {max(0.0, a0 - rng['lo']):,.0f} มม. · ไปทางท้ายได้อีก {max(0.0, rng['hi'] - a0):,.0f} มม. "
+                                    f"(ช่วงที่ผ่าน {rng['lo']:,.0f}–{rng['hi']:,.0f} มม.)"]})
+    elif rng:
+        fixes.append({"kind": "none", "title": "ไม่มีตำแหน่งชุดเพลาเดียวที่ผ่านทั้งตอนหางเปล่าและตอนบรรทุก",
+                      "lines": [" · ".join(f'{BAL_NAME.get(q["case"], q["case"])}: ต้องอยู่ที่ {q["lo"]:,.0f}–{q["hi"]:,.0f} มม.' for q in rng["per"]),
+                                "ต้องปรับตำแหน่งวางของ (พาเลท) ให้จุดศูนย์ถ่วงตอนบรรทุกเข้าใกล้ตอนหางเปล่า แล้ววิเคราะห์ใหม่"]})
+    # ---- ทางแก้ 2: เลื่อนตำแหน่งวางของ (ช่วยเฉพาะตอนบรรทุกพาเลท ไม่ช่วยตอนหางเปล่า)
+    pal = next((r for r in rows if r["key"] == "pallet"), None)
+    emp = next((r for r in rows if r["key"] == "empty"), None)
+    pals = s.get("pallets") or []
+    if pal and pal["state"] != "ok" and pal["payload_kg"] > 0 and pals:
+        tgt = (pmin + pmax) / 2 / 100 * pal["gross_kg"]
+        edge = (pmin if pal["state"] == "low" else pmax) / 100 * pal["gross_kg"]
+        d_min, d_mid = [(v - pal["ball_kg"]) * (a0 - xc) / pal["payload_kg"] for v in (edge, tgt)]   # + = เลื่อนมาทางหน้า
+        fwd = d_mid > 0
+        room = (min(float(p["x"]) - float(p["a"]) / 2 for p in pals) if fwd
+                else L - max(float(p["x"]) + float(p["a"]) / 2 for p in pals))
+        way = "มาทางหน้า" if fwd else "ไปทางท้าย"
+        lines = [f"เลื่อนของทั้งหมด{way}อย่างน้อย {abs(d_min):,.0f} มม. (แนะนำ {abs(d_mid):,.0f} มม. ให้ได้ราว {(pmin + pmax) / 2:g} %)"]
+        can = room + 1 >= abs(d_min)
+        if not can:
+            lines.append(f"แต่เลื่อนได้อีกเพียง {max(0.0, room):,.0f} มม. ก็ชนขอบ{'หน้า' if fwd else 'ท้าย'}พื้น — เลื่อนของอย่างเดียวไม่พอ")
+        if emp and emp["state"] != "ok":
+            lines.append(f"ช่วยได้เฉพาะตอนบรรทุก — ตอนหางเปล่ายังไม่ผ่าน ({emp['ball_pct']:.1f} %) จึงต้องย้ายชุดเพลาอยู่ดี")
+        fixes.append({"kind": "load", "move": -d_mid, "move_min": -d_min, "ok": can and not (emp and emp["state"] != "ok"),
+                      "title": f"เลื่อนตำแหน่งวางของ (พาเลท){way}", "lines": lines})
+    return {"L": L, "xc": xc, "axle_x": a0, "hanger_dx": dx, "attach_x": float(tow.get("attach_x", 0)),
+            "unsprung_kg": float(s.get("unsprung_kg") or 0), "pmin": pmin, "pmax": pmax, "judged": judged,
+            "state": state, "title": title, "text": text, "cases": rows, "fixes": fixes,
+            "range": ({"lo": rng["lo"], "hi": rng["hi"], "ok": rng["ok"], "best": round(rng["best"] / 5) * 5, "approx": rng["approx"]}
+                      if rng else None)}
 
 
 def _rule_row(rows, what, value, limit, unit, lower=None, note="", key="", src=None):

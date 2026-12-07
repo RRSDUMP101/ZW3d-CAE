@@ -304,6 +304,7 @@ const FEA = (() => {
     } else body = dlgResult(a);
     const foot = a ? `${a.changes.length && a.spec ? `<button class="btn" data-dlg="apply">${icon("refresh")}ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>` : ""}
         ${a.work && (a.work.rows.length || a.work.moves.length) ? `<button class="btn ghost" data-dlg="print">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button>` : ""}
+        ${a.changes.length && a.text ? `<button class="btn ghost" data-dlg="copy" title="คัดลอกสรุปทางแก้เป็นข้อความ ส่งผู้เขียนแบบทางไลน์หรืออีเมล">${icon("list")}คัดลอกส่งผู้เขียนแบบ</button>` : ""}
         ${a.after.status === "fail" ? `<button class="btn ghost" data-dlg="edit">${icon("body")}แก้ค่าแบบ / ข้อกำหนดเอง</button>` : ""}
         <button class="btn ghost" data-dlg="close">ปิด</button>`
       : `<button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
@@ -313,10 +314,175 @@ const FEA = (() => {
       ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
     const nb = $(".dlg-body", box);
     if (nb && a) nb.scrollTop = 0; else if (nb) nb.scrollTop = keepScroll;
-    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint,
+    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice,
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
+  }
+  /* ---------- รูปประกอบคำแนะนำ: วาดด้วย SVG ใช้ชั้นสี sk-* (หน้าต่างผู้ช่วยและใบสั่งงานใช้ชุดเดียวกัน) ---------- */
+  const SK_CSS = `.sk{width:100%;height:auto;display:block}.sk text{font-size:11px;fill:#16202a;font-family:inherit}.sk .sk-ink{stroke:#16202a;fill:none}.sk .sk-body{fill:#e8ecf1;stroke:#16202a}
+    .sk .sk-old{stroke:#86909b;fill:none;stroke-dasharray:5 4}.sk .sk-oldf{fill:#86909b}.sk .sk-new{stroke:#b3261e;fill:#f9e1df}.sk .sk-newl{stroke:#b3261e;fill:none}.sk .sk-newf{fill:#b3261e;font-weight:700}
+    .sk .sk-dim{stroke:#1667c7;fill:none}.sk .sk-dimf{fill:#1667c7}.sk .sk-mid{stroke:#55606c;stroke-dasharray:8 3 2 3;fill:none}.sk .sk-hole{fill:#fff;stroke:#16202a}.sk .sk-okband{fill:#24704a;opacity:.55}.sk .sk-okf{fill:#24704a}.sk .sk-okl{stroke:#24704a;fill:none;stroke-dasharray:6 4}.sk .sk-oks{stroke:#24704a;fill:none}`;
+  const arrow = (x1, x2, y, cls = "sk-dim") => {                 // เส้นบอกระยะมีหัวลูกศรสองข้าง
+    const d = x2 > x1 ? 1 : -1, a = 6;
+    return `<path class="${cls}" stroke-width="1.2" d="M${x1},${y}H${x2}M${x1 + d * a},${y - 3.5}L${x1},${y}L${x1 + d * a},${y + 3.5}M${x2 - d * a},${y - 3.5}L${x2},${y}L${x2 - d * a},${y + 3.5}"/>`;
+  };
+  // หางลากมองจากด้านข้าง: พื้น หัวลาก ชุดเพลาเดิม (เส้นประ) และใหม่ (แดง) พร้อมระยะที่ต้องวัด
+  function skAxle(d) {
+    const pad = 70, W = 720, sc = (W - 2 * pad) / (d.L - d.xc), X = x => pad + (x - d.xc) * sc, yF = 96, back = d.a1 > d.a0;
+    const wheel = (x, cls) => `<circle class="${cls}" cx="${X(x)}" cy="${yF + 42}" r="20" stroke-width="2"/><circle class="${cls}" cx="${X(x)}" cy="${yF + 42}" r="4" stroke-width="1.5"/>
+      <path class="${cls}" stroke-width="1.5" d="M${X(x)},${yF + 10}V${yF + 38}"/>`;
+    const hang = (x, cls) => (d.dx > 0 ? [-1, 1].map(k => `<path class="${cls}" stroke-width="1.5" d="M${X(x + k * d.dx) - 5},${yF + 10}h10l-5,9z"/>`).join("") : "");
+    const mid = d.L / 2, off = d.a1 - mid;
+    return `<svg class="sk" viewBox="0 0 ${W} 222" role="img" aria-label="ตำแหน่งชุดเพลาเดิมและใหม่ มองจากด้านข้าง">
+      ${d.lo != null && d.hi >= d.lo ? `<rect class="sk-okband" x="${X(d.lo)}" y="${yF - 9}" width="${Math.max(2, (d.hi - d.lo) * sc)}" height="7"/>
+        <text class="sk-okf" x="${X(d.hi) + 5}" y="${yF - 14}">ช่วงที่แรงกดลูกบอลผ่าน ${n0(d.lo)}–${n0(d.hi)}</text>` : ""}
+      <rect class="sk-body" x="${X(0)}" y="${yF}" width="${d.L * sc}" height="10" stroke-width="1.5"/>
+      <path class="sk-ink" stroke-width="3" d="M${X(d.xc)},${yF + 12}L${X(Math.max(d.attach, 0))},${yF + 8}"/><circle class="sk-body" cx="${X(d.xc)}" cy="${yF + 12}" r="6" stroke-width="1.5"/>
+      <text x="${X(d.xc)}" y="${yF + 34}" text-anchor="middle">ลูกบอลหัวลาก</text>
+      <text x="${X(0) + 4}" y="${yF - 14}">◀ ขอบหน้าพื้น (0)</text><text x="${X(d.L)}" y="${yF + 26}" text-anchor="end">ขอบท้าย (${n0(d.L)}) ▶</text>
+      <path class="sk-mid" stroke-width="1" d="M${X(mid)},${yF - 44}V${yF + 22}"/><text x="${X(mid) - 5}" y="${yF - 36}" text-anchor="end">กึ่งกลางพื้น ${n0(mid)}</text>
+      ${hang(d.a0, "sk-old")}${wheel(d.a0, "sk-old")}${hang(d.a1, "sk-newl")}${wheel(d.a1, "sk-newl")}
+      <text class="sk-oldf" x="${X(d.a0)}" y="${yF + 80}" text-anchor="middle">เดิม ${n0(d.a0)}</text>
+      <text class="sk-newf" x="${X(d.a1)}" y="${yF + 80}" text-anchor="middle">ใหม่ ${n0(d.a1)}</text>
+      ${arrow(X(0), X(d.a1), 22)}<path class="sk-dim" stroke-width="1" d="M${X(0)},16V${yF}M${X(d.a1)},16V${yF}"/>
+      <text class="sk-dimf" x="${(X(0) + X(d.a1)) / 2}" y="16" text-anchor="middle" font-weight="700">ศูนย์ชุดเพลาใหม่ห่างขอบหน้าพื้น ${n0(d.a1)} มม.</text>
+      ${Math.abs(off) > 1 ? `${arrow(X(mid), X(d.a1), 46)}<text class="sk-dimf" x="${Math.max(X(mid), X(d.a1)) + 6}" y="50">${off > 0 ? "หลัง" : "หน้า"}กึ่งกลาง ${n0(Math.abs(off))} มม.</text>` : ""}
+      ${arrow(X(d.a0), X(d.a1), yF + 104, "sk-newl")}<text class="sk-newf" x="${(X(d.a0) + X(d.a1)) / 2}" y="${yF + 120}" text-anchor="middle">ย้าย${back ? "ไปทางท้าย" : "มาทางหน้า"} ${n0(Math.abs(d.a1 - d.a0))} มม. ${back ? "▶" : "◀"}</text></svg>`;
+  }
+  /* ---------- หางลาก: น้ำหนักและแรงกดลูกบอล (2.15) — กรณีที่แสดง รูปด้านข้าง แถบเทียบเกณฑ์ และวิธีแก้ ---------- */
+  // กรณีโหลดบนจอ → แถวสมดุลน้ำหนักที่ตรงกัน (กรณีวิ่งบนถนนใช้การบรรทุกเดียวกันตอนจอดนิ่ง) · ภาพรวม = กรณีที่ห่างเกณฑ์มากสุด
+  function balRow(B, key) {
+    const pin = st.view.bal && st.view.bal.at === key ? st.view.bal.k : null;      // ผู้ใช้เลือกกรณีในแผงเอง (ใช้จนกว่าจะเปลี่ยนกรณีโหลดบนภาพ)
+    const want = pin || (key === ENV || !key ? null : key.startsWith("pallet") ? "pallet" : key === "empty" ? "empty" : key.startsWith("uniform") ? "uniform" : null);
+    const hit = want && B.cases.find(x => x.key === want);
+    if (hit) return hit;
+    const dev = r => (r.ball_pct < B.pmin ? B.pmin - r.ball_pct : r.ball_pct > B.pmax ? r.ball_pct - B.pmax : -1);
+    return B.cases.slice().sort((a, b) => dev(b) - dev(a) || b.payload_kg - a.payload_kg)[0];
+  }
+  const balSay = (B, r) => (r.state === "ok" ? "อยู่ในเกณฑ์" : r.ball_kg < 0 ? "หัวลากถูกยก" : r.state === "low" ? "น้อยไป" : "มากไป");
+  function skBalance(B, r) {
+    const pad = 84, W = 660, sc = (W - 2 * pad) / (B.L - B.xc), X = x => pad + (x - B.xc) * sc, yF = 112, a0 = B.axle_x;
+    const bad = r.state !== "ok", up = r.ball_kg < 0, fc = bad ? "sk-newf" : "sk-okf", lc = bad ? "sk-newl" : "sk-oks";
+    const fx = (B.fixes || []).find(q => q.kind === "axle"), rg = B.range;
+    const vArr = (x, y1, y2, cls, wd = 2.4) => { const d = y2 > y1 ? 1 : -1; return `<path class="${cls}" stroke-width="${wd}" d="M${x},${y1}V${y2}M${x - 6},${y2 - d * 9}L${x},${y2}L${x + 6},${y2 - d * 9}"/>`; };
+    const wheel = (x, cls) => `<circle class="${cls}" cx="${X(x)}" cy="${yF + 42}" r="20" stroke-width="2"/><circle class="${cls}" cx="${X(x)}" cy="${yF + 42}" r="4" stroke-width="1.5"/><path class="${cls}" stroke-width="1.5" d="M${X(x)},${yF + 10}V${yF + 38}"/>`;
+    const cg = Math.min(Math.max(r.cg_x, 0), B.L), xg = X(cg), tg = Math.min(Math.max(xg, 150), W - 150);
+    const ah = r.cg_ahead, back = fx && fx.to > a0;
+    return `<svg class="sk big" viewBox="0 0 ${W} 246" role="img" aria-label="น้ำหนัก จุดศูนย์ถ่วง แรงกดลูกบอล และน้ำหนักลงชุดเพลา มองจากด้านข้าง">
+      ${rg && rg.ok ? `<rect class="sk-okband" x="${X(rg.lo)}" y="${yF + 10}" width="${Math.max(3, (rg.hi - rg.lo) * sc)}" height="6"/>` : ""}
+      <rect class="sk-body" x="${X(0)}" y="${yF}" width="${B.L * sc}" height="10" stroke-width="1.5"/>
+      <path class="sk-ink" stroke-width="3" d="M${X(B.xc)},${yF + 12}L${X(Math.max(B.attach_x, 0))},${yF + 8}"/><circle class="sk-body" cx="${X(B.xc)}" cy="${yF + 12}" r="6" stroke-width="1.5"/>
+      <text x="${X(0) + 6}" y="${yF + 32}">◀ ขอบหน้าพื้น (0)</text><text x="${X(B.L)}" y="${yF + 32}" text-anchor="end">ขอบท้าย (${n0(B.L)}) ▶</text>
+      ${fx ? wheel(fx.to, "sk-okl") : ""}${wheel(a0, "sk-ink")}<path class="sk-ink" stroke-width="1" d="M${X(a0) - 30},${yF + 63}h60"/>
+      <path class="sk-mid" stroke-width="1" d="M${X(a0)},${yF - 30}V${yF}"/>
+      ${vArr(xg, 36, yF - 3, "sk-ink", 3)}<circle class="sk-hole" cx="${xg}" cy="${yF + 5}" r="6" stroke-width="1.5"/><path class="sk-ink" stroke-width="1.5" d="M${xg - 6},${yF + 5}h12M${xg},${yF - 1}v12"/>
+      <text x="${tg}" y="13" text-anchor="middle" font-weight="700">น้ำหนักบนโครง ${n0(r.sprung_kg)} กก.</text>
+      <text x="${tg}" y="28" text-anchor="middle">จุดศูนย์ถ่วงห่างขอบหน้าพื้น ${n0(r.cg_x)} มม.</text>
+      ${Math.abs(ah) > 1 ? `${arrow(xg, X(a0), yF - 20, lc)}<text class="${fc}" x="${Math.max(xg, X(a0)) + 7}" y="${yF - 16}">จุดศูนย์ถ่วงอยู่${ah > 0 ? "หน้า" : "หลัง"}เพลา ${n0(Math.abs(ah))} มม.</text>` : ""}
+      ${up ? vArr(X(B.xc), yF + 2, yF - 44, lc) : vArr(X(B.xc), yF - 46, yF + 2, lc)}
+      <text x="6" y="${yF - 84}">แรงกดลูกบอล</text>
+      <text class="${fc}" x="6" y="${yF - 68}" font-weight="700" style="font-size:14px">${n0(r.ball_kg)} กก. (${f(r.ball_pct, 1)} %)</text>
+      <text class="${fc}" x="6" y="${yF - 53}">${up ? "▲ หัวลากถูกยกขึ้น" : bad ? (r.state === "low" ? "▼ กดน้อยไป" : "▼ กดมากไป") : "▼ อยู่ในเกณฑ์"}</text>
+      <text x="${X(a0) + (fx && back ? 24 : fx ? -24 : 0)}" y="${yF + 80}" text-anchor="${fx ? (back ? "end" : "start") : "middle"}">ลงชุดเพลา <tspan font-weight="700">${n0(r.axle_kg)} กก.</tspan> · ศูนย์เพลาที่ ${n0(a0)}</text>
+      ${fx ? `${arrow(X(a0), X(fx.to), yF + 100, "sk-okl")}<text class="sk-okf" x="${(X(a0) + X(fx.to)) / 2}" y="${yF + 118}" text-anchor="middle" font-weight="700">แนะนำ: ย้ายเพลา${back ? "ไปทางท้าย" : "มาทางหน้า"} ${n0(Math.abs(fx.move))} มม. → ที่ ${n0(fx.to)} ${back ? "▶" : "◀"}</text>` : ""}</svg>`;
+  }
+  function balHtml(r) {
+    const B = r.balance;
+    if (!B) return "";
+    const row = balRow(B, st.view.case), ok = B.state === "ok";
+    const lo = Math.min(-5, Math.floor(Math.min(...B.cases.map(c => c.ball_pct)) / 5) * 5 - 5), hi = Math.max(25, Math.ceil(Math.max(...B.cases.map(c => c.ball_pct)) / 5) * 5 + 5);
+    const P = v => Math.min(100, Math.max(0, (v - lo) / (hi - lo) * 100));
+    const rows = B.cases.map(c => `<tr class="pick ${c.key === row.key ? "on" : ""}" data-bal-case="${c.key}" title="กดเพื่อดูกรณีนี้ในรูป">
+        <td><b>${esc(c.name)}</b> <span class="tag ${c.state === "ok" ? "pass" : "fail"}">${balSay(B, c)}</span><br><small>น้ำหนักรวม ${n0(c.gross_kg)} กก. · ลงชุดเพลา ${n0(c.axle_kg)} กก.</small></td>
+        <td class="bal-trk"><div class="trk"><i class="band" style="left:${P(B.pmin)}%;width:${P(B.pmax) - P(B.pmin)}%"></i>${lo < 0 ? `<i class="zero" style="left:${P(0)}%"></i>` : ""}<i class="dot ${c.state === "ok" ? "ok" : "bad"}" style="left:${P(c.ball_pct)}%"></i></div></td>
+        <td class="bal-val"><b class="${c.state === "ok" ? "ok" : "bad"}">${f(c.ball_pct, 1)} %</b> <span>${n0(c.ball_kg)} กก.</span><br><small>ต้องได้ ${n0(c.ball_need_kg[0])}–${n0(c.ball_need_kg[1])} กก.</small></td></tr>`).join("");
+    const fixes = (B.fixes || []).map((q, i) => `<li class="${q.kind}${q.kind === "load" && !q.ok ? " weak" : ""}"><b>${esc(q.title)}</b>${q.kind === "axle" ? ` <span class="tag pass">แก้ได้ทุกกรณี</span>` : q.kind === "load" && !q.ok ? ` <span class="tag warn">อย่างเดียวไม่พอ</span>` : ""}
+        <ul>${q.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+        ${q.kind === "axle" ? `<div class="bal-btns"><button class="btn" data-bal-axle="${q.to}" ${st.busy ? "disabled" : ""}>${icon("refresh")}ย้ายเพลาในแบบเป็น ${n0(q.to)} มม. แล้ววิเคราะห์ใหม่</button>
+          <button class="btn ghost" data-fea="adv" ${st.busy ? "disabled" : ""} title="ผู้ช่วยย้ายเพลาและแก้ชิ้นส่วนอื่นที่ไม่ผ่านให้ครบในคราวเดียว">${icon("help")}ให้ผู้ช่วยแก้ทั้งแบบให้ผ่าน</button>
+          <button class="btn ghost" data-fea-fix="tow.axle_x">${icon("body")}แก้ตำแหน่งชุดเพลาเอง</button></div>` : ""}
+        ${q.kind === "load" ? `<div class="bal-btns"><button class="btn ghost" data-bal-pal>${icon("body")}แก้ตำแหน่งวางของ (พาเลท)</button></div>` : ""}</li>`).join("");
+    return `<div class="pg-sec bal" data-bal>
+      <h3>น้ำหนักและแรงกดลูกบอล ${B.judged ? tag(ok ? "pass" : "fail") : `<span class="tag info">ไม่ได้ตั้งเกณฑ์</span>`}</h3>
+      <div class="bal-verdict ${ok ? "pass" : "fail"}"><b>${esc(B.title)}</b><span>${esc(B.text)}</span></div>
+      <div class="bal-grid">
+        <div class="bal-sk"><div class="seg">${B.cases.map(c => `<button data-bal-case="${c.key}" class="${c.key === row.key ? "on" : ""}">${esc(c.name)}</button>`).join("")}</div>
+          ${skBalance(B, row)}
+          <p class="note">รูปมองจากด้านข้าง · ระยะวัดจากขอบหน้าของพื้น (ด้านหัวลาก) ไปทางท้าย หน่วย มม.${B.range && B.range.ok ? ` · <b class="ok">แถบเขียวใต้พื้น</b> = ช่วงตำแหน่งศูนย์ชุดเพลาที่ผ่านทุกกรณี (${n0(B.range.lo)}–${n0(B.range.hi)})` : ""}
+            · กรณีนี้จุดศูนย์ถ่วงต้องอยู่<b>หน้าเพลา ${n0(row.cg_ahead_need[0])}–${n0(row.cg_ahead_need[1])} มม.</b> จึงได้แรงกดลูกบอล ${f(B.pmin, 0)}–${f(B.pmax, 0)} %</p></div>
+        <div class="bal-side">
+          <table class="fea-tbl bal-tbl"><thead><tr><th>กรณี</th><th>เทียบเกณฑ์ ${f(B.pmin, 0)}–${f(B.pmax, 0)} % <small>(แถบเขียว)</small></th><th>แรงกดลูกบอล</th></tr></thead><tbody>${rows}</tbody></table>
+          <p class="note"><b>อ่านอย่างไร:</b> หางลากเหมือนกระดานหก มีชุดเพลาเป็นจุดหมุน — น้ำหนักที่อยู่<b>หน้าเพลา</b>กดลูกบอลลง น้ำหนักที่อยู่<b>หลังเพลา</b>ยกลูกบอลขึ้น
+            · แรงกดลูกบอลคิดเป็น % ของน้ำหนักรวม (รวมล้อ เพลา แหนบ ${n0(B.unsprung_kg)} กก.) · ค่าติดลบ = หัวลากถูกยกขึ้น</p></div>
+      </div>
+      <div class="bal-fix"><h4>${ok ? "สรุป" : "วิธีแก้ (เรียงจากที่ได้ผลแน่นอนที่สุด)"}</h4><ol>${fixes}</ol></div></div>`;
+  }
+  async function balAxle(to) {
+    if (!st.spec || st.busy || !(to > 0) || !(await takeForm())) return;
+    if (formBody()) closeCmd();
+    st.spec.tow = { ...(st.spec.tow || {}), axle_x: to }; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; keep();
+    log(`ย้ายศูนย์ชุดเพลาในแบบเป็น ${n0(to)} มม. จากขอบหน้าพื้น กำลังวิเคราะห์ใหม่`, "o");
+    run(false);
+  }
+  // หน้าตัดเดิม → ใหม่: ชิ้นที่คงไว้สีเทา ชิ้นที่เพิ่ม/เปลี่ยนสีแดง พร้อมความลึกรวม
+  function skSection(d) {
+    const box = q => { const m = q.dims, w = q.kind === "pipe" ? m.d : q.kind === "flat" ? m.t : (m.b ?? m.h), hh = q.kind === "pipe" ? m.d : m.h;
+      return q.rot ? { w: hh, h: w, q } : { w, h: hh, q }; };
+    const ext = ps => { const b = ps.map(box); return { b, y0: Math.min(...b.map(r => r.q.dy - r.w / 2)), y1: Math.max(...b.map(r => r.q.dy + r.w / 2)),
+      z0: Math.min(...b.map(r => r.q.dz - r.h / 2)), z1: Math.max(...b.map(r => r.q.dz + r.h / 2)) }; };
+    const A = ext(d.old), B = ext(d.new), span = Math.max(A.z1 - A.z0, B.z1 - B.z0, A.y1 - A.y0, B.y1 - B.y0, 1), sc = 96 / span;
+    const draw = (E, cx, isNew) => E.b.map(r => { const cls = isNew && !r.q.kept ? "sk-new" : isNew ? "sk-body" : "sk-body", t = (r.q.dims.t || 3) * sc,
+        x = cx + (r.q.dy - (E.y0 + E.y1) / 2) * sc - r.w * sc / 2, y = 70 - (r.q.dz - (E.z0 + E.z1) / 2) * sc - r.h * sc / 2;
+      return r.q.kind === "pipe" ? `<circle class="${cls}" cx="${x + r.w * sc / 2}" cy="${y + r.h * sc / 2}" r="${r.w * sc / 2}" stroke-width="1.5"/>`
+        : `<rect class="${cls}" x="${x}" y="${y}" width="${r.w * sc}" height="${r.h * sc}" stroke-width="1.5"/>${r.q.kind === "box" && r.w * sc > 3 * t ? `<rect class="sk-hole" x="${x + t}" y="${y + t}" width="${r.w * sc - 2 * t}" height="${r.h * sc - 2 * t}" stroke-width=".8"/>` : ""}`; }).join("");
+    const depth = (E, cx) => { const hpx = (E.z1 - E.z0) * sc, x = cx + (E.y1 - E.y0) * sc / 2 + 12;
+      return `<path class="sk-dim" stroke-width="1" d="M${x - 4},${70 - hpx / 2}h8M${x - 4},${70 + hpx / 2}h8M${x},${70 - hpx / 2}V${70 + hpx / 2}"/><text class="sk-dimf" x="${x + 6}" y="74">ลึก ${f(E.z1 - E.z0, 0)}</text>`; };
+    return `<svg class="sk sk-sec" viewBox="0 0 360 150" role="img" aria-label="หน้าตัดเดิมและหน้าตัดใหม่">
+      <text x="80" y="12" text-anchor="middle">เดิม</text><text class="sk-newf" x="260" y="12" text-anchor="middle">ใหม่</text>
+      ${draw(A, 80, false)}${depth(A, 80)}<text x="170" y="76" text-anchor="middle" font-size="18">→</text>${draw(B, 260, true)}${depth(B, 260)}
+      <text x="180" y="144" text-anchor="middle">มองตามแนวยาวของชิ้น · บน = ด้านพื้น · สีแดง = ชิ้นที่เปลี่ยน/เพิ่ม (มม.)</text></svg>`;
+  }
+  // ผังคานขวางมองจากด้านบน: เส้นแดง = เส้นที่เพิ่ม/จัดใหม่ พร้อมระยะจากขอบหน้าพื้น
+  function skPlan(p) {
+    const sc = 680 / p.L, H = Math.min(150, p.W * sc), X = x => 20 + x * sc, isNew = x => p.new.includes(x), sy = H / p.W;
+    return `<svg class="sk" viewBox="0 0 720 ${Math.round(H + 86)}" role="img" aria-label="ผังตำแหน่งคานขวาง มองจากด้านบน">
+      <rect class="sk-body" x="20" y="60" width="680" height="${H}" stroke-width="1.5"/>
+      ${[-1, 1].map(k => `<path class="sk-ink" stroke-width="3" opacity=".5" d="M${X(p.x0)},${60 + (p.W + k * p.rails) / 2 * sy}H${X(p.x1)}"/>`).join("")}
+      ${(p.old || []).filter(x => !p.cross.includes(x)).map(x => `<path class="sk-old" stroke-width="1.2" d="M${X(x)},60V${60 + H}"/>`).join("")}
+      ${p.cross.map(x => `<path class="${isNew(x) ? "sk-newl" : "sk-ink"}" stroke-width="${isNew(x) ? 2.5 : 1.3}" d="M${X(x)},60V${60 + H}"/>
+        <text class="${isNew(x) ? "sk-newf" : ""}" transform="translate(${X(x) + 4},54) rotate(-60)">${n0(x)}</text>`).join("")}
+      <text x="20" y="${H + 76}">◀ ขอบหน้าพื้น (0)</text><text x="700" y="${H + 76}" text-anchor="end">ขอบท้าย (${n0(p.L)}) ▶</text>
+      <text x="360" y="${H + 76}" text-anchor="middle">แดง = คานที่เพิ่ม/ตำแหน่งใหม่ · เส้นประเทา = ตำแหน่งเดิมที่เลิกใช้ · เส้นนอน = คานยาว</text></svg>`;
+  }
+  const skDraw = d => (!d ? "" : d.type === "axle" ? skAxle(d) : d.type === "section" ? skSection(d) : d.type === "plan" ? skPlan(d) : "");
+  // การ์ดทางแก้หนึ่งข้อ: ทำอะไร → รูป → ตำแหน่ง/ขนาด → ทำไม → ผลที่ได้ → วิธีตรวจ → เหล็กที่ใช้
+  function fixCard(x, a) {
+    const d = x.detail || {}, fin = Object.fromEntries((a.items || []).map(q => [q.id, q.after]));
+    const res = (x.steps || []).map(s => {
+      const end = fin[s.id];
+      if (s.lower != null && s.value) return `<li><b>${esc(s.what)}</b> จาก ${f(s.value[0], 1)} ${esc(s.unit)} เป็น <b>${f(s.value[1], 1)} ${esc(s.unit)}</b> (เกณฑ์ ${f(s.lower, 0)}–${f(s.limit, 0)} ${esc(s.unit)})</li>`;
+      return `<li><b>${esc(s.what)}</b> ${s.util[1] < s.util[0] ? "ลดจาก" : ""} ${upct(s.util[0])} % ${s.util[1] < s.util[0] ? "เหลือ" : "→"} <b>${upct(s.util[1])} %</b> ของเกณฑ์${end && end.util < s.util[1] - 0.02 ? ` · เมื่อแก้ครบทุกข้อเหลือ <b>${upct(end.util)} %</b>` : ""}</li>`; }).join("");
+    const rows = (d.rows || []).filter(r => r.kg > 0);
+    return `<li class="${x.kind === "trim" ? "trim" : ""}">
+      <div class="fx-h"><b>${esc(x.part)}</b>${x.kind === "trim" ? ` <span class="tag info">ลดน้ำหนัก</span>` : ""}</div>
+      <p class="fx-what">${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</p>
+      <div class="fx-ft"><span class="from">${esc(x.from)}</span><span class="arr">→</span><span class="to">${esc(x.to)}</span>${x.sec ? `<code title="รหัสหน้าตัดในโปรแกรม">${esc(x.sec)}</code>` : ""}</div>
+      ${d.draw ? `<div class="fx-sk ${d.draw.type}">${skDraw(d.draw)}</div>` : ""}
+      <dl class="fx-dl">
+        ${(d.where || []).length ? `<dt>ตำแหน่ง / ขนาด</dt><dd><ul>${d.where.map(w => `<li>${esc(w)}</li>`).join("")}</ul></dd>` : ""}
+        ${(d.why || []).filter(Boolean).length ? `<dt>ทำไมต้องแก้</dt><dd><ul>${d.why.filter(Boolean).map(w => `<li>${esc(w)}</li>`).join("")}</ul></dd>` : (x.why ? `<dt>ทำไมต้องแก้</dt><dd>${esc(x.why)}</dd>` : "")}
+        ${res ? `<dt>ผลที่ได้ (คำนวณยืนยันแล้ว)</dt><dd><ul>${res}</ul></dd>` : ""}
+        ${d.check ? `<dt>วิธีตรวจหลังทำ</dt><dd>${esc(d.check)}</dd>` : ""}
+        ${rows.length ? `<dt>เหล็กที่ใช้</dt><dd><ul>${rows.map(r => `<li><b>${esc(r.sec)}</b> ${r.qty} ท่อน × ${n0(r.len)} มม. ≈ ${f(r.kg, 1)} กก. — ${esc(r.action)}</li>`).join("")}</ul></dd>` : ""}
+      </dl></li>`;
+  }
+  async function copyAdvice() {
+    const t = (st.adv && st.adv.text) || "";
+    if (!t) return;
+    try { await navigator.clipboard.writeText(t); }
+    catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
+    toast("คัดลอกสรุปทางแก้แล้ว — วางในไลน์หรืออีเมลถึงผู้เขียนแบบได้เลย", 4000);
   }
   function dlgResult(a) {
     const b = a.before, af = a.after, dk = af.body_kg - b.body_kg, fb = a.fallback, items = a.items || [];
@@ -333,12 +499,9 @@ const FEA = (() => {
         <div><small>รายการไม่ผ่าน</small><b>${b.fails} → ${af.fails}</b></div>
         <div><small>น้ำหนักโครง</small><b>${n0(b.body_kg)} → ${n0(af.body_kg)} กก.</b><small>${dk >= 0 ? "+" : ""}${n0(dk)} กก.</small></div>
         <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? f(b.min_sf, 2) : "—"} → ${af.min_sf ? f(af.min_sf, 2) : "—"}</b></div></div>`;
-    if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4><ol class="fixes">${a.changes.map(x => `<li class="${x.kind === "trim" ? "trim" : ""}">
-        <div class="fx-h"><b>${esc(x.part)}</b>${x.kind === "trim" ? ` <span class="tag info">ลดน้ำหนัก</span>` : ""}</div>
-        <div class="fx-ft"><span class="from">${esc(x.from)}</span><span class="arr">→</span><span class="to">${esc(x.to)}</span></div>
-        <p>${esc(x.how || "เปลี่ยนเป็น")} <b>${esc(x.to)}</b>${x.sec ? ` <code>${esc(x.sec)}</code>` : ""}</p>
-        ${(x.steps || []).length ? `<ul class="fx-why">${x.steps.map(s => s.lower != null && s.value ? `<li><b>${esc(s.what)}</b> จาก ${f(s.value[0], 1)} ${esc(s.unit)} เป็น ${f(s.value[1], 1)} ${esc(s.unit)} (เกณฑ์ ${f(s.lower, 0)}–${f(s.limit, 0)} ${esc(s.unit)})</li>` : `<li>${s.util[1] < s.util[0] ? `ช่วย <b>${esc(s.what)}</b> ลดจาก ${upct(s.util[0])} % เหลือ ${upct(s.util[1])} % ของเกณฑ์` : `<b>${esc(s.what)}</b> ${upct(s.util[0])} % → ${upct(s.util[1])} % ของเกณฑ์`}</li>`).join("")}</ul>`
-          : `<p class="fx-why1"><small>เพราะ ${esc(x.why)}</small></p>`}</li>`).join("")}</ol>`;
+    if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4>
+      <p class="note fx-ref">ระยะตามยาวทุกค่า <b>วัดจากขอบหน้าของพื้น (ด้าน${st.spec && st.spec.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย</b> หน่วย มม. — ตรงกับช่องในฟอร์มและใบสั่งงานช่าง</p>
+      <ol class="fixes">${a.changes.map(x => fixCard(x, a)).join("")}</ol>`;
     if (items.length) h += `<h4>${a.changes.length ? "2." : "1."} รายการตรวจที่เกี่ยวข้อง ก่อน → หลังแก้</h4>
       <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ก่อนแก้</th><th>หลังแก้</th><th>แก้ด้วย / สาเหตุที่เหลือ</th><th></th></tr></thead><tbody>
       ${items.map(x => { const k = x.after || x.before; return `<tr class="${x.after && x.after.status === "fail" ? "left" : ""}"><td><b>${esc(x.label)}</b> — ${esc(x.what)}<br><small>${esc(caseName(k))}</small></td>
@@ -2093,6 +2256,8 @@ const FEA = (() => {
       if (i % stepS) return;
       g.beginPath(); g.moveTo(px[n], py[n]); g.lineTo(px[n] - 6, py[n] + 11); g.lineTo(px[n] + 6, py[n] + 11); g.closePath(); g.fill(); g.stroke();
     });
+    let balLg = true;                                        // แผงคำอธิบายสีมีขนาดแล้วตอนวางป้ายหรือยัง
+    const BL = st.res.balance, balOn = !!BL && !v.hide.bal && !playing && !pick, used = [];   // ป้ายที่วางแล้ว (กันป้ายทับกัน)
     if (pick) {
       const a = SP(...foc.pin), txt = `ชิ้นที่เลือก: ${v.pickLabel}`;
       g.font = "600 13px 'IBM Plex Sans Thai', sans-serif";
@@ -2100,7 +2265,7 @@ const FEA = (() => {
       g.globalAlpha = 1; g.strokeStyle = HLC; g.lineWidth = 2;
       g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(bx + tw / 2, by); g.stroke();
       g.fillStyle = "#fff"; g.beginPath(); g.arc(a[0], a[1], 6, 0, 7); g.fill(); g.lineWidth = 3; g.stroke();
-      g.fillStyle = HLC; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 24, 4) : g.rect(bx, by, tw, 24); g.fill();
+      g.fillStyle = HLC; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 24, 4) : g.rect(bx, by, tw, 24); g.fill(); used.push([bx, by, tw, 24]);
       g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "left"; g.fillText(txt, bx + 8, by + 12.5);
     }
     // หมุดชี้จุดที่ค่าสูงสุด
@@ -2113,12 +2278,12 @@ const FEA = (() => {
       g.fillStyle = "#fff"; g.beginPath(); g.arc(mk.x, mk.y, 5, 0, 7); g.fill(); g.stroke();
       g.fillStyle = F.util && mk.val > 1 ? "#b3261e" : "#16202a";
       g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 22, 3) : g.rect(bx, by, tw, 22); g.fill();
-      g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(txt, bx + 7, by + 11.5);
+      g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(txt, bx + 7, by + 11.5); used.push([bx, by, tw, 22]);
     }
     // ตัวตัดสินไม่ใช่ความเค้น (ระยะยุบ/แอ่น หรือข้อกำหนดน้ำหนัก): สีบนภาพเป็นสีเขียวได้ทั้งที่แบบไม่ผ่าน จึงต้องบอกบนภาพ
     const R = st.res, gov = isEnv ? R.worst : ((R.cases.find(x => x.key === v.case) || {}).worst || null);
     const govs = [gov, ...(isEnv ? R.rules.filter(k => k.status === "fail" && !(gov && gov.kind === "rule" && gov.what === k.what)) : [])]
-      .filter(k => k && k.kind !== "stress" && (k.status === "fail" || k.status === "marginal"));
+      .filter(k => k && k.kind !== "stress" && (k.status === "fail" || k.status === "marginal") && !(balOn && k.kind === "rule" && /ลูกบอล/.test(k.what)));
     if (govs.length && !playing) {
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif"; g.textBaseline = "middle"; g.textAlign = "left";
       let row = 0;
@@ -2137,8 +2302,63 @@ const FEA = (() => {
         } else row++;                                        // ข้อกำหนดน้ำหนัก: ป้ายมุมบนซ้าย
         g.fillStyle = col;
         g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 22, 3) : g.rect(bx, by, tw, 22); g.fill();
-        g.fillStyle = "#fff"; g.fillText(txt, bx + 7, by + 11.5);
+        g.fillStyle = "#fff"; g.fillText(txt, bx + 7, by + 11.5); used.push([bx, by, tw, 22]);
       });
+    }
+    // หางลาก: น้ำหนักและแรงกดลูกบอลบนภาพ — ลูกศรแรงที่ลูกบอล จุดศูนย์ถ่วง ชุดเพลา และตำแหน่งเพลาที่แนะนำ (2.15)
+    if (balOn) {
+      const br = balRow(BL, v.case), tn = (M.supports.tow || []).find(q => String(q[1]).includes("ลูกบอล"));
+      const zc = tn ? X[3 * tn[0] + 2] : 0, uv = SV(0, 0, 1), ul = Math.hypot(uv[0], uv[1]) / zoom;
+      const ux = ul > 0.2 ? uv[0] / (ul * zoom) : 0, uy = ul > 0.2 ? uv[1] / (ul * zoom) : -1, flatV = ul <= 0.2;   // มองจากบนตรง ๆ: ไม่มีทิศขึ้นลง
+      const bad = br.state !== "ok", colB = bad ? "#b3261e" : "#1c7a4a", INK = "#16202a", fxA = (BL.fixes || []).find(q => q.kind === "axle");
+      g.font = "600 12px 'IBM Plex Sans Thai', sans-serif"; g.textBaseline = "middle"; g.textAlign = "left"; g.setLineDash([]);
+      // ลูกศรแรงที่จุด p ยาว len: above = อยู่เหนือจุด · toP = หัวลูกศรชี้เข้าหาจุด → คืนปลายด้านไกล (ที่วางป้าย)
+      const force = (p, len, above, toP, col, dash) => {
+        const k = above ? 1 : -1, far = [p[0] + ux * len * k, p[1] + uy * len * k], hd = toP ? p : far, tl = toP ? far : p;
+        g.strokeStyle = "#fff"; g.lineWidth = 5; g.beginPath(); g.moveTo(tl[0], tl[1]); g.lineTo(hd[0], hd[1]); g.stroke();
+        g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 2.6; if (dash) g.setLineDash([6, 4]);
+        g.beginPath(); g.moveTo(tl[0], tl[1]); g.lineTo(hd[0], hd[1]); g.stroke(); g.setLineDash([]);
+        if (flatV) { g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill(); return [p[0], p[1] - 14 * k]; }
+        const dxh = (hd[0] - tl[0]) / len, dyh = (hd[1] - tl[1]) / len;
+        g.beginPath(); g.moveTo(hd[0], hd[1]); g.lineTo(hd[0] - dxh * 11 - dyh * 6, hd[1] - dyh * 11 + dxh * 6); g.lineTo(hd[0] - dxh * 11 + dyh * 6, hd[1] - dyh * 11 - dxh * 6); g.closePath(); g.fill();
+        return far;
+      };
+      const lgEl = off ? null : $("#feaLegend"), cvr = lgEl && cv.getBoundingClientRect(), lgr = lgEl && lgEl.offsetHeight > 20 ? lgEl.getBoundingClientRect() : null;
+      if (lgr) used.push([lgr.left - cvr.left, lgr.top - cvr.top, lgr.width, lgr.height]);
+      balLg = !!lgr || !lgEl;
+      const hits = (x, y, tw) => used.some(q => x < q[0] + q[2] + 4 && x + tw + 4 > q[0] && y < q[1] + q[3] + 3 && y + 25 > q[1]);
+      // ป้าย: วางใกล้ปลายลูกศรที่สุดที่ไม่ทับป้ายอื่น/แผงคำอธิบายสี (เลื่อนขึ้นลงก่อน แล้วค่อยเลื่อนข้าง) — เลื่อนไกลมีเส้นโยง
+      const plate = (a, txt, col, above) => {
+        const tw = g.measureText(txt).width + 14, x0 = a[0] - tw / 2, y0 = above ? a[1] - 26 : a[1] + 4, cand = [];
+        for (let ky = -8; ky <= 8; ky++) for (let kx = -12; kx <= 12; kx++)
+          cand.push([kx * 28, ky * 26, Math.abs(kx) * 18 + Math.abs(ky) * 26 + ((ky > 0) === above && ky ? 10 : 0)]);
+        cand.sort((p, q) => p[2] - q[2]);
+        let bx = Math.min(Math.max(x0, 6), w - tw - 6), by = Math.min(Math.max(y0, 6), h - 28);
+        for (const [dx, dy] of cand) {
+          const x = x0 + dx, y = y0 + dy;
+          if (x >= 6 && x <= w - tw - 6 && y >= 6 && y <= h - 28 && !hits(x, y, tw)) { bx = x; by = y; break; }
+        }
+        if (Math.hypot(bx - x0, by - y0) > 30) { g.strokeStyle = col; g.lineWidth = 1.2; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(Math.min(Math.max(a[0], bx + 8), bx + tw - 8), by + (by > a[1] ? 0 : 22)); g.stroke(); }
+        g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 22, 3) : g.rect(bx, by, tw, 22); g.fill();
+        g.fillStyle = "#fff"; g.fillText(txt, bx + 7, by + 11.5); used.push([bx, by, tw, 22]);
+      };
+      const BSH = { empty: "หางเปล่า", uniform: "บรรทุกเต็ม", pallet: "พาเลท" };
+      const pB = SP(BL.xc, 0, zc), pA = SP(BL.axle_x, 0, zc), pG = SP(Math.min(Math.max(br.cg_x, 0), BL.L), 0, 0);
+      // จุดศูนย์ถ่วง: น้ำหนักบนโครงกดลงที่จุดนี้
+      const eG = force(pG, 84, true, true, INK);
+      g.fillStyle = "#fff"; g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.arc(pG[0], pG[1], 5.5, 0, 7); g.fill(); g.stroke();
+      plate(eG, `น้ำหนักบนโครง ${n0(br.sprung_kg)} กก. ▼`, INK, true);
+      // ชุดเพลา: น้ำหนักลงล้อ
+      const eA = force(pA, 40, false, false, INK);
+      plate(eA, `ลงเพลา ${n0(br.axle_kg)} กก.`, INK, false);
+      // ลูกบอล: กดลง (ปกติ) หรือถูกยกขึ้น (ติดลบ)
+      const eB = force(pB, 50, true, br.ball_kg >= 0, colB);
+      plate(eB, `${br.key !== v.case ? `${BSH[br.key] || br.name}: ` : ""}แรงกดลูกบอล ${n0(br.ball_kg)} กก. (${f(br.ball_pct, 1)} %) ${bad ? "✕" : "✓"}`, colB, true);
+      if (fxA) {                                              // ตำแหน่งชุดเพลาที่แนะนำ
+        const pN = SP(fxA.to, 0, zc), eN = force(pN, 66, false, false, "#1c7a4a", true);
+        g.fillStyle = "#fff"; g.strokeStyle = "#1c7a4a"; g.lineWidth = 2; g.beginPath(); g.arc(pN[0], pN[1], 5, 0, 7); g.fill(); g.stroke();
+        plate(eN, `แนะนำ: ย้ายเพลามาที่ ${n0(fxA.to)} มม.`, "#1c7a4a", false);
+      }
     }
     if (off) return;
     proj = { px, py, F, nn, C, X, isEnv, bseg, M };
@@ -2152,6 +2372,8 @@ const FEA = (() => {
            <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 || F.disp ? 2 : 0)}</span><span>${f(F.max, F.max < 10 || F.disp ? 2 : 0)}</span></div><small>${F.disp ? "ยุบลงเทียบจุดรองรับ ไม่คูณตัวคูณแรงกระแทก · " : ""}${note}</small>`;
     }
     if (playing) redraw();
+    else if (!balLg) { if ((draw.retry = (draw.retry || 0) + 1) <= 2) redraw(); }   // วาดครั้งแรกแผงคำอธิบายสียังว่าง: วาดอีกรอบให้ป้ายหลบแผง (ไม่เกิน 2 รอบ)
+    else draw.retry = 0;
   }
 
   /* ค่าใต้เมาส์: จุดต่อของแผ่น (ภายใน 12 px) และคานที่ใกล้ที่สุด (ภายใน 12 px) — ค่าที่หนักกว่าแสดงก่อน
@@ -2384,7 +2606,7 @@ const FEA = (() => {
           ${c.max_dz_live != null && c.max_dz_at ? `<tr class="gauge"><td><b>ไดอัลเกจที่จุดนี้ควรอ่านได้</b><br><small>วัดของจริงที่ x ${n0(c.max_dz_at[0])} · y ${n0(c.max_dz_at[1])} มม.: <b>ตั้งเกจเป็นศูนย์ตอนตัวรถเปล่า</b> (ยังไม่วางของ) ขาเกจยึดพื้นโรงงาน แล้ววางของ —
             เกจอ่านเฉพาะส่วนที่ของทำให้ยุบเพิ่ม ไม่รวมที่ยุบจากน้ำหนักตัวรถเอง · ตรงกับค่าโปรแกรมในตารางเทียบผลวัด ("เทียบพื้น/โครงวัดที่ไม่ขยับ")</small></td>
             <td class="num" data-fea-maxdz-live>${dzTxt(c.max_dz_live_range, c.max_dz_live, c.max_dz_mode, false)}</td></tr>` : ""}</tbody></table>
-        ${c.trailer ? `<div class="infobar">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b> · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.</div>` : ""}
+        ${c.trailer ? `<div class="${r.balance && c.factor === 1 && (c.trailer.ball_pct < r.balance.pmin || c.trailer.ball_pct > r.balance.pmax) ? "failbar" : "infobar"}">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b>${c.trailer.ball_kg < 0 ? " — หัวลากถูกยก" : ""} · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.${r.balance ? ` <button class="btn sm ghost" data-bal-go>ดูรูปและวิธีแก้</button>` : ""}</div>` : ""}
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     const view = `<div class="fea-view">
@@ -2399,6 +2621,7 @@ const FEA = (() => {
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
         </div>
         <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() && st.cad.grp.includes("box") ? `<button class="chip ${v.hide.box ? "off" : ""}" data-fea-part="box" title="ตู้ในแบบ (ผนัง หลังคา ประตู เสา) แสดงแบบโปร่งให้เห็นโครงล่าง — ผนังข้างที่ติ๊กคิดเป็นโครงสร้างอยู่ในการคำนวณ ส่วนอื่นคิดเป็นน้ำหนักรอบขอบพื้น">ตู้</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
+          ${r.balance ? `<button class="chip ${v.hide.bal ? "off" : ""}" data-fea-part="bal" title="ลูกศรและป้ายบนภาพ: จุดศูนย์ถ่วง แรงกดลูกบอล น้ำหนักลงชุดเพลา และตำแหน่งเพลาที่แนะนำ">น้ำหนัก / แรงกดลูกบอล</button>` : ""}
           ${v.pick && v.focus ? `<button class="chip pickon" data-fea-unpick title="เลิกเลือกชิ้น กลับไปดูทั้งคัน">✕ ${esc(v.pickLabel)} · แสดงทั้งหมด</button>` : ""}
           <label class="chk" style="margin-left:auto"><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label></div>
         ${s.cad && r.cad_changed ? `<div class="warnbar cadnote">แก้แบบหลังนำเข้าแล้ว — ภาพจาก ZW3D ยังเป็นรูปเดิมในไฟล์ ${cadOn() ? "<b>ไม่รวมส่วนที่แก้ในโปรแกรม</b> · กด \"โมเดลคำนวณ\" เพื่อดูแบบที่ใช้ตัดสินผล" : "จึงแสดง <b>โมเดลคำนวณ</b> ซึ่งเป็นแบบที่ใช้ตัดสินผล"} · แก้ใน ZW3D แล้วนำเข้าไฟล์ใหม่เพื่อดูรูปทรงจริงของแบบที่แก้</div>`
@@ -2429,7 +2652,7 @@ const FEA = (() => {
         · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
     // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
     return head + impHtml() + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
-      + assistHtml(r) + stats + over;
+      + balHtml(r) + assistHtml(r) + stats + over;
   }
 
   // ภาพ 3 มิติอยู่นอกจอ (จอแคบ ภาพเรียงอยู่ใต้คำตอบ): เลื่อนให้เห็น
@@ -2522,6 +2745,7 @@ const FEA = (() => {
       .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px}
       .warn{background:#fbefd9;border-left:5px solid #b06d06;padding:6px 10px;margin:8px 0}
       .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:40px} .sign div{border-top:1px solid #16202a;padding-top:4px;text-align:center}
+      ${SK_CSS}
       @media print{body{margin:0} .noprint{display:none} tr{break-inside:avoid}}</style></head><body>
       <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
       <div class="head"><div><h1>ใบสั่งงานช่าง — ${a.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบก่อนผลิต"}</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
@@ -2529,8 +2753,12 @@ const FEA = (() => {
       <div class="warn"><b>ผลหลังทำตามใบนี้: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
         ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}
         <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล" เพื่อออกเลขรายงานคำนวณของแบบที่แก้</div>
-      <h2>1. สิ่งที่ต้องทำ</h2><table><tr><th>ชิ้นส่วน</th><th>ของเดิม</th><th>สิ่งที่ต้องทำ</th><th>เพราะ</th></tr>
-        ${a.changes.map(x => `<tr><td>${esc(x.part)}</td><td>${esc(x.from)}</td><td>${esc(x.how || "เปลี่ยนเป็น")} <b>${esc(x.to)}</b></td><td>${esc(x.why)}</td></tr>`).join("")}</table>
+      <h2>1. สิ่งที่ต้องทำ</h2><p class="note">ระยะตามยาววัดจากขอบหน้าของพื้น (ด้าน${s.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย หน่วย มม.</p>
+        <table><tr><th>ข้อ</th><th>ชิ้นส่วน</th><th>สิ่งที่ต้องทำ และตำแหน่ง</th><th>วิธีตรวจหลังทำ</th></tr>
+        ${a.changes.map((x, i) => { const d = x.detail || {}; return `<tr><td>${i + 1}</td><td><b>${esc(x.part)}</b><br><small>เดิม: ${esc(x.from)}</small></td>
+          <td><b>${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</b>${(d.where || []).length ? `<ul style="margin:3px 0 0;padding-left:16px">${d.where.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+          ${d.draw && d.draw.type === "section" ? `<div style="max-width:300px">${skDraw(d.draw)}</div>` : ""}</td><td>${esc(d.check || "")}</td></tr>
+          ${d.draw && d.draw.type === "axle" ? `<tr><td></td><td colspan="3"><small>รูปข้อ ${i + 1} — มองจากด้านข้าง (หน่วย มม.)</small>${skDraw(d.draw)}</td></tr>` : ""}`; }).join("")}</table>
       <h2>2. รายการตัดเหล็ก (รวมราว ${n0(w.total_kg)} กก.)</h2>${workTable(w)}<p class="note">${WORK_NOTE}</p>
       <h2>3. ผังตำแหน่งคานขวาง (มองจากด้านบน ระยะจากหน้า มม.)</h2>${svg}
       <p class="note">เส้นตั้ง = คานขวาง ${p.cross.length} เส้น${p.new.length ? ` · <b style="color:#b3261e">เส้นประสีแดง = คานที่ต้องเพิ่ม ${p.new.length} เส้น</b>` : ""} · เส้นนอนหนา = คานยาว</p>
@@ -2623,6 +2851,10 @@ const FEA = (() => {
                    ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
+    $$("[data-bal-case]", pg).forEach(b => b.onclick = () => { st.view.bal = { k: b.dataset.balCase, at: st.view.case }; renderDocs(); });
+    $$("[data-bal-axle]", pg).forEach(b => b.onclick = () => balAxle(+b.dataset.balAxle));
+    $$("[data-bal-go]", pg).forEach(b => b.onclick = () => showView("[data-bal]"));
+    $$("[data-bal-pal]", pg).forEach(b => b.onclick = () => { openCmd("feaspec"); const el = $("#cmdBody [data-pallets]"); if (el) { const d = el.closest("details"); if (d) d.open = true; el.scrollIntoView({ block: "center" }); el.focus(); } });
     $$("[data-measrun]", pg).forEach(b => b.onclick = () => measRun(+b.dataset.measrun));
     $$("[data-measph]", pg).forEach(b => b.onclick = () => { const id = +b.dataset.measph; st.meas.ph = st.meas.ph === id ? null : id; renderDocs(); if (st.meas.ph) showView(".mph-panel"); });
     phWire(pg);

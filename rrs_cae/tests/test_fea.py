@@ -1979,7 +1979,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.14")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.15")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2368,6 +2368,124 @@ _tleft = [x for x in tadv["items"] if x["after"] and x["after"]["status"] == "fa
 ok("ผู้ช่วย (หางลาก): รายการที่ยังไม่ผ่านขึ้นก่อน และบอกสาเหตุที่เหลือ",
    all(tadv["items"].index(x) < len(_tleft) for x in _tleft) and all(x["hint"] for x in _tleft),
    str([(x["label"], x["hint"][:40]) for x in _tleft]))
+
+# ------------------------------------------------------------------ 2.15 คำแนะนำของผู้ช่วยละเอียด: ตำแหน่งที่วัดได้ เหตุผล วิธีตรวจ
+print("\n[2.15] คำแนะนำละเอียดสำหรับผู้ใช้และผู้เขียนแบบ: ตำแหน่ง · เหตุผล · วิธีตรวจ · ช่วงตำแหน่งเพลา")
+_tn = body.normalize({"kind": "trailer", "mesh": 120})
+_ar = assist.axle_range(_tn, _rd)
+ok("ช่วงตำแหน่งเพลาของหางลากตั้งต้น: มีช่วงที่ผ่านทุกกรณี อยู่ท้ายตำแหน่งเดิม",
+   bool(_ar) and _ar["ok"] and _ar["a0"] < _ar["lo"] < _ar["hi"] and len(_ar["per"]) == 3, str({k: _ar.get(k) for k in ("lo", "hi", "a0")}))
+_bp = lambda r: [c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] in ("empty", "uniform", "pallet")]
+_r_in = body.analyze({"kind": "trailer", "mesh": 120, "tow": {"axle_x": (_ar["lo"] + _ar["hi"]) / 2}}, detail=False, bounds=False)
+_r_lo = body.analyze({"kind": "trailer", "mesh": 120, "tow": {"axle_x": _ar["lo"] - 80}}, detail=False, bounds=False)
+ok("ย้ายเพลาไปกลางช่วงที่บอก: แรงกดลูกบอลผ่านทุกกรณีจริง · หน้าขอบล่าง 80 มม. มีกรณีต่ำกว่า 10 %",
+   all(10.0 <= v <= 15.0 for v in _bp(_r_in)) and min(_bp(_r_lo)) < 10.0,
+   f"{[round(v, 1) for v in _bp(_r_in)]} / {[round(v, 1) for v in _bp(_r_lo)]}")
+_ah = assist._axle_hint(_ar, True)
+ok("บันทึกเมื่อย้ายเพลาเองไม่ได้: บอกช่วงตำแหน่งจากขอบหน้าพื้น ทิศ และระยะที่ต้องย้าย",
+   f'{_ar["lo"]:,.0f}–{_ar["hi"]:,.0f} มม. จากขอบหน้าพื้น' in _ah and "ไปทางท้ายอย่างน้อย" in _ah and "กึ่งกลางความยาวพื้น" in _ah, _ah)
+_axd = axle["detail"]
+_ax1 = tadv["spec"]["tow"]["axle_x"]
+ok("ผู้ช่วย (หางลาก) ย้ายเพลา: บอกระยะจากขอบหน้าพื้น เทียบกึ่งกลางพื้น หูแหนบ และอยู่ในช่วงที่ผ่าน",
+   f"ห่างขอบหน้าพื้น {_ax1:,.0f} มม." in _axd["where"][0] and "กึ่งกลางความยาวพื้น" in _axd["where"][1]
+   and any("หูแหนบหน้า" in w for w in _axd["where"]) and "ไปทางท้าย" in _axd["what"]
+   and _axd["draw"]["type"] == "axle" and _axd["draw"]["a1"] == _ax1 and _axd["draw"]["lo"] <= _ax1 <= _axd["draw"]["hi"],
+   str(_axd["where"][:2]) + str({k: _axd["draw"].get(k) for k in ("a0", "a1", "lo", "hi")}))
+_axr = assist.axle_range(tadv["spec"], body.analyze(tadv["spec"], detail=False, bounds=False))
+ok("ย้ายเพลา: ตำแหน่งที่แนะนำอยู่ราวกลางช่วงที่ผ่านของแบบสุดท้าย (เผื่อระยะทั้งสองด้าน)",
+   _axr["ok"] and _axr["lo"] + 0.2 * (_axr["hi"] - _axr["lo"]) <= _ax1 <= _axr["hi"] - 0.2 * (_axr["hi"] - _axr["lo"]),
+   f'{_ax1:,.0f} ใน {_axr["lo"]:,.0f}–{_axr["hi"]:,.0f}')
+ok("ย้ายเพลา: ผลบอกแรงกดลูกบอลครบ 3 กรณี ก่อน → หลัง ค่าหลังอยู่ในเกณฑ์",
+   len(axle["steps"]) == 3 and all(q["value"][0] < 10.0 <= q["value"][1] <= 15.0 for q in axle["steps"]),
+   str([(q["id"], q["value"]) for q in axle["steps"]]))
+_tr = assist.advise({"kind": "trailer", "mesh": 120}, mode="retrofit", max_runs=8)
+_bn = [n for n in _tr["notes"] if "ลูกบอล" in n]
+ok("เสริมของที่ผลิตแล้ว (หางลาก): ไม่ย้ายเพลาเอง · บันทึกแรงกดลูกบอลรวมเป็นข้อเดียว บอกตำแหน่งที่ต้องย้ายและตำแหน่งแนะนำ",
+   _tr["spec"]["tow"]["axle_x"] == _tn["tow"]["axle_x"] and len(_bn) == 1 and "จากขอบหน้าพื้น" in _bn[0]
+   and "ไปทางท้ายอย่างน้อย" in _bn[0] and "แนะนำกลางช่วง" in _bn[0] and "ตัดย้ายหูแหนบ" in _bn[0], str(_bn)[:240])
+ok("ย้ายเพลา: บอกเหตุผลเป็นภาษาคน และวิธีตรวจหลังทำ (วัดระยะ + ชั่งแรงกดลูกบอล)",
+   any("หัวลากถูกยก" in w for w in _axd["why"]) and f"{_ax1:,.0f} มม." in _axd["check"] and "ชั่งแรงกดลูกบอล" in _axd["check"])
+ok("ทุกทางแก้ (ดั้มพ์โครงบาง + หางลาก): มีสิ่งที่ต้องทำ ตำแหน่ง/ขนาด และวิธีตรวจ",
+   all(c["detail"]["what"] and c["detail"]["where"] and c["detail"]["check"] for c in adv["changes"] + tadv["changes"]),
+   str([(c["part"], bool(c["detail"]["where"]), bool(c["detail"]["check"])) for c in adv["changes"] + tadv["changes"]]))
+_secs = [c for c in adv["changes"] + tadv["changes"] if (c["detail"]["draw"] or {}).get("type") == "section"]
+ok("เปลี่ยนหน้าตัด: มีข้อมูลวาดหน้าตัดเดิม → ใหม่ ชิ้นใหม่ถูกทำเครื่องหมาย และมีรายการเหล็กของข้อนั้น",
+   _secs and all(c["detail"]["draw"]["old"] and any(not q["kept"] for q in c["detail"]["draw"]["new"]) and c["detail"]["rows"]
+                 and c["detail"]["kg"] > 0 for c in _secs), str([(c["part"], c["detail"]["kg"]) for c in _secs]))
+_pl = next((c for c in adv["changes"] + fadv["changes"] if (c["detail"]["draw"] or {}).get("type") == "plan"), None)
+ok("เพิ่ม/จัดคานขวาง: บอกตำแหน่งทุกเส้นจากขอบหน้าพื้น และมีผังตำแหน่ง",
+   _pl is not None and "ศูนย์คานห่างขอบหน้าพื้น" in _pl["detail"]["where"][1] and len(_pl["detail"]["draw"]["cross"]) >= 2
+   and set(_pl["detail"]["draw"]["new"]) <= set(_pl["detail"]["draw"]["cross"]), str(_pl and _pl["detail"]["where"][1])[:160])
+ok("ข้อความสรุปส่งผู้เขียนแบบ: ครบทุกข้อ มีตำแหน่ง เหตุผล ผล และวิธีตรวจ",
+   all(f'{i}. {c["part"]}:' in tadv["text"] for i, c in enumerate(tadv["changes"], 1)) and "วัดจากขอบหน้าของพื้น (ด้านหัวลาก)" in tadv["text"]
+   and "ทำไม:" in tadv["text"] and "ตรวจ:" in tadv["text"] and "ผล:" in tadv["text"] and "ด้านหัวรถ" in adv["text"], tadv["text"][:160])
+ok("คำอธิบายปัญหาเป็นภาษาคน: แรงกดลูกบอล ท้ายตก พื้นยุบ ความเค้น",
+   "หัวลากถูกยก" in assist._why_plain({"id": "rule|ball_empty", "what": "x", "lower": 10.0, "limit": 15.0})
+   and "ท้ายหางตก" in assist._why_plain({"id": "rail|tail_drop", "what": "คานยาว — ท้ายตก"})
+   and "ยุบเป็นแอ่ง" in assist._why_plain({"id": "floor|floor_sag", "what": "แผ่นพื้น — พื้นยุบ"})
+   and "จุดคราก" in assist._why_plain({"id": "cross|beam", "what": "คานขวาง — ความเค้นรวม", "unit": "MPa"}))
+
+print("\n[2.15] หางลาก: น้ำหนักและแรงกดลูกบอล — สมดุลน้ำหนักทุกกรณี และวิธีแก้เป็นภาษาคน")
+_bl = _rd["balance"]
+_bc = {c["key"]: c for c in _bl["cases"]}
+_tc = {c["key"]: c for c in _rd["cases"]}
+ok("ผลวิเคราะห์หางลากมีสมดุลน้ำหนักครบ 3 กรณี ตรงกับแรงกดลูกบอลของแต่ละกรณี",
+   set(_bc) == {"empty", "uniform", "pallet"}
+   and all(abs(_bc[k]["ball_kg"] - _tc[k]["trailer"]["ball_kg"]) < 1e-6 and abs(_bc[k]["gross_kg"] - _tc[k]["trailer"]["gross_kg"]) < 1e-6
+           for k in _bc), str(sorted(_bc)))
+ok("สมดุลโมเมนต์: แรงกดลูกบอล = น้ำหนักบนโครง × ระยะจุดศูนย์ถ่วงหน้าเพลา ÷ ระยะลูกบอลถึงเพลา · ลงเพลา = น้ำหนักรวม − ลูกบอล",
+   all(abs(c["sprung_kg"] * c["cg_ahead"] / (_bl["axle_x"] - _bl["xc"]) - c["ball_kg"]) < 0.5
+       and abs(c["gross_kg"] - c["ball_kg"] - c["axle_kg"]) < 1e-6 and abs(c["cg_x"] + c["cg_ahead"] - _bl["axle_x"]) < 1e-6
+       for c in _bl["cases"]), str([(c["key"], round(c["cg_x"]), round(c["cg_ahead"])) for c in _bl["cases"]]))
+ok("หางลากตั้งต้น: บอกตรง ๆ ว่าหัวลากถูกยก (แรงกดติดลบ) และจุดศูนย์ถ่วงอยู่หลังเพลา",
+   _bl["state"] == "low" and "หัวลากถูกยก" in _bl["title"] and all(c["state"] == "low" and c["cg_ahead"] < 0 for c in _bl["cases"])
+   and "ท้ายของชุดเพลา" in _bl["text"], _bl["title"])
+_fa = next(q for q in _bl["fixes"] if q["kind"] == "axle")
+ok("วิธีแก้ข้อ 1: ย้ายชุดเพลาไปทางท้าย บอกตำแหน่งจากขอบหน้าพื้น ระยะที่ย้าย หูแหนบ ช่วงที่ผ่าน และผลที่จะได้",
+   _bl["fixes"][0] is _fa and _fa["move"] > 0 and abs(_fa["to"] - _bl["axle_x"] - _fa["move"]) < 1e-6
+   and _fa["lo"] <= _fa["to"] <= _fa["hi"] and "ไปทางท้าย" in _fa["title"]
+   and f'ห่างขอบหน้าพื้น {_fa["to"]:,.0f} มม.' in _fa["lines"][0] and "กึ่งกลางความยาวพื้น" in _fa["lines"][0]
+   and any("หูแหนบหน้า" in ln for ln in _fa["lines"]) and any("จะได้แรงกดลูกบอล" in ln for ln in _fa["lines"]),
+   _fa["title"] + " | " + _fa["lines"][0])
+_rf = body.analyze({"kind": "trailer", "mesh": 120, "tow": {"axle_x": _fa["to"]}}, detail=False, bounds=False)
+_bf = _rf["balance"]
+_pf = {c["key"]: c["ball_pct"] for c in _bf["cases"]}
+ok("ย้ายเพลาตามที่แนะนำแล้ววิเคราะห์ใหม่: แรงกดลูกบอลผ่านทุกกรณี และตรงกับที่บอกล่วงหน้า (±0.3 จุด %)",
+   _bf["state"] == "ok" and all(abs(q["ball_pct"] - _pf[q["key"]]) < 0.3 for q in _fa["after"])
+   and _bf["fixes"][0]["kind"] == "room" and "ไม่ต้องแก้" in _bf["fixes"][0]["title"],
+   str([(q["key"], round(q["ball_pct"], 1), round(_pf[q["key"]], 1)) for q in _fa["after"]]))
+_fl = next((q for q in _bl["fixes"] if q["kind"] == "load"), None)
+ok("วิธีแก้ข้อ 2: เลื่อนพาเลทมาทางหน้า — บอกระยะ และบอกตรง ๆ ว่าอย่างเดียวไม่พอ (ชนขอบหน้า · หางเปล่ายังไม่ผ่าน)",
+   _fl is not None and _fl["move"] < 0 and not _fl["ok"] and "มาทางหน้า" in _fl["title"]
+   and any("ชนขอบหน้าพื้น" in ln for ln in _fl["lines"]) and any("หางเปล่ายังไม่ผ่าน" in ln for ln in _fl["lines"]), str(_fl and _fl["lines"]))
+# เลื่อนของอย่างเดียวพอ: หางเปล่าผ่านอยู่แล้ว พาเลทวางท้ายเกินไป
+_sp = {"kind": "trailer", "mesh": 120, "tow": {"axle_x": _fa["to"]},
+       "pallets": [{"kg": 1600, "x": 2600, "a": 1200, "b": 1000}, {"kg": 1600, "x": 4800, "a": 1200, "b": 1000}]}
+_rp = body.analyze(_sp, detail=False, bounds=False)
+_flp = next((q for q in _rp["balance"]["fixes"] if q["kind"] == "load"), None)
+_pp = {c["key"]: c for c in _rp["balance"]["cases"]}
+ok("พาเลทวางค่อนท้าย (หางเปล่าผ่าน): แนะนำเลื่อนของมาทางหน้า ทำได้จริง",
+   _pp["empty"]["state"] == "ok" and _pp["pallet"]["state"] == "low" and _flp is not None and _flp["ok"] and _flp["move"] < 0,
+   str(_flp and (_flp["move"], _flp["lines"])))
+if _flp:
+    _sp2 = copy.deepcopy(_sp)
+    for _p in _sp2["pallets"]:
+        _p["x"] += _flp["move"]
+    _rp2 = body.analyze(_sp2, detail=False, bounds=False)
+    _b2 = {c["key"]: c["ball_pct"] for c in _rp2["balance"]["cases"]}["pallet"]
+    ok("เลื่อนพาเลทตามระยะที่แนะนำแล้ววิเคราะห์ใหม่: แรงกดลูกบอลกรณีพาเลทอยู่ราวกลางเกณฑ์ (12.5 ± 0.5 %)",
+       abs(_b2 - 12.5) < 0.5, f"{_b2:.2f} %")
+_rh = body.analyze({"kind": "trailer", "mesh": 120, "tow": {"axle_x": 4300}}, detail=False, bounds=False)["balance"]
+ok("เพลาอยู่ท้ายเกินไป: บอกว่าแรงกดมากไป และแนะนำย้ายเพลามาทางหน้า",
+   _rh["state"] == "high" and "มากกว่าเกณฑ์" in _rh["title"] and _rh["fixes"][0]["kind"] == "axle" and _rh["fixes"][0]["move"] < 0
+   and "มาทางหน้า" in _rh["fixes"][0]["title"], _rh["title"])
+ok("กระบะดั้มพ์/พื้นเรียบ ไม่มีข้อมูลแรงกดลูกบอล · assist.axle_range ใช้สูตรเดียวกับตัววิเคราะห์",
+   "balance" not in body.analyze({"kind": "flat", "mesh": 150}, detail=False, bounds=False) and assist.axle_range is body.axle_range
+   and _bl["range"]["lo"] == _ar["lo"] and _bl["range"]["hi"] == _ar["hi"])
+from rrs_cae.fea import report as _rep215
+_h215 = _rep215.html(_rd)
+ok("รายงานคำนวณหางลาก: มีตารางน้ำหนักและแรงกดลูกบอล และวิธีแก้",
+   "น้ำหนักและแรงกดลูกบอล" in _h215 and "หัวลากถูกยก" in _h215 and "ย้ายชุดเพลาทั้งชุดไปทางท้าย" in _h215)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

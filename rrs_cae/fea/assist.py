@@ -729,6 +729,228 @@ def worklist(before: dict, after: dict) -> dict:
     return {"rows": rows, "moves": moves, "plan": plan, "total_kg": round(sum(r["kg"] for r in rows), 1)}
 
 
+# ---------------------------------------------------------------- คำอธิบายทางแก้สำหรับผู้ใช้และผู้เขียนแบบ (2.15)
+def _why_plain(step: dict) -> str:
+    """ปัญหาของรายการตรวจเป็นภาษาคน — ทำไมต้องแก้"""
+    part, _, key = str(step.get("id", "")).partition("|")
+    what = str(step.get("what", ""))
+    label = what.split(" — ")[0]
+    if key.startswith("ball"):
+        lo, hi = step.get("lower"), step.get("limit")
+        rng = f" (เกณฑ์ {lo:g}–{hi:g} % ของน้ำหนักรวม)" if lo is not None and hi is not None else ""
+        return ("แรงกดลูกบอล = น้ำหนักที่หัวลากกดลงบนลูกบอลของรถลาก" + rng + " · น้อยไปหรือติดลบ = หัวลากถูกยก "
+                "หางส่ายและหลุดจากลูกบอลได้ · มากไป = ท้ายรถลากยุบ พวงมาลัยเบา")
+    if key == "tail_drop":
+        return ("ท้ายหางตกเมื่อบรรทุก (ปลายท้ายยุบลงจากแนวหัวลาก–เพลา) มากเกินเกณฑ์ — ท้ายต่ำจนเสี่ยงครูดพื้น "
+                "และบอกว่าคานยาวช่วงท้ายเพลาแข็งไม่พอ")
+    if key == "floor_sag":
+        return "แผ่นพื้นยุบเป็นแอ่งระหว่างคานขวางมากเกินเกณฑ์ — ช่องระหว่างคานกว้างไป หรือแผ่นพื้นบางไป"
+    if key in ("tare", "gross") or part == "rule" and "น้ำหนัก" in what:
+        return f"{what.split(' — ')[-1]} เกินเกณฑ์ที่ตั้งไว้ในข้อกำหนด"
+    unit = step.get("unit", "")
+    if unit == "MPa" or key in ("beam", "vm"):
+        return (f"{label}: ความเค้นเกินค่าที่ยอมให้ (จุดคราก ÷ ค่าความปลอดภัย) — ชิ้นรับแรงดัดไม่พอ "
+                "ใช้ไปนาน ๆ อาจโก่งค้างหรือร้าวที่รอยเชื่อม")
+    if unit == "มม.":
+        return f"{label}: แอ่น/ยุบมากเกินเกณฑ์ — ชิ้นแข็งไม่พอ"
+    return f"{what} เกินเกณฑ์"
+
+
+def _at(x: float, L: float) -> str:
+    """ตำแหน่งตามยาวเทียบกึ่งกลางความยาวพื้น"""
+    off = x - L / 2
+    return "ตรงกึ่งกลางความยาวพื้น" if abs(off) < 1 else f'{"หลัง" if off > 0 else "หน้า"}กึ่งกลางความยาวพื้น {abs(off):,.0f} มม.'
+
+
+def _piece_where(dy: float, dz: float) -> str:
+    """ตำแหน่งชิ้นเสริมเทียบชิ้นหลัก เป็นคำที่ช่างและผู้เขียนแบบเข้าใจ"""
+    if dz < -1e-6 and abs(dy) < 1e-6:
+        return f"เชื่อมใต้ท้องชิ้นหลักตลอดแนว (ศูนย์ชิ้นเสริมต่ำกว่าศูนย์ชิ้นหลัก {-dz:g} มม.)"
+    if dz > 1e-6 and abs(dy) < 1e-6:
+        return f"เชื่อมบนชิ้นหลักตลอดแนว (ศูนย์ชิ้นเสริมสูงกว่าศูนย์ชิ้นหลัก {dz:g} มม.)"
+    if abs(dz) < 1e-6 and abs(dy) > 1e-6:
+        return f"ประกบข้างชิ้นหลักตลอดแนว (ศูนย์สองชิ้นห่างกันด้านข้าง {abs(dy):g} มม.)"
+    return _pos(dy, dz)
+
+
+def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None, rng: dict | None = None) -> dict:
+    """รายละเอียดของทางแก้หนึ่งข้อ: ทำอะไร ที่ไหน (ระยะอ้างอิงที่วัดได้) ทำไม และตรวจอย่างไร
+
+    ระยะตามยาว (x) วัดจากขอบหน้าของพื้น (ด้านหัวลาก/หัวรถ) ไปทางท้าย — ตรงกับระยะในฟอร์มและใบสั่งงาน"""
+    L, W = float(cur["L"]), float(cur["W"])
+    what, where, check, draw = "", [], "", None
+    if key == ("tow", "axle_x"):
+        t0, t1 = start["tow"], cur["tow"]
+        a0, a1 = float(t0["axle_x"]), float(t1["axle_x"])
+        xc, dx = float(t1.get("coupling_x", 0)), float(t1.get("hanger_dx", 0))
+        what = (f'ย้ายชุดเพลาทั้งชุด (เพลา ล้อ แหนบ หูแหนบ) {"ไปทางท้าย" if a1 > a0 else "มาทางหน้า"} {abs(a1 - a0):,.0f} มม.')
+        where = [f"ศูนย์ชุดเพลาใหม่ห่างขอบหน้าพื้น {a1:,.0f} มม. (เดิม {a0:,.0f} มม.)",
+                 f"= {_at(a1, L)} (พื้นยาว {L:,.0f} มม. กึ่งกลางอยู่ที่ {L / 2:,.0f} มม.) · เดิม {_at(a0, L)}",
+                 f"ห่างขอบท้ายพื้น {L - a1:,.0f} มม. · ห่างลูกบอลหัวลาก {a1 - xc:,.0f} มม. (เดิม {a0 - xc:,.0f} มม.)"]
+        if dx > 0:
+            where.append(f"หูแหนบหน้าที่ {a1 - dx:,.0f} มม. · หูแหนบหลังที่ {a1 + dx:,.0f} มม. จากขอบหน้าพื้น "
+                         f"(เดิม {a0 - dx:,.0f} / {a0 + dx:,.0f}) — ระยะหูแหนบจากศูนย์เพลา {dx:,.0f} มม. เท่าเดิม")
+        draw = {"type": "axle", "L": L, "a0": a0, "a1": a1, "xc": xc, "dx": dx, "attach": float(t1.get("attach_x", 0))}
+        if rng and rng["ok"]:
+            draw.update(lo=rng["lo"], hi=rng["hi"])
+            where.append(f'ช่วงที่แรงกดลูกบอลอยู่ในเกณฑ์ {rng["pmin"]:g}–{rng["pmax"]:g} % ทุกกรณี (หางเปล่า บรรทุกเต็ม พาเลท): ศูนย์ชุดเพลา '
+                         f'{rng["lo"]:,.0f}–{rng["hi"]:,.0f} มม. จากขอบหน้าพื้น — ถ้าต้องขยับหลบโครงหรือล้อ ให้อยู่ในช่วงนี้แล้ววิเคราะห์ยืนยัน'
+                         + (" (ค่าประมาณ: หูแหนบสองจุดรับแยกกัน)" if rng.get("approx") else ""))
+        where.append("หัวลาก คันลาก และตำแหน่งวางของ (พาเลท) อยู่ที่เดิม · ถ้าเดิมมีคานรับหูแหนบ ต้องย้ายตามหรือเพิ่มคานรับที่ตำแหน่งใหม่")
+        ru = cur.get("rules") or {}
+        check = (f'วัดจากขอบหน้าพื้นด้านหัวลากไปถึงกึ่งกลางชุดเพลาตามแนวยาว ให้ได้ {a1:,.0f} มม. · หลังประกอบ ชั่งแรงกดลูกบอลใต้หัวลาก '
+                 f'ตอนหางเปล่าและตอนบรรทุก ต้องได้ {float(ru.get("ball_min", body.BALL_MIN)):g}–{float(ru.get("ball_max", body.BALL_MAX)):g} % '
+                 f'ของน้ำหนักรวม')
+    elif key in PATH_LABEL:
+        old, new = start[key[0]][key[1]], cur[key[0]][key[1]]
+        qty, length, loc = _members(cur, key)
+        d0, d1 = sx.describe(old)["label"], sx.describe(new)["label"]
+        po, pn = _pieces(old), _pieces(new)
+        kept = all(q in pn for q in po) and len(pn) > len(po)
+        what = (f"เชื่อมเหล็กเสริมเข้ากับ{PATH_LABEL[key]}เดิม (ไม่รื้อของเดิม)" if kept
+                else f"เปลี่ยน{PATH_LABEL[key]}จาก {d0} เป็น {d1}")
+        where = [f"{qty} ท่อน ยาวท่อนละราว {length:,.0f} มม. — {loc}"]
+        if len(pn) > 1:
+            rest = list(po)
+            for i, q in enumerate(pn, 1):
+                lab = sx.describe(q[0])["label"]
+                if q in rest:
+                    rest.remove(q)
+                    where.append(f"ชิ้นที่ {i}: {lab} — {'ชิ้นหลัก ' if i == 1 else ''}คงชิ้นเดิม")
+                else:
+                    where.append(f"ชิ้นที่ {i}: {lab} — " + ("ชิ้นหลัก" if i == 1 and abs(q[1]) + abs(q[2]) < 1e-6
+                                                             else _piece_where(q[1], q[2])))
+            for q in rest:
+                where.append(f"ชิ้นเดิม {sx.describe(q[0])['label']} ไม่ใช้แล้ว — ถอดออก")
+        qo = [(q["kind"], tuple(sorted(q["dims"].items())), q["dy"], q["dz"]) for q in sx.describe(old)["pieces"]]
+        pcs = []
+        for q in sx.describe(new)["pieces"]:
+            sig = (q["kind"], tuple(sorted(q["dims"].items())), q["dy"], q["dz"])
+            pcs.append({**q, "kept": sig in qo})
+            if sig in qo:
+                qo.remove(sig)
+        draw = {"type": "section", "old": sx.describe(old)["pieces"], "new": pcs}
+        c0, c1 = _sec(old), _sec(new)
+        if c0 and c1 and c1.h > c0.h + 1:
+            where.append(f"ความลึกรวมเพิ่มจาก {c0.h:g} เป็น {c1.h:g} มม. (+{c1.h - c0.h:g}) — ตรวจระยะห่างกับแชสซี ล้อ และแหนบ")
+        check = "ตรวจขนาดและความหนาเหล็กก่อนเชื่อม (วัดจริงหรือดูใบเซอร์) · เชื่อมตลอดแนวตามแบบ · ความยาวให้วัดจากงานจริงก่อนตัด"
+    elif key == ("cross", "x"):
+        x0, x1 = _cross_x(start), _cross_x(cur)
+        new_x = [x for x in x1 if all(abs(x - y) > 1 for y in x0)]
+        moved = [x for x in x0 if all(abs(x - y) > 1 for y in x1)]
+        gaps = [b - a for a, b in zip(x1, x1[1:])]
+        what = change.get("how") or f"คานขวาง {len(x0)} → {len(x1)} เส้น"
+        resized = _norm(start["cross"]["sec"]) != _norm(cur["cross"]["sec"])      # ขนาดคานขวางถูกเปลี่ยนในอีกข้อหนึ่งด้วย
+        size = sx.describe(cur["cross"]["sec"])["label"]
+        if resized:
+            what = what.replace("ขนาดเดิม", f"ขนาดใหม่ {size}")
+        where = [f"คานขวาง {len(x1)} เส้น (เดิม {len(x0)}) ยาวเส้นละ {W:,.0f} มม. "
+                 + (f"ทุกเส้นใช้ขนาดใหม่ {size} (ตามข้อ คานขวาง/กระดูกรองพื้น)" if resized else f"ขนาดเดิม {size}"),
+                 "ศูนย์คานห่างขอบหน้าพื้น: " + " · ".join(f"{x:,.0f}" for x in x1) + " มม."]
+        if new_x and not moved:
+            where.append("เส้นที่เพิ่ม (แทรกในช่องเดิม): " + " · ".join(f"{x:,.0f}" for x in new_x) + " มม.")
+        elif moved:
+            where.append(f"จัดใหม่ทั้งชุด ระยะห่างเท่ากัน — เส้นเดิมที่ " + " · ".join(f"{x:,.0f}" for x in x0) + " มม. ไม่ใช้ตำแหน่งเดิม")
+        if gaps:
+            where.append(f"ระยะห่างศูนย์ถึงศูนย์ {min(gaps):,.0f}" + (f"–{max(gaps):,.0f}" if max(gaps) - min(gaps) > 1 else "")
+                         + " มม. (เดิมช่องกว้างสุด " + f"{max(b - a for a, b in zip(x0, x0[1:])):,.0f} มม.)")
+        draw = {"type": "plan", "L": L, "W": W, "old": [round(x) for x in x0], "cross": [round(x) for x in x1],
+                "new": [round(x) for x in (x1 if moved else new_x)], "rails": float(cur["rails"]["spacing"]),
+                "x0": float(cur["rails"].get("x0", 0)), "x1": float(cur["rails"].get("x1", L))}
+        check = "วัดจากขอบหน้าพื้นถึงกึ่งกลางคานแต่ละเส้น · ใช้จิ๊กระยะเดียวกันทั้งชุด · เชื่อมแผ่นพื้นกับคานใหม่ตามแบบเดิม"
+    elif key == ("floor", "t") or key in SHELL_PATH.values():
+        g, k = key
+        t0, t1 = float(start[g][k]), float(cur[g][k])
+        name = {"floor": "แผ่นพื้น", "sides": "แผ่นฝาข้าง", "front": "แผ่นหน้าโปร"}.get(g, g)
+        size = {"floor": f"เต็มพื้น {L:,.0f} × {W:,.0f} มม.",
+                "sides": f"ซ้ายและขวา ยาว {L:,.0f} สูง {float((cur.get('sides') or {}).get('h') or 0):,.0f} มม.",
+                "front": f"ด้านหน้า กว้าง {W:,.0f} สูง {float((cur.get('front') or {}).get('h') or 0):,.0f} มม."}.get(g, "")
+        what = f"เปลี่ยน{name}จากหนา {t0:g} เป็น {t1:g} มม."
+        where = [size + " (ต่อแผ่นตามขนาดแผ่นที่มี รอยต่อให้อยู่บนคาน)"]
+        check = f"วัดความหนาแผ่นก่อนใช้ (ต้องได้ {t1:g} มม. ไม่บางกว่า) · เชื่อมกับคานตามแบบเดิม"
+    elif key == ("sides", "post_pitch"):
+        what = f'เพิ่มเสาฝาข้าง: ระยะเสา {change.get("from", "")} → {change.get("to", "")}'
+        qty, length, loc = _members(cur, ("sides", "post"))
+        where = [f"{loc} · เสาสูง {length:,.0f} มม."]
+        check = "วัดระยะเสาจากขอบหน้าพื้น ให้ห่างเท่ากัน"
+    else:
+        what = f'{change.get("how", "")} {change.get("to", "")}'.strip()
+    why = list(dict.fromkeys(_why_plain(st) for st in change.get("steps", []))) or \
+        ([] if change.get("kind") != "trim" else [change.get("why", "")])
+    kg = round(sum(r["kg"] for r in rows or []), 1)
+    return {"what": what, "where": where, "why": why, "check": check, "rows": rows or [], "kg": kg, "draw": draw}
+
+
+def _rows_for(key, work: dict | None) -> list:
+    """แถวในรายการตัดเหล็กที่เป็นของทางแก้ข้อนี้"""
+    if not work:
+        return []
+    if key == ("cross", "x"):
+        return [r for r in work["rows"] if r["part"] == "คานขวาง/กระดูกรองพื้น" and "คานขวาง" in r["action"]]
+    if key in PATH_LABEL:
+        return [r for r in work["rows"] if r["part"] == PATH_LABEL[key] and not (key == ("cross", "sec") and "คานขวาง" in r["action"])]
+    name = {("floor", "t"): "แผ่นพื้น", ("sides", "t"): "แผ่นฝาข้าง", ("front", "t"): "แผ่นหน้าโปร"}.get(key)
+    return [r for r in work["rows"] if r["part"] == name] if name else []
+
+
+def designer_text(spec: dict, res: dict) -> str:
+    """ข้อความสรุปทางแก้สำหรับส่งผู้เขียนแบบ/ช่าง (คัดลอกไปวางในไลน์หรืออีเมลได้)"""
+    out = [f'ผู้ช่วย RRS CAE — {"เสริมของที่ผลิตแล้ว" if res.get("mode") == "retrofit" else "แก้แบบให้ผ่าน"}'
+           + (f' · {spec.get("name")}' if spec.get("name") else ""),
+           f'ผล ก่อนแก้: ไม่ผ่าน {res["before"]["fails"]} รายการ → หลังแก้: ไม่ผ่าน {res["after"]["fails"]} รายการ · '
+           f'น้ำหนักโครง {res["before"]["body_kg"]:,.0f} → {res["after"]["body_kg"]:,.0f} กก.',
+           f'ระยะตามยาววัดจากขอบหน้าของพื้น (ด้าน{"หัวลาก" if spec.get("kind") == "trailer" else "หัวรถ"}) ไปทางท้าย', ""]
+    final = {x["id"]: x for x in res.get("items", [])}
+    for i, c in enumerate(res["changes"], 1):
+        d = c.get("detail") or {}
+        out.append(f'{i}. {c["part"]}: {d.get("what") or c.get("to", "")}')
+        out += [f"   - {w}" for w in d.get("where", [])]
+        out += [f"   - ทำไม: {w}" for w in d.get("why", []) if w]
+        for st in c.get("steps", []):
+            end = (final.get(st.get("id")) or {}).get("after")
+            if st.get("lower") is not None and st.get("value") and st["value"][1] is not None:
+                out.append(f'   - ผล: {st["what"]} {st["value"][0]:.1f} → {st["value"][1]:.1f} {st.get("unit", "")}')
+            else:
+                out.append(f'   - ผล: {st["what"]} {body.pct(st["util"][0])} % → {body.pct(st["util"][1])} % ของเกณฑ์'
+                           + (f' (แก้ครบทุกข้อแล้วเหลือ {body.pct(end["util"])} %)' if end and end["util"] < st["util"][1] - 0.02 else ""))
+        if d.get("check"):
+            out.append(f'   - ตรวจ: {d["check"]}')
+    left = [x for x in res.get("items", []) if x.get("after") and x["after"]["status"] == "fail"]
+    if left:
+        out += ["", "ยังไม่ผ่าน:"] + [f'- {x["hint"]}' if x.get("hint") else f'- {x["label"]} — {x["what"]}' for x in left]
+    return "\n".join(out)
+
+
+axle_range = body.axle_range
+
+
+def _axle_hint(rng: dict | None, retro: bool) -> str:
+    """บอกตำแหน่งชุดเพลาที่ทำให้แรงกดลูกบอลผ่าน — ใช้ในบันทึกเมื่อผู้ช่วยย้ายเพลาเองไม่ได้"""
+    if not rng:
+        return ""
+    if not rng["ok"]:
+        return ("ไม่มีตำแหน่งชุดเพลาเดียวที่ผ่านทั้งตอนหางเปล่าและตอนบรรทุก — ต้องจัดตำแหน่งวางของ (พาเลท) "
+                "หรือย้ายน้ำหนักส่วนประกอบไปทางหน้า แล้ววิเคราะห์ใหม่")
+    a0, L = rng["a0"], rng["L"]
+    lo, hi, mid = rng["lo"], rng["hi"], L / 2
+    if lo >= mid or hi <= mid:                                   # ทั้งช่วงอยู่ฝั่งเดียวของกึ่งกลางพื้น
+        rel = (f'{"หลัง" if lo >= mid else "หน้า"}กึ่งกลางความยาวพื้น '
+               f'{min(abs(lo - mid), abs(hi - mid)):,.0f}–{max(abs(lo - mid), abs(hi - mid)):,.0f} มม.')
+    else:
+        rel = f"{_at(lo, L)} ถึง {_at(hi, L)}"
+    best = round(rng["best"] / 5) * 5
+    if lo <= a0 <= hi:
+        move = f"ตอนนี้อยู่ที่ {a0:,.0f} มม. (อยู่ในช่วงแล้ว)"
+    else:
+        d = (lo - a0) if a0 < lo else (hi - a0)
+        way = "ไปทางท้าย" if d > 0 else "มาทางหน้า"
+        move = (f"ตอนนี้อยู่ที่ {a0:,.0f} มม. ต้องย้าย{way}อย่างน้อย {abs(d):,.0f} มม. "
+                f"(แนะนำกลางช่วง: ย้าย{way} {abs(best - a0):,.0f} มม. ไปที่ {best:,.0f} มม. = {_at(best, L)})")
+    return (f"ศูนย์ชุดเพลาต้องอยู่ที่ {lo:,.0f}–{hi:,.0f} มม. จากขอบหน้าพื้น ({rel}) — {move}"
+            + (" · งานที่ผลิตแล้ว: ตัดย้ายหูแหนบไปตำแหน่งใหม่ แก้ตำแหน่งชุดเพลาในแบบ แล้วกดผู้ช่วยอีกครั้งเพื่อคิดเหล็กเสริมตามตำแหน่งเพลาใหม่"
+               if retro else ""))
+
+
 def _item_id(k: dict) -> str:
     """รหัสรายการตรวจที่ไม่ขึ้นกับกรณีโหลด (ชิ้นส่วน|ชนิดรายการ) — ใช้จับคู่ก่อน-หลังแก้ และโยงกับทางแก้"""
     _, part, key = check_key(k)
@@ -958,24 +1180,15 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         return sorted(out, key=lambda m: m["kg"])
 
     def axle_move(k):
-        """หางลาก: แรงกดลูกบอลแก้ด้วยการย้ายชุดเพลา — ลองย้าย 300 มม. หนึ่งครั้งแล้วคำนวณตำแหน่งที่ต้องการ"""
+        """หางลาก: แรงกดลูกบอลแก้ด้วยการย้ายชุดเพลา — ตำแหน่งจากสมดุลโมเมนต์ (กลางช่วงที่ทุกกรณีผ่าน) แล้วให้การคำนวณยืนยัน"""
         ru = cur.get("rules") or {}
         if cur["kind"] != "trailer" or not ru.get("ball_max") or retro:
             return []
-        target = (float(ru.get("ball_min", body.BALL_MIN)) + float(ru["ball_max"])) / 2
+        rng = axle_range(cur, res)
+        if not rng:
+            return []
         a0 = float(cur["tow"]["axle_x"])
-        ball = lambda r: next(c["trailer"]["ball_pct"] for c in r["cases"] if c["key"] == "uniform")
-        b0 = ball(res)
-        trial = copy.deepcopy(cur)
-        trial["tow"]["axle_x"] = a0 + 300
-        try:
-            b1 = ball(run(trial))
-        except ValueError:
-            return []
-        if abs(b1 - b0) < 1e-6:
-            return []
-        dx = float(cur["tow"].get("hanger_dx", 0))
-        a = round(min(max(a0 + (target - b0) * 300 / (b1 - b0), dx + 100), cur["L"] - dx - 100) / 5) * 5
+        a = round(rng["best"] / 5) * 5
         if abs(a - a0) < 5:
             return []
 
@@ -984,7 +1197,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         a_start = float(start["tow"]["axle_x"])
         return [{"key": ("tow", "axle_x"), "label": "ตำแหน่งชุดเพลา", "from": f"x = {a_start:,.0f} มม.", "to": f"x = {a:,.0f} มม.",
                  "how": f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a > a_start else "มาทางหน้า"} {abs(a - a_start):,.0f} มม.',
-                 "why": f"แรงกดลูกบอล {b0:.1f} % ให้เป็นราว {target:g} %", "apply": apply, "kg": 0.0,
+                 "why": f'แรงกดลูกบอล {k["value"]:.1f} % ให้อยู่ในช่วง {rng["pmin"]:g}–{rng["pmax"]:g} %', "apply": apply, "kg": 0.0,
                  "id": (("tow", "axle_x"), a)}]
 
     def moves_for(k):
@@ -1144,15 +1357,47 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         blocked.clear()
         fix_loop(state["runs"] + 4)
         final = res
+    # ---------- ชุดเพลา: หลังเสริมเหล็กครบ จุดศูนย์ถ่วงเปลี่ยน — จัดตำแหน่งให้อยู่กลางช่วงที่ผ่านของแบบสุดท้าย (เผื่อระยะทั้งสองด้าน)
+    AX = ("tow", "axle_x")
+    if AX in changes:
+        rng = axle_range(cur, final)
+        if rng and rng["ok"]:
+            a_now, a_mid = float(cur["tow"]["axle_x"]), round(rng["best"] / 5) * 5
+            if abs(a_mid - a_now) >= max(25.0, 0.15 * (rng["hi"] - rng["lo"])):
+                trial = copy.deepcopy(cur)
+                trial["tow"]["axle_x"] = a_mid
+                say(f"จัดตำแหน่งชุดเพลาให้อยู่กลางช่วงที่ผ่าน → x = {a_mid:,.0f} มม.", final)
+                try:
+                    r2 = run(trial)
+                except ValueError:
+                    r2 = None
+                f1, f2 = fails_of(final), fails_of(r2) if r2 else []
+                if r2 and len(f2) <= len(f1) and max((q["util"] for q in f2), default=0.0) <= max((q["util"] for q in f1), default=0.0) * 1.02 + 0.01:
+                    a_start = float(start["tow"]["axle_x"])
+                    cur, res, final = trial, r2, r2
+                    changes[AX].update(to=f"x = {a_mid:,.0f} มม.",
+                                       how=f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a_mid > a_start else "มาทางหน้า"} {abs(a_mid - a_start):,.0f} มม.')
+                    log.append({"move": str((AX, a_mid)), "result": "จัดให้อยู่กลางช่วงที่แรงกดลูกบอลผ่าน"})
+        # ผลของการย้ายเพลา: บอกแรงกดลูกบอลครบทุกกรณี ก่อนแก้ → แบบสุดท้าย
+        ball0 = {_item_id(q): q for q in _judged(first) if q["part"] == "rule" and "ลูกบอล" in q["what"]}
+        steps = [{"id": _item_id(q), "what": f'{q["label"]} — {q["what"]}', "unit": q.get("unit", ""), "lower": q.get("lower"),
+                  "limit": q.get("limit"), "util": [round(ball0[_item_id(q)]["util"], 4), round(q["util"], 4)],
+                  "value": [round(float(ball0[_item_id(q)]["value"]), 2), round(float(q["value"]), 2)]}
+                 for q in _judged(final) if q["part"] == "rule" and "ลูกบอล" in q["what"] and _item_id(q) in ball0]
+        if steps:
+            changes[AX]["steps"] = steps
     say("สรุปผล", final)
 
     out_changes = []
+    work = worklist(start, cur) if any(c["from"] != c["to"] for c in changes.values()) else None
     for key, c in changes.items():
         if c["from"] == c["to"]:
             continue
         c = dict(c)
         if isinstance(key, tuple) and key in PATH_LABEL:
             c["sec"] = cur[key[0]][key[1]]
+        c["detail"] = explain(key, c, start, cur, _rows_for(key, work),
+                              axle_range(cur, final) if key == ("tow", "axle_x") else None)
         out_changes.append(c)
     left = fails_of(final)
     notes, seen, hint = [], set(), {}
@@ -1166,9 +1411,17 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 notes.append(f'{k["what"]}: เกินพิกัดกระบอก {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกที่พิกัดสูงขึ้น '
                              f'หรือเลื่อนหัวกระบอกไปทางหน้า (เสริมเหล็กช่วยไม่ได้)')
             elif "ลูกบอล" in k["what"]:
-                notes.append(f'{k["what"]} {k["value"]:.1f} % ยังไม่อยู่ในช่วง {k["lower"]:g}–{k["limit"]:g} % — '
-                             + ("งานที่ผลิตแล้วต้องย้ายตำแหน่งชุดเพลาหรือจัดตำแหน่งวางของใหม่" if retro
-                                else "ต้องจัดตำแหน่งวางของหรือระยะหัวลากใหม่"))
+                # ทุกกรณีของแรงกดลูกบอลแก้ด้วยเรื่องเดียวกัน (ตำแหน่งชุดเพลา) — รวมเป็นบันทึกเดียว ไม่พูดซ้ำ
+                balls = [b for b in left if b["part"] == "rule" and "ลูกบอล" in b["what"]]
+                for b in balls:
+                    seen.add((b["part"], b["what"]))
+                ah = _axle_hint(axle_range(cur, final), retro)
+                each = " · ".join(f'{b["what"].split("—")[-1].strip()} {b["value"]:.1f} %' for b in balls)
+                notes.append(f'แรงกดลูกบอลยังไม่อยู่ในช่วง {k["lower"]:g}–{k["limit"]:g} % ({each}) — '
+                             + (ah or ("งานที่ผลิตแล้วต้องย้ายตำแหน่งชุดเพลาหรือจัดตำแหน่งวางของใหม่" if retro
+                                       else "ต้องจัดตำแหน่งวางของหรือระยะหัวลากใหม่")))
+                for b in balls:
+                    hint.setdefault(_item_id(b), notes[-1])
             else:
                 notes.append(f'{k["what"]} เกินเกณฑ์ {k["value"] - k["limit"]:,.0f} {k["unit"]} — เหล็กในสต็อกทำให้เบากว่านี้ไม่ได้ '
                              f'โดยที่โครงยังผ่าน ต้องลดน้ำหนักบรรทุกพิกัด หรือลดอุปกรณ์/ส่วนประกอบอื่นบนโครง')
@@ -1196,8 +1449,10 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 "fails": len({(k["part"], k["what"]) for k in fails_of(r)}),
                 "worst": ({"label": w["label"], "what": w["what"], "util": w["util"]} if w else None),
                 "min_sf": (r.get("min_sf") or {}).get("value")}
-    return {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
+    out = {"changes": out_changes, "spec": cur if out_changes else None, "mode": mode,
             "items": items(first, final, out_changes, hint),
-            "work": worklist(start, cur) if out_changes else None,
+            "work": work if out_changes else None,
             "before": brief(first), "after": brief(final), "notes": notes, "fallback": fallback,
             "stock": stock, "log": log[-40:], "runs": state["runs"], "seconds": round(time.time() - t0, 1)}
+    out["text"] = designer_text(cur, out)
+    return out
