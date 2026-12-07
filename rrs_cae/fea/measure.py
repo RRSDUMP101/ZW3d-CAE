@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime as _dt
 import math
@@ -218,11 +219,40 @@ def _test_spec(spec: dict, rec: dict, over: dict | None = None) -> dict:
     return s
 
 
+# ความคืบหน้าสำหรับหน้าต่างสถานะ (รุ่น 2.16): งานเทียบ/ปรับเทียบคำนวณโมเดลตามการทดสอบหลายรอบ
+# จำนวนรอบไม่รู้ล่วงหน้า จึงแบ่งร้อยละจากจำนวนรอบโดยประมาณ — งานคำนวณรันทีละงาน (FEA_LOCK) ตัวแปรร่วมจึงพอ
+_PROG: dict = {"fn": None, "n": 0, "expect": 2, "at": 0.0, "what": ""}
+CAL_RUNS = {"inplane": 4, "mounts_k": 10, "box": 12, "weld": 8}
+
+
+@contextlib.contextmanager
+def reporting(fn, expect: int = 2, what: str = "คำนวณโมเดลตามการทดสอบ"):
+    """ระหว่างบล็อกนี้ ทุกครั้งที่คำนวณโมเดลตามการทดสอบจะเรียก fn(ร้อยละ, ข้อความ, ร้อยละเมื่อจบรอบ)"""
+    old = dict(_PROG)
+    _PROG.update(fn=fn, n=0, expect=max(1, int(expect)), at=0.0, what=what)
+    try:
+        yield
+    finally:
+        _PROG.clear()
+        _PROG.update(old)
+
+
 def _run(spec: dict, rec: dict, over: dict | None = None) -> dict:
     st = _test_spec(spec, rec, over)
+    fn, sub = _PROG["fn"], None
+    if fn:
+        i, lo = _PROG["n"], _PROG["at"]
+        left = _PROG["expect"] - i
+        hi = lo + (95.0 - lo) * (1.0 / left if left >= 1 else 0.3)
+        _PROG["n"], _PROG["at"] = i + 1, hi
+        text = f'{_PROG["what"]} รอบที่ {i + 1}'
+        fn(lo, text, lo + 0.1 * (hi - lo))
+
+        def sub(q, q2):
+            fn(lo + (hi - lo) * (0.1 + 0.9 * q), text, lo + (hi - lo) * (0.1 + 0.9 * q2))
     m, meta = body.build(st)
     try:
-        res = solve(m)
+        res = solve(m, sub)
     except Unstable as e:
         raise ValueError(str(e)) from e
     return {"m": m, "meta": meta, "r0": res["test0"], "r1": res["test"], "X": m.coords,

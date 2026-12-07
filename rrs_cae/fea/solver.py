@@ -367,16 +367,22 @@ def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     return U
 
 
-def solve(m: Model) -> dict:
-    """แก้ทุกกรณีโหลดของโมเดล คืน {ชื่อกรณี: ผล}"""
+def solve(m: Model, progress=None) -> dict:
+    """แก้ทุกกรณีโหลดของโมเดล คืน {ชื่อกรณี: ผล}
+
+    progress(ส่วนที่เสร็จ 0–1, ส่วนที่จะเสร็จเมื่อจบขั้นถัดไป): เรียกหลังประกอบสมการ และหลังแก้การรองรับแต่ละแบบ
+    (หน้าต่างสถานะ รุ่น 2.16)"""
     asm = _assemble(m)
+    n_sup = len({lc.support for lc in m.cases})
+    if progress:
+        progress(0.06, 0.06 + 0.94 / max(1, n_sup))
     X = m.coords
     ndof = 6 * asm["nn"]
     out = {}
     by_support: dict[str, list] = {}
     for lc in m.cases:
         by_support.setdefault(lc.support, []).append(lc)
-    for sup, cases in by_support.items():
+    for i_sup, (sup, cases) in enumerate(by_support.items()):
         fixed = np.zeros(ndof, bool)
         for node, dofs in m.supports.get(sup, {}).items():
             for d in dofs:
@@ -391,6 +397,8 @@ def solve(m: Model) -> dict:
                                    minlength=ndof)
         for k, lc in enumerate(cases):
             out[lc.name] = _post(m, asm, lc, U[:, k], Rf[:, k] - F[:, k], fixed, F[:, k], loads[k][1])
+        if progress:
+            progress(0.06 + 0.94 * (i_sup + 1) / len(by_support), 0.06 + 0.94 * min(1.0, (i_sup + 2) / len(by_support)))
     return out
 
 

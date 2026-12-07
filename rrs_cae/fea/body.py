@@ -2144,15 +2144,32 @@ def _box_ranges(s: dict, bxi: dict, cases: list, bbox: dict | None, tried: bool 
     return out
 
 
-def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
+# สัดส่วนงานของแต่ละขั้น (ร้อยละสะสม) สำหรับหน้าต่างสถานะ — วัดจากเวลาจริงของแบบตั้งต้น
+PROG = {"build": 2.0, "solve": 5.0, "bound": 72.0, "cases": 86.0, "rules": 95.0, "mesh": 96.0, "end": 98.0}
+
+
+def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None) -> dict:
     """สร้างโมเดล แก้ทุกกรณีโหลด และสรุปผลตรวจ — คืนค่าที่แปลงเป็น JSON ได้
+
+    progress(ร้อยละ 0–100, ข้อความขั้นตอน, ร้อยละเมื่อจบขั้นนี้): เรียกเมื่อเข้าขั้นใหม่ ให้หน้าจอแสดงสถานะ
+    ระหว่างคำนวณ (รุ่น 2.16) — ค่าที่สามให้หน้าจอขยับแถบระหว่างรอขั้นที่ใช้เวลานาน โดยไม่เกินขั้นถัดไป
     bounds=False: ไม่คำนวณช่วงค่าที่ยังไม่รู้ (แชสซี) — ผู้ช่วยหาน้ำหนักบรรทุกสูงสุดใช้ เพราะช่วงไม่ใช้ตัดสิน"""
     t0 = time.time()
+
+    def say(pct, text, to=None):
+        if progress:
+            progress(float(pct), text, float(to if to is not None else pct))
+
+    say(PROG["build"], "ตรวจค่าแบบและสร้าง Mesh", PROG["solve"])
     m, meta = build(spec)
     s = meta["spec"]
     t1 = time.time()
+    n_lc = sum(1 for lc in m.cases if not lc.info.get("hidden"))
+    t_solve = f"แก้สมการ {6 * len(m.coords):,} องศาอิสระ · {n_lc} กรณีโหลด"
+    span = PROG["bound"] - PROG["solve"]
+    say(PROG["solve"], t_solve, PROG["solve"] + 0.06 * span)
     try:
-        res = solve(m)
+        res = solve(m, (lambda q, q2: say(PROG["solve"] + span * q, t_solve, PROG["solve"] + span * q2)) if progress else None)
     except Unstable as e:
         raise ValueError(str(e)) from e
     t2 = time.time()
@@ -2167,6 +2184,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
     body_kg = sum(mass.values())
     bound = None
     if bounds:
+        say(PROG["bound"], "คำนวณช่วงของค่าที่ยังไม่รู้ (แชสซีรถ ผนังตู้)", PROG["cases"])
         try:
             bound = _flex_bound(s)
         except (ValueError, Unstable):                # ช่วงเป็นข้อมูลเสริม: คำนวณไม่ได้ = ไม่แสดงช่วง ไม่ทำให้ผลหลักล้ม
@@ -2198,7 +2216,13 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
             dead_nl[sup] = _floor_nl(meta, r_["u"][N, 2], 1.0, mode, stress=False, nn=len(X)) if nl_on else None
         return r_, dead_nl[sup]
 
+    i_lc = 0
     for lc in m.cases:
+        if not lc.info.get("hidden"):
+            say(PROG["cases"] + (PROG["rules"] - PROG["cases"]) * i_lc / max(1, n_lc),
+                f"ตรวจเกณฑ์ กรณีที่ {i_lc + 1}/{n_lc}: {lc.title}",
+                PROG["cases"] + (PROG["rules"] - PROG["cases"]) * (i_lc + 1) / max(1, n_lc))
+            i_lc += 1
         if lc.info.get("hidden"):                    # กรณีช่วยคำนวณ (น้ำหนักโครงอย่างเดียว) ไม่แสดง
             continue
         r = res[lc.name]
@@ -2448,6 +2472,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
         cases_out.append(info)
         checks.extend(rows)
 
+    say(PROG["rules"], "ตรวจข้อกำหนดและสรุปผล", PROG["mesh"])
     box_out = _box_ranges(s, bxi, cases_out, bbox, tried=bounds) if bxi else None
 
     _, cg = m.mass_cg()
@@ -2500,7 +2525,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True) -> dict:
                         for n, v in meta["mats"].items()
                         if n in {b.mat["name"] for b in m.beams} | {sh.mat["name"] for sh in m.shells}}
     if detail:
+        say(PROG["mesh"], "เตรียมภาพผลบนโมเดล 3 มิติ", PROG["end"])
         out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by, nl_by)
+    say(PROG["end"], "รวบรวมผล")
     if s["mesh"] > COARSE_MESH:
         out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")

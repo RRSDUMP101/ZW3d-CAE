@@ -694,6 +694,40 @@ a{color:var(--accent)}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent-soft);border-top-color:var(--accent);animation:dlgspin .8s linear infinite;flex:none}
 @keyframes dlgspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}.pbar i{transition:none}}
+/* หน้าต่างสถานะการคำนวณ (รุ่น 2.16): ร้อยละ แถบ ขั้นตอน เวลา — เด้งทันทีที่กดปุ่มที่ต้องคำนวณ */
+#swDlg{z-index:70}
+.dlg.sw{width:min(560px,100%)}
+.sw-body{padding:16px 18px 14px}
+.sw-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.sw-pct{font-size:42px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;color:var(--accent)}
+.sw-pct small{font-size:18px;font-weight:600;margin-left:3px}
+.sw-state{font-size:13px;font-weight:600;color:var(--ink-2)}
+.sw-sec{margin-left:auto;color:var(--ink-2);font-size:12.5px;font-variant-numeric:tabular-nums}
+.sw .pbar,.dlg-live .sw-top+.pbar{height:12px;border-radius:6px;margin-top:10px}
+.sw .pbar i{transition:width .2s linear}
+.sw-now{display:flex;align-items:flex-start;gap:9px;margin:12px 0 0;font-size:14px;min-height:42px;line-height:1.45}
+.sw-now .spin{margin-top:4px}
+.sw-now small{color:var(--ink-2)}
+.sw-v,.sw-x{flex:none;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--surface)}
+.sw-v{background:var(--pass)}
+.sw-x{background:var(--fail)}
+.sw-steps{list-style:none;margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line-2);display:grid;gap:5px}
+.sw-steps li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-3)}
+.sw-steps li span{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:none}
+.sw-steps li.now{color:var(--ink);font-weight:600}
+.sw-steps li.now span{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.sw-steps li.done{color:var(--pass)}
+.sw-steps li.done span{border-color:var(--pass);background:var(--pass);color:var(--surface)}
+.sw-steps li.stop{color:var(--fail);font-weight:600}
+.sw-steps li.stop span{border-color:var(--fail);background:var(--fail);color:var(--surface)}
+.sw-note{font-size:12px;color:var(--ink-2);margin:10px 0 0}
+.sw.ok .sw-pct{color:var(--pass)}
+.sw.ok .pbar i{background:var(--pass)}
+.sw.bad .sw-pct{color:var(--fail)}
+.sw.bad .pbar i{background:var(--fail)}
+.sw.bad .sw-now{color:var(--fail)}
+.sw.bad .sw-now span{color:var(--ink)}
+.sw.bad .sw-now .sw-x{color:var(--surface)}
 .dlg-log ul{margin:4px 0 0;padding-left:18px;font-size:12px;color:var(--ink-2)}
 .dlg-log li.now{color:var(--ink);font-weight:600}
 .dlg-log summary{cursor:pointer;font-size:12.5px;color:var(--accent)}

@@ -365,40 +365,31 @@ def api_fea_defaults(q, _b):
             "stock": {"plates": stock["plates"], "tubes": [{"sec": t, "label": fs.describe(t)["label"]} for t in stock["tubes"]]}}
 
 
-def api_fea_run(_q, body):
-    mid = body.get("id")
-    return _fea_job(lambda: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
-                                            bool(body.get("save")), body.get("detail", True), db=LOCK))
+JOBS: dict = {}              # งานคำนวณที่รันเบื้องหลัง: id → {done, progress, result, error}
 
 
-def api_fea_capacity(_q, body):
-    return _fea_job(lambda: service.fea_capacity(CON, body.get("spec") or {}, db=LOCK))
+def _job_start(work, text: str = "เริ่มคำนวณ", once: bool = False) -> dict:
+    """รันงานคำนวณเบื้องหลัง (ทีละงานใต้ FEA_LOCK) ให้หน้าจอถามความคืบหน้าได้ที่ /api/fea/job
 
-
-JOBS: dict = {}              # งานแก้แบบที่รันเบื้องหลัง: id → {done, progress, result, error}
-
-
-def api_fea_advise(_q, body):
-    """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
-    with LOCK:                             # อ่านฐานข้อมูล (สต็อก วัสดุ) แล้วปล่อย — คำนวณนอก LOCK ทีละงานใต้ FEA_LOCK
-        work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
-    if body.get("wait"):
-        return _fea_job(work)
+    work(แจ้ง): ฟังก์ชันงาน รับฟังก์ชัน แจ้ง(dict ความคืบหน้า) · once = ลบงานทิ้งทันทีที่ส่งผลให้หน้าจอแล้ว
+    (ผลวิเคราะห์มีข้อมูล Mesh หลาย MB ไม่เก็บค้างในหน่วยความจำ)"""
     jid = f"{int(time.time() * 1000):x}{len(JOBS):x}"
-    job = JOBS[jid] = {"done": False, "progress": {"text": "เริ่มคำนวณ", "runs": 0}, "result": None, "error": None,
-                       "t0": time.time()}
+    job = JOBS[jid] = {"done": False, "progress": {"text": text, "runs": 0, "pct": 0.0}, "result": None, "error": None,
+                       "t0": time.time(), "once": once}
     for old in [k for k, v in JOBS.items() if v["done"] and time.time() - v["t0"] > 3600]:
         JOBS.pop(old, None)
 
     def run():
         try:
             if not FEA_LOCK.acquire(blocking=False):
-                job["progress"] = {"text": "รอคิว — มีงานคำนวณอื่นอยู่ (คำนวณทีละงาน)", "runs": 0}
+                job["progress"] = {"text": "รอคิว — มีงานคำนวณอื่นอยู่ (คำนวณทีละงาน)", "runs": 0, "pct": 0.0}
                 FEA_LOCK.acquire()
             try:
                 job["result"] = work(lambda p: job.__setitem__("progress", p))
             finally:
                 FEA_LOCK.release()
+        except ApiError as e:
+            job["error"] = str(e)
         except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
             job["error"] = _fea_msg(e)
         except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
@@ -408,6 +399,41 @@ def api_fea_advise(_q, body):
     return {"job": jid}
 
 
+def _pct(tell):
+    """แปลง progress(ร้อยละ, ข้อความ, ร้อยละเมื่อจบขั้น) ของตัวคำนวณ เป็น dict ที่หน้าต่างสถานะอ่าน"""
+    return lambda pct, text, to=None: tell({"pct": round(float(pct), 1), "text": text,
+                                            "to": round(float(to if to is not None else pct), 1)})
+
+
+def _fea_do(body, fn, text: str):
+    """งานคำนวณของหน้าวิเคราะห์: body.job จริง = รันเบื้องหลังพร้อมความคืบหน้าเป็นร้อยละ (หน้าต่างสถานะ รุ่น 2.16)
+    ไม่ส่ง job = คำนวณแล้วตอบทันทีเหมือนเดิม (ส่วนเสริม ZW3D และโปรแกรมอื่นที่เรียก API)"""
+    if body.get("job"):
+        return _job_start(lambda tell: fn(_pct(tell)), text, once=True)
+    return _fea_job(lambda: fn(None))
+
+
+def api_fea_run(_q, body):
+    mid = body.get("id")
+    return _fea_do(body, lambda pr: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
+                                                    bool(body.get("save")), body.get("detail", True), db=LOCK,
+                                                    progress=pr), "เตรียมข้อมูลแบบ")
+
+
+def api_fea_capacity(_q, body):
+    return _fea_do(body, lambda pr: service.fea_capacity(CON, body.get("spec") or {}, db=LOCK, progress=pr),
+                   "เริ่มหาน้ำหนักบรรทุกสูงสุด")
+
+
+def api_fea_advise(_q, body):
+    """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
+    with LOCK:                             # อ่านฐานข้อมูล (สต็อก วัสดุ) แล้วปล่อย — คำนวณนอก LOCK ทีละงานใต้ FEA_LOCK
+        work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
+    if body.get("wait"):
+        return _fea_job(work)
+    return _job_start(work)
+
+
 def api_fea_job(q, _b):
     job = JOBS.get(q.get("id", [""])[0])
     if not job:
@@ -415,6 +441,8 @@ def api_fea_job(q, _b):
     out = {"done": job["done"], "progress": job["progress"], "seconds": round(time.time() - job["t0"], 1)}
     if job["done"]:
         out["result"], out["error"] = job["result"], job["error"]
+        if job.get("once"):                      # ส่งผลแล้วไม่เก็บค้าง (ผลวิเคราะห์มี Mesh หลาย MB)
+            JOBS.pop(q.get("id", [""])[0], None)
     return out
 
 
@@ -475,7 +503,8 @@ def api_fea_import(name: str, data: bytes):
     if msg:
         raise ApiError(msg, 415)
     jid = f"{int(time.time() * 1000):x}i{len(JOBS):x}"
-    job = JOBS[jid] = {"done": False, "progress": {"text": f"กำลังอ่านชิ้นงานจากไฟล์ {len(data) / 1e6:,.1f} MB"},
+    job = JOBS[jid] = {"done": False, "progress": {"text": f"กำลังอ่านชิ้นงานจากไฟล์ {len(data) / 1e6:,.1f} MB",
+                                                   "pct": 10.0, "to": 70.0},
                        "result": None, "error": None, "t0": time.time()}
 
     def run():
@@ -495,7 +524,8 @@ def api_fea_import(name: str, data: bytes):
             IMPORTS[jid] = {"model": model, "name": name, "t0": time.time(), "digest": digest}
             for old in sorted(IMPORTS, key=lambda k: IMPORTS[k]["t0"])[:-4]:
                 IMPORTS.pop(old, None)
-            job["progress"] = {"text": f"พบ {len(model['solids']):,} ชิ้น กำลังจำแนกพื้น คาน หน้าตัด และเตรียมภาพ 3 มิติ"}
+            job["progress"] = {"text": f"พบ {len(model['solids']):,} ชิ้น กำลังจำแนกพื้น คาน หน้าตัด และเตรียมภาพ 3 มิติ",
+                               "pct": 70.0, "to": 98.0}
             job["result"] = {**_cad_store(recognize.recognize(model), digest, name), "token": jid, "file": name}
         except ImportError:
             job["error"] = "การนำเข้าไฟล์แบบต้องใช้ numpy — ติดตั้งด้วยคำสั่ง pip install numpy"
@@ -539,7 +569,8 @@ def api_fea_inp(_q, body):
 
 
 def api_fea_ccx(_q, body):
-    return _fea_job(lambda: service.fea_ccx(CON, body.get("spec") or {}, body.get("case") or "", db=LOCK))
+    return _fea_do(body, lambda pr: service.fea_ccx(CON, body.get("spec") or {}, body.get("case") or "", db=LOCK,
+                                                    progress=pr), "เริ่มเทียบกับ CalculiX")
 
 
 def api_fea_ccx_status(_q, _b):
@@ -639,13 +670,15 @@ def api_fea_measure_photo_delete(q, _b):
 
 def api_fea_measure_compare(_q, body):
     mid = _id(body.get("id"), "ผลวัด")
-    return _fea_job(lambda: service.fea_measure_compare(CON, mid, body.get("spec"), db=LOCK))
+    return _fea_do(body, lambda pr: service.fea_measure_compare(CON, mid, body.get("spec"), db=LOCK, progress=pr),
+                   "เริ่มเทียบผลวัดกับโมเดล")
 
 
 def api_fea_measure_calibrate(_q, body):
     mid = _id(body.get("id"), "ผลวัด")
-    return _fea_job(lambda: service.fea_measure_calibrate(CON, mid, body.get("param") or "",
-                                                          body.get("spec"), db=LOCK))
+    return _fea_do(body, lambda pr: service.fea_measure_calibrate(CON, mid, body.get("param") or "",
+                                                                  body.get("spec"), db=LOCK, progress=pr),
+                   "เริ่มปรับเทียบจากผลวัด")
 
 
 def api_fea_fy(_q, body):

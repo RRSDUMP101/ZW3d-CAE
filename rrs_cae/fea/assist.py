@@ -175,7 +175,7 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     """ทางเลือกหน้าตัดจากสต็อกสำหรับแทนหรือเสริมชิ้นเดิม — คืน [(ข้อความหน้าตัด, วิธี)]
 
     วิธี: replace = เปลี่ยนชิ้นใหม่ · under = เชื่อมเสริมใต้ท้องชิ้นเดิม · beside = เชื่อมประกบข้างชิ้นเดิม
-    โหมด retrofit (งานที่ผลิตแล้ว) ให้เฉพาะการเสริม ไม่เปลี่ยนชิ้นเดิม
+    โหมด retrofit (งานที่ผลิตแล้ว) ให้เฉพาะการเสริม ไม่เปลี่ยนชิ้นเดิม (ชุดเพลาของหางลากย้ายได้ด้วยการตัดย้ายหูแหนบ — 2.16)
     """
     old = _norm(old)
     base, rot, flip = sx._orient(old)
@@ -370,7 +370,10 @@ def _band(ra: dict, pa: float, rb: dict, pb: float) -> tuple:
     return lo, hi, glo, ghi, stuck
 
 
-def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
+CAP_RUNS = 5      # จำนวนรอบคำนวณโดยประมาณของการหาน้ำหนักบรรทุกสูงสุด (2 รอบตั้งต้น + ปรับซ้ำ + ยืนยัน) — ใช้แบ่งร้อยละ
+
+
+def capacity(spec: dict, ignore_fixed: bool = False, progress=None) -> dict:
     """น้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน — ลองคำนวณ 2-3 รอบแล้วประมาณเชิงเส้น แล้วคำนวณยืนยันที่ค่าที่ได้
 
     แรงกดลูกบอลของหางลากมีทั้งขีดล่างและขีดบน: หาช่วงน้ำหนักบรรทุกที่ผ่าน (payload_min–payload_max)
@@ -383,8 +386,16 @@ def capacity(spec: dict, ignore_fixed: bool = False) -> dict:
     state = {"runs": 0}
 
     def run(p):
+        i = state["runs"]
         state["runs"] += 1
-        r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False)     # ช่วงแชสซีไม่ใช้ตัดสิน
+        sub = None
+        if progress:
+            lo, hi = 95.0 * min(i, CAP_RUNS - 1) / CAP_RUNS, 95.0 * min(i + 1, CAP_RUNS) / CAP_RUNS
+            text = f"คำนวณรอบที่ {i + 1}: ลองน้ำหนักบรรทุก {p:,.0f} กก."
+
+            def sub(pct, _t, to=None):
+                progress(lo + (hi - lo) * pct / 100.0, text, lo + (hi - lo) * (to if to is not None else pct) / 100.0)
+        r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False, progress=sub)     # ช่วงแชสซีไม่ใช้ตัดสิน
         return {(*check_key(k), k["kind"]): k for k in _judged(r)}, r
 
     rows1, r1 = run(p1)
@@ -773,7 +784,8 @@ def _piece_where(dy: float, dz: float) -> str:
     return _pos(dy, dz)
 
 
-def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None, rng: dict | None = None) -> dict:
+def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None, rng: dict | None = None,
+            retro: bool = False) -> dict:
     """รายละเอียดของทางแก้หนึ่งข้อ: ทำอะไร ที่ไหน (ระยะอ้างอิงที่วัดได้) ทำไม และตรวจอย่างไร
 
     ระยะตามยาว (x) วัดจากขอบหน้าของพื้น (ด้านหัวลาก/หัวรถ) ไปทางท้าย — ตรงกับระยะในฟอร์มและใบสั่งงาน"""
@@ -783,7 +795,7 @@ def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None,
         t0, t1 = start["tow"], cur["tow"]
         a0, a1 = float(t0["axle_x"]), float(t1["axle_x"])
         xc, dx = float(t1.get("coupling_x", 0)), float(t1.get("hanger_dx", 0))
-        what = (f'ย้ายชุดเพลาทั้งชุด (เพลา ล้อ แหนบ หูแหนบ) {"ไปทางท้าย" if a1 > a0 else "มาทางหน้า"} {abs(a1 - a0):,.0f} มม.')
+        what = (f'{"ตัดย้าย" if retro else "ย้าย"}ชุดเพลาทั้งชุด (เพลา ล้อ แหนบ หูแหนบ) {"ไปทางท้าย" if a1 > a0 else "มาทางหน้า"} {abs(a1 - a0):,.0f} มม.')
         where = [f"ศูนย์ชุดเพลาใหม่ห่างขอบหน้าพื้น {a1:,.0f} มม. (เดิม {a0:,.0f} มม.)",
                  f"= {_at(a1, L)} (พื้นยาว {L:,.0f} มม. กึ่งกลางอยู่ที่ {L / 2:,.0f} มม.) · เดิม {_at(a0, L)}",
                  f"ห่างขอบท้ายพื้น {L - a1:,.0f} มม. · ห่างลูกบอลหัวลาก {a1 - xc:,.0f} มม. (เดิม {a0 - xc:,.0f} มม.)"]
@@ -797,10 +809,14 @@ def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None,
                          f'{rng["lo"]:,.0f}–{rng["hi"]:,.0f} มม. จากขอบหน้าพื้น — ถ้าต้องขยับหลบโครงหรือล้อ ให้อยู่ในช่วงนี้แล้ววิเคราะห์ยืนยัน'
                          + (" (ค่าประมาณ: หูแหนบสองจุดรับแยกกัน)" if rng.get("approx") else ""))
         where.append("หัวลาก คันลาก และตำแหน่งวางของ (พาเลท) อยู่ที่เดิม · ถ้าเดิมมีคานรับหูแหนบ ต้องย้ายตามหรือเพิ่มคานรับที่ตำแหน่งใหม่")
+        if retro:
+            where.append("งานที่ผลิตแล้ว: ตัดรอยเชื่อมหูแหนบเดิมออก เจียรผิวคานยาวให้เรียบโดยไม่กินเนื้อคาน แล้วเชื่อมหูแหนบที่ตำแหน่งใหม่ "
+                         "(ใช้หูแหนบเดิมได้ถ้าไม่เสียรูป) · ย้ายบังโคลน สายไฟ และสายเบรกตาม")
         ru = cur.get("rules") or {}
         check = (f'วัดจากขอบหน้าพื้นด้านหัวลากไปถึงกึ่งกลางชุดเพลาตามแนวยาว ให้ได้ {a1:,.0f} มม. · หลังประกอบ ชั่งแรงกดลูกบอลใต้หัวลาก '
                  f'ตอนหางเปล่าและตอนบรรทุก ต้องได้ {float(ru.get("ball_min", body.BALL_MIN)):g}–{float(ru.get("ball_max", body.BALL_MAX)):g} % '
-                 f'ของน้ำหนักรวม')
+                 f'ของน้ำหนักรวม · วัดเส้นทแยงจากลูกบอลถึงปลายเพลาซ้ายและขวาให้เท่ากัน (เพลาตั้งฉากแนวลาก)'
+                 + (" · ตรวจรอยเชื่อมหูแหนบใหม่ให้เต็มตลอดแนว" if retro else ""))
     elif key in PATH_LABEL:
         old, new = start[key[0]][key[1]], cur[key[0]][key[1]]
         qty, length, loc = _members(cur, key)
@@ -947,8 +963,7 @@ def _axle_hint(rng: dict | None, retro: bool) -> str:
         move = (f"ตอนนี้อยู่ที่ {a0:,.0f} มม. ต้องย้าย{way}อย่างน้อย {abs(d):,.0f} มม. "
                 f"(แนะนำกลางช่วง: ย้าย{way} {abs(best - a0):,.0f} มม. ไปที่ {best:,.0f} มม. = {_at(best, L)})")
     return (f"ศูนย์ชุดเพลาต้องอยู่ที่ {lo:,.0f}–{hi:,.0f} มม. จากขอบหน้าพื้น ({rel}) — {move}"
-            + (" · งานที่ผลิตแล้ว: ตัดย้ายหูแหนบไปตำแหน่งใหม่ แก้ตำแหน่งชุดเพลาในแบบ แล้วกดผู้ช่วยอีกครั้งเพื่อคิดเหล็กเสริมตามตำแหน่งเพลาใหม่"
-               if retro else ""))
+            + (" · งานที่ผลิตแล้ว: ตัดย้ายหูแหนบไปตำแหน่งใหม่" if retro else ""))
 
 
 def _item_id(k: dict) -> str:
@@ -1182,7 +1197,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     def axle_move(k):
         """หางลาก: แรงกดลูกบอลแก้ด้วยการย้ายชุดเพลา — ตำแหน่งจากสมดุลโมเมนต์ (กลางช่วงที่ทุกกรณีผ่าน) แล้วให้การคำนวณยืนยัน"""
         ru = cur.get("rules") or {}
-        if cur["kind"] != "trailer" or not ru.get("ball_max") or retro:
+        if cur["kind"] != "trailer" or not ru.get("ball_max"):
             return []
         rng = axle_range(cur, res)
         if not rng:
@@ -1196,7 +1211,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             s["tow"]["axle_x"] = a
         a_start = float(start["tow"]["axle_x"])
         return [{"key": ("tow", "axle_x"), "label": "ตำแหน่งชุดเพลา", "from": f"x = {a_start:,.0f} มม.", "to": f"x = {a:,.0f} มม.",
-                 "how": f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a > a_start else "มาทางหน้า"} {abs(a - a_start):,.0f} มม.',
+                 "how": f'{"ตัดย้ายหูแหนบ " if retro else ""}ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a > a_start else "มาทางหน้า"} {abs(a - a_start):,.0f} มม.',
                  "why": f'แรงกดลูกบอล {k["value"]:.1f} % ให้อยู่ในช่วง {rng["pmin"]:g}–{rng["pmax"]:g} %', "apply": apply, "kg": 0.0,
                  "id": (("tow", "axle_x"), a)}]
 
@@ -1247,6 +1262,8 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             fails = [k for k in fails_of(res) if (k["part"], k["what"]) not in blocked]
             if not fails:
                 return
+            # แรงกดลูกบอลก่อน: ย้ายชุดเพลาเปลี่ยนแรงในโครงทั้งคัน — เหล็กเสริมต้องคิดจากตำแหน่งเพลาที่ถูกแล้ว
+            fails.sort(key=lambda q: 0 if q["part"] == "rule" and "ลูกบอล" in q["what"] else 1)
             k = fails[0]
             before = util_of(res, k)
             done = False
@@ -1376,7 +1393,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                     a_start = float(start["tow"]["axle_x"])
                     cur, res, final = trial, r2, r2
                     changes[AX].update(to=f"x = {a_mid:,.0f} มม.",
-                                       how=f'ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a_mid > a_start else "มาทางหน้า"} {abs(a_mid - a_start):,.0f} มม.')
+                                       how=f'{"ตัดย้ายหูแหนบ " if retro else ""}ย้ายศูนย์ชุดเพลา{"ไปทางท้าย" if a_mid > a_start else "มาทางหน้า"} {abs(a_mid - a_start):,.0f} มม.')
                     log.append({"move": str((AX, a_mid)), "result": "จัดให้อยู่กลางช่วงที่แรงกดลูกบอลผ่าน"})
         # ผลของการย้ายเพลา: บอกแรงกดลูกบอลครบทุกกรณี ก่อนแก้ → แบบสุดท้าย
         ball0 = {_item_id(q): q for q in _judged(first) if q["part"] == "rule" and "ลูกบอล" in q["what"]}
@@ -1397,7 +1414,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         if isinstance(key, tuple) and key in PATH_LABEL:
             c["sec"] = cur[key[0]][key[1]]
         c["detail"] = explain(key, c, start, cur, _rows_for(key, work),
-                              axle_range(cur, final) if key == ("tow", "axle_x") else None)
+                              axle_range(cur, final) if key == ("tow", "axle_x") else None, retro=retro)
         out_changes.append(c)
     left = fails_of(final)
     notes, seen, hint = [], set(), {}

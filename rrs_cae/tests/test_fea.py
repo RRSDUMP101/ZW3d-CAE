@@ -1979,7 +1979,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.15")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.16")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2398,11 +2398,29 @@ ok("ย้ายเพลา: ตำแหน่งที่แนะนำอ�
 ok("ย้ายเพลา: ผลบอกแรงกดลูกบอลครบ 3 กรณี ก่อน → หลัง ค่าหลังอยู่ในเกณฑ์",
    len(axle["steps"]) == 3 and all(q["value"][0] < 10.0 <= q["value"][1] <= 15.0 for q in axle["steps"]),
    str([(q["id"], q["value"]) for q in axle["steps"]]))
-_tr = assist.advise({"kind": "trailer", "mesh": 120}, mode="retrofit", max_runs=8)
+_tr = assist.advise({"kind": "trailer", "mesh": 120}, mode="retrofit", max_runs=10)
 _bn = [n for n in _tr["notes"] if "ลูกบอล" in n]
-ok("เสริมของที่ผลิตแล้ว (หางลาก): ไม่ย้ายเพลาเอง · บันทึกแรงกดลูกบอลรวมเป็นข้อเดียว บอกตำแหน่งที่ต้องย้ายและตำแหน่งแนะนำ",
-   _tr["spec"]["tow"]["axle_x"] == _tn["tow"]["axle_x"] and len(_bn) == 1 and "จากขอบหน้าพื้น" in _bn[0]
-   and "ไปทางท้ายอย่างน้อย" in _bn[0] and "แนะนำกลางช่วง" in _bn[0] and "ตัดย้ายหูแหนบ" in _bn[0], str(_bn)[:240])
+_rax = next((c for c in _tr["changes"] if c["part"] == "ตำแหน่งชุดเพลา"), None)
+_rr = assist.axle_range(_tr["spec"], body.analyze(_tr["spec"], detail=False, bounds=False))
+ok("เสริมของที่ผลิตแล้ว (หางลาก) รุ่น 2.16: ย้ายเพลาได้ · ตำแหน่งใหม่อยู่ในช่วงที่แรงกดลูกบอลผ่านทุกกรณี ไม่เหลือบันทึกค้าง",
+   _rax is not None and _tr["spec"]["tow"]["axle_x"] > _tn["tow"]["axle_x"] and not _bn
+   and _rr["ok"] and _rr["lo"] <= _tr["spec"]["tow"]["axle_x"] <= _rr["hi"]
+   and len(_rax["steps"]) == 3 and all(q["value"][0] < 10.0 <= q["value"][1] <= 15.0 for q in _rax["steps"]),
+   str(_rax and [_tr["spec"]["tow"]["axle_x"], _rr["lo"], _rr["hi"], [q["value"] for q in _rax["steps"]]]) + str(_bn)[:120])
+ok("เสริมของที่ผลิตแล้ว ย้ายเพลา: บอกว่าเป็นงานตัดย้ายหูแหนบ ตำแหน่งวัดได้ และวิธีตรวจรอยเชื่อม",
+   _rax is not None and _rax["how"].startswith("ตัดย้ายหูแหนบ") and _rax["detail"]["what"].startswith("ตัดย้ายชุดเพลา")
+   and any("ตัดรอยเชื่อมหูแหนบเดิม" in w for w in _rax["detail"]["where"])
+   and f'ห่างขอบหน้าพื้น {_tr["spec"]["tow"]["axle_x"]:,.0f} มม.' in _rax["detail"]["where"][0]
+   and "เชื่อม" in _rax["detail"]["check"] and "ชั่งแรงกดลูกบอล" in _rax["detail"]["check"],
+   str(_rax and [_rax["how"], _rax["detail"]["check"]])[:300])
+ok("เสริมของที่ผลิตแล้ว (หางลาก): ย้ายเพลาแล้วยังคงชิ้นเดิมไว้ (เสริมเพิ่มเท่านั้น) และจุดไม่ผ่านลดลง",
+   _tr["after"]["fails"] < _tr["before"]["fails"] and float(_tr["spec"]["floor"]["t"]) == float(_tn["floor"]["t"])
+   and all(assist._norm(_tr["spec"][a][k]).startswith(assist._norm(_tn[a][k]))
+           for a, k in assist.PATH_LABEL if (_tn.get(a) or {}).get(k)),
+   f'{_tr["before"]["fails"]} → {_tr["after"]["fails"]} · {[(c["part"], c["how"]) for c in _tr["changes"]]}'[:300])
+ok("แบบใหม่ (หางลาก): ไม่ใช้คำว่าตัดย้าย (ยังไม่ได้ผลิต)",
+   "ตัดย้าย" not in axle["how"] and "ตัดย้าย" not in axle["detail"]["what"]
+   and not any("งานที่ผลิตแล้ว" in w for w in axle["detail"]["where"]), axle["how"])
 ok("ย้ายเพลา: บอกเหตุผลเป็นภาษาคน และวิธีตรวจหลังทำ (วัดระยะ + ชั่งแรงกดลูกบอล)",
    any("หัวลากถูกยก" in w for w in _axd["why"]) and f"{_ax1:,.0f} มม." in _axd["check"] and "ชั่งแรงกดลูกบอล" in _axd["check"])
 ok("ทุกทางแก้ (ดั้มพ์โครงบาง + หางลาก): มีสิ่งที่ต้องทำ ตำแหน่ง/ขนาด และวิธีตรวจ",
@@ -2486,6 +2504,39 @@ from rrs_cae.fea import report as _rep215
 _h215 = _rep215.html(_rd)
 ok("รายงานคำนวณหางลาก: มีตารางน้ำหนักและแรงกดลูกบอล และวิธีแก้",
    "น้ำหนักและแรงกดลูกบอล" in _h215 and "หัวลากถูกยก" in _h215 and "ย้ายชุดเพลาทั้งชุดไปทางท้าย" in _h215)
+
+print("\n[2.16] ความคืบหน้าเป็นร้อยละสำหรับหน้าต่างสถานะ")
+
+
+def _steady(ev):
+    return (all(b[0] >= a[0] - 1e-9 for a, b in zip(ev, ev[1:]))
+            and all(0 <= p <= 100 and t and p - 1e-9 <= to <= 100 for p, t, to in ev))
+
+
+_ev = []
+_p0 = body.analyze({"kind": "trailer", "mesh": 120})
+_p1 = body.analyze({"kind": "trailer", "mesh": 120}, progress=lambda p, t, to=None: _ev.append((p, t, p if to is None else to)))
+ok("วิเคราะห์: แจ้งความคืบหน้าครบขั้น (สร้าง Mesh → แก้สมการ → ตรวจเกณฑ์ → สรุป) ร้อยละไม่ถอยหลัง",
+   _steady(_ev) and _ev[0][0] <= 5 and _ev[-1][0] >= 95 and any("Mesh" in t for _p, t, _o in _ev)
+   and any("แก้สมการ" in t for _p, t, _o in _ev)
+   and sum("ตรวจเกณฑ์ กรณีที่" in t for _p, t, _o in _ev) == len(_p1["cases"]), str([(round(p), t[:14]) for p, t, _o in _ev][:4]))
+ok("วิเคราะห์: การแจ้งความคืบหน้าไม่เปลี่ยนผล",
+   _p0["status"] == _p1["status"] and abs(_p0["worst"]["util"] - _p1["worst"]["util"]) <= 1e-12 * max(1.0, _p0["worst"]["util"])
+   and abs(_p0["mass"]["body_kg"] - _p1["mass"]["body_kg"]) <= 1e-9)
+_ev2 = []
+_c0 = assist.capacity({"kind": "flat", "mesh": 150})
+_c1 = assist.capacity({"kind": "flat", "mesh": 150}, progress=lambda p, t, to=None: _ev2.append((p, t, p if to is None else to)))
+ok("น้ำหนักบรรทุกสูงสุด: แจ้งรอบที่คำนวณและน้ำหนักที่ลอง ร้อยละไม่ถอยหลังและไม่เกิน 95 ก่อนจบ ผลเท่าเดิม",
+   _steady(_ev2) and max(p for p, _t, _o in _ev2) <= 95.0 + 1e-9
+   and all("รอบที่" in t and "กก." in t for _p, t, _o in _ev2)
+   and abs(_c0["payload_max"] - _c1["payload_max"]) <= 1e-6 * max(1.0, _c0["payload_max"]),
+   f'{len({t for _p, t, _o in _ev2})} รอบ · {len(_ev2)} ครั้ง')
+_ev3 = []
+with ms.reporting(lambda p, t, to=None: _ev3.append((p, t, p if to is None else to)), 2, "คำนวณโมเดลตามการทดสอบ"):
+    _m1 = ms.compare(_BXS, _BREC)
+ok("เทียบผลวัด: แจ้งความคืบหน้าทีละรอบคำนวณ ร้อยละไม่ถอยหลัง · จบแล้วไม่แจ้งต่อ ผลเท่าเดิม",
+   _steady(_ev3) and _ev3 and all("รอบที่" in t for _p, t, _o in _ev3) and ms._PROG["fn"] is None
+   and _m1["status"] == _bcu["status"] and len(_m1["rows"]) == len(_bcu["rows"]), str(sorted({t for _p, t, _o in _ev3})))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

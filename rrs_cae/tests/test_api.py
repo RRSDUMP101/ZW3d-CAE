@@ -353,7 +353,35 @@ try:
     rep_m = call(f"/api/fea/report?id={fm['id']}", raw=True).decode("utf-8")
     ok("รายงาน: ประทับ \"ตรวจเทียบกับการวัดจริง เลขที่ … วันที่ …\" และมีตารางผลวัด",
        f"ตรวจเทียบกับการวัดจริง เลขที่ {sm['measure']['no']}" in rep_m and "ผลวัดจริงเทียบกับโมเดล" in rep_m)
+    # รุ่น 2.16: งานคำนวณของหน้าวิเคราะห์รันเบื้องหลังพร้อมร้อยละ ให้หน้าต่างสถานะแสดงระหว่างรอ
+    def job_wait(path, body):
+        jb = long_post(path, {**body, "job": True})
+        seen, st_ = [], {"done": False}
+        for _ in range(6000):
+            st_ = call(f"/api/fea/job?id={jb['job']}")
+            seen.append(st_["progress"])
+            if st_["done"]:
+                break
+            time.sleep(0.05)
+        return jb["job"], st_, seen
+
+    def steady(seen):
+        pcs = [float(p.get("pct") or 0) for p in seen]
+        return (all(b >= a - 1e-9 for a, b in zip(pcs, pcs[1:])) and min(pcs) >= 0 and max(pcs) <= 100
+                and all(p.get("text") for p in seen)
+                and all(float(p.get("to", p.get("pct") or 0)) >= float(p.get("pct") or 0) - 1e-9 for p in seen))
+
+    _jm, jc, seen_c = job_wait("/api/fea/measure/compare", {"id": sm["measure"]["id"]})
+    ok("หน้าต่างสถานะ: เทียบผลวัดแบบงานเบื้องหลังได้ผลเดียวกัน ร้อยละไม่ถอยหลัง",
+       jc["done"] and not jc["error"] and jc["result"]["status"] == cmp_["status"] and len(jc["result"]["rows"]) == len(cmp_["rows"])
+       and steady(seen_c) and float(seen_c[-1].get("pct") or 0) >= 90, str([p.get("pct") for p in seen_c][-4:]))
     cal = long_post("/api/fea/measure/calibrate", {"id": sm["measure"]["id"], "param": "mounts_k"})
+    _jm, jk, seen_k = job_wait("/api/fea/measure/calibrate", {"id": sm["measure"]["id"], "param": "mounts_k"})
+    _k0 = float(cal["spec"]["mounts"]["k"] or 0)
+    ok("หน้าต่างสถานะ: ปรับเทียบจากผลวัดแบบงานเบื้องหลังได้ค่าเดียวกัน บอกรอบที่คำนวณ",
+       jk["done"] and not jk["error"] and jk["result"]["ok"] == cal["ok"]
+       and abs(float(jk["result"]["spec"]["mounts"]["k"] or 0) - _k0) <= 1e-6 * max(1.0, _k0)
+       and steady(seen_k), str(sorted({p.get("text") for p in seen_k})[:3]))
     ok("ปรับเทียบความแข็งจุดยึดจากผลวัด: ได้ค่าในช่วง และที่มาเป็นเลขที่ผลวัด",
        cal["ok"] and 200 <= (cal["spec"]["mounts"]["k"] or 2e5) <= 2e5 and cal["spec"]["calib"]["mounts_k"]["no"] == sm["measure"]["no"]
        and "materials" not in cal["spec"], cal.get("value") or cal.get("msg"))
@@ -567,6 +595,30 @@ try:
     ok("ผู้ช่วยแก้แบบรันเบื้องหลังและถามความคืบหน้าได้", st["done"] and not st["error"]
        and st["result"]["mode"] == "retrofit" and st["result"]["after"]["status"] != "fail"
        and st["progress"]["runs"] >= 2, str(st.get("error")))
+    tsp = {"kind": "trailer", "mesh": 120}
+    sync = long_post("/api/fea/run", {"spec": tsp})
+    jid, jr, seen_r = job_wait("/api/fea/run", {"spec": tsp})
+    ok("หน้าต่างสถานะ: วิเคราะห์แบบงานเบื้องหลังได้ผลเดียวกับแบบรอคำตอบ (รวมภาพ Mesh และคำตอบภาษาคน)",
+       jr["done"] and not jr["error"] and jr["result"]["status"] == sync["status"] and "mesh" in jr["result"] and jr["result"]["answers"]
+       and abs(jr["result"]["worst"]["util"] - sync["worst"]["util"]) <= 1e-9 * max(1.0, sync["worst"]["util"])
+       and len(jr["result"]["cases"]) == len(sync["cases"]), str(jr.get("error")))
+    ok("หน้าต่างสถานะ: ร้อยละไม่ถอยหลัง อยู่ใน 0–100 จบเกิน 95 % และมีข้อความขั้นตอนทุกครั้ง",
+       steady(seen_r) and float(seen_r[-1].get("pct") or 0) >= 95, str([(p.get("pct"), p.get("text")) for p in seen_r][-2:]))
+    try:
+        call(f"/api/fea/job?id={jid}")
+        gone = False
+    except urllib.error.HTTPError as e:
+        gone = e.code == 404
+    ok("หน้าต่างสถานะ: ส่งผลวิเคราะห์ให้หน้าจอแล้วไม่เก็บค้างในหน่วยความจำ", gone)
+    _j, jb_, _s = job_wait("/api/fea/run", {"spec": {"kind": "trailer", "mesh": 120, "floor": {"t": 0.1}}})
+    ok("หน้าต่างสถานะ: ค่าผิดในงานเบื้องหลังคืนข้อความภาษาไทย งานไม่ค้าง",
+       jb_["done"] and jb_["result"] is None and "ความหนา" in (jb_["error"] or ""), str(jb_.get("error")))
+    cap_s = long_post("/api/fea/capacity", {"spec": tsp})
+    _j, jcap, seen_cap = job_wait("/api/fea/capacity", {"spec": tsp})
+    ok("หน้าต่างสถานะ: หาน้ำหนักบรรทุกสูงสุดแบบงานเบื้องหลังได้คำตอบเดียวกัน บอกรอบและน้ำหนักที่ลอง",
+       jcap["done"] and not jcap["error"]
+       and abs(jcap["result"]["payload_max"] - cap_s["payload_max"]) <= 1e-6 * max(1.0, cap_s["payload_max"])
+       and steady(seen_cap) and (len(seen_cap) < 3 or any("รอบที่" in p["text"] for p in seen_cap)), str(seen_cap[-1]))
     sk = call("/api/fea/stock")
     ok("อ่านรายการสต็อกเหล็กได้", 3.0 in sk["stock"]["plates"] and "box 100x50x3" in sk["stock"]["tubes"]
        and sk["stock"]["grades"] == ["SS400"])

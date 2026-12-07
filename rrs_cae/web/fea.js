@@ -148,19 +148,149 @@ const FEA = (() => {
   async function fresh() {
     const open = !!formBody();
     if (!(await takeForm())) return false;
-    if (!st.res || st.dirty) { if (!(await run(false))) return false; }
+    if (!st.res || st.dirty) { if (!(await run(false, true))) return false; }
     if (open && formBody()) closeCmd();
     return true;
   }
-  async function run(save) {
+  /* ---------- หน้าต่างสถานะการคำนวณ (รุ่น 2.16): เด้งทันทีที่กดปุ่ม บอกขั้นตอน ร้อยละ และเวลา ---------- */
+  const SW_TAU = 6;      // วินาที — ระหว่างรอขั้นที่ใช้เวลานาน แถบขยับเข้าหาร้อยละเมื่อจบขั้นนั้น (ไม่ถึง จนกว่าเครื่องจะแจ้ง)
+  const SW_RUN = [["ตรวจค่าแบบและสร้าง Mesh", 0], ["แก้สมการไฟไนต์เอลิเมนต์", 5], ["ตรวจเกณฑ์ทุกกรณีโหลด", 72], ["สรุปผลและเตรียมภาพ", 95]];
+  const SW_CAP = [["คำนวณที่น้ำหนักบรรทุกปัจจุบันและครึ่งหนึ่ง", 0], ["ประมาณและปรับน้ำหนักบรรทุกสูงสุด", 38], ["คำนวณยืนยันที่น้ำหนักสูงสุด", 57]];
+  const SW_CCX = [["สร้าง Mesh และแก้ด้วย RRS FEA", 0], ["CalculiX แก้โมเดลเดียวกัน", 45], ["เทียบผลสองโปรแกรม", 90]];
+  const SW_MEAS = [["คำนวณโมเดลตามการทดสอบ", 0], ["เทียบค่าที่วัดกับค่าของโมเดล", 96]];
+  const SW_CAL = [["ปรับค่าแล้วคำนวณซ้ำจนตรงผลวัด", 0], ["สรุปค่าที่ปรับเทียบ", 96]];
+  const SW_IMP = [["ส่งไฟล์เข้าโปรแกรม", 0], ["อ่านชิ้นงานจากไฟล์ STEP", 10], ["จำแนกพื้น คาน หน้าตัด และเตรียมภาพ", 70]];
+  const swSub = () => (st.spec ? `${st.spec.name || KIND[st.spec.kind] || ""} · พื้น ${n0(st.spec.L)} × ${n0(st.spec.W)} มม. · Mesh ${f(st.spec.mesh, 0)} มม.` : "");
+  function swPct(w) {
+    if (w.done) return 100;
+    if (w.err) return w.shown || 0;
+    const dt = (Date.now() - w.at) / 1000;
+    const est = w.pct + Math.max(0, w.to - w.pct) * 0.9 * (1 - Math.exp(-dt / SW_TAU));
+    w.shown = Math.max(w.shown || 0, Math.min(99, est));
+    return w.shown;
+  }
+  const swStep = w => (w.done ? w.steps.length : w.steps.reduce((k, s, i) => (w.pct >= s[1] ? i : k), 0));
+  function swOpen(o) {
+    clearTimeout(swOpen.t);
+    const now = Date.now();
+    st.sw = { title: o.title, sub: o.sub || "", icon: o.icon || "study", steps: o.steps || [], note: o.note || "", pct: 0, to: 3, at: now, t0: now,
+              text: o.text || "เริ่มคำนวณ", shown: 0, hidden: false, done: false, err: "", res: "" };
+    let d = $("#swDlg");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "swDlg"; d.className = "dlg-back";
+      d.innerHTML = `<div class="dlg sw" role="dialog" aria-modal="true" aria-labelledby="swT" tabindex="-1"></div>`;
+      document.body.appendChild(d);
+      d.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); swHide(); } }, true);
+      d.addEventListener("click", e => { if (st.sw && st.sw.done) swClose(); else if (e.target.closest("[data-sw]")) swHide(); });
+    }
+    if (d.hidden) swOpen.back = document.activeElement;
+    d.hidden = false;
+    swRender();
+    clearInterval(swOpen.tick);
+    swOpen.tick = setInterval(swTick, 200);
+    $(".dlg", d).focus();
+  }
+  function swRender() {
+    const d = $("#swDlg"), w = st.sw;
+    if (!d || !w) return;
+    const box = $(".dlg", d);
+    box.className = `dlg sw${w.err ? " bad" : w.done ? " ok" : ""}`;
+    box.innerHTML = `<div class="dlg-head">${icon(w.icon)}<div><h2 id="swT">${esc(w.title)}</h2><small>${esc(w.sub)}</small></div>
+        <button class="okx x" data-sw="hide" title="${w.err || w.done ? "ปิด" : "ซ่อนหน้าต่าง — โปรแกรมยังคำนวณต่อ"} (Esc)" aria-label="ปิด">✕</button></div>
+      <div class="sw-body">
+        <div class="sw-top"><b class="sw-pct" id="swPct">0<small>%</small></b><span class="sw-state" id="swState"></span><span class="sw-sec" id="swSec"></span></div>
+        <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="swT" id="swBarBox"><i id="swBar" style="width:0%"></i></div>
+        <p class="sw-now" id="swNow" aria-live="polite"></p>
+        ${w.steps.length ? `<ol class="sw-steps" id="swSteps">${w.steps.map((s, i) => `<li><span>${i + 1}</span>${esc(s[0])}</li>`).join("")}</ol>` : ""}
+        ${w.note ? `<p class="sw-note">${esc(w.note)}</p>` : ""}
+      </div>
+      <div class="dlg-foot"><button class="btn ghost" data-sw="hide" id="swBtn"></button></div>`;
+    swTick();
+  }
+  function swTick() {
+    const w = st.sw, d = $("#swDlg");
+    if (!w || !d || d.hidden) { clearInterval(swOpen.tick); return; }
+    const pc = swPct(w), k = swStep(w), box = $(".dlg", d);
+    box.className = `dlg sw${w.err ? " bad" : w.done ? " ok" : ""}`;
+    $("#swPct").innerHTML = `${Math.floor(pc + 1e-6)}<small>%</small>`;
+    $("#swBar").style.width = `${pc.toFixed(1)}%`;
+    $("#swBarBox").setAttribute("aria-valuenow", Math.floor(pc));
+    $("#swState").textContent = w.err ? "หยุดทำงาน" : w.done ? "เสร็จแล้ว" : "กำลังทำงาน";
+    const head = w.err ? `${w.title.replace(/^กำลัง/, "")} — ไม่สำเร็จ` : w.done ? `${w.title.replace(/^กำลัง/, "")} — เสร็จแล้ว` : w.title;
+    if ($("#swT").textContent !== head) $("#swT").textContent = head;
+    $("#swSec").textContent = `เวลาที่ใช้ ${f(((w.end || Date.now()) - w.t0) / 1000, 0)} วินาที`;
+    const now = w.err ? `<span class="sw-x">✕</span><span><b>ทำไม่สำเร็จ</b><br>${esc(w.err)}</span>`
+      : w.done ? `<span class="sw-v">✓</span><span>${w.res || "เสร็จแล้ว"}</span>` : `<span class="spin"></span><span>${esc(w.text || "กำลังคำนวณ")}</span>`;
+    const el = $("#swNow");
+    if (el.dataset.k !== now) { el.innerHTML = now; el.dataset.k = now; }
+    $$("#swSteps li", d).forEach((li, i) => {
+      const c = w.err ? (i < k ? "done" : i === k ? "stop" : "") : i < k ? "done" : i === k ? "now" : "";
+      if (li.className !== c) { li.className = c; $("span", li).textContent = c === "done" ? "✓" : c === "stop" ? "✕" : i + 1; }
+    });
+    $("#swBtn").textContent = w.err || w.done ? "ปิด" : "ซ่อนหน้าต่าง (คำนวณต่อเบื้องหลัง)";
+    if (w.err || w.done) clearInterval(swOpen.tick);
+  }
+  // ความคืบหน้าจากเครื่อง: ร้อยละไม่ถอยหลัง · to = ร้อยละเมื่อจบขั้นที่กำลังทำ
+  function swSet(p) {
+    const w = st.sw;
+    if (!w || w.done || w.err) return;
+    if (p.pct != null && p.pct > w.pct) { w.pct = p.pct; w.at = Date.now(); w.shown = Math.max(w.shown, Math.min(99, p.pct)); }
+    if (p.to != null) w.to = Math.max(w.pct, p.to);
+    if (p.text) w.text = p.text;
+  }
+  function swClose() {
+    clearTimeout(swOpen.t); clearInterval(swOpen.tick);
+    const d = $("#swDlg");
+    if (d && !d.hidden) { d.hidden = true; const b = swOpen.back; if (b && b.isConnected && b.focus) b.focus(); }
+    st.sw = null;
+  }
+  // ซ่อนระหว่างคำนวณ: งานยังเดินต่อ ผลขึ้นบนหน้าเอกสารตามปกติ
+  function swHide() { const w = st.sw; if (w && !w.done && !w.err) { w.hidden = true; $("#swDlg").hidden = true; clearInterval(swOpen.tick); const b = swOpen.back; if (b && b.isConnected && b.focus) b.focus(); } else swClose(); }
+  // เสร็จ: ค้าง 100 % ให้เห็นผลครู่หนึ่งแล้วปิดเอง (คลิกเพื่อปิดทันที) · quick = ปิดทันที (มีหน้าต่างถัดไปรออยู่)
+  function swDone(html, quick) {
+    const w = st.sw;
+    if (!w) return;
+    if (w.hidden || quick) { swClose(); return; }
+    w.done = true; w.end = Date.now(); w.res = html || "";
+    swTick();
+    swOpen.t = setTimeout(swClose, 1100);
+  }
+  // ผิดพลาด: แสดงในหน้าต่างและรอให้ผู้ใช้ปิด — คืน false ถ้าหน้าต่างถูกซ่อนไปแล้ว (ให้ผู้เรียกแจ้งด้วยแถบข้อความแทน)
+  function swFail(msg) {
+    const w = st.sw;
+    if (!w || w.hidden || w.done) { if (!w || w.hidden) swClose(); return false; }
+    w.err = msg; w.end = Date.now();
+    swTick();
+    return true;
+  }
+  // สั่งงานคำนวณแบบเบื้องหลังแล้วตามความคืบหน้าในหน้าต่างสถานะ — คืนผลของงาน
+  async function jobRun(url, body, o) {
+    swOpen(o);
+    try {
+      const { job } = await post(url, { ...body, job: true });
+      for (;;) {
+        await sleep(220);
+        const j = await get(`/api/fea/job?id=${job}`);
+        swSet(j.progress || {});
+        if (!j.done) continue;
+        if (j.error) throw new Error(j.error);
+        return j.result;
+      }
+    } catch (e) { e.shown = swFail(e.message); throw e; }
+  }
+  // แจ้งข้อผิดพลาดครั้งเดียว: ในหน้าต่างสถานะถ้ายังเปิดอยู่ ไม่เช่นนั้นเป็นแถบข้อความ
+  const oops = (e, ms = 6000) => { if (e.shown === undefined) e.shown = swFail(e.message); if (!e.shown) toast(e.message, ms); };
+  async function run(save, quick) {
     if (!st.spec || st.busy) return false;
     let good = false;
     st.busy = true; openDoc("fea");
     prompt_("กำลังสร้าง Mesh และแก้สมการ…");
     try {
-      const r = await post("/api/fea/run", { id: st.id, spec: st.spec, save: !!save });
+      const r = await jobRun("/api/fea/run", { id: st.id, spec: st.spec, save: !!save },
+        { title: save ? "กำลังวิเคราะห์และบันทึกผล" : "กำลังวิเคราะห์โครงสร้าง", sub: swSub(), steps: SW_RUN, text: "ส่งค่าแบบให้ตัวคำนวณ" });
       st.res = r; st.spec = r.spec; st.dirty = false; repick(r.mesh);
-      if (save && r.saved) { st.touched = false; await saveShots(r); }
+      if (save && r.saved) { swSet({ pct: 99, to: 99.5, text: "บันทึกภาพผลลงทะเบียนแบบ" }); st.touched = false; await saveShots(r); }
       st.id = r.id || null;                 // เลขที่เก็บจริงในทะเบียน (แบบถูกลบไปแล้ว = ไม่มี)
       if (save) await loadModels();
       keep();
@@ -174,8 +304,10 @@ const FEA = (() => {
         + (w ? ` · ใกล้เกณฑ์สุด ${w.label} ${w.what} ${upct(w.util)} %` : "")
         + (save ? ` · บันทึกเป็น ${r.report_no}` : ""), r.status === "pass" ? "o" : r.status === "fail" ? "e" : "w");
       good = true;
+      swDone(`<b>วิเคราะห์เสร็จ</b> · ผลรวม ${tag(r.status)}${w ? `<br><small>ใกล้เกณฑ์สุด: ${esc(w.label)} — ${esc(w.what)} ${upct(w.util)} % ของเกณฑ์</small>` : ""}`
+        + (save && r.saved ? `<br><small>บันทึกเป็น ${esc(r.report_no)}</small>` : ""), quick);
     } catch (e) {
-      toast(e.message, 6000); log(`FEA: ${e.message}`, "e");
+      oops(e); log(`FEA: ${e.message}`, "e");
     } finally {
       st.busy = false; prompt_(IDLE_PROMPT); renderDocs();
     }
@@ -188,16 +320,18 @@ const FEA = (() => {
     if (!st.spec || st.busy || st.work) return;
     if (!(await fresh())) return;
     st.work = label; openDoc("fea"); prompt_(label);
-    try { await fn(); } catch (e) { toast(e.message, 7000); log(`${label} ${e.message}`, "e"); }
+    try { await fn(); } catch (e) { oops(e, 7000); log(`${label} ${e.message}`, "e"); }
     finally { st.work = ""; st.prog = null; prompt_(IDLE_PROMPT); renderDocs(); showView(".assist"); }
   }
   const capacity = () => assist("กำลังหาน้ำหนักบรรทุกสูงสุด…", async () => {
-    st.cap = await post("/api/fea/capacity", { spec: st.spec });
+    st.cap = await jobRun("/api/fea/capacity", { spec: st.spec },
+      { title: "กำลังหาน้ำหนักบรรทุกสูงสุด", sub: swSub(), steps: SW_CAP, icon: "help", note: "คำนวณไฟไนต์เอลิเมนต์ซ้ำหลายรอบที่น้ำหนักบรรทุกต่างกัน แล้วยืนยันคำตอบด้วยการคำนวณจริง" });
+    swDone(`<b>น้ำหนักบรรทุกสูงสุด ≈ ${n0(st.cap.payload_max)} กก.</b>${st.cap.governed ? `<br><small>จำกัดโดย ${esc(st.cap.governed.label)} — ${esc(st.cap.governed.what)}</small>` : ""}`);
     log(`น้ำหนักบรรทุกสูงสุดของแบบนี้ ≈ ${n0(st.cap.payload_max)} กก.` + (st.cap.governed ? ` · จำกัดโดย ${st.cap.governed.label} ${st.cap.governed.what}` : "")
       + ` · คำนวณยืนยันแล้ว: ${STL[st.cap.status_at_max] || "—"}`, st.cap.status_at_max === "fail" ? "w" : "o");
   });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const MODE_TH = { redesign: "ยังไม่ผลิต เปลี่ยนขนาดได้", retrofit: "ผลิตแล้ว เสริมอย่างเดียว" };
+  const MODE_TH = { redesign: "ยังไม่ผลิต เปลี่ยนขนาดได้", retrofit: "ผลิตแล้ว เสริมเหล็ก · ย้ายเพลาได้" };
   // แก้แบบด้วยเหล็กในสต็อก: งานรันเบื้องหลังที่เครื่อง แล้วถามความคืบหน้าเป็นระยะ
   const advise = (mode = "redesign") => assist("กำลังแก้แบบด้วยเหล็กในสต็อก…", async () => {
     // หน้าต่างผู้ช่วย: เปิดทันทีที่กด บอกสถานะระหว่างคำนวณ แล้วสรุปผลกับทางแก้ในหน้าต่างเดียวกัน
@@ -292,7 +426,8 @@ const FEA = (() => {
       body = `<div class="verdict fail"><b>ผู้ช่วยหยุดทำงาน</b><p>${esc(run.err)}</p><p>ตรวจค่าแบบแล้วลองกดใหม่อีกครั้ง</p></div>`;
     } else if (!a) {
       const p = st.prog || {}, pc = Math.min(95, Math.max(4, (p.runs || 0) / 50 * 100));
-      body = `<div class="dlg-live"><div class="pbar"><i style="width:${pc.toFixed(0)}%"></i></div>
+      body = `<div class="dlg-live"><div class="sw-top"><b class="sw-pct">${pc.toFixed(0)}<small>%</small></b><span class="sw-state">กำลังทำงาน (ร้อยละโดยประมาณ)</span></div>
+          <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pc.toFixed(0)}"><i style="width:${pc.toFixed(0)}%"></i></div>
           <p class="now"><span class="spin"></span>${esc(p.text || "กำลังเริ่ม")}</p>
           <div class="kpis"><div><small>คำนวณแล้ว</small><b>${p.runs || 0} รอบ</b></div><div><small>เวลา</small><b>${f(p.seconds || 0, 0)} วินาที</b></div>
             <div><small>รายการที่ยังไม่ผ่าน</small><b>${p.fails != null ? p.fails : "—"}</b></div><div><small>เกินเกณฑ์มากสุด</small><b>${p.worst ? `${upct(p.worst)} %` : "—"}</b></div></div>
@@ -309,7 +444,7 @@ const FEA = (() => {
         <button class="btn ghost" data-dlg="close">ปิด</button>`
       : `<button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
     box.innerHTML = `<div class="dlg-head">${icon(run.mode === "retrofit" ? "link" : "help")}<div><h2 id="advDlgT">${title}</h2>
-        <small>${run.mode === "retrofit" ? "งานที่ผลิตแล้ว: เชื่อมเหล็กเสริมจากสต็อก ไม่รื้อชิ้นเดิม ไม่ย้ายเพลา" : "แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก"}${st.spec && st.spec.name ? ` · ${esc(st.spec.name)}` : ""}</small></div>
+        <small>${run.mode === "retrofit" ? "งานที่ผลิตแล้ว: เชื่อมเหล็กเสริมจากสต็อก ไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้" : "แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก"}${st.spec && st.spec.name ? ` · ${esc(st.spec.name)}` : ""}</small></div>
         <button class="okx x" data-dlg="close" title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
       ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
     const nb = $(".dlg-body", box);
@@ -914,19 +1049,25 @@ const FEA = (() => {
     measRead();
     st.work = "กำลังเทียบผลวัดกับโมเดล…"; renderDocs();
     try {
-      st.meas.cmp = await post("/api/fea/measure/compare", isSaved() ? { id } : { id, spec: st.spec });
+      st.meas.cmp = await jobRun("/api/fea/measure/compare", isSaved() ? { id } : { id, spec: st.spec },
+        { title: "กำลังเทียบผลวัดกับโมเดล", sub: swSub(), steps: SW_MEAS, icon: "list" });
       st.meas.cal = null;
       const r = await get(`/api/fea/measures?id=${st.id}`);
       st.meas.list = r.measures;
-    } catch (e) { toast(e.message, 7000); }
+      swDone("<b>เทียบผลวัดเสร็จ</b> · ดูตารางเทียบใต้ผลวัด");
+    } catch (e) { oops(e, 7000); }
     st.work = ""; renderDocs(); showView(".meas-res");
   }
   async function measCal(param) {
     const c = st.meas.cmp;
     if (!c) return;
     st.work = param === "box" ? "กำลังปรับเทียบผนังตู้… (คำนวณหลายรอบ แบบใหญ่อาจใช้เวลา 1–2 นาที)" : "กำลังปรับเทียบ…"; renderDocs();
-    try { st.meas.cal = await post("/api/fea/measure/calibrate", isSaved() ? { id: c.id, param } : { id: c.id, param, spec: st.spec }); }
-    catch (e) { toast(e.message, 7000); }
+    try {
+      st.meas.cal = await jobRun("/api/fea/measure/calibrate", isSaved() ? { id: c.id, param } : { id: c.id, param, spec: st.spec },
+        { title: "กำลังปรับเทียบโมเดลจากผลวัด", sub: swSub(), steps: SW_CAL, icon: "list",
+          note: param === "box" ? "ปรับเทียบผนังตู้คำนวณหลายรอบ แบบใหญ่อาจใช้เวลา 1–2 นาที" : "จำนวนรอบคำนวณขึ้นกับผลวัด ร้อยละจึงเป็นค่าประมาณ" });
+      swDone("<b>ปรับเทียบเสร็จ</b> · ตรวจค่าที่เสนอก่อนกดใช้");
+    } catch (e) { oops(e, 7000); }
     st.work = ""; renderDocs(); showView(".meas");
   }
   async function measFy() {
@@ -969,6 +1110,9 @@ const FEA = (() => {
       const el = $("#feaImpProg");
       if (el) el.innerHTML = impProg(); else renderDocs();
     };
+    swOpen({ title: "กำลังนำเข้าไฟล์แบบ", sub: `${file.name} · ${mb} MB`, steps: SW_IMP, icon: "import", text: `กำลังส่งไฟล์ ${mb} MB เข้าโปรแกรม`,
+             note: "ไฟล์ชุดประกอบขนาดใหญ่อาจใช้เวลา 1–2 นาที · ร้อยละระหว่างอ่านไฟล์เป็นค่าประมาณ" });
+    swSet({ pct: 1, to: 10 });
     show(`กำลังส่งไฟล์ ${mb} MB เข้าโปรแกรม`);
     try {
       const r = await fetch(`/api/fea/import?name=${encodeURIComponent(file.name)}`,
@@ -978,6 +1122,7 @@ const FEA = (() => {
       for (;;) {
         await sleep(500);
         const q = await get(`/api/fea/job?id=${j.job}`);
+        swSet(q.progress || {});
         if (!q.done) { show(q.progress.text); continue; }
         if (q.error) throw new Error(q.error);
         st.imp = q.result;
@@ -985,9 +1130,11 @@ const FEA = (() => {
       }
       await impBase(null);
       const i = st.imp.info;
+      swDone(`<b>อ่านไฟล์เสร็จ</b> · พบ ${n0(i.solids)} ชิ้น<br><small>ตรวจค่าที่อ่านได้บนหน้าเอกสาร แล้วกด "ใช้ค่านี้" ก่อนวิเคราะห์</small>`);
       log(`นำเข้า ${file.name}: ${n0(i.solids)} ชิ้น · พื้น ${n0(i.L)} × ${n0(i.W)} มม. หนา ${i.floor_t} มม. · ชิ้นโครงสร้าง ${i.structure_n} ชิ้น — ตรวจแล้วกด "ใช้ค่านี้และวิเคราะห์"`, "o");
     } catch (e) {
       st.imp = { error: e.message, file: file.name };
+      swFail(e.message);
       log(`นำเข้า ${file.name} ไม่สำเร็จ: ${e.message}`, "w");
     }
     renderDocs();
@@ -1151,7 +1298,9 @@ const FEA = (() => {
   const ccxCheck = () => assist("กำลังให้ CalculiX แก้โมเดลเดียวกันเพื่อเทียบผล…", async () => {
     st.ccxInfo = await get("/api/fea/ccx");
     if (!st.ccxInfo.found) { st.ccx = { missing: true }; return; }
-    st.ccx = await post("/api/fea/ccx", { spec: st.spec, case: curCase() });
+    st.ccx = await jobRun("/api/fea/ccx", { spec: st.spec, case: curCase() },
+      { title: "กำลังเทียบผลกับ CalculiX", sub: swSub(), steps: SW_CCX, icon: "help", note: "CalculiX เป็นโปรแกรมภายนอก ระหว่างที่มันคำนวณจะไม่มีตัวเลขความคืบหน้าส่งกลับมา แถบจึงขยับตามเวลาโดยประมาณ" });
+    swDone(`<b>เทียบเสร็จ</b> · ต่างกันสูงสุด ${f(st.ccx.max_diff_pct, 1)} %`);
     log(`CalculiX เทียบกับ RRS FEA (${st.ccx.title}): ต่างกันสูงสุด ${f(st.ccx.max_diff_pct, 1)} %`, st.ccx.agree === "poor" ? "w" : "o");
   });
   async function ccxPath(path) {
@@ -1205,7 +1354,7 @@ const FEA = (() => {
       { name: "ผู้ช่วย", btns: [
         { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
         { label: "แก้แบบให้ผ่าน", icon: "help", ic: "violet", tip: "ให้โปรแกรมหาทางแก้ให้ผ่านทุกข้อ ด้วยเหล็กที่มีในสต็อกเท่านั้น โดยเพิ่มน้ำหนักน้อยที่สุด (แบบที่ยังไม่ผลิต)", run: () => advise("redesign") },
-        { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "ใช้กับกระบะที่สร้างเสร็จแล้วและตรวจไม่ผ่าน: โปรแกรมหาวิธีเชื่อมเหล็กจากสต็อกเสริมเข้าไป (ประกบใต้คาน เชื่อมคานคู่ แทรกคานขวาง) โดยไม่รื้อชิ้นเดิมและไม่ย้ายเพลา", run: () => advise("retrofit") },
+        { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "ใช้กับกระบะที่สร้างเสร็จแล้วและตรวจไม่ผ่าน: โปรแกรมหาวิธีเชื่อมเหล็กจากสต็อกเสริมเข้าไป (ประกบใต้คาน เชื่อมคานคู่ แทรกคานขวาง) โดยไม่รื้อชิ้นเดิม · หางลากที่แรงกดลูกบอลไม่ผ่าน: บอกให้ตัดย้ายชุดเพลาไปตำแหน่งที่ถูก", run: () => advise("retrofit") },
         { label: "สต็อกเหล็ก", icon: "material", ic: "steel", tip: "รายการเหล็กที่มีในสต็อก ซึ่งผู้ช่วยแก้แบบเลือกใช้ได้", run: stockOpen },
         { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
@@ -2476,7 +2625,7 @@ const FEA = (() => {
     let h = `<div class="assist"><b>ผู้ช่วย</b>
       <button class="btn ghost" data-fea="cap" ${dis}>${icon("cargo")}บรรทุกได้สูงสุดเท่าไร</button>
       <button class="btn ghost" data-fea="adv" ${dis} title="แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก">${icon("help")}แก้แบบให้ผ่าน</button>
-      <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม">${icon("link")}เสริมของที่ผลิตแล้ว</button>
+      <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้">${icon("link")}เสริมของที่ผลิตแล้ว</button>
       <button class="btn ghost" data-fea="stock" ${dis}>${icon("material")}สต็อกเหล็ก</button>
       <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>

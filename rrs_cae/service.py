@@ -190,17 +190,22 @@ def _nolock():
     return contextlib.nullcontext()
 
 
-def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True, db=None) -> dict:
+def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True, db=None,
+            progress=None) -> dict:
     """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง
+
+    progress(ร้อยละ, ข้อความ, ร้อยละเมื่อจบขั้น): ความคืบหน้าสำหรับหน้าต่างสถานะ (รุ่น 2.16)
 
     db = ตัวล็อกฐานข้อมูล (ถือเฉพาะตอนอ่าน/เขียนฐานข้อมูล ไม่ถือระหว่างคำนวณ ให้หน้าจออื่นใช้งานได้)"""
     db = db or _nolock()
     spec = {k: v for k, v in (spec or {}).items() if k != "materials"}
     with db:
         mats = fea_materials(con)
-    res = _fea_body().analyze({**spec, "materials": mats}, detail=detail)
+    res = _fea_body().analyze({**spec, "materials": mats}, detail=detail, progress=progress)
     res["spec"].pop("materials", None)
     from .fea import assist
+    if progress:
+        progress(98.0, "สรุปคำตอบเป็นภาษาคน" + (" และบันทึกลงทะเบียนแบบ" if save else ""), 99.5)
     res["answers"] = assist.answers(res)
     cad = res["spec"].get("cad")
     if isinstance(cad, dict) and cad.get("sig"):
@@ -341,12 +346,12 @@ def _fea_spec(con, spec: dict) -> dict:
     return {**{k: v for k, v in (spec or {}).items() if k != "materials"}, "materials": fea_materials(con)}
 
 
-def fea_capacity(con, spec: dict, db=None) -> dict:
+def fea_capacity(con, spec: dict, db=None, progress=None) -> dict:
     _fea_body()
     from .fea import assist
     with db or _nolock():
         full = _fea_spec(con, spec)
-    return assist.capacity(full)
+    return assist.capacity(full, progress=progress)
 
 
 def fea_stock(con) -> dict:
@@ -462,7 +467,7 @@ def fea_inp(con, spec: dict, case: str) -> dict:
     return {"name": name + ".inp", "text": calculix.to_inp(m, case, name)}
 
 
-def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
+def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=None) -> dict:
     """แก้โมเดลเดียวกันด้วย CalculiX แล้วเทียบกับผลของ RRS FEA: แรงที่จุดรองรับและระยะเคลื่อนตัว"""
     import os
     import re
@@ -476,11 +481,16 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
         raise ValueError("ยังไม่พบตัวแก้ CalculiX — ใส่ตำแหน่งโฟลเดอร์ PrePoMax หรือไฟล์ ccx ในช่องตั้งค่าก่อน")
     body = _fea_body()
     from .fea import calculix, solver
+    say = progress or (lambda *_a: None)
+    say(3.0, "สร้าง Mesh ของแบบนี้", 8.0)
     m, meta = body.build(full)
     lc = next((c for c in m.cases if c.name == case), None)
     if lc is None:
         raise ValueError(f"ไม่พบกรณีโหลด '{case}'")
-    r = solver.solve(m)[case]
+    t_rrs = "แก้สมการด้วย RRS FEA (ผลที่จะใช้เทียบ)"
+    say(8.0, t_rrs, 10.0)
+    r = solver.solve(m, (lambda q, q2: say(8.0 + 37.0 * q, t_rrs, 8.0 + 37.0 * q2)) if progress else None)[case]
+    say(45.0, "เขียนไฟล์ .inp ส่งให้ CalculiX", 50.0)
     work = repo.DATA_DIR / "ccx"
     work.mkdir(parents=True, exist_ok=True)
     job = re.sub(r"[^A-Za-z0-9_]", "_", f"rrs_{meta['spec']['kind']}_{case}")
@@ -490,6 +500,7 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
     (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job, shell_print=("floor",), shell_ids=sids),
                                      encoding="ascii")
     t0 = time.time()
+    say(50.0, f"CalculiX กำลังแก้โมเดลเดียวกัน ({len(m.xyz):,} จุด) — โปรแกรมภายนอก ไม่รายงานความคืบหน้าระหว่างทาง", 90.0)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         p = subprocess.run([exe, job], cwd=work, capture_output=True, text=True, timeout=timeout,
@@ -498,6 +509,7 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None) -> dict:
         raise ValueError(f"CalculiX ใช้เวลาเกิน {timeout} วินาที — ลองเพิ่มขนาด Mesh") from e
     except OSError as e:
         raise ValueError(f"เรียก CalculiX ไม่ได้: {e}") from e
+    say(90.0, "อ่านผลของ CalculiX และเทียบกับ RRS FEA", 99.0)
     dat = work / f"{job}.dat"
     d = calculix.read_dat(dat.read_text(errors="replace")) if dat.is_file() else {"u": {}, "rf": {}}
     if not d["u"]:
@@ -761,12 +773,15 @@ def _measure_load(con, meas_id: int, spec: dict | None):
     return row, model, full
 
 
-def fea_measure_compare(con, meas_id: int, spec: dict | None = None, db=None) -> dict:
+def fea_measure_compare(con, meas_id: int, spec: dict | None = None, db=None, progress=None) -> dict:
     """เทียบผลวัดกับโมเดล (แบบที่ส่งมา หรือฉบับล่าสุดในทะเบียน) แล้วเก็บผลไว้พิมพ์ในรายงาน"""
     m = _measure_mod()
     with db or _nolock():
         row, model, full = _measure_load(con, meas_id, spec)
-    out = m.compare(full, row)
+    with m.reporting(progress, 2, "คำนวณโมเดลตามการทดสอบ"):
+        out = m.compare(full, row)
+    if progress:
+        progress(97.0, "เทียบค่าที่วัดกับค่าของโมเดลทุกจุด", 99.0)
     out.update(no=m.mno(meas_id), date=row["date"], serial_no=row.get("serial_no"), id=meas_id,
                model_rev=model["rev"], from_saved=spec is None, type_label=m.TYPES[row["type"]]["label"],
                params=m.params_for(full, row), instrument=row.get("instrument"), cal_cert=row.get("cal_cert"),
@@ -778,12 +793,15 @@ def fea_measure_compare(con, meas_id: int, spec: dict | None = None, db=None) ->
     return out
 
 
-def fea_measure_calibrate(con, meas_id: int, param: str, spec: dict | None = None, db=None) -> dict:
+def fea_measure_calibrate(con, meas_id: int, param: str, spec: dict | None = None, db=None, progress=None) -> dict:
     """ปรับเทียบทีละเรื่องจากผลวัดชุดนี้ — คืนแบบที่ปรับแล้ว (ยังไม่บันทึก ผู้ใช้ตรวจแล้วกดวิเคราะห์/บันทึกเอง)"""
     m = _measure_mod()
     with db or _nolock():
         row, model, full = _measure_load(con, meas_id, spec)
-    out = m.calibrate(full, row, param, mid=meas_id)
+    with m.reporting(progress, m.CAL_RUNS.get(param, 3), "ปรับค่าแล้วคำนวณโมเดลตามการทดสอบ"):
+        out = m.calibrate(full, row, param, mid=meas_id)
+    if progress:
+        progress(97.0, "สรุปค่าที่ปรับเทียบ", 99.0)
     if out.get("spec"):
         out["spec"].pop("materials", None)
         out["spec"].pop("test", None)
