@@ -25,6 +25,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+SetupIconFile=RRS_CAE.ico
 UninstallDisplayIcon={app}\RRS_CAE.exe
 CloseApplications=yes
 

@@ -34,6 +34,7 @@ python3 stamp_build.py
 
 python3 -m PyInstaller --noconfirm --clean --windowed --name "RRS CAE" \
   --osx-bundle-identifier th.co.rrs.cae \
+  --icon installer/RRS_CAE.icns \
   --paths .. \
   --add-data "web:rrs_cae/web" \
   --add-data "db/schema.sql:rrs_cae/db" \

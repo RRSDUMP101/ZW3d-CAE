@@ -179,6 +179,30 @@ try:
        and 'id="manager"' in html and 'id="viewport"' in html)
     ok("ไฟล์สคริปต์ Viewport โหลดได้",
        b"Viewport" in call("/viewport.js", raw=True))
+    # [2.19] ไอคอนโปรแกรม: หน้าเว็บ ตัวโปรแกรม และตัวติดตั้งใช้ไอคอนชุดเดียวกัน
+    ok("หน้าจอหลักอ้างไอคอนโปรแกรม", 'href="icon.svg"' in html
+       and 'href="icon.png"' in html and 'href="data:,"' not in html)
+    with urllib.request.urlopen(BASE + "/icon.svg") as r:
+        ok("ไอคอน SVG โหลดได้และบอกชนิดถูก",
+           "svg" in (r.headers.get("Content-Type") or "") and b"<svg" in r.read(400))
+    with urllib.request.urlopen(BASE + "/icon.png") as r:
+        ok("ไอคอน PNG โหลดได้และบอกชนิดถูก",
+           (r.headers.get("Content-Type") or "").startswith("image/png")
+           and r.read(8) == b"\x89PNG\r\n\x1a\n")
+    import struct
+    root = Path(__file__).resolve().parents[1]
+    ico = (root / "installer" / "RRS_CAE.ico").read_bytes()
+    n = struct.unpack("<HHH", ico[:6])
+    sizes = sorted((ico[6 + 16 * i] or 256) for i in range(n[2]))
+    ok("ไฟล์ .ico มีครบทุกขนาดที่ Windows ใช้", n[:2] == (0, 1)
+       and sizes == [16, 24, 32, 48, 64, 128, 256], str(sizes))
+    ok("ไฟล์ .icns ของ macOS ถูกรูปแบบ",
+       (root / "installer" / "RRS_CAE.icns").read_bytes()[:4] == b"icns")
+    bat = (root / "build_exe.bat").read_text(encoding="utf-8")
+    iss = (root / "installer" / "RRS_CAE.iss").read_text(encoding="utf-8-sig")
+    ok("สคริปต์สร้าง .exe และตัวติดตั้งใส่ไอคอน",
+       '--icon "installer\\RRS_CAE.ico"' in bat and "SetupIconFile=RRS_CAE.ico" in iss
+       and "--icon installer/RRS_CAE.icns" in (root / "build_mac.sh").read_text(encoding="utf-8"))
 
     print("\n[10] เชื่อมต่อ ZW3D WuKong 2027")
     zp = call("/api/zw3d/package")

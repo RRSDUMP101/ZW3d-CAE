@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d6fd0"/><stop offset="1" stop-color="#0f3f86"/></linearGradient>
+<linearGradient id="st" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e0362c"/><stop offset=".3" stop-color="#f2c230"/><stop offset=".5" stop-color="#3fb574"/><stop offset=".7" stop-color="#f2c230"/><stop offset="1" stop-color="#e0362c"/></linearGradient>
+</defs>
+<rect width="256" height="256" rx="52" fill="url(#bg)"/>
+<!-- พื้นกระบะโก่งรับน้ำหนัก: คานสีตามความเค้น + Mesh -->
+<path d="M34 96 Q128 150 222 96 L222 128 Q128 186 34 128 Z" fill="url(#st)" stroke="#fff" stroke-width="7" stroke-linejoin="round"/>
+<g stroke="#0b2c5e" stroke-opacity=".45" stroke-width="3" fill="none">
+<path d="M34 112 Q128 168 222 112"/><path d="M66 112V143M97 124V156M128 128V160M159 124V156M190 112V143"/></g>
+<!-- ลูกศรน้ำหนักบรรทุก -->
+<g fill="#fff"><path d="M118 40h20v40h16l-26 30-26-30h16z"/></g>
+<!-- จุดรองรับ -->
+<path d="M34 134 l-18 32 h36z M222 134 l-18 32 h36z" fill="#dfe8f3"/>
+<rect x="22" y="196" width="212" height="12" rx="6" fill="#dfe8f3" opacity=".55"/>
+</svg>

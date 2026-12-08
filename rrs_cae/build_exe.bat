@@ -30,6 +30,7 @@ python stamp_build.py
 if errorlevel 1 goto fail
 
 python -m PyInstaller --noconfirm --clean --onefile --name RRS_CAE ^
+  --icon "installer\RRS_CAE.ico" ^
   --paths .. ^
   --add-data "web;rrs_cae/web" ^
   --add-data "db/schema.sql;rrs_cae/db" ^
