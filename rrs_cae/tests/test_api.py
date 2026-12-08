@@ -586,6 +586,17 @@ try:
     ok("ผู้ช่วยแก้แบบคืนรายการเปลี่ยนและสเปกใหม่", av["after"]["status"] != "fail" and av["changes"]
        and "materials" not in av["spec"], str([c["part"] for c in av["changes"]]))
     ok("ผู้ช่วย: ผลมีคีย์ proposal เสมอ — แบบที่แก้แล้วผ่านครบไม่มีข้อเสนอทางเลือก (null)", "proposal" in av and av["proposal"] is None)
+    pp = long_post("/api/fea/proposal", {"spec": {"kind": "flat", "mesh": 150}})
+    ok("ข้อเสนอทางเลือกของแบบบนจอ (ปุ่มแยก): คืนทางเลือกและพิกัดเดิม · แบบที่ผ่านทุกข้อคืน proposal เป็น null",
+       pp["proposal"] and pp["proposal"]["design"] == "แบบปัจจุบัน" and len(pp["proposal"]["options"]) == 1
+       and abs(pp["rated"] - pp["proposal"]["rated"]) < 1e-6
+       and long_post("/api/fea/proposal", {"spec": av["spec"]})["proposal"] is None, str(pp["proposal"] and pp["proposal"]["options"][0]["payload"]))
+    ok("ข้อเสนอทางเลือก: น้ำหนักบรรทุกพิกัด 0 ต้องแจ้งให้กรอกก่อน (ไม่คิดจากค่าที่ผู้ใช้ไม่ได้กรอก)",
+       (lambda c: c[0] == 400 and "น้ำหนักบรรทุกพิกัดมากกว่า 0" in c[1])(bad_post("/api/fea/proposal", {"spec": {"kind": "flat", "mesh": 150, "payload_kg": 0}})))
+    _jp, pw, seen_p = job_wait("/api/fea/proposal", {"spec": {"kind": "flat", "mesh": 150}})
+    ok("ข้อเสนอทางเลือกแบบงานเบื้องหลัง: มีร้อยละความคืบหน้าไม่ถอยหลัง ผลเท่ากับแบบตอบทันที",
+       pw["done"] and not pw["error"] and steady(seen_p)
+       and abs(pw["result"]["proposal"]["options"][0]["payload"] - pp["proposal"]["options"][0]["payload"]) < 1e-6, str(len(seen_p)))
     jb = long_post("/api/fea/advise", {"spec": weak, "mode": "retrofit"})
     st = {"done": False}
     for _ in range(600):

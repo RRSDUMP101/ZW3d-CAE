@@ -519,8 +519,13 @@ def _ask(k: dict) -> dict:
     else:
         need = float(math.ceil(v - 1e-9))
         prop = float(math.ceil((v - 1e-9) / 50.0) * 50)
+    key = str(k.get("key") or "")
     return {"key": k.get("key") or k["what"], "what": k["what"], "unit": unit, "side": "lower" if low else "upper",
-            "equip": str(k.get("key") or "").startswith("cyl_"),
+            "equip": key.startswith("cyl_"),
+            # แรงกดลูกบอลเป็นศูนย์หรือติดลบ = หัวลากถูกยกขึ้น: ไม่ใช่เกณฑ์ที่ขอปรับได้ ต้องแก้ที่แบบ (ย้ายเพลา / จัดตำแหน่งของ)
+            # (รวมค่าบวกที่น้อยจนค่าที่จะเสนอปัดลงเป็น 0 % — ไม่เสนอขีดล่าง 0 %)
+            "uplift": key.startswith("ball_") and low and (v <= 0.0 or prop <= 0.0),
+            "ball": key.startswith("ball_"),
             "value": v, "limit": cur, "need": need, "propose": prop, "over": abs(v - cur),
             "basis": k.get("basis", "")}
 
@@ -555,8 +560,11 @@ def _prop_row(r: dict, p: float, rated: float) -> dict:
             **tr}
 
 
+PROP_RUNS = 8        # จำนวนรอบคำนวณโดยประมาณของข้อเสนอทางเลือก — ใช้แบ่งร้อยละความคืบหน้า
+
+
 def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fixed_design: bool = False,
-             budget_s: float = 25.0) -> dict | None:
+             budget_s: float = 25.0, progress=None, advised: bool = False) -> dict | None:
     """ข้อเสนอทางเลือกเมื่อแบบ (ที่แก้ดีที่สุดแล้ว) ยังผ่านไม่ครบ — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า
 
     แยกเกณฑ์เป็นสองพวก: ความแข็งแรง (ความเค้น ระยะยุบ — ไม่เสนอให้ผ่อน) กับข้อกำหนดน้ำหนัก (น้ำหนักเปล่า น้ำหนักรวม
@@ -570,9 +578,20 @@ def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fix
     p1 = float(base["payload_kg"]) or 1000.0
     cache = {} if cache is None else cache
 
+    seen = {"n": 0, "at": None}                          # รอบที่นับแล้ว — ร้อยละไม่ถอยหลังแม้ผลบางรอบมาจากที่คำนวณไว้ก่อน
+
+    def tell(p):
+        if progress:
+            if p != seen["at"]:
+                seen["n"], seen["at"] = seen["n"] + 1, p
+            n = seen["n"]
+            progress(95.0 * min(n - 1, PROP_RUNS - 1) / PROP_RUNS, f"คำนวณรอบที่ {n}: ลองน้ำหนักบรรทุก {p:,.0f} กก.",
+                     95.0 * min(n, PROP_RUNS) / PROP_RUNS)
+
     def at(p):
         key = round(float(p), 3)
         if key not in cache:
+            tell(p)
             r = body.analyze(_scaled(spec, p, p1), detail=False, bounds=False)
             cache[key] = ({(*check_key(k), k["kind"]): k for k in _judged(r)}, r)
         return cache[key][1]
@@ -580,19 +599,29 @@ def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fix
     now = _prop_row(at(p1), p1, p1)
     if now["struct_ok"] and not now["asks"]:
         return None
-    cap = cap or capacity(spec, ignore_fixed=True, cache=cache)
+    def sub(_pct, text, _to=None):                       # รอบของการหาน้ำหนักบรรทุกสูงสุด: ข้อความมีน้ำหนักที่กำลังลอง
+        m = re.search(r"([\d,]+(?:\.\d+)?) กก\.", text or "")
+        if m:
+            tell(float(m.group(1).replace(",", "")))
+    cap = cap or capacity(spec, ignore_fixed=True, cache=cache, progress=sub if progress else None)
     p_all = float(cap["payload_max"]) if cap["payload_max"] > 0 and cap["status_at_max"] != "fail" else None
     p_struct, cap_s = p1, None
     if not now["struct_ok"]:
-        cap_s = capacity(spec, ignore_fixed=True, cache=cache, only=lambda k: k["part"] != "rule")
+        cap_s = capacity(spec, ignore_fixed=True, cache=cache, only=lambda k: k["part"] != "rule",
+                         progress=sub if progress else None)
         p_struct = float(cap_s["payload_max"]) if cap_s["payload_max"] > 0 and cap_s["status_at_max"] != "fail" else None
         if p_struct is not None and p_struct > p1:
             p_struct = p1
-    opts = []
+    opts, blocked = [], []
 
     def add(oid, title, p, how):
         row = _prop_row(at(p), p, p1)
         if not row["struct_ok"] or any(abs(o["payload"] - p) < 1e-6 for o in opts):
+            return
+        stop = [a for a in row["asks"] if a.get("uplift")]
+        if stop:                                 # ทางเลือกที่ต้อง "ขอปรับ" ข้อที่ขอไม่ได้ ไม่นับเป็นทางเลือก
+            if not any(abs(b["payload"] - p) < 1e-6 for b in blocked):
+                blocked.append({"payload": float(p), "title": title, "asks": stop})
             return
         opts.append({"id": oid, "title": title, "how": how, **row})
 
@@ -624,6 +653,8 @@ def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fix
     pts = {round(p1, 3): "พิกัดเดิม"}
     for o in opts:
         pts.setdefault(round(o["payload"], 3), f'ทางเลือก {o["letter"]}')
+    for b in blocked:                                    # จุดที่ความแข็งแรงผ่านแต่ติดข้อที่ขอปรับไม่ได้ — ให้เห็นในตาราง
+        pts.setdefault(round(b["payload"], 3), "ติดแรงกดลูกบอล")
     lo = min(pts)
     per_run = (time.time() - t0) / max(1, len(cache))
     if lo < p1 - 60 and len(pts) < 5:
@@ -643,7 +674,9 @@ def proposal(spec: dict, cap: dict | None = None, cache: dict | None = None, fix
            "payload_min": cap.get("payload_min") or 0,
            "governed": cap.get("governed"), "struct_governed": (cap_s or {}).get("governed"),
            "basis": basis, "weighed": basis == "ชั่งจริง", "kind": base["kind"], "name": base.get("name", ""),
-           "tare_cut": float(math.ceil(tare["over"])) if tare else None,
+           "tare_cut": float(math.ceil(tare["over"])) if tare and opts else None, "blocked": blocked,
+           # fixed_design = ผู้ช่วยแก้แบบแล้ว (มีรายการแก้) · advised = ผู้ช่วยลองแก้แล้ว (อาจแก้ไม่ได้เลย)
+           "fixed_design": bool(fixed_design), "advised": bool(advised or fixed_design),
            "runs": len(cache), "seconds": round(time.time() - t0, 1)}
     out["text"] = proposal_text(out)
     return out
@@ -654,6 +687,9 @@ def _ask_txt(a: dict) -> str:
     if a.get("equip"):                       # พิกัดกระบอกยก: ไม่ใช่เกณฑ์ที่ขอปรับ — ต้องเปลี่ยนอุปกรณ์
         return (f'{a["what"]}: ต้องใช้ {a["value"]:,.0f} กก. · พิกัดกระบอกเดิม {a["limit"]:,.0f} กก. → เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย '
                 f'{a["need"]:,.0f} กก.')
+    if a.get("uplift"):                      # หัวลากถูกยกขึ้น: ขอปรับเกณฑ์ไม่ได้
+        return (f'{a["what"]}: ได้ {a["value"]:,.{d}f} % (แทบไม่มีแรงกดหรือติดลบ = หัวลากถูกยกขึ้น) — ขอปรับเกณฑ์ไม่ได้ '
+                f'ต้องย้ายเพลาหรือจัดตำแหน่งของบรรทุก')
     side = "ขีดล่าง" if a["side"] == "lower" else "เกณฑ์"
     way = "ไม่เกิน" if a["side"] == "lower" else "อย่างน้อย"
     return (f'{a["what"]}: ได้ {a["value"]:,.{d}f} {a["unit"]} · {side}เดิม {a["limit"]:,.{d}f} {a["unit"]} → ขอปรับเป็น{way} '
@@ -671,7 +707,11 @@ def proposal_text(pr: dict) -> str:
         d = 1 if a["unit"] == "%" else 0
         L.append(f'  · ข้อกำหนด: {a["what"]} {a["value"]:,.{d}f} {a["unit"]} ({"ต่ำกว่าขีดล่าง" if a["side"] == "lower" else "เกินเกณฑ์"} '
                  f'{a["limit"]:,.{d}f} {a["unit"]} อยู่ {a["over"]:,.{d}f} {a["unit"]})')
-    if not pr["options"]:
+    if not pr["options"] and pr.get("blocked"):
+        L.append("ยังเสนอทางเลือกไม่ได้ — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้: "
+                 + " · ".join(dict.fromkeys(a["what"] for b in pr["blocked"] for a in b["asks"]))
+                 + " — ต้องแก้ที่แบบก่อน (ย้ายเพลา จัดตำแหน่งของบรรทุก หรือให้ผู้ช่วยแก้แบบ)")
+    elif not pr["options"]:
         L.append("ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้าง "
                  "(เพิ่มขนาดเหล็กในสต็อก หรือเปลี่ยนแบบ) ก่อนเสนอทางเลือกได้")
     for o in pr["options"]:
@@ -695,7 +735,12 @@ def proposal_text(pr: dict) -> str:
     if pr.get("tare_cut"):
         L.append("")
         L.append(f'ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า: ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย '
-                 f'{pr["tare_cut"]:,.0f} กก. — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน')
+                 f'{pr["tare_cut"]:,.0f} กก.'
+                 + (" — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน" if pr.get("fixed_design") else ""))
+    if not pr.get("advised") and (not now["struct_ok"] or not pr["options"]):
+        L.append("")
+        L.append("ข้อควรระวัง: ข้อเสนอนี้คิดจากแบบที่ยังไม่ได้ให้ผู้ช่วยแก้ด้วยเหล็กในสต็อก — "
+                 "เมื่อแก้แบบก่อน น้ำหนักบรรทุกที่เสนอได้อาจสูงขึ้น")
     L.append("")
     L.append("หมายเหตุ: " + ("น้ำหนักอ้างอิงใบชั่งจริง" if pr["weighed"] else
                              "น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่ชั่ง) — ชั่งของจริงก่อนตกลงตัวเลขสุดท้าย")
@@ -1671,7 +1716,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             # ข้อเสนอทางเลือกสำหรับผู้บริหาร/ลูกค้า: ลดน้ำหนักบรรทุกเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร (รุ่น 2.17)
             say("จัดทำข้อเสนอทางเลือก (น้ำหนักบรรทุกที่แนะนำ และเกณฑ์ที่ต้องขอปรับ)", final)
             try:
-                prop = proposal(full, cap, shared, fixed_design=bool(out_changes))
+                prop = proposal(full, cap, shared, fixed_design=bool(out_changes), advised=True)
             except ValueError:
                 prop = None
         state["runs"] += len(shared)

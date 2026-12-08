@@ -156,6 +156,7 @@ const FEA = (() => {
   const SW_TAU = 6;      // วินาที — ระหว่างรอขั้นที่ใช้เวลานาน แถบขยับเข้าหาร้อยละเมื่อจบขั้นนั้น (ไม่ถึง จนกว่าเครื่องจะแจ้ง)
   const SW_RUN = [["ตรวจค่าแบบและสร้าง Mesh", 0], ["แก้สมการไฟไนต์เอลิเมนต์", 5], ["ตรวจเกณฑ์ทุกกรณีโหลด", 72], ["สรุปผลและเตรียมภาพ", 95]];
   const SW_CAP = [["คำนวณที่น้ำหนักบรรทุกปัจจุบันและครึ่งหนึ่ง", 0], ["ประมาณและปรับน้ำหนักบรรทุกสูงสุด", 38], ["คำนวณยืนยันที่น้ำหนักสูงสุด", 57]];
+  const SW_PROP = [["คำนวณที่น้ำหนักบรรทุกพิกัด", 0], ["หาน้ำหนักบรรทุกที่ผ่าน", 12], ["คำนวณยืนยันทุกทางเลือกและตารางเทียบ", 60]];
   const SW_CCX = [["สร้าง Mesh และแก้ด้วย RRS FEA", 0], ["CalculiX แก้โมเดลเดียวกัน", 45], ["เทียบผลสองโปรแกรม", 90]];
   const SW_MEAS = [["คำนวณโมเดลตามการทดสอบ", 0], ["เทียบค่าที่วัดกับค่าของโมเดล", 96]];
   const SW_CAL = [["ปรับค่าแล้วคำนวณซ้ำจนตรงผลวัด", 0], ["สรุปค่าที่ปรับเทียบ", 96]];
@@ -336,6 +337,7 @@ const FEA = (() => {
   const advise = (mode = "redesign") => assist("กำลังแก้แบบด้วยเหล็กในสต็อก…", async () => {
     // หน้าต่างผู้ช่วย: เปิดทันทีที่กด บอกสถานะระหว่างคำนวณ แล้วสรุปผลกับทางแก้ในหน้าต่างเดียวกัน
     st.adv = null; st.advRun = { mode, log: [], err: "", start: issues(st.res) }; st.prog = { text: "เริ่มคำนวณ", runs: 0 };
+    const sig0 = propSig();        // แบบที่ส่งให้ผู้ช่วย — ปุ่ม "ข้อเสนอทางเลือก" ใช้ผลนี้ต่อได้เฉพาะเมื่อแบบบนจอยังเป็นแบบเดิม
     dlgOpen(); renderDocs();
     try {
       const { job } = await post("/api/fea/advise", { spec: st.spec, mode });
@@ -351,7 +353,7 @@ const FEA = (() => {
         if (!j.done) continue;
         st.prog = null;
         if (j.error) throw new Error(j.error);
-        st.adv = j.result;
+        st.adv = j.result; st.advSig = sig0;
         break;
       }
     } catch (e) { st.prog = null; st.advRun.err = e.message; dlgRender(); throw e; }
@@ -453,8 +455,7 @@ const FEA = (() => {
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
-    $$("[data-prop]", box).forEach(b => b.onclick = () => ({ print: propPrint, copy: propCopy })[b.dataset.prop]());
-    $$("[data-prop-use]", box).forEach(b => b.onclick = () => propUse(+b.dataset.propUse));
+    $$("[data-prop-open]", box).forEach(b => b.onclick = () => propOpen(false, true));
   }
   /* ---------- รูปประกอบคำแนะนำ: วาดด้วย SVG ใช้ชั้นสี sk-* (หน้าต่างผู้ช่วยและใบสั่งงานใช้ชุดเดียวกัน) ---------- */
   const SK_CSS = `.sk{width:100%;height:auto;display:block}.sk text{font-size:11px;fill:#16202a;font-family:inherit}.sk .sk-ink{stroke:#16202a;fill:none}.sk .sk-body{fill:#e8ecf1;stroke:#16202a}
@@ -628,10 +629,11 @@ const FEA = (() => {
   function askHtml(a) {
     const d = askD(a);
     if (a.equip) return `<li><b>${esc(a.what)}</b>: ต้องใช้ ${nk(a.value)} กก. · พิกัดกระบอกเดิม ${nk(a.limit)} กก. → <b>เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย ${nk(a.need)} กก.</b></li>`;
+    if (a.uplift) return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} % (แทบไม่มีแรงกดหรือติดลบ = หัวลากถูกยกขึ้น) — <b>ขอปรับเกณฑ์ไม่ได้</b> ต้องย้ายเพลาหรือจัดตำแหน่งของบรรทุก</li>`;
     return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} ${a.unit} · ${a.side === "lower" ? "ขีดล่าง" : "เกณฑ์"}เดิม ${nk(a.limit, d)} ${a.unit}
       → ขอปรับเป็น${a.side === "lower" ? "ไม่เกิน" : "อย่างน้อย"} <b>${nk(a.need, d)} ${a.unit}</b> <span class="prop-sug">เสนอ ${nk(a.propose, d)} ${a.unit}</span></li>`;
   }
-  const askShort = a => (a.equip ? `กระบอก ≥ ${nk(a.need)} กก.` : `${esc(a.what.replace(/บรรทุกเต็มพิกัด/, "").trim())} ${a.side === "lower" ? "≤" : "≥"} ${nk(a.need, askD(a))} ${a.unit}`);
+  const askShort = a => (a.equip ? `กระบอก ≥ ${nk(a.need)} กก.` : a.uplift ? `${esc(a.what)} ${nk(a.value, 1)} % — ขอปรับไม่ได้ ต้องแก้แบบ` : `${esc(a.what.replace(/บรรทุกเต็มพิกัด/, "").trim())} ${a.side === "lower" ? "≤" : "≥"} ${nk(a.need, askD(a))} ${a.unit}`);
   const propNow = pr => [...pr.now.struct_fails.map(k => `<li><span class="tag fail">ความแข็งแรง</span> <b>${esc(k.label)}</b> — ${esc(k.what)} ใช้ไป <b>${upct(k.util)} %</b> ของเกณฑ์ <small>(${esc(k.case)})</small></li>`),
     ...pr.now.asks.map(a => `<li><span class="tag warn">ข้อกำหนด</span> <b>${esc(a.what)}</b> ${nk(a.value, askD(a))} ${a.unit} — ${a.side === "lower" ? "ต่ำกว่าขีดล่าง" : "เกินเกณฑ์"} ${nk(a.limit, askD(a))} ${a.unit} อยู่ <b>${nk(a.over, askD(a))} ${a.unit}</b></li>`)].join("");
   function propOpt(o, use) {
@@ -654,42 +656,124 @@ const FEA = (() => {
   }
   const PROP_NOTE = pr => `${pr.weighed ? "น้ำหนักอ้างอิงใบชั่งจริง" : "<b>น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่ชั่ง)</b> — ชั่งของจริงก่อนตกลงตัวเลขสุดท้าย"}
     · เกณฑ์ความแข็งแรง (ความเค้น ระยะยุบ) ไม่เสนอให้ผ่อน · ทุกแถวมาจากการคำนวณไฟไนต์เอลิเมนต์ที่น้ำหนักบรรทุกนั้นจริง · ค่า "เสนอ" ปัดขึ้นให้มีเผื่อ`;
+  // ในหน้าต่างผู้ช่วย: สรุปสั้นของทางเลือกที่แนะนำ + ปุ่มเปิดหน้าต่างข้อเสนอทางเลือก (รายละเอียดเต็มอยู่ที่นั่น)
+  function propBrief(a) {
+    const pr = a.proposal, o = pr.options[0];
+    return `<div class="prop prop-brief" data-prop-brief><div class="prop-top"><div><h5>ข้อเสนอทางเลือก — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า</h5>
+        <p>${o ? `มี ${pr.options.length} ทางเลือก · แนะนำ <b>ทางเลือก ${o.letter}: น้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.</b>${o.cut_kg > 0 ? ` (ลดจากเดิม ${nk(o.cut_kg)} กก. = ${o.cut_pct.toFixed(1)} %)` : " (เท่าเดิม)"}
+          · ${o.asks.length ? `ขอปรับเกณฑ์ ${o.asks.length} ข้อ: ${o.asks.map(askShort).join(" · ")}` : "ไม่ต้องขอปรับเกณฑ์ข้อใด"}`
+          : (pr.blocked || []).length ? "ยังเสนอทางเลือกไม่ได้ — แรงกดลูกบอลติดลบ ขอปรับเกณฑ์ไม่ได้ ต้องแก้ที่แบบก่อน"
+          : "ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน"}</p></div>
+        <div class="prop-acts"><button class="btn sm" data-prop-open>${icon("sheet")}เปิดข้อเสนอทางเลือก</button></div></div></div>`;
+  }
   function propHtml(a) {
     const pr = a.proposal;
     if (!pr) return "";
     const n = pr.now.struct_fails.length + pr.now.asks.length;
     return `<div class="prop" data-prop-box>
       <div class="prop-top"><div><h5>ข้อเสนอทางเลือก — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า</h5>
-        <p>${esc(pr.design)} ที่น้ำหนักบรรทุกพิกัด <b>${nk(pr.rated)} กก.</b> ยังไม่ผ่าน ${n} ข้อ:</p></div>
-        <div class="prop-acts"><button class="btn sm" data-prop="print">${icon("sheet")}พิมพ์ใบเสนอทางเลือก</button><button class="btn ghost sm" data-prop="copy">${icon("list")}คัดลอกข้อความ</button></div></div>
+        <p>${esc(pr.design)} ที่น้ำหนักบรรทุกพิกัด <b>${nk(pr.rated)} กก.</b> ยังไม่ผ่าน ${n} ข้อ:</p></div></div>
       <ul class="prop-now">${propNow(pr)}</ul>
       ${pr.options.length ? `<div class="prop-opts">${pr.options.map(o => propOpt(o, true)).join("")}</div>`
+        : (pr.blocked || []).length ? `<div class="warnbar" data-prop-blocked><b>ยังเสนอทางเลือกไม่ได้ — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้</b>
+            <ul>${pr.blocked.map(b => `<li>ที่น้ำหนักบรรทุก ${nk(b.payload)} กก.: ${b.asks.map(a => `${esc(a.what)} ${nk(a.value, 1)} %`).join(" · ")}</li>`).join("")}</ul>
+            ต้องแก้ที่แบบก่อน: ย้ายเพลา หรือจัดตำแหน่งของบรรทุก${pr.advised ? "" : " หรือกด <b>แก้แบบให้ผ่าน</b> ให้ผู้ช่วยแก้ แล้วเปิดข้อเสนอทางเลือกอีกครั้ง"}</div>`
         : `<div class="warnbar"><b>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน</b> — ต้องแก้โครงสร้างก่อน (เพิ่มขนาดเหล็กใน "สต็อกเหล็ก" หรือเปลี่ยนแบบ)</div>`}
-      ${pr.tare_cut ? `<p class="prop-alt"><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b> — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน</p>` : ""}
+      ${pr.tare_cut ? `<p class="prop-alt"><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b>${pr.fixed_design ? " — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน" : ""}</p>` : ""}
       ${pr.table.length > 1 ? `<h6>ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h6><div class="scroll">${propTable(pr)}</div>` : ""}
       <p class="note">${PROP_NOTE(pr)}</p></div>`;
   }
+  /* หน้าต่าง "ข้อเสนอทางเลือก" (รุ่น 2.18): เปิดจากปุ่มของตัวเอง หรือจากหน้าต่างผู้ช่วย
+     st.prop = { proposal, spec (แบบที่ข้อเสนอนี้คิดจาก), fixed ({n, before, after} เมื่อมาจากแบบที่ผู้ช่วยแก้), sig } */
+  const propSig = () => JSON.stringify(st.spec || {});
+  const propWeak = a => !a.proposal.advised && (!a.proposal.now.struct_ok || !a.proposal.options.length);
+  const propFromAdv = a => ({ proposal: a.proposal, spec: a.spec || st.spec, sig: propSig(), adv: true,
+    fixed: a.changes.length ? { n: a.changes.length, before: a.before.fails, after: a.after.fails } : null });
+  function propShow() {
+    let d = $("#propDlg");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "propDlg"; d.className = "dlg-back prop-back";
+      d.innerHTML = `<div class="dlg prop-dlg" role="dialog" aria-modal="true" aria-labelledby="propDlgT" tabindex="-1"></div>`;
+      document.body.appendChild(d);
+      d.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); propClose(); } }, true);
+      d.addEventListener("mousedown", e => { if (e.target === d) propClose(); });
+    }
+    const a = st.prop, pr = a.proposal, box = $(".dlg", d);
+    propShow.back = document.activeElement;
+    const weak = propWeak(a);
+    box.innerHTML = `<div class="dlg-head">${icon("sheet")}<div><h2 id="propDlgT">ข้อเสนอทางเลือก</h2>
+        <small>น้ำหนักบรรทุกพิกัดที่แนะนำ และเกณฑ์ที่ต้องขอปรับ · ${esc(st.spec.name || KIND[st.spec.kind] || "")} · ${esc(pr.design)}</small></div>
+        <button class="okx x" data-pd="close" title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
+      <div class="dlg-body">${weak ? `<div class="infobar"><b>ข้อเสนอนี้คิดจากแบบบนจอที่ยังไม่ได้ให้ผู้ช่วยแก้</b> — ${pr.now.struct_ok ? "ยังมีข้อที่ต้องแก้ที่แบบ" : "ความแข็งแรงยังไม่ผ่านที่พิกัดเดิม น้ำหนักบรรทุกที่เสนอจึงต่ำ"}
+          · กด <b>แก้แบบให้ผ่าน</b> ให้ผู้ช่วยแก้ด้วยเหล็กในสต็อกก่อน แล้วเปิดข้อเสนอทางเลือกอีกครั้ง จะได้น้ำหนักบรรทุกสูงขึ้น
+          <div class="bal-btns"><button class="btn sm" data-pd="adv">${icon("help")}แก้แบบให้ผ่านก่อน</button></div></div>` : ""}
+        ${propHtml(a)}</div>
+      <div class="dlg-foot"><button class="btn" data-prop="print">${icon("sheet")}พิมพ์ใบเสนอทางเลือก</button>
+        <button class="btn ghost" data-prop="copy">${icon("list")}คัดลอกข้อความ</button>
+        <button class="btn ghost" data-pd="redo" title="คำนวณข้อเสนอใหม่จากแบบที่อยู่บนจอตอนนี้">${icon("refresh")}คำนวณใหม่จากแบบบนจอ</button>
+        <button class="btn ghost" data-pd="close">ปิด</button></div>`;
+    const acts = { close: propClose, redo: () => { propClose(); propOpen(true); }, adv: () => { propClose(); advise("redesign"); } };
+    $$("[data-pd]", box).forEach(b => b.onclick = () => acts[b.dataset.pd]());
+    $$("[data-prop]", box).forEach(b => b.onclick = () => ({ print: propPrint, copy: propCopy })[b.dataset.prop]());
+    $$("[data-prop-use]", box).forEach(b => b.onclick = () => propUse(+b.dataset.propUse));
+    d.hidden = false;
+    $(".dlg-body", box).scrollTop = 0;
+    box.focus();
+  }
+  function propClose() {
+    const d = $("#propDlg");
+    if (!d || d.hidden) return;
+    d.hidden = true;
+    const b = propShow.back; if (b && b.isConnected && b.focus) b.focus();
+  }
+  // ปุ่ม "ข้อเสนอทางเลือก": ใช้ผลของผู้ช่วยที่เพิ่งแก้แบบ (ถ้ามี) ไม่อย่างนั้นคำนวณจากแบบบนจอ · fresh_ = บังคับคำนวณใหม่จากแบบบนจอ
+  async function propOpen(fresh_, fromDlg) {
+    if (!st.spec || st.busy || st.work) return;
+    if (!fromDlg && !(await takeForm())) return;          // ฟอร์มที่เปิดแก้อยู่ = แบบบนจอ: รับค่าก่อนตัดสินว่าใช้ผลเดิมได้ไหม
+    if (st.busy || st.work) return;
+    if (!fresh_ && st.adv && st.adv.proposal && (fromDlg || st.advSig === propSig())) { st.prop = propFromAdv(st.adv); propShow(); return; }
+    if (!fresh_ && st.prop && st.prop.sig === propSig() && !st.prop.adv) { propShow(); return; }
+    let done = false;
+    await assist("กำลังคำนวณข้อเสนอทางเลือก…", async () => {
+      const spec = JSON.parse(JSON.stringify(st.spec)), sig = JSON.stringify(spec);
+      const r = await jobRun("/api/fea/proposal", { spec },
+        { title: "กำลังคำนวณข้อเสนอทางเลือก", sub: swSub(), steps: SW_PROP, icon: "sheet", note: "คำนวณไฟไนต์เอลิเมนต์ที่น้ำหนักบรรทุกหลายค่า เพื่อหาน้ำหนักบรรทุกที่ผ่าน และเกณฑ์ที่ต้องขอปรับของแต่ละทางเลือก" });
+      if (!r.proposal) {
+        st.prop = null;
+        swDone(`<b>แบบนี้ผ่านทุกข้อที่น้ำหนักบรรทุกพิกัด ${nk(r.rated)} กก. แล้ว</b><br><small>ไม่มีข้อเสนอทางเลือกให้พิจารณา — ไม่ต้องลดน้ำหนักบรรทุกหรือขอปรับเกณฑ์</small>`);
+        log(`ข้อเสนอทางเลือก: แบบผ่านทุกข้อที่น้ำหนักบรรทุกพิกัด ${nk(r.rated)} กก. — ไม่มีอะไรต้องเสนอ`, "o");
+        return;
+      }
+      st.prop = { proposal: r.proposal, spec, sig, fixed: null, adv: false }; done = true;
+      const o = r.proposal.options[0];
+      swDone(o ? `<b>ทางเลือกที่แนะนำ: น้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.</b>` : "<b>ต้องแก้โครงสร้างก่อน</b>", true);
+      log(`ข้อเสนอทางเลือก (${r.proposal.design}): ${r.proposal.options.length} ทาง` + (o ? ` · แนะนำน้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.` + (o.asks.length ? ` ขอปรับเกณฑ์ ${o.asks.length} ข้อ` : " ไม่ต้องขอปรับเกณฑ์") : " — ต้องแก้โครงสร้างก่อน"), o ? "o" : "w");
+    });
+    if (done && st.prop && st.prop.sig === propSig()) propShow();
+    else if (done) toast("แบบบนจอเปลี่ยนระหว่างคำนวณ — กด \"ข้อเสนอทางเลือก\" อีกครั้งเพื่อคำนวณจากแบบล่าสุด", 6000);
+  }
   // ใช้ตัวเลือก: ตั้งน้ำหนักบรรทุกพิกัด (พาเลทปรับตามสัดส่วน) บนแบบที่ผู้ช่วยแก้ แล้ววิเคราะห์ใหม่ — ไม่แก้เกณฑ์ให้เอง
   function propUse(p) {
-    const a = st.adv;
+    const a = st.prop;
     if (!a || !a.proposal || !(p > 0) || st.busy) return;
     const s = JSON.parse(JSON.stringify(a.spec || st.spec)), r = a.proposal.rated;
     if (Array.isArray(s.pallets) && r > 0) s.pallets.forEach(q => { q.kg = Number(q.kg) * p / r; });
     s.payload_kg = p;
-    dlgClose();
-    st.spec = s; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; keep();
-    log(`ใช้ทางเลือกของผู้ช่วย: น้ำหนักบรรทุกพิกัด ${nk(r)} → ${nk(p)} กก.${a.changes.length ? " พร้อมแบบที่แก้แล้ว" : ""} · เกณฑ์ในข้อกำหนดยังเป็นค่าเดิม — แก้ที่ฟอร์มเมื่อตกลงกับลูกค้าแล้ว`, "o");
+    propClose(); dlgClose();
+    st.spec = s; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; st.prop = null; keep();
+    log(`ใช้ทางเลือกของผู้ช่วย: น้ำหนักบรรทุกพิกัด ${nk(r)} → ${nk(p)} กก.${a.fixed ? " พร้อมแบบที่แก้แล้ว" : ""} · เกณฑ์ในข้อกำหนดยังเป็นค่าเดิม — แก้ที่ฟอร์มเมื่อตกลงกับลูกค้าแล้ว`, "o");
     run(false);
   }
   async function propCopy() {
-    const t = (st.adv && st.adv.proposal && st.adv.proposal.text) || "";
+    const t = (st.prop && st.prop.proposal && st.prop.proposal.text) || "";
     if (!t) return;
     try { await navigator.clipboard.writeText(t); }
     catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
     toast("คัดลอกข้อเสนอทางเลือกแล้ว — วางในไลน์ อีเมล หรือเอกสารประชุมได้เลย", 4000);
   }
   function propPrint() {
-    const a = st.adv, s = st.spec, pr = a && a.proposal;
+    const a = st.prop, s = st.spec, pr = a && a.proposal;
     if (!pr) return;
     const win = window.open("", "_blank");
     if (!win) { toast("เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาตป๊อปอัปของหน้านี้แล้วกดอีกครั้ง", 6000); return; }
@@ -715,17 +799,20 @@ const FEA = (() => {
       <div class="head"><div><h1>ใบเสนอทางเลือก — น้ำหนักบรรทุกพิกัดและเกณฑ์</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
         <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.<br>${esc(pr.design)}</div></div>
       <div class="warn">เอกสารนี้ใช้ประกอบการตัดสินใจของผู้บริหารและการปรึกษากับลูกค้า เพื่อหาน้ำหนักบรรทุกพิกัดและเกณฑ์ที่ยอมรับร่วมกันได้ — ยังไม่ใช่ข้อตกลง
-        <br>${PROP_NOTE(pr)}</div>
+        <br>${PROP_NOTE(pr)}${propWeak(a) ? "<br><b>ข้อควรระวัง: ข้อเสนอนี้คิดจากแบบที่ยังไม่ได้ให้ผู้ช่วยแก้ด้วยเหล็กในสต็อก</b> — เมื่อแก้แบบก่อน น้ำหนักบรรทุกที่เสนอได้อาจสูงขึ้น" : ""}</div>
       <h2>1. สถานะปัจจุบัน — น้ำหนักบรรทุกพิกัด ${nk(pr.rated)} กก.</h2>
-      <p>${a.changes.length ? `ผู้ช่วยแก้แบบด้วยเหล็กในสต็อกแล้ว ${a.changes.length} ข้อ (รายการไม่ผ่าน ${a.before.fails} → ${a.after.fails}) ` : ""}ยังไม่ผ่าน ${pr.now.struct_fails.length + pr.now.asks.length} ข้อ:</p><ul>${propNow(pr)}</ul>
+      <p>${a.fixed ? `ผู้ช่วยแก้แบบด้วยเหล็กในสต็อกแล้ว ${a.fixed.n} ข้อ (รายการไม่ผ่าน ${a.fixed.before} → ${a.fixed.after}) ` : ""}ยังไม่ผ่าน ${pr.now.struct_fails.length + pr.now.asks.length} ข้อ:</p><ul>${propNow(pr)}</ul>
       <h2>2. ทางเลือก</h2>
-      ${pr.options.length ? pr.options.map(o => propOpt(o, false)).join("") : "<p>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน</p>"}
+      ${pr.options.length ? pr.options.map(o => propOpt(o, false)).join("") : (pr.blocked || []).length ? "<p><b>ยังเสนอทางเลือกไม่ได้</b> — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้ ต้องแก้ที่แบบก่อน (ย้ายเพลา หรือจัดตำแหน่งของบรรทุก)</p>" : "<p>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน</p>"}
       ${pr.tare_cut ? `<p><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b></p>` : ""}
       ${pr.table.length > 1 ? `<h2>3. ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h2>${propTable(pr)}` : ""}
       <h2>${pr.table.length > 1 ? 4 : 3}. ผลการพิจารณา</h2>
-      <p>ทางเลือกที่ตกลง: ☐ ${pr.options.map(o => `ทางเลือก ${o.letter}`).join(" ☐ ")} ☐ อื่น ๆ ...............................................................</p>
+      ${pr.options.length ? `<p>ทางเลือกที่ตกลง: ☐ ${pr.options.map(o => `ทางเลือก ${o.letter}`).join(" ☐ ")} ☐ อื่น ๆ ...............................................................</p>
       <p>น้ำหนักบรรทุกพิกัดที่ตกลง ...................... กก. · เกณฑ์ที่ตกลงปรับ ......................................................................................</p>
-      <div class="sign"><div>ผู้จัดทำ (วิศวกร / ผู้เขียนแบบ)</div><div>ผู้อนุมัติ (ผู้บริหาร)</div><div>ลูกค้า</div></div>
+      <div class="sign"><div>ผู้จัดทำ (วิศวกร / ผู้เขียนแบบ)</div><div>ผู้อนุมัติ (ผู้บริหาร)</div><div>ลูกค้า</div></div>`
+      : `<p><b>ยังไม่มีทางเลือกให้พิจารณา — ต้องแก้แบบก่อน</b> แล้วจัดทำใบเสนอทางเลือกใหม่</p>
+      <p>แนวทางแก้ที่ตกลง ......................................................................................................................................</p>
+      <div class="sign" style="grid-template-columns:repeat(2,1fr)"><div>ผู้จัดทำ (วิศวกร / ผู้เขียนแบบ)</div><div>ผู้อนุมัติ (ผู้บริหาร)</div></div>`}
       <p class="note" style="margin-top:18px">จัดทำจากผู้ช่วยในโปรแกรม RRS CAE รุ่น ${esc((st.res && st.res.program_version) || "")} · คำนวณยืนยัน ${pr.runs} จุดน้ำหนักบรรทุก</p>
       </body></html>`);
     win.document.close();
@@ -757,7 +844,7 @@ const FEA = (() => {
     if (af.status === "fail" || left.length) {
       h += `<h4>${a.changes.length ? "3." : "2."} ส่วนที่ยังไม่ผ่าน และทางเลือกให้ผ่าน</h4><div class="alts">`;
       if (a.notes.length) h += `<div class="warnbar"><b>เหล็กในสต็อกแก้ไม่ได้:</b><ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
-      if (a.proposal) h += propHtml(a);
+      if (a.proposal) h += propBrief(a);
       else if (fb) h += `<div class="infobar"><b>ทางเลือก — ลดน้ำหนักบรรทุกพิกัด:</b> ${fb.payload_max > 0 && fb.status_at_max !== "fail"
           ? `${a.changes.length ? "ใช้แบบที่แก้แล้ว และ" : ""}ลดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> คำนวณยืนยันแล้ว รายการที่ขึ้นกับน้ำหนักบรรทุกผ่านทั้งหมด${fb.payload_min > 0 ? ` (ต้องบรรทุกอย่างน้อย ${n0(fb.payload_min)} กก.)` : ""}${fb.governed ? ` · ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)}` : ""}`
           : fb.payload_max > 0 ? `ลดเหลือ ${n0(fb.payload_max)} กก. แล้วคำนวณยืนยัน ยังมีรายการไม่ผ่าน — ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ` : "ลดน้ำหนักบรรทุกอย่างเดียวไม่พอ ยังมีรายการไม่ผ่าน"}
@@ -1467,6 +1554,7 @@ const FEA = (() => {
         { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
         { label: "แก้แบบให้ผ่าน", icon: "help", ic: "violet", tip: "ให้โปรแกรมหาทางแก้ให้ผ่านทุกข้อ ด้วยเหล็กที่มีในสต็อกเท่านั้น โดยเพิ่มน้ำหนักน้อยที่สุด (แบบที่ยังไม่ผลิต)", run: () => advise("redesign") },
         { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "ใช้กับกระบะที่สร้างเสร็จแล้วและตรวจไม่ผ่าน: โปรแกรมหาวิธีเชื่อมเหล็กจากสต็อกเสริมเข้าไป (ประกบใต้คาน เชื่อมคานคู่ แทรกคานขวาง) โดยไม่รื้อชิ้นเดิม · หางลากที่แรงกดลูกบอลไม่ผ่าน: บอกให้ตัดย้ายชุดเพลาไปตำแหน่งที่ถูก", run: () => advise("retrofit") },
+        { label: "ข้อเสนอทางเลือก", icon: "sheet", ic: "blue", tip: "เมื่อยังผ่านไม่ครบ: น้ำหนักบรรทุกพิกัดที่แนะนำ ลดจากเดิมเท่าไร และเกณฑ์ที่ต้องขอปรับ — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า (พิมพ์ใบเสนอได้)", run: () => propOpen() },
         { label: "สต็อกเหล็ก", icon: "material", ic: "steel", tip: "รายการเหล็กที่มีในสต็อก ซึ่งผู้ช่วยแก้แบบเลือกใช้ได้", run: stockOpen },
         { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
@@ -2738,6 +2826,7 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="cap" ${dis}>${icon("cargo")}บรรทุกได้สูงสุดเท่าไร</button>
       <button class="btn ghost" data-fea="adv" ${dis} title="แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก">${icon("help")}แก้แบบให้ผ่าน</button>
       <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้">${icon("link")}เสริมของที่ผลิตแล้ว</button>
+      <button class="btn ghost" data-fea="prop" ${dis} title="เมื่อยังผ่านไม่ครบ: น้ำหนักบรรทุกพิกัดที่แนะนำ และเกณฑ์ที่ต้องขอปรับ — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า">${icon("sheet")}ข้อเสนอทางเลือก</button>
       <button class="btn ghost" data-fea="stock" ${dis}>${icon("material")}สต็อกเหล็ก</button>
       <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
@@ -3098,7 +3187,7 @@ const FEA = (() => {
   }
 
   function wire(pg) {
-    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, adv: () => advise("redesign"), retro: () => advise("retrofit"),
+    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
                    meas: measOpen, measnew: () => { st.meas.edit = measBlank(); st.meas.cal = null; renderDocs(); showView(".meas-form"); },

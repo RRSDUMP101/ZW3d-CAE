@@ -425,6 +425,11 @@ def api_fea_capacity(_q, body):
                    "เริ่มหาน้ำหนักบรรทุกสูงสุด")
 
 
+def api_fea_proposal(_q, body):
+    return _fea_do(body, lambda pr: service.fea_proposal(CON, body.get("spec") or {}, db=LOCK, progress=pr),
+                   "เริ่มคำนวณข้อเสนอทางเลือก")
+
+
 def api_fea_advise(_q, body):
     """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
     with LOCK:                             # อ่านฐานข้อมูล (สต็อก วัสดุ) แล้วปล่อย — คำนวณนอก LOCK ทีละงานใต้ FEA_LOCK
@@ -819,6 +824,7 @@ ROUTES = {
     ("GET", "/api/fea/defaults"): api_fea_defaults,
     ("POST", "/api/fea/run"): api_fea_run,
     ("POST", "/api/fea/capacity"): api_fea_capacity,
+    ("POST", "/api/fea/proposal"): api_fea_proposal,
     ("POST", "/api/fea/advise"): api_fea_advise,
     ("GET", "/api/fea/job"): api_fea_job,
     ("POST", "/api/fea/import/again"): api_fea_import_again,
@@ -859,7 +865,7 @@ ROUTES = {
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
 FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
-              api_fea_advise}
+              api_fea_advise, api_fea_proposal}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore,
              api_fea_measure_photo_add, api_fea_measure_photo_caption}
 MAX_BACKUP = 2 * 1024 ** 3

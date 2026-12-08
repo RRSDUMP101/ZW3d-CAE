@@ -1980,7 +1980,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.17")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.18")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2599,6 +2599,39 @@ _ac = assist._ask({"key": "cyl_lift", "what": "พิกัดกระบอก
 ok("เกณฑ์ที่มีขีดล่าง (แรงกดลูกบอล): ขอปรับขีดล่างลง ปัดทีละ 0.5 % ไปทางที่ผ่าน · พิกัดกระบอกจัดเป็นอุปกรณ์ที่ต้องเปลี่ยน ไม่ใช่เกณฑ์ที่ขอปรับ",
    _ak["side"] == "lower" and abs(_ak["limit"] - 10.0) < 1e-9 and abs(_ak["need"] - 8.3) < 1e-9 and abs(_ak["propose"] - 8.0) < 1e-9 and not _ak["equip"]
    and _ac["equip"] and _ac["side"] == "upper" and abs(_ac["propose"] - 5250.0) < 1e-9 and "เปลี่ยนเป็นกระบอก" in assist._ask_txt(_ac))
+
+print("\n[2.18] ปุ่มข้อเสนอทางเลือก: คิดจากแบบบนจอ แจ้งความคืบหน้า และไม่เสนอให้ขอปรับแรงกดลูกบอลติดลบ")
+_ev4 = []
+_tp = assist.proposal({"kind": "trailer", "mesh": 150}, progress=lambda p, t, to=None: _ev4.append((p, t, p if to is None else to)))
+ok("ข้อเสนอทางเลือก: แจ้งรอบคำนวณและน้ำหนักบรรทุกที่ลอง ร้อยละไม่ถอยหลังและไม่เกิน 95 ก่อนจบ",
+   _steady(_ev4) and len(_ev4) >= 3 and max(p for p, _t, _o in _ev4) <= 95.0 + 1e-9
+   and all("รอบที่" in t and "กก." in t for _p, t, _o in _ev4), f'{len({t for _p, t, _o in _ev4})} รอบ')
+_ups = [a for a in _tp["now"]["asks"] if a.get("uplift")]
+ok("หางลากตามแบบ (ยังไม่ย้ายเพลา แรงกดลูกบอลติดลบ): จัดเป็นข้อที่ขอปรับเกณฑ์ไม่ได้ — ไม่มีทางเลือกใดให้ยอมรับหัวลากถูกยก",
+   bool(_tp) and len(_ups) >= 1 and all(a["value"] <= 0 and a["side"] == "lower" and a["ball"] for a in _ups)
+   and all(not a.get("uplift") for o in _tp["options"] for a in o["asks"])
+   and (len(_tp["options"]) > 0 or len(_tp["blocked"]) >= 1), f'{len(_tp["options"])} ทาง · ติด {len(_tp["blocked"])} จุด')
+ok("ติดแรงกดลูกบอล: จุดน้ำหนักบรรทุกที่ความแข็งแรงผ่านแต่ขอปรับไม่ได้อยู่ในตารางเทียบ · ข้อความบอกให้แก้ที่แบบก่อน",
+   all(any(abs(t["payload"] - b["payload"]) < 1e-6 for t in _tp["table"]) for b in _tp["blocked"])
+   and (len(_tp["options"]) > 0 or ("ขอปรับเกณฑ์ไม่ได้" in _tp["text"] and "แก้ที่แบบก่อน" in _tp["text"]))
+   and "ขอปรับเป็นไม่เกิน -" not in _tp["text"], _tp["text"].splitlines()[-4][:60] if _tp["text"] else "")
+ok("แบบที่ผู้ช่วยแก้แล้ว (แรงกดลูกบอลผ่าน): ไม่มีข้อที่ติด ทางเลือกเดิมยังอยู่ครบ",
+   _pr["blocked"] == [] and all(not a.get("uplift") for a in _pr["now"]["asks"]) and len(_pr["options"]) >= 2)
+_au = assist._ask({"key": "ball_empty", "what": "แรงกดลูกบอล — หางเปล่า", "value": -2.7, "limit": 15.0, "lower": 10.0, "unit": "%"})
+ok("แรงกดลูกบอลติดลบ = หัวลากถูกยก: ข้อความไม่เสนอค่าที่ขอปรับ · ค่าบวกที่ต่ำกว่าขีดล่างยังขอปรับได้",
+   _au["uplift"] and "ขอปรับเกณฑ์ไม่ได้" in assist._ask_txt(_au) and "เสนอ" not in assist._ask_txt(_au) and not _ak["uplift"] and _ak["ball"] and not _ac["ball"])
+
+_a3 = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล — บรรทุกเต็ม", "value": 0.3, "limit": 15.0, "lower": 10.0, "unit": "%"})
+_a6 = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล — บรรทุกเต็ม", "value": 0.6, "limit": 15.0, "lower": 10.0, "unit": "%"})
+ok("แรงกดลูกบอลบวกแต่น้อยจนค่าที่เสนอปัดเป็น 0 %: จัดเป็นขอปรับไม่ได้เช่นกัน (ไม่เสนอขีดล่าง 0 %) · 0.6 % ยังเสนอ 0.5 % ได้",
+   _a3["uplift"] and "เสนอ" not in assist._ask_txt(_a3) and not _a6["uplift"] and abs(_a6["propose"] - 0.5) < 1e-9)
+ok("ข้อเสนอจากแบบบนจอ: ระบุว่ายังไม่ผ่านผู้ช่วย มีข้อควรระวังในข้อความ · ไม่มีทางเลือก = ไม่บอกทางลดน้ำหนักหางเปล่า · ไม่อ้างว่าเหล็กโครงลดต่อไม่ได้",
+   not _tp["advised"] and not _tp["fixed_design"] and "ข้อควรระวัง: ข้อเสนอนี้คิดจากแบบที่ยังไม่ได้ให้ผู้ช่วยแก้" in _tp["text"]
+   and (len(_tp["options"]) > 0 or _tp["tare_cut"] is None) and "เหล็กโครงลดต่อไม่ได้" not in _tp["text"]
+   and "ข้อควรระวัง" in _fp["text"] and not _fp["advised"])
+ok("ข้อเสนอจากผู้ช่วย: ระบุว่าผู้ช่วยแก้แล้ว ไม่มีข้อควรระวังเรื่องยังไม่ได้แก้ · บอกว่าเหล็กโครงลดต่อไม่ได้เฉพาะแบบที่ผู้ช่วยแก้",
+   _pr["advised"] and _pr["fixed_design"] and "ข้อควรระวัง" not in _pr["text"] and "เหล็กโครงลดต่อไม่ได้แล้ว" in _pr["text"]
+   and _trp["advised"] and "ข้อควรระวัง" not in _trp["text"])
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

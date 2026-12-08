@@ -412,6 +412,21 @@ def fea_stock_save(con, data: dict) -> dict:
     return fea_stock(con)
 
 
+def fea_proposal(con, spec: dict, db=None, progress=None) -> dict:
+    """ข้อเสนอทางเลือกของแบบบนจอ (ยังไม่ผ่านผู้ช่วยแก้แบบ): น้ำหนักบรรทุกที่แนะนำและเกณฑ์ที่ต้องขอปรับ
+
+    คืน {"proposal": dict | None, "rated": น้ำหนักบรรทุกพิกัด} — proposal เป็น None เมื่อแบบผ่านทุกข้อที่พิกัดเดิม"""
+    _fea_body()
+    from .fea import assist, body
+    with db or _nolock():
+        full = _fea_spec(con, spec)
+    rated = float(body.normalize(full)["payload_kg"])
+    if rated <= 0:
+        raise ValueError("ต้องกรอกน้ำหนักบรรทุกพิกัดมากกว่า 0 ก่อนขอข้อเสนอทางเลือก")
+    pr = assist.proposal(full, progress=progress)
+    return {"proposal": pr, "rated": rated}
+
+
 def fea_advise_job(con, spec: dict, mode: str = "redesign"):
     """เตรียมงานแก้แบบ: คืนฟังก์ชันที่รันได้นอกเธรดฐานข้อมูล (รับ progress callback)"""
     _fea_body()
