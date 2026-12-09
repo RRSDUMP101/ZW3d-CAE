@@ -2720,6 +2720,8 @@ ok("หลังแก้ผ่านแล้ว ผู้ช่วยลอง
 ok("ใบสั่งงานบอกจำนวนชิ้นและความยาวแนวเชื่อมรวม (ให้ช่างและผู้จัดการเห็นปริมาณงานจริง)",
    _t3["work"]["pieces"] >= 1 and _t3["work"]["weld_m"] > 0 and f'{_t3["work"]["pieces"]} ชิ้น' in assist.designer_text(_t3["spec"], _t3),
    str((_t3["work"]["pieces"], _t3["work"]["weld_m"])))
+ok("ทางแก้ทุกข้อบอกชิ้นส่วนที่ต้องแก้ (path) ให้หน้าจอชี้บนโมเดล 3 มิติได้ (2.22)",
+   bool(_t3["changes"]) and all("." in str(c.get("path") or "") for c in _t3["changes"]), str([c.get("path") for c in _t3["changes"]]))
 _d3 = assist.advise({"kind": "dump", "mesh": 100, "payload_kg": 4000, "lift": {"cyl_cap_kg": 6000}})
 ok("ดั้มพ์ 4,000 กก. (เดิมติดที่คานรับกระบอกแล้วยอมแพ้): แก้จนโครงสร้างผ่านทุกข้อ",
    _d3["after"]["fails"] == 0 and _d3["before"]["fails"] > 0, f'{_d3["before"]["fails"]}→{_d3["after"]["fails"]} · {_d3["runs"]} รอบ')

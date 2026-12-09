@@ -2354,6 +2354,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             c["sec"] = cur[key[0]][key[1]]
         c["detail"] = explain(key, c, start, cur, _rows_for(key, work),
                               axle_range(cur, final) if key == ("tow", "axle_x") else None, retro=retro)
+        c["path"] = ".".join(key) if isinstance(key, tuple) else str(key)     # ให้หน้าจอชี้ชิ้นนี้บนโมเดล 3 มิติได้ (รุ่น 2.22)
         out_changes.append(c)
     left = fails_of(final)
     notes, seen, hint = [], set(), {}

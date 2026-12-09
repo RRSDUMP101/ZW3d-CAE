@@ -458,6 +458,14 @@ const FEA = (() => {
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
     $$("[data-prop-open]", box).forEach(b => b.onclick = () => propOpen(false, true));
+    $$("[data-fx-loc]", box).forEach(b => b.onclick = () => {
+      const i = +b.dataset.fxLoc, bx = $(`[data-fx-box="${i}"]`, box), x = st.adv && st.adv.changes[i];
+      if (!bx || !x) return;
+      if (!bx.innerHTML) { bx.innerHTML = locHtml(x, i); $$("[data-fx-goto]", bx).forEach(q => q.onclick = () => locGoto(x)); }
+      bx.hidden = !bx.hidden;
+      b.setAttribute("aria-expanded", String(!bx.hidden));
+      $("span", b).textContent = bx.hidden ? "แสดงตำแหน่งบนโมเดล" : "ซ่อนภาพตำแหน่ง";
+    });
   }
   /* ---------- รูปประกอบคำแนะนำ: วาดด้วย SVG ใช้ชั้นสี sk-* (หน้าต่างผู้ช่วยและใบสั่งงานใช้ชุดเดียวกัน) ---------- */
   const SK_CSS = `.sk{width:100%;height:auto;display:block}.sk text{font-size:11px;fill:#16202a;font-family:inherit}.sk .sk-ink{stroke:#16202a;fill:none}.sk .sk-body{fill:#e8ecf1;stroke:#16202a}
@@ -597,7 +605,7 @@ const FEA = (() => {
   }
   const skDraw = d => (!d ? "" : d.type === "axle" ? skAxle(d) : d.type === "section" ? skSection(d) : d.type === "plan" ? skPlan(d) : "");
   // การ์ดทางแก้หนึ่งข้อ: ทำอะไร → รูป → ตำแหน่ง/ขนาด → ทำไม → ผลที่ได้ → วิธีตรวจ → เหล็กที่ใช้
-  function fixCard(x, a) {
+  function fixCard(x, a, i) {
     const d = x.detail || {}, fin = Object.fromEntries((a.items || []).map(q => [q.id, q.after]));
     const res = (x.steps || []).map(s => {
       const end = fin[s.id];
@@ -609,6 +617,7 @@ const FEA = (() => {
       <p class="fx-what">${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</p>
       <div class="fx-ft"><span class="from">${esc(x.from)}</span><span class="arr">→</span><span class="to">${esc(x.to)}</span>${x.sec ? `<code title="รหัสหน้าตัดในโปรแกรม">${esc(x.sec)}</code>` : ""}</div>
       ${d.draw ? `<div class="fx-sk ${d.draw.type}">${skDraw(d.draw)}</div>` : ""}
+      ${i != null && locOf(x) ? `<p class="fx-locbtn"><button class="btn sm" data-fx-loc="${i}" aria-expanded="false">${icon("body")}<span>แสดงตำแหน่งบนโมเดล</span></button> <small>ดูว่าข้อนี้ต้องแก้ชิ้นไหน ตรงไหนของคัน</small></p><div class="fx-loc" data-fx-box="${i}" hidden></div>` : ""}
       <dl class="fx-dl">
         ${(d.where || []).length ? `<dt>ตำแหน่ง / ขนาด</dt><dd><ul>${d.where.map(w => `<li>${esc(w)}</li>`).join("")}</ul></dd>` : ""}
         ${(d.why || []).filter(Boolean).length ? `<dt>ทำไมต้องแก้</dt><dd><ul>${d.why.filter(Boolean).map(w => `<li>${esc(w)}</li>`).join("")}</ul></dd>` : (x.why ? `<dt>ทำไมต้องแก้</dt><dd>${esc(x.why)}</dd>` : "")}
@@ -889,7 +898,7 @@ const FEA = (() => {
     if (a.changes.length && (po.n || wk.pieces)) h += `<p class="note fx-ref" data-adv-work>${po.n ? `<b>ตรวจย้อนแล้ว:</b> ถอดเหล็กที่เพิ่มเกินจำเป็นออก ${po.n} รายการ (เบาลงราว ${n0(po.kg)} กก.) — รายการด้านล่างคือเท่าที่จำเป็น${wk.pieces ? " · " : ""}` : ""}${wk.pieces ? `<b>งานของช่าง:</b> เหล็กใหม่ ${wk.pieces} ชิ้น รวมราว ${n0(wk.total_kg)} กก.${wk.weld_m ? ` · รอยเชื่อมตลอดแนวของชิ้นเสริมราว ${f(wk.weld_m, 1)} ม.` : ""}` : ""}</p>`;
     if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4>
       <p class="note fx-ref">ระยะตามยาวทุกค่า <b>วัดจากขอบหน้าของพื้น (ด้าน${st.spec && st.spec.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย</b> หน่วย มม. — ตรงกับช่องในฟอร์มและใบสั่งงานช่าง</p>
-      <ol class="fixes">${a.changes.map(x => fixCard(x, a)).join("")}</ol>`;
+      <ol class="fixes">${a.changes.map((x, i) => fixCard(x, a, i)).join("")}</ol>`;
     if (items.length) h += `<h4>${a.changes.length ? "2." : "1."} รายการตรวจที่เกี่ยวข้อง ก่อน → หลังแก้</h4>
       <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ก่อนแก้</th><th>หลังแก้</th><th>แก้ด้วย / สาเหตุที่เหลือ</th><th></th></tr></thead><tbody>
       ${items.map(x => { const k = x.after || x.before; return `<tr class="${x.after && x.after.status === "fail" ? "left" : ""}"><td><b>${esc(x.label)}</b> — ${esc(x.what)}<br><small>${esc(caseName(k))}</small></td>
@@ -2365,7 +2374,7 @@ const FEA = (() => {
     // หมุดชี้ชิ้นจริง: ท่อนที่อยู่ใกล้กลางกลุ่มที่สุด (กลางกลุ่มของคานขวางหลายตัวอาจเป็นช่องว่างระหว่างคาน)
     let pin = mids[0], best = 1e18;
     for (const m of mids) { const d = (m[0] - c[0]) ** 2 + (m[1] - c[1]) ** 2 + (m[2] - c[2]) ** 2; if (d < best) { best = d; pin = m; } }
-    return { c, r: Math.max(150, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2), pin, bs, qs, sub: !!sel };
+    return { c, r: Math.max(150, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2), pin, bs, qs, sub: !!sel, lo, hi };
   }
   function pickPart(path, label) {
     const v = st.view, g = PATH_GRP[path], M = st.res && st.res.mesh, bx = g && M ? partBox(M, g, path) : null;
@@ -2376,7 +2385,65 @@ const FEA = (() => {
     if (g === "decor") v.hide.decor = false;
     return true;
   }
-  function unpick() { Object.assign(st.view, { pick: null, pickPath: null, focus: null, zf: 1, pan: [0, 0] }); }
+  function unpick() { Object.assign(st.view, { pick: null, pickPath: null, focus: null, marks: null, zf: 1, pan: [0, 0] }); }
+  /* ---------- ชี้ตำแหน่งที่ต้องแก้บนโมเดล (รุ่น 2.22): ให้ผู้เขียนแบบเห็นว่าทางแก้แต่ละข้อคือชิ้นไหนของคัน ----------
+     ชิ้นที่ต้องแก้ = สีน้ำเงิน ชิ้นอื่นจาง · ตำแหน่งใหม่ (คานที่แทรก ศูนย์ชุดเพลาใหม่) = เส้นแดงพร้อมระยะจากขอบหน้าพื้น */
+  function locOf(x) {
+    const M = st.res && st.res.mesh, g = PATH_GRP[x.path];
+    if (!M || !g || !partBox(M, g, x.path)) return null;
+    const d = (x.detail || {}).draw || {}, marks = [];
+    const span = partBox(M, "cross") || partBox(M, "floor") || partBox(M, g, x.path);
+    const y0 = span.lo[1], y1 = span.hi[1];
+    if (x.path === "cross.x" && d.type === "plan") {
+      const z = (partBox(M, "cross") || span).c[2];
+      for (const xx of d.new || []) marks.push({ p: [xx, y0, z], q: [xx, y1, z], t: `${n0(xx)}` });
+    }
+    if (x.path === "tow.axle_x" && d.type === "axle") {
+      const z = partBox(M, "decor").c[2];
+      marks.push({ p: [d.a0, y0, z], q: [d.a0, y1, z], t: `เดิม ${n0(d.a0)}`, old: 1 });
+      marks.push({ p: [d.a1, y0, z], q: [d.a1, y1, z], t: `ศูนย์ชุดเพลาใหม่ ${n0(d.a1)} มม.` });
+    }
+    const fl = partBox(M, "floor") || span, ym = (fl.lo[1] + fl.hi[1]) / 2;      // บอกด้านหน้า/ท้ายของพื้น — ระยะทุกค่าวัดจากขอบหน้า
+    marks.push({ tag: 1, p: [fl.lo[0], ym, fl.c[2]], t: "◀ ขอบหน้าพื้น (0)" }, { tag: 1, p: [fl.hi[0], ym, fl.c[2]], t: `ขอบท้าย (${n0(fl.hi[0] - fl.lo[0])}) ▶` });
+    const label = x.path === "cross.x" ? "คานขวาง — เพิ่ม/จัดตำแหน่งตามเส้นแดง" : x.path === "tow.axle_x" ? "ชุดเพลา — ย้ายไปที่เส้นแดง" : x.part;
+    return { path: x.path, g, label, marks };
+  }
+  // ภาพนิ่งสองมุม: ทั้งคัน (ชิ้นนี้อยู่ตรงไหน) และภาพขยายที่ชิ้น — วาดจากโมเดลของแบบปัจจุบัน
+  function locShots(x) {
+    const L = locOf(x);
+    if (!L) return [];
+    const v = st.view, keep = { ...v, hide: { ...v.hide }, pan: [...v.pan] }, out = [];
+    try {
+      const under = !!UNDER[L.g];
+      for (const [title, whole, el] of [[`ทั้งคัน มองจาก${under ? "ใต้ท้อง" : "ด้านบน"}`, true, under ? -0.5 : 0.55], [`ภาพขยาย มองจากอีกด้าน (${under ? "ใต้ท้อง" : "ด้านบน"})`, false, under ? -0.62 : 0.62]]) {
+        Object.assign(v, { case: ENV, mode: "none", xray: false, mesh: false, anim: false, hide: { bal: true }, cad: false });
+        pickPart(L.path, L.label);
+        Object.assign(v, { yaw: whole ? -0.65 : 0.8, el, zf: 1, pan: [0, 0], marks: L.marks });
+        const cv = document.createElement("canvas");
+        cv._w = 760; cv._h = 440; cv._pick = true; cv._whole = whole; cv._plain = true;
+        draw(cv);
+        out.push({ title, data: cv.toDataURL("image/png") });
+      }
+    } catch (e) { /* ไม่มีภาพ = ยังกดเปิดในภาพ 3 มิติได้ */ }
+    Object.keys(v).filter(k => !(k in keep)).forEach(k => { v[k] = undefined; });
+    Object.assign(v, keep);
+    return out;
+  }
+  function locHtml(x, i) {
+    const imgs = locShots(x), L = locOf(x);
+    if (!L) return `<p class="note">ชิ้นนี้ไม่มีในภาพโมเดลของแบบปัจจุบัน</p>`;
+    return `<div class="fx-loc-imgs">${imgs.map(m => `<figure><img src="${m.data}" alt="${esc(m.title)}"><figcaption>${esc(m.title)}</figcaption></figure>`).join("")}</div>
+      <p class="fx-loc-leg"><span><i class="hl"></i>ชิ้นที่ต้องแก้: <b>${esc(L.label)}</b></span>${L.marks.some(m => !m.old && !m.tag) ? `<span><i class="nw"></i>ตำแหน่งใหม่ (ระยะจากขอบหน้าพื้น มม.)</span>` : ""}${L.marks.some(m => m.old) ? `<span><i class="od"></i>ตำแหน่งเดิม</span>` : ""}<span><i class="dm"></i>ชิ้นอื่น (ไม่ต้องแก้ในข้อนี้)</span>
+        <button class="btn sm ghost" data-fx-goto="${i}" title="ปิดหน้าต่างนี้แล้วไปที่ภาพ 3 มิติของหน้าผล — หมุน ขยาย และดูมุมอื่นได้">หมุนดูในภาพ 3 มิติ ▶</button></p>
+      <p class="note">ภาพจากโมเดลของแบบปัจจุบัน (ก่อนแก้) — ใช้บอกว่าต้องแก้ชิ้นไหน ตรงไหนของคัน · ขนาดและระยะให้ยึดตัวเลขในข้อนี้</p>`;
+  }
+  function locGoto(x) {
+    const L = locOf(x);
+    if (!L) return;
+    dlgClose();
+    if (pickPart(L.path, L.label)) st.view.marks = L.marks;
+    renderDocs(); showView();
+  }
   // ผลใหม่ของแบบเดิม: กรอบชิ้นที่เลือกต้องอ่านจากโมเดลใหม่ (ขนาดอาจเปลี่ยน) · ชิ้นนั้นไม่มีแล้ว = เลิกเลือก
   function repick(M) {
     const v = st.view;
@@ -2391,7 +2458,7 @@ const FEA = (() => {
     if (!cv || !st.res || !st.res.mesh) return;
     const M = st.res.mesh, C = caseData(M);
     if (!C) return;
-    const v = st.view, isEnv = v.case === ENV, mode = isEnv ? "util" : v.mode;
+    const v = st.view, isEnv = v.case === ENV, plain = !!(off && off._plain), mode = plain ? "none" : isEnv ? "util" : v.mode;
     const dpr = off ? 1 : window.devicePixelRatio || 1, w = off ? off._w : cv.clientWidth, h = off ? off._h : cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext("2d");
@@ -2404,7 +2471,7 @@ const FEA = (() => {
       M._b = { c: lo.map((a, k) => (a + hi[k]) / 2), r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 || 1 };
     }
     const CM = cadOn() ? st.cad : null, BB = CM ? CM.bb : M._b;
-    const P = prep(M), foc = !off && v.pick && v.focus ? v.focus : null, cen = foc ? foc.c : BB.c;
+    const P = prep(M), foc = (!off || off._pick) && v.pick && v.focus ? v.focus : null, whole = !!(off && off._whole), cen = foc && !whole ? foc.c : BB.c;
     let umax = 0;
     for (let i = 0; i < U.length; i++) { const a = Math.abs(U[i]); if (a > umax) umax = a; }
     const full = umax > 0 ? v.amp * 0.06 * 2 * M._b.r / umax : 0;
@@ -2412,7 +2479,7 @@ const FEA = (() => {
     // โหมดรูปทรง = รูปจริงก่อนรับน้ำหนัก (ไม่ขยายการเสียรูป) เว้นแต่กำลังเล่นภาพเคลื่อนไหว
     const amp = CM ? 0 : full * (playing ? 0.5 - 0.5 * Math.cos(performance.now() / 1400 * 2 * Math.PI) : mode === "none" ? 0 : 1);
     const cyw = Math.cos(v.yaw), syw = Math.sin(v.yaw), ce = Math.cos(v.el), se = Math.sin(v.el);
-    const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / (foc ? Math.min(BB.r, Math.max(foc.r * 1.1, BB.r / 2.4)) : BB.r);      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
+    const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / (foc && !whole ? Math.min(BB.r, Math.max(foc.r * 1.1, BB.r / 2.4)) : BB.r);      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
     const ox = w / 2 + v.pan[0], oy = h / 2 + v.pan[1];
     // เวกเตอร์ → จอ [x, y, ความลึก] (ความลึกมาก = ไกลจากผู้มอง)
     const SV = (x, y, z) => { const xr = x * cyw - y * syw, yr = x * syw + y * cyw; return [xr * zoom, -(yr * se + z * ce) * zoom, yr * ce - z * se]; };
@@ -2664,8 +2731,27 @@ const FEA = (() => {
     });
     let balLg = true;                                        // แผงคำอธิบายสีมีขนาดแล้วตอนวางป้ายหรือยัง
     const BL = st.res.balance, balOn = !!BL && !v.hide.bal && !playing && !pick, used = [];   // ป้ายที่วางแล้ว (กันป้ายทับกัน)
+    if (pick && (v.marks || []).length) {                   // ตำแหน่งใหม่ที่ทางแก้กำหนด (คานที่แทรก · ศูนย์ชุดเพลา): เส้นแดง + ระยะ
+      g.font = "600 12px 'IBM Plex Sans Thai', sans-serif"; g.textBaseline = "middle"; g.textAlign = "left";
+      v.marks.forEach((m, i) => {
+        if (m.tag) {
+          const a = SP(...m.p), tw = g.measureText(m.t).width + 10, bx = Math.min(Math.max(a[0] - tw / 2, 4), w - tw - 4), by = Math.min(Math.max(a[1] - 10, 4), h - 24);
+          g.globalAlpha = 0.92; g.fillStyle = "#16202a"; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 20, 3) : g.rect(bx, by, tw, 20); g.fill();
+          g.globalAlpha = 1; g.fillStyle = "#fff"; g.fillText(m.t, bx + 5, by + 10.5); used.push([bx, by, tw, 20]);
+          return;
+        }
+        const a = SP(...m.p), b = SP(...m.q), col = m.old ? "#7b8794" : "#d32f2f";
+        g.globalAlpha = 1; g.strokeStyle = "#fff"; g.lineWidth = 6; g.setLineDash([]);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+        g.strokeStyle = col; g.lineWidth = 3.5; g.setLineDash(m.old ? [7, 5] : []);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.setLineDash([]);
+        const e = a[1] > b[1] ? a : b, tw = g.measureText(m.t).width + 10, bx = Math.min(Math.max(e[0] - tw / 2, 4), w - tw - 4), by = Math.min(e[1] + 8 + (i % 3) * 22, h - 24);
+        g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 20, 3) : g.rect(bx, by, tw, 20); g.fill();
+        g.fillStyle = "#fff"; g.fillText(m.t, bx + 5, by + 10.5); used.push([bx, by, tw, 20]);
+      });
+    }
     if (pick) {
-      const a = SP(...foc.pin), txt = `ชิ้นที่เลือก: ${v.pickLabel}`;
+      const a = SP(...foc.pin), txt = `${off && off._plain ? "ชิ้นที่ต้องแก้" : "ชิ้นที่เลือก"}: ${v.pickLabel}`;
       g.font = "600 13px 'IBM Plex Sans Thai', sans-serif";
       const tw = g.measureText(txt).width + 16, bx = Math.min(Math.max(a[0] - tw / 2, 6), w - tw - 6), by = a[1] - 70 >= 8 ? a[1] - 70 : Math.min(a[1] + 46, h - 34);
       g.globalAlpha = 1; g.strokeStyle = HLC; g.lineWidth = 2;
@@ -2690,7 +2776,7 @@ const FEA = (() => {
     const R = st.res, gov = isEnv ? R.worst : ((R.cases.find(x => x.key === v.case) || {}).worst || null);
     const govs = [gov, ...(isEnv ? R.rules.filter(k => k.status === "fail" && !(gov && gov.kind === "rule" && gov.what === k.what)) : [])]
       .filter(k => k && k.kind !== "stress" && (k.status === "fail" || k.status === "marginal") && !(balOn && k.kind === "rule" && /ลูกบอล/.test(k.what)));
-    if (govs.length && !playing) {
+    if (govs.length && !playing && !plain) {
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif"; g.textBaseline = "middle"; g.textAlign = "left";
       let row = 0;
       govs.slice(0, 3).forEach(k => {
