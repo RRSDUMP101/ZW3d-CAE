@@ -3417,7 +3417,11 @@ const FEA = (() => {
   // ความสูงภาพ 3 มิติ = ที่ว่างใต้หัวหน้าเอกสารพอดี ให้เห็นทั้งภาพโดยไม่ต้องเลื่อน (จอกว้าง: ภาพอยู่ข้างคำตอบ)
   function fitView() {
     const pg = $("#docPage"), ft = pg && $(".fea-top", pg);
-    if (ft) ft.style.setProperty("--view-h", Math.max(330, Math.min(760, pg.clientHeight - ft.offsetTop - 14)) + "px");
+    if (!ft) return;
+    // รุ่น 2.21: การ์ดสถานะงานอยู่เหนือภาพ ที่ว่างใต้การ์ดจึงเหลือน้อยจนภาพเตี้ยมาก — ถ้าเหลือไม่ถึง 480 px
+    // ให้ภาพสูงเกือบเต็มหน้าต่างแทน (ภาพค้างอยู่บนจอขณะเลื่อน จึงเห็นเต็มเมื่อเลื่อนลงเล็กน้อย)
+    const full = pg.clientHeight - 14, under = full - ft.offsetTop;
+    ft.style.setProperty("--view-h", Math.max(420, Math.min(820, under >= 480 ? under : full)) + "px");
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 

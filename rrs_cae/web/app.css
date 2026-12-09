@@ -478,7 +478,7 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
   .fea-top .fea-ans{grid-column:1;grid-row:1}
   .fea-top .fea-side{grid-column:1;grid-row:2}
   .fea-top .fea-view{grid-column:2;grid-row:1 / span 2;position:sticky;top:0;
-    min-height:0;height:var(--view-h,clamp(330px,calc(100cqh - 40px),760px))}
+    min-height:0;height:var(--view-h,clamp(420px,calc(100cqh - 40px),820px))}
   .fea-top .fea-view canvas{min-height:150px;height:0}
   .fea-top .qa{grid-template-columns:1fr}
   .fea-top .fea-bar select{flex-basis:100%}
