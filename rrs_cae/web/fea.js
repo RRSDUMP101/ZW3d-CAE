@@ -2409,10 +2409,12 @@ const FEA = (() => {
     return { path: x.path, g, label, marks };
   }
   // ภาพนิ่งสองมุม: ทั้งคัน (ชิ้นนี้อยู่ตรงไหน) และภาพขยายที่ชิ้น — วาดจากโมเดลของแบบปัจจุบัน
-  function locShots(x) {
+  function locShots(x, paper) {              // paper = ภาพสำหรับใบพิมพ์: สีชุดสว่าง พื้นขาว
     const L = locOf(x);
     if (!L) return [];
     const v = st.view, keep = { ...v, hide: { ...v.hide }, pan: [...v.pan] }, out = [];
+    const root = document.documentElement, th = root.getAttribute("data-theme");
+    if (paper) root.setAttribute("data-theme", "light");
     try {
       const under = !!UNDER[L.g];
       for (const [title, whole, el] of [[`ทั้งคัน มองจาก${under ? "ใต้ท้อง" : "ด้านบน"}`, true, under ? -0.5 : 0.55], [`ภาพขยาย มองจากอีกด้าน (${under ? "ใต้ท้อง" : "ด้านบน"})`, false, under ? -0.62 : 0.62]]) {
@@ -2420,11 +2422,17 @@ const FEA = (() => {
         pickPart(L.path, L.label);
         Object.assign(v, { yaw: whole ? -0.65 : 0.8, el, zf: 1, pan: [0, 0], marks: L.marks });
         const cv = document.createElement("canvas");
-        cv._w = 760; cv._h = 440; cv._pick = true; cv._whole = whole; cv._plain = true;
+        cv._w = paper ? 540 : 760; cv._h = paper ? 320 : 440; cv._pick = true;      // ใบพิมพ์: ภาพเล็กลง ตัวหนังสือบนภาพจึงอ่านได้เมื่อย่อลงกระดาษ cv._whole = whole; cv._plain = true;
         draw(cv);
-        out.push({ title, data: cv.toDataURL("image/png") });
+        if (paper) {
+          const g = cv.getContext("2d");
+          g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "destination-over";
+          g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+        }
+        out.push({ title, data: paper ? cv.toDataURL("image/jpeg", 0.88) : cv.toDataURL("image/png") });
       }
     } catch (e) { /* ไม่มีภาพ = ยังกดเปิดในภาพ 3 มิติได้ */ }
+    if (paper) { if (th) root.setAttribute("data-theme", th); else root.removeAttribute("data-theme"); }
     Object.keys(v).filter(k => !(k in keep)).forEach(k => { v[k] = undefined; });
     Object.assign(v, keep);
     return out;
@@ -3320,6 +3328,9 @@ const FEA = (() => {
     if (!win) { toast("เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาตป๊อปอัปของหน้านี้แล้วกดอีกครั้ง", 6000); return; }
     const w = a.work, p = w.plan, sc = 700 / p.L, H = p.W * sc;
     const fresh = x => p.new.includes(x);
+    // ภาพตำแหน่งบนโมเดลของแต่ละข้อ (รุ่น 2.23) — ชุดเดียวกับปุ่ม "แสดงตำแหน่งบนโมเดล" ในหน้าต่างผู้ช่วย
+    const locs = a.changes.map(x => { try { return locShots(x, true); } catch (e) { return []; } });
+    const anyLoc = locs.some(q => q.length), anyNew = a.changes.some(x => ["cross.x", "tow.axle_x"].includes(x.path));
     const svg = `<svg viewBox="-12 -74 724 ${Math.round(H + 100)}" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:720px">
       <rect x="0" y="0" width="700" height="${H}" fill="#f4f6f8" stroke="#16202a" stroke-width="1.5"/>
       ${[-1, 1].map(k => `<line x1="${p.x0 * sc}" x2="${p.x1 * sc}" y1="${(p.W + k * p.rails) / 2 * sc}" y2="${(p.W + k * p.rails) / 2 * sc}" stroke="#1e3a55" stroke-width="4" opacity=".55"/>`).join("")}
@@ -3334,6 +3345,9 @@ const FEA = (() => {
       .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px}
       .warn{background:#fbefd9;border-left:5px solid #b06d06;padding:6px 10px;margin:8px 0}
       .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:40px} .sign div{border-top:1px solid #16202a;padding-top:4px;text-align:center}
+      .loc{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:3px} .loc figure{margin:0;border:1px solid #c3cad3} .loc img{display:block;width:100%;height:auto}
+      .loc figcaption{font-size:11px;color:#55606c;padding:2px 6px;border-top:1px solid #c3cad3} .locrow{break-inside:avoid}
+      .leg i{display:inline-block;width:18px;height:6px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}
       ${SK_CSS}
       @media print{body{margin:0} .noprint{display:none} tr{break-inside:avoid}}</style></head><body>
       <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
@@ -3347,7 +3361,11 @@ const FEA = (() => {
         ${a.changes.map((x, i) => { const d = x.detail || {}; return `<tr><td>${i + 1}</td><td><b>${esc(x.part)}</b><br><small>เดิม: ${esc(x.from)}</small></td>
           <td><b>${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</b>${(d.where || []).length ? `<ul style="margin:3px 0 0;padding-left:16px">${d.where.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
           ${d.draw && d.draw.type === "section" ? `<div style="max-width:300px">${skDraw(d.draw)}</div>` : ""}</td><td>${esc(d.check || "")}</td></tr>
-          ${d.draw && d.draw.type === "axle" ? `<tr><td></td><td colspan="3"><small>รูปข้อ ${i + 1} — มองจากด้านข้าง (หน่วย มม.)</small>${skDraw(d.draw)}</td></tr>` : ""}`; }).join("")}</table>
+          ${d.draw && d.draw.type === "axle" ? `<tr><td></td><td colspan="3"><small>รูปข้อ ${i + 1} — มองจากด้านข้าง (หน่วย มม.)</small>${skDraw(d.draw)}</td></tr>` : ""}
+          ${locs[i].length ? `<tr class="locrow" data-loc="${i}"><td></td><td colspan="3"><small>ตำแหน่งของข้อ ${i + 1} บนโมเดล — สีน้ำเงิน = ชิ้นที่ต้องแก้</small>
+            <div class="loc">${locs[i].map(m => `<figure><img src="${m.data}" alt="${esc(m.title)}"><figcaption>${esc(m.title)}</figcaption></figure>`).join("")}</div></td></tr>` : ""}`; }).join("")}</table>
+        ${anyLoc ? `<p class="note leg">ภาพตำแหน่ง:<i style="background:#1565d8"></i>ชิ้นที่ต้องแก้<i style="background:#c8cdd4"></i>ชิ้นอื่น${anyNew ? `<i style="background:#d32f2f"></i>ตำแหน่งใหม่ (ระยะจากขอบหน้าพื้น มม.)<i style="background:#7b8794"></i>ตำแหน่งเดิม` : ""}
+          — ภาพจากโมเดลของแบบก่อนแก้ ใช้บอกว่าแก้ชิ้นไหน ตรงไหนของคัน · ขนาดและระยะให้ยึดตัวเลขในตาราง</p>` : ""}
       <h2>2. รายการตัดเหล็ก (รวมราว ${n0(w.total_kg)} กก.${w.pieces ? ` · ${w.pieces} ชิ้น` : ""}${w.weld_m ? ` · รอยเชื่อมตลอดแนวราว ${f(w.weld_m, 1)} ม. (สองข้างของชิ้นเสริม ไม่รวมรอยเชื่อมปลายชิ้น)` : ""})</h2>${workTable(w)}<p class="note">${WORK_NOTE}</p>
       <h2>3. ผังตำแหน่งคานขวาง (มองจากด้านบน ระยะจากหน้า มม.)</h2>${svg}
       <p class="note">เส้นตั้ง = คานขวาง ${p.cross.length} เส้น${p.new.length ? ` · <b style="color:#b3261e">เส้นประสีแดง = คานที่ต้องเพิ่ม ${p.new.length} เส้น</b>` : ""} · เส้นนอนหนา = คานยาว</p>
