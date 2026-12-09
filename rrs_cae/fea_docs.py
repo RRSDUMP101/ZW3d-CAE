@@ -38,7 +38,8 @@ _FIELD = {"sec": "หน้าตัด", "mat": "วัสดุ", "t": "หน
 # ชื่อช่องที่ซ้ำกันแต่คนละความหมายในแต่ละกลุ่ม (เช่น k ของวัสดุเต็มขอบ กับ k ของจุดยึด)
 _PATH = {"mounts.k": "ความแข็งต่อจุด (นิวตัน/มม.)"}
 _WELD = {"continuous": "เชื่อมตลอดแนว", "none": "วางเฉย ๆ ไม่ได้เชื่อม"}
-_TOP = {"name": "ชื่อแบบ", "customer": "ลูกค้า", "so_no": "เลขที่งาน / SO", "by": "ผู้คำนวณ", "kind": "ชนิดงาน",
+_STAGE = {"new": "งานใหม่ ยังไม่ผลิต", "built": "คันที่ผลิตแล้ว"}
+_TOP = {"name": "ชื่อแบบ", "customer": "ลูกค้า", "so_no": "เลขที่งาน / SO", "by": "ผู้คำนวณ", "stage": "สถานะงาน", "kind": "ชนิดงาน",
         "L": "ความยาวพื้น (มม.)", "W": "ความกว้างพื้น (มม.)", "mesh": "ขนาด Mesh (มม.)",
         "payload_kg": "น้ำหนักบรรทุกพิกัด (กก.)", "df": "ตัวคูณแรงกระแทกขณะวิ่ง", "df_lift": "ตัวคูณตอนเริ่มยก",
         "extra_kg": "น้ำหนักส่วนที่ไม่อยู่ในโมเดล (กก.)", "extra_at": "วางน้ำหนักส่วนที่ไม่อยู่ในโมเดลที่",
@@ -80,7 +81,8 @@ def _flat(spec: dict) -> dict:
                     continue
                 out[f"{g}.{k}"] = _show(x)
         else:
-            out[g] = (KIND.get(v, v) if g == "kind" else _AT.get(v, v) if g == "extra_at" else _show(v))
+            out[g] = (KIND.get(v, v) if g == "kind" else _AT.get(v, v) if g == "extra_at"
+                      else _STAGE.get(v, _show(v)) if g == "stage" else _show(v))
     return out
 
 
@@ -189,7 +191,7 @@ def _delta(a, b, d) -> str:
 
 
 # ---------------------------------------------------------------- นำเข้าแบบแก้ไข: คงค่าที่ไม่ได้มาจากไฟล์แบบ
-JOB_KEYS = ("name", "customer", "so_no", "by", "payload_kg", "df", "df_lift", "vehicle", "limits", "rules", "point",
+JOB_KEYS = ("name", "customer", "so_no", "by", "stage", "payload_kg", "df", "df_lift", "vehicle", "limits", "rules", "point",
             "bulk", "unsprung_kg")
 _POS = re.compile(r"(^|[._])(x|y)$|_x$|_y$|_dx$")
 

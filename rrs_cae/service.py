@@ -218,6 +218,7 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
 
 def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool) -> dict:
     res["offstock"] = fea_offstock(con, res)
+    res["ready"] = fea_ready(res)
     row = repo.fea_model_get(con, mid) if mid else None
     # ไม่ได้สั่งบันทึก: เลขรายงานที่ส่งกลับคือฉบับล่าสุดในทะเบียน และบอกว่าผลบนจอตรงกับฉบับนั้นหรือไม่
     res["id"], res["rev"] = (mid, row["rev"]) if row else (None, None)
@@ -268,6 +269,93 @@ def fea_pending(res: dict) -> list:
         out.append({"key": "vehicle", "p": ["vehicle.wheelbase"],
                     "text": "น้ำหนักลงเพลารถยังไม่ได้ตรวจ — กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่าในหัวข้อ \"รถที่ติดตั้ง\""})
     return out
+
+
+STAGES = {"new": "งานใหม่ ยังไม่ผลิต", "built": "คันที่ผลิตแล้ว"}
+
+
+def fea_stage(spec: dict | None) -> str | None:
+    """สถานะงาน: new = ยังไม่ผลิต (แก้แบบได้) · built = ผลิตแล้ว (เสริมได้อย่างเดียว) · None = ยังไม่ตอบ โปรแกรมไม่เดาให้"""
+    v = (spec or {}).get("stage")
+    return v if v in STAGES else None
+
+
+def ready_state(items: list) -> str:
+    """คำตัดสินของการ์ดสถานะงาน คิดจากรายการเท่านั้น (หน้าจอคิดซ้ำเองได้เมื่อผู้ใช้ตอบเรื่องค้าง โดยไม่ต้องวิเคราะห์ใหม่)"""
+    sev = {i.get("sev") for i in items or []}
+    return "nodata" if "nodata" in sev else "fail" if "block" in sev else "open" if "open" in sev else "pass"
+
+
+def fea_ready(res: dict) -> dict:
+    """การ์ดสถานะงาน (รุ่น 2.20): "งานนี้ส่งวิศวกรรับรองเพื่อสั่งผลิตได้หรือยัง — ถ้ายัง ต้องทำอะไรต่อ"
+
+    รายการเดียวใช้ทุกที่ (การ์ดบนจอ · รายงาน) — sev: nodata = ยังเป็นค่าตัวอย่าง · block = ขวาง · open = ค้าง · note = หมายเหตุ
+    act = คำสั่งบนหน้าจอที่พาไปทำต่อ: fix (แก้แบบ/เสริม ตามสถานะงาน) · prop (ลดพิกัด/ขอปรับเกณฑ์) · edit · editat · stage ·
+    meas · see (ดูบนภาพ)   โปรแกรมไม่พูดคำว่า "พร้อมผลิต" เอง: สูงสุดคือ "ผ่านการคำนวณ ส่งวิศวกรรับรอง"
+    ไม่อยู่ในลายเซ็นผล (_res_sig) จึงไม่ทำให้งานที่บันทึกไว้กลายเป็น "ยังไม่ได้บันทึก" """
+    from .fea import criteria
+    body = _fea_body()
+    s = res["spec"]
+    kind, stage = res["kind"], fea_stage(s)
+    items = []
+
+    def add(k, sev, text, act="", p=None, **kw):
+        items.append({"k": k, "sev": sev, "text": text, "act": act, "p": list(p or []), **kw})
+
+    if res.get("example"):
+        add("example", "nodata", "ค่าในแบบยังเป็นค่าตัวอย่างของโปรแกรม — ผลนี้ยังใช้ตัดสินงานจริงไม่ได้ แก้ค่าให้ตรงแบบที่จะผลิตก่อน", "edit")
+    title = {c["key"]: c["title"] for c in res.get("cases") or []}
+    judged = [k for c in res.get("cases") or [] if not c.get("advisory") for k in c.get("checks") or []]
+    rules = list(res.get("rules") or [])
+    # --- ขวาง: โครงสร้างไม่ผ่าน (รวมตามชิ้นส่วน เอาข้อที่หนักที่สุดของแต่ละชิ้น) ---
+    by_part = {}
+    for k in judged:
+        if k["status"] == "fail" and (k["label"] not in by_part or k["util"] > by_part[k["label"]]["util"]):
+            by_part[k["label"]] = k
+    worst = sorted(by_part.values(), key=lambda k: -k["util"])
+    for k in worst[:3]:
+        add("struct", "block", f'{k["label"]}: {k["what"]} เกินเกณฑ์ ({body.pct(k["util"])} % ของเกณฑ์) — กรณี{title.get(k["case"], "")}',
+            "fix", case=k["case"])
+    if len(worst) > 3:
+        add("struct", "block", f"และอีก {len(worst) - 3} ชิ้นส่วนที่ยังไม่ผ่าน (ดูตารางผลด้านล่าง)", "fix")
+    # --- ขวาง: ข้อกำหนดน้ำหนัก / พิกัดรถ / พิกัดกระบอก ---
+    rfail = [r for r in rules if r["status"] == "fail"]
+    balls = [r for r in rfail if kind == "trailer" and str(r.get("key") or "").startswith("ball")]
+    if balls:                                                  # แรงกดลูกบอล: เกณฑ์เดียว หลายกรณี — แสดงเป็นเรื่องเดียว แก้ที่แบบ (ตำแหน่งเพลา)
+        w = max(balls, key=lambda r: r["util"])
+        add("rule", "block", f'แรงกดลูกบอลไม่อยู่ในข้อกำหนด {w.get("lower") or 0:g}–{w["limit"]:g} % ({len(balls)} กรณี) — '
+            f'{w["what"].split(" — ")[-1]} {w["value"]:,.1f} %' + (" หัวลากถูกยก" if w["value"] < 0 else ""), "fix", rule="ball")
+    for r in [r for r in rfail if r not in balls][:4]:
+        add("rule", "block", f'{r["what"]}: {r["value"]:,.1f} {r.get("unit") or ""} — ข้อกำหนด ไม่เกิน {r["limit"]:,.10g} {r.get("unit") or ""}'.rstrip(),
+            "prop", rule=r.get("key") or "")
+    # --- ค้าง ---
+    if not stage:
+        add("stage", "open", "ยังไม่ได้ระบุว่างานนี้ผลิตไปแล้วหรือยัง — โปรแกรมใช้เลือกวิธีแก้ให้ถูก (เปลี่ยนขนาดเหล็ก หรือ เสริมโดยไม่รื้อของเดิม)",
+            "stage", p=["stage"])
+    for q in res.get("pending") or []:
+        add(q.get("key") or "pending", "open", q.get("text") or "", "editat", p=q.get("p"))
+    if res.get("mesh_note"):
+        add("mesh", "open", res["mesh_note"], "editat", p=["mesh"])
+    off = res.get("offstock") or []
+    if off:
+        add("offstock", "open", f'คำนวณด้วยเหล็ก {", ".join(off)} ซึ่งไม่มีในสต็อก — เปลี่ยนเป็นเหล็กในสต็อก หรือสั่งเหล็กเกรดนี้มาผลิตจริง', "edit")
+    marg = sorted([k for k in judged + rules if k["status"] == "marginal"], key=lambda k: -k["util"])
+    if marg:
+        m = marg[0]
+        add("marginal", "open", f'ผ่านแบบเฉียดเกณฑ์ {len(marg)} ข้อ — มากสุด {m["label"]}: {m["what"]} {body.pct(m["util"])} % ของเกณฑ์ '
+            "· ให้วิศวกรพิจารณาก่อนรับรอง", "see", case=m["case"] if m["case"] in title else "")
+    est = any(str(r.get("basis") or "").startswith("ประมาณ") for r in rules)
+    if est and stage == "built":
+        add("weigh", "open", "คันนี้ผลิตแล้วแต่น้ำหนักยังเป็นค่าประมาณ — ชั่งคันจริงแล้วบันทึกในผลวัดจริง", "meas")
+    # --- หมายเหตุ (พิมพ์เสมอ ไม่กันสถานะผ่าน) ---
+    if est and stage != "built":
+        add("est", "note", "น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่มีของให้ชั่ง) — ชั่งคันแรกแล้วเทียบอีกครั้ง")
+    for d in criteria.deviations(s):
+        add("crit", "note", "เกณฑ์ที่แก้ต่างจากค่าตั้งต้น — " + d)
+    for n in criteria.unchecked_rules(s):
+        add("skip", "note", f"{n}: ไม่ได้ตรวจ (ไม่ได้กรอกเกณฑ์ข้อนี้)")
+    return {"state": ready_state(items), "items": items, "stage": stage, "basis": criteria.basis(s),
+            "unchecked": criteria.UNCHECKED, "scope": criteria.SCOPE, "criteria": criteria.rows(s)}
 
 
 def fea_offstock(con, res: dict) -> list:

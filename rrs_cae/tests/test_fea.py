@@ -1980,7 +1980,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.19")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.20")
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
@@ -2545,9 +2545,9 @@ ok("หางลาก (แก้แบบแล้วยังไม่ผ่�
    bool(_pr) and abs(_pr["rated"] - 3200.0) < 1e-6 and _pr["now"]["struct_ok"] and len(_pr["now"]["asks"]) >= 1
    and _pr["design"] == "แบบที่ผู้ช่วยแก้แล้ว" and not _pr["weighed"], str(_pr and [a["key"] for a in _pr["now"]["asks"]]))
 _po = _pr["options"]
-ok("ทางเลือกเรียง ก ข … ใบแรกเป็นใบที่แนะนำ (ขอปรับเกณฑ์น้อยข้อที่สุด แล้วจึงลดน้ำหนักบรรทุกน้อยที่สุด) พร้อมเหตุผล",
-   len(_po) >= 2 and [o["letter"] for o in _po] == list("กขคง")[:len(_po)] and [o["recommended"] for o in _po] == [True] + [False] * (len(_po) - 1)
-   and bool(_po[0].get("why")) and all((len(a["asks"]), a["cut_kg"]) <= (len(b["asks"]), b["cut_kg"]) for a, b in zip(_po, _po[1:])),
+ok("ทางเลือกเรียง ก ข … ใบแรกเป็นใบที่แนะนำ (ไม่ต้องเปลี่ยนรถ/อุปกรณ์ก่อน แล้วจึงขนาดการปรับรวมน้อยที่สุด) พร้อมเหตุผล",
+   len(_po) >= 2 and [o["letter"] for o in _po] == list("กขคงจฉ")[:len(_po)] and [o["recommended"] for o in _po] == [True] + [False] * (len(_po) - 1)
+   and bool(_po[0].get("why")) and all((a["hard_n"], round(a["dev"], 2)) <= (b["hard_n"], round(b["dev"], 2)) for a, b in zip(_po, _po[1:])),
    str([(o["id"], o["payload"], len(o["asks"])) for o in _po]))
 ok("ทุกทางเลือก: ความแข็งแรงผ่าน (คำนวณยืนยันที่น้ำหนักบรรทุกนั้น) · ลดกี่ กก. และกี่ % ตรงกับพิกัดเดิม",
    all(o["struct_ok"] and o["struct_util"] <= 1.0 + 1e-9 and not o["struct_fails"]
@@ -2561,12 +2561,12 @@ ok("ทางเลือก \"ลดน้ำหนักบรรทุก\": 
 ok("ทางเลือก \"คงน้ำหนักบรรทุก\": พิกัดเท่าเดิม ขอปรับข้อกำหนดน้ำหนักที่เกินทั้งหมด",
    abs(_keep["payload"] - _pr["rated"]) < 1e-6 and _keep["cut_kg"] == 0 and {a["key"] for a in _keep["asks"]} == {a["key"] for a in _pr["now"]["asks"]}
    and "gross" in {a["key"] for a in _keep["asks"]})
-ok("เกณฑ์ที่ต้องขอปรับ: ค่าต่ำสุดที่ต้องได้ ≥ ค่าที่คำนวณได้ > เกณฑ์เดิม · ค่าที่เสนอปัดขึ้นทีละ 50 กก. และไม่ต่ำกว่าค่าต่ำสุด",
-   all(a["side"] == "upper" and a["limit"] < a["value"] <= a["need"] <= a["propose"] and a["need"] - a["value"] < 1.0
-       and abs(a["propose"] % 50) < 1e-9 and a["propose"] - a["need"] < 50 and abs(a["over"] - (a["value"] - a["limit"])) < 1e-6
+ok("เกณฑ์ที่ต้องขอปรับ: ค่าต่ำสุดเป็น กก. เต็มที่ต่ำที่สุดที่ยังผ่าน > เกณฑ์เดิม · ค่าที่เสนอปัดขึ้นทีละ 10 กก. (เผื่อไม่ถึง 10 กก.)",
+   all(a["side"] == "upper" and a["limit"] < a["need"] <= a["propose"] and -0.051 < a["need"] - a["value"] < 1.0
+       and abs(a["propose"] % 10) < 1e-9 and a["propose"] - a["need"] < 10 and abs(a["over"] - (a["value"] - a["limit"])) < 1e-6
        for o in _po for a in o["asks"]), str([(a["key"], round(a["value"]), a["need"], a["propose"]) for a in _keep["asks"]]))
 ok("ตารางเทียบ: แถวพิกัดเดิมและทุกทางเลือก เรียงจากมากไปน้อย ทุกแถวมาจากการคำนวณ · บอกน้ำหนักส่วนประกอบที่ต้องลดถ้าไม่ขอปรับน้ำหนักหางเปล่า",
-   _pr["table"][0]["tag"] == "พิกัดเดิม" and all(a["payload"] > b["payload"] for a, b in zip(_pr["table"], _pr["table"][1:]))
+   _pr["table"][0]["tag"].startswith("พิกัดเดิม") and all(a["payload"] > b["payload"] for a, b in zip(_pr["table"], _pr["table"][1:]))
    and {round(o["payload"]) for o in _po} <= {round(t["payload"]) for t in _pr["table"]}
    and all(t["struct_util"] > 0 for t in _pr["table"])
    and _pr["tare_cut"] == float(math.ceil(next(a for a in _pr["now"]["asks"] if a["key"] == "tare")["over"])), str(len(_pr["table"])))
@@ -2596,9 +2596,9 @@ ok("น้ำหนักบรรทุกสูงสุด: ใช้ผล�
    and _cs["payload_max"] >= _ca["payload_max"] - 1e-9, f'{_ca["payload_max"]:.0f} / {_cs["payload_max"]:.0f} · {_n1} รอบ')
 _ak = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล", "value": 8.34, "limit": 15.0, "lower": 10.0, "unit": "%"})
 _ac = assist._ask({"key": "cyl_lift", "what": "พิกัดกระบอก", "value": 5210.0, "limit": 5000.0, "unit": "กก."})
-ok("เกณฑ์ที่มีขีดล่าง (แรงกดลูกบอล): ขอปรับขีดล่างลง ปัดทีละ 0.5 % ไปทางที่ผ่าน · พิกัดกระบอกจัดเป็นอุปกรณ์ที่ต้องเปลี่ยน ไม่ใช่เกณฑ์ที่ขอปรับ",
-   _ak["side"] == "lower" and abs(_ak["limit"] - 10.0) < 1e-9 and abs(_ak["need"] - 8.3) < 1e-9 and abs(_ak["propose"] - 8.0) < 1e-9 and not _ak["equip"]
-   and _ac["equip"] and _ac["side"] == "upper" and abs(_ac["propose"] - 5250.0) < 1e-9 and "เปลี่ยนเป็นกระบอก" in assist._ask_txt(_ac))
+ok("เกณฑ์ที่มีขีดล่าง (แรงกดลูกบอล): ขอปรับขีดล่างลง ปัดทีละ 0.1 % ไปทางที่ผ่าน · พิกัดกระบอกจัดเป็นอุปกรณ์ที่ต้องเปลี่ยน ไม่ใช่เกณฑ์ที่ขอปรับ",
+   _ak["side"] == "lower" and abs(_ak["limit"] - 10.0) < 1e-9 and abs(_ak["need"] - 8.3) < 1e-9 and abs(_ak["propose"] - 8.3) < 1e-9 and not _ak["equip"]
+   and _ac["equip"] and _ac["side"] == "upper" and abs(_ac["propose"] - 5210.0) < 1e-9 and abs(_ac["need"] - 5210.0) < 1e-9 and "เปลี่ยนเป็นกระบอก" in assist._ask_txt(_ac))
 
 print("\n[2.18] ปุ่มข้อเสนอทางเลือก: คิดจากแบบบนจอ แจ้งความคืบหน้า และไม่เสนอให้ขอปรับแรงกดลูกบอลติดลบ")
 _ev4 = []
@@ -2623,8 +2623,9 @@ ok("แรงกดลูกบอลติดลบ = หัวลากถู�
 
 _a3 = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล — บรรทุกเต็ม", "value": 0.3, "limit": 15.0, "lower": 10.0, "unit": "%"})
 _a6 = assist._ask({"key": "ball_uniform", "what": "แรงกดลูกบอล — บรรทุกเต็ม", "value": 0.6, "limit": 15.0, "lower": 10.0, "unit": "%"})
-ok("แรงกดลูกบอลบวกแต่น้อยจนค่าที่เสนอปัดเป็น 0 %: จัดเป็นขอปรับไม่ได้เช่นกัน (ไม่เสนอขีดล่าง 0 %) · 0.6 % ยังเสนอ 0.5 % ได้",
-   _a3["uplift"] and "เสนอ" not in assist._ask_txt(_a3) and not _a6["uplift"] and abs(_a6["propose"] - 0.5) < 1e-9)
+ok("แรงกดลูกบอลบวกแต่ต่ำกว่า 0.5 % (แทบไม่มีแรงกด): จัดเป็นขอปรับไม่ได้เช่นกัน · 0.6 % ยังขอปรับได้ (ขีดล่างใหม่ 0.6 %)",
+   _a3["uplift"] and "เสนอ" not in assist._ask_txt(_a3) and not _a6["uplift"] and abs(_a6["propose"] - 0.6) < 1e-9
+   and abs(assist.UPLIFT_PCT - 0.5) < 1e-9)
 ok("ข้อเสนอจากแบบบนจอ: ระบุว่ายังไม่ผ่านผู้ช่วย มีข้อควรระวังในข้อความ · ไม่มีทางเลือก = ไม่บอกทางลดน้ำหนักหางเปล่า · ไม่อ้างว่าเหล็กโครงลดต่อไม่ได้",
    not _tp["advised"] and not _tp["fixed_design"] and "ข้อควรระวัง: ข้อเสนอนี้คิดจากแบบที่ยังไม่ได้ให้ผู้ช่วยแก้" in _tp["text"]
    and (len(_tp["options"]) > 0 or _tp["tare_cut"] is None) and "เหล็กโครงลดต่อไม่ได้" not in _tp["text"]
@@ -2632,6 +2633,207 @@ ok("ข้อเสนอจากแบบบนจอ: ระบุว่า�
 ok("ข้อเสนอจากผู้ช่วย: ระบุว่าผู้ช่วยแก้แล้ว ไม่มีข้อควรระวังเรื่องยังไม่ได้แก้ · บอกว่าเหล็กโครงลดต่อไม่ได้เฉพาะแบบที่ผู้ช่วยแก้",
    _pr["advised"] and _pr["fixed_design"] and "ข้อควรระวัง" not in _pr["text"] and "เหล็กโครงลดต่อไม่ได้แล้ว" in _pr["text"]
    and _trp["advised"] and "ข้อควรระวัง" not in _trp["text"])
+
+print("\n[2.20] ข้อเสนอที่ปรับน้อยที่สุด: ค่าต่ำสุดจริง · ขนาดการปรับเป็นร้อยละ · บันไดทางเลือก")
+_rr = []
+body._rule_row(_rr, "น้ำหนักหางเปล่า", 823.04, 750, "กก.", key="tare", src="empty")
+body._rule_row(_rr, "แรงกดลูกบอล — หางเปล่า", 8.34, 15, "%", lower=10, key="ball_empty", src="empty")
+body._rule_row(_rr, "แรงกดลูกบอล — บรรทุกเต็มแผ่เต็มพื้น", 9.2, 15, "%", lower=10, key="ball_uniform", src="uniform")
+body._rule_row(_rr, "แรงกดลูกบอล — พาเลทตามที่กำหนด", 16.26, 15, "%", lower=10, key="ball_pallet", src="pallet")
+body._rule_row(_rr, "น้ำหนักรวมรถ (GVM)", 3301.5, 3270, "กก.", key="gvm")
+_as = {a["key"]: a for a in assist._asks(_rr)}
+ok("ค่าต่ำสุดที่ขอปรับ: 823.04 กก. ขอ 823 กก. (เศษไม่เกิน 0.05 กก. ถือว่าเท่าเกณฑ์) เสนอ 830 กก. · ขนาดการปรับ = ร้อยละของเกณฑ์เดิม",
+   abs(_as["tare"]["need"] - 823.0) < 1e-9 and abs(_as["tare"]["propose"] - 830.0) < 1e-9
+   and abs(_as["tare"]["rel"] - 100.0 * 73 / 750) < 1e-6 and abs(_as["ball_min"]["rel"] - 17.0) < 1e-6, f'{_as["tare"]["rel"]:.2f} %')
+ok("แรงกดลูกบอลหลายกรณีใช้เกณฑ์ข้อเดียวกัน: รวมเป็นขีดล่างหนึ่งข้อ (ค่าที่แย่สุดครอบทุกกรณี) และขีดบนหนึ่งข้อ บอกค่าทุกกรณี",
+   sorted(_as) == ["ball_max", "ball_min", "gvm", "tare"] and abs(_as["ball_min"]["need"] - 8.3) < 1e-9 and len(_as["ball_min"]["cases"]) == 2
+   and _as["ball_min"]["ball"] and _as["ball_max"]["side"] == "upper" and abs(_as["ball_max"]["need"] - 16.3) < 1e-9
+   and "หางเปล่า 8.3 %" in assist._ask_txt(_as["ball_min"]), str(sorted(_as)))
+ok("พิกัดของผู้ผลิตรถ (GVM พิกัดเพลา): ไม่ใช่เกณฑ์ที่ขอปรับเอง — ข้อความบอกให้ใช้รถพิกัดสูงกว่า",
+   _as["gvm"]["vehicle"] and not _as["tare"]["vehicle"] and "ปรับเองไม่ได้" in assist._ask_txt(_as["gvm"]) and abs(_as["gvm"]["need"] - 3302.0) < 1e-9)
+ok("ทุกทางเลือกบอกขนาดการปรับรวม = ร้อยละที่ลดน้ำหนักบรรทุก + ร้อยละที่ขอปรับของแต่ละเกณฑ์ และข้อที่ปรับมากสุด",
+   all(abs(o["dev"] - (o["cut_pct"] + sum(a["rel"] for a in o["asks"]))) < 1e-6
+       and abs(o["dev_max"] - max([o["cut_pct"]] + [a["rel"] for a in o["asks"]])) < 1e-6 for o in _po)
+   and "ปรับรวมน้อยที่สุด" in _po[0]["best"] and "ปรับรวมน้อยที่สุด" in _po[0]["why"], str([(o["id"], round(o["dev"], 1)) for o in _po]))
+ok("ไม่มีทางเลือกที่ถูกครอบ: ทางที่ลดน้ำหนักบรรทุกมากกว่าต้องขอปรับน้อยข้อกว่าหรือน้อยกว่าอย่างน้อยหนึ่งข้อ",
+   all(a["payload"] <= b["payload"] or len(a["asks"]) > len(b["asks"]) or any(
+       x["rel"] > next((y["rel"] for y in b["asks"] if y["key"] == x["key"]), -1.0) + 1e-9 for x in a["asks"])
+       for a in _po for b in _po if a is not b))
+ok("ข้อที่ไม่ขึ้นกับน้ำหนักบรรทุก (น้ำหนักหางเปล่า) ถูกระบุ · บอกผลของการลดน้ำหนักบรรทุกทุก 10 กก. ต่อข้อที่ไม่ผ่าน (น้ำหนักรวมลด 10 กก.)",
+   all(a["always"] == (a["key"] == "tare") for o in _po for a in o["asks"]) and "น้ำหนักหางเปล่า" in _pr["always"]
+   and abs(next(q["per10"] for q in _pr["rates"] if q["key"] == "gross") + 10.0) < 0.01
+   and abs(next(q["per10"] for q in _pr["rates"] if q["key"] == "tare")) < 0.01 and "ลดน้ำหนักบรรทุกทุก 10 กก." in _pr["text"], str(_pr["always"]))
+ok("น้ำหนักบรรทุกของทางเลือก \"ลด\" มากที่สุดเท่าที่ผ่านจริง: เพิ่มอีก 10 กก. น้ำหนักรวมเกินเกณฑ์",
+   _cut["gross_kg"] + 10.0 > 4500.0 + body.RULE_TOL_KG, f'{_cut["gross_kg"]:.1f}')
+ok("ข้อความ: มีสรุปเทียบทางเลือกพร้อมขนาดการปรับ และหมายเหตุว่าค่าที่ขอคือค่าต่ำสุด",
+   "สรุปเทียบทางเลือก" in _pr["text"] and "% ของเกณฑ์เดิม" in _pr["text"] and "ค่าต่ำสุดที่ทำให้ผ่าน" in _pr["text"])
+_rc = []
+body._rule_row(_rc, "แรงกระบอกที่ต้องใช้ — เริ่มยกดั้มพ์ บรรทุกเต็มพิกัด (× 1.2)", 2614.2, 1200, "กก.", key="cyl_lift")
+body._rule_row(_rc, "แรงกระบอกที่ต้องใช้ — เริ่มยก ของกองค่อนท้าย (× 1.2)", 1361.0, 1200, "กก.", key="cyl_lift_rear")
+_cy = assist._asks(_rc)
+ok("แรงกระบอกสองกรณีเทียบกับกระบอกตัวเดียวกัน: รวมเป็นข้อเดียวที่ค่าครอบทุกกรณี (ไม่นับเป็นขอปรับสองข้อ) บอกค่าทั้งสองกรณี",
+   len(_cy) == 1 and _cy[0]["key"] == "cyl" and _cy[0]["equip"] and abs(_cy[0]["need"] - 2615.0) < 1e-9 and len(_cy[0]["cases"]) == 2
+   and "1,361 กก." in assist._ask_txt(_cy[0]) and "ไม่ใช่เกณฑ์ที่ขอปรับ" in assist._ask_txt(_cy[0]), str([a["key"] for a in _cy]))
+_ds = body.normalize({"kind": "dump", "mesh": 150})
+_ds["lift"]["cyl_cap_kg"] = 2000
+_dp = assist.proposal(_ds)
+_dk = {o["id"]: o for o in _dp["options"]}
+ok("ดั้มพ์กระบอกเล็กเกิน: มีทั้งทางลดน้ำหนักบรรทุก (ไม่ต้องเปลี่ยนกระบอก) และทางคงพิกัดแล้วเปลี่ยนกระบอก — เทียบด้วยขนาดการปรับ",
+   {"cut", "keep"} <= set(_dk) and _dk["cut"]["asks"] == [] and [a["key"] for a in _dk["keep"]["asks"]] == ["cyl"]
+   and all(o["hard_n"] == 0 for o in _dp["options"]) and _dp["now"]["struct_ok"]
+   and all(round(a["dev"], 2) <= round(b["dev"], 2) for a, b in zip(_dp["options"], _dp["options"][1:])),
+   str([(o["id"], o["payload"], round(o["dev"], 1)) for o in _dp["options"]]))
+ok("ทางเลือกที่ผ่านพอดีเกณฑ์: บอกข้อที่ผ่านแบบเฉียดและเผื่อที่เหลือ (ค่าประมาณจากโมเดล ของจริงอาจเกิน)",
+   len(_dk["cut"]["tight"]) >= 1 and all(0 <= q["left"] < 0.05 * q["limit"] + 1e-6 and q["est"] for q in _dk["cut"]["tight"])
+   and "ผ่านแบบเฉียดเกณฑ์" in _dp["text"] and _dk["keep"]["tight"] == [], str([(q["key"], round(q["left"])) for q in _dk["cut"]["tight"]]))
+_vr = []
+body._rule_row(_vr, "น้ำหนักรวมรถ (GVM)", 3301.5, 3270, "กก.", key="gvm")
+body._rule_row(_vr, "แรงกระบอกที่ต้องใช้ — เริ่มยกดั้มพ์", 2100.0, 2000, "กก.", key="cyl_lift")
+_vq = {a["key"]: a for a in assist._asks(_vr)}
+ok("ข้อที่ตกลงกันเองไม่ได้นับเฉพาะพิกัดของผู้ผลิตรถ (กระบอกยกเป็นอุปกรณ์ที่โรงงานเลือกเอง)",
+   _vq["gvm"]["vehicle"] and not _vq["cyl"]["vehicle"] and _vq["cyl"]["equip"]
+   and sum(1 for a in _vq.values() if a.get("vehicle")) == 1)
+ok("ตารางเทียบมีเฉพาะจุดที่มีความหมาย (พิกัดเดิม · ทางเลือก · จุดที่ติด) — ไม่เติมค่ากลางที่ไม่ใช่ทางเลือก",
+   all(t["tag"] for t in _pr["table"]) and all(t["tag"] for t in _tp["table"]) and all(t["tag"] for t in _dp["table"])
+   and len(_pr["table"]) <= 1 + len(_po) and {o["payload"] for o in _po} <= {t["payload"] for t in _pr["table"]},
+   str([t["tag"] for t in _pr["table"]]))
+ok("หางลากที่แรงกดลูกบอลติดลบ: ข้อเสนอบอกตำแหน่งชุดเพลาที่ทำให้ผ่าน (ช่วงและระยะที่ต้องย้าย) แทนคำว่า \"ย้ายเพลา\" เฉย ๆ",
+   "ศูนย์ชุดเพลาต้องอยู่ที่" in _tp["axle_hint"] and _tp["axle_hint"] in _tp["text"] and _pr["axle_hint"] == "" and _dp["axle_hint"] == "",
+   _tp["axle_hint"][:60])
+_c4 = assist.capacity(_ds, ignore_fixed=True)
+ok("น้ำหนักบรรทุกสูงสุด: สถานะที่รายงานเป็นของน้ำหนักบรรทุกที่คำนวณยืนยันจริง · เพิ่มอีก 10 กก. ไม่ผ่าน",
+   _c4["status_at_max"] != "fail" and abs(_c4["payload_max"] - _dk["cut"]["payload"]) < 1e-6
+   and any(k["status"] == "fail" for k in body.analyze(assist._scaled(_ds, _c4["payload_max"] + 10, _ds["payload_kg"]),
+                                                      detail=False, bounds=False)["rules"]), f'{_c4["payload_max"]:.0f} กก.')
+
+print("\n[2.20-2] ผู้ช่วยแก้แบบ: ถอดเหล็กที่ใส่เกิน · กู้กรณีที่เคยยอมแพ้ · บอกเหตุที่ทำไม่ได้")
+ok("คานกระบอกยกเต็มขนาดแล้วยังไม่ผ่าน: ผู้ช่วยรู้ว่าต้องไปแก้ที่คานยาว", assist.HELPERS.get("cyl") == ["rail"])
+ok("นับชั้นของหน้าตัดประกอบ: ชิ้นเดียว = 1 · มีแผ่นเสริม = 2", assist._layers("box 100x50x3.2") == 1
+   and assist._layers("box 100x50x3.2 + flat 50x6") == 2, str(assist._layers("box 100x50x3.2 + flat 50x6")))
+_t3 = assist.advise({"kind": "trailer", "mesh": 120, "rules": {"gross_max": 5500, "tare_max": 1600}}, mode="retrofit")
+ok("หางลาก งานเสริม (เดิมเพิ่มเหล็กแล้วยังต้องลดน้ำหนักบรรทุก): ผ่านที่พิกัดเดิม ไม่ต้องลดน้ำหนักบรรทุก",
+   _t3["after"]["fails"] == 0 and not _t3.get("fallback") and abs(_t3["spec"]["payload_kg"] - 3200) < 1e-6,
+   f'{_t3["before"]["fails"]}→{_t3["after"]["fails"]} · +{_t3["after"]["body_kg"] - _t3["before"]["body_kg"]:.1f} กก. · {_t3["runs"]} รอบ')
+ok("หลังแก้ผ่านแล้ว ผู้ช่วยลองถอดเหล็กที่ใส่เกินออก และรายงานว่าลองกี่ครั้ง ถอดได้กี่รายการ กี่กิโลกรัม",
+   set(_t3["polish"]) == {"n", "kg", "tries"} and _t3["polish"]["tries"] >= _t3["polish"]["n"] >= 1 and _t3["polish"]["kg"] > 0,
+   str(_t3["polish"]))
+ok("ใบสั่งงานบอกจำนวนชิ้นและความยาวแนวเชื่อมรวม (ให้ช่างและผู้จัดการเห็นปริมาณงานจริง)",
+   _t3["work"]["pieces"] >= 1 and _t3["work"]["weld_m"] > 0 and f'{_t3["work"]["pieces"]} ชิ้น' in assist.designer_text(_t3["spec"], _t3),
+   str((_t3["work"]["pieces"], _t3["work"]["weld_m"])))
+_d3 = assist.advise({"kind": "dump", "mesh": 100, "payload_kg": 4000, "lift": {"cyl_cap_kg": 6000}})
+ok("ดั้มพ์ 4,000 กก. (เดิมติดที่คานรับกระบอกแล้วยอมแพ้): แก้จนโครงสร้างผ่านทุกข้อ",
+   _d3["after"]["fails"] == 0 and _d3["before"]["fails"] > 0, f'{_d3["before"]["fails"]}→{_d3["after"]["fails"]} · {_d3["runs"]} รอบ')
+_f2 = assist.advise({"kind": "flat", "mesh": 100, "payload_kg": 3000}, mode="retrofit")
+ok("งานเสริมที่ทำไม่ได้จริง: บอกเหตุที่ติด (แผ่นพื้นเปลี่ยนไม่ได้ในงานที่ผลิตแล้ว) ไม่ใช่ \"ลองครบทุกทางแล้ว\" และบอกน้ำหนักที่บรรทุกได้",
+   _f2["after"]["fails"] == 0 or (any("งานที่ผลิตแล้วเปลี่ยนความหนาแผ่นไม่ได้" in n_ for n_ in _f2["notes"]) and (_f2.get("fallback") or {}).get("payload_max", 0) > 0),
+   str([n_[:60] for n_ in _f2["notes"]][:2]))
+
+print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
+import copy as _cp20                                  # noqa: E402
+from rrs_cae import fea_docs as _fd20                 # noqa: E402
+from rrs_cae import service as _sv20                  # noqa: E402
+from rrs_cae.fea import criteria as _cr               # noqa: E402
+from rrs_cae.fea import report as _rp20               # noqa: E402
+
+
+def _rdy(spec, offstock=()):
+    r = body.analyze({**spec, "mesh": 150}, detail=False, bounds=False)
+    r["answers"], r["pending"], r["example"], r["offstock"] = assist.answers(r), _sv20.fea_pending(r), body.is_example(r["spec"]), list(offstock)
+    return r, _sv20.fea_ready(r)
+
+
+_RS = _sv20.ready_state
+ok("คำตัดสินคิดจากรายการเท่านั้น: ค่าตัวอย่าง → ยังตอบไม่ได้ · มีข้อขวาง → ไม่ผ่าน · มีข้อค้าง → ค้าง · นอกนั้น → ผ่าน (หมายเหตุไม่กันผ่าน)",
+   _RS([{"sev": "nodata"}, {"sev": "block"}]) == "nodata" and _RS([{"sev": "open"}, {"sev": "block"}]) == "fail"
+   and _RS([{"sev": "note"}, {"sev": "open"}]) == "open" and _RS([{"sev": "note"}]) == "pass" and _RS([]) == "pass")
+_rd_r, _rd = _rdy({**body.defaults("dump"), "assumed": [dict(a_) for a_ in body.EXAMPLE_ASSUMED["dump"]]})
+ok("แบบตัวอย่างดั้มพ์: การ์ดตอบ \"ยังตอบไม่ได้\" และพาไปกรอกค่าจริง", _rd["state"] == "nodata"
+   and any(i["k"] == "example" and i["act"] == "edit" for i in _rd["items"]), _rd["state"])
+_rf_r, _rf = _rdy(body.defaults("flat"))
+_rfs = [i for i in _rf["items"] if i["k"] == "struct"]
+ok("พื้นเรียบที่ไม่ผ่าน และยังไม่ตอบสถานะงาน: ยังเป็น \"ไม่ผ่าน\" (ไม่ใช่ยังตอบไม่ได้) · ข้อที่ขวางพาไปหาทางแก้และชี้กรณีบนภาพ · สถานะงานเป็นเรื่องค้าง",
+   _rf["state"] == "fail" and _rf["stage"] is None and len(_rfs) >= 1 and all(i["sev"] == "block" and i["act"] == "fix" for i in _rfs)
+   and _rfs[0]["case"] in {c["key"] for c in _rf_r["cases"]} and any(i["k"] == "stage" and i["sev"] == "open" for i in _rf["items"]),
+   str([(i["k"], i["sev"]) for i in _rf["items"]]))
+ok("ทุกคำสั่งบนการ์ดเป็นคำสั่งที่หน้าจอรู้จัก", all(i["act"] in ("", "fix", "prop", "edit", "editat", "stage", "meas", "see")
+                                           for r_ in (_rd, _rf) for i in r_["items"]))
+_rn = _rdy({**body.defaults("flat"), "stage": "new"})[1]
+_rb = _rdy({**body.defaults("flat"), "stage": "built"})[1]
+ok("ตอบสถานะงานแล้ว: เรื่องค้างข้อนั้นหายไป และการ์ดจำสถานะไว้", _rn["stage"] == "new" and _rb["stage"] == "built"
+   and not any(i["k"] == "stage" for i in _rn["items"] + _rb["items"]))
+_rt_r, _rt20 = _rdy({**body.defaults("trailer"), "rules": {"tare_max": 1200}})
+_rtr = {i["rule"]: i for i in _rt20["items"] if i["k"] == "rule"}
+ok("หางลาก: แรงกดลูกบอลไม่ผ่าน → พาไปแก้ที่แบบ (ย้ายเพลา) · น้ำหนักเกินข้อกำหนด → พาไปลดพิกัด/ขอปรับเกณฑ์",
+   _rtr.get("ball", {}).get("act") == "fix" and "3 กรณี" in _rtr["ball"]["text"] and _rtr.get("tare", {}).get("act") == "prop"
+   and all(v["sev"] == "block" for v in _rtr.values()) and len(_rtr) == 2, str({k: v["act"] for k, v in _rtr.items()}))
+# ผลสังเคราะห์: ผ่านแบบเฉียดเกณฑ์ + เหล็กนอกสต็อก
+_sy = {"kind": "flat", "spec": body.normalize({**body.defaults("flat"), "stage": "new"}), "pending": [], "example": False, "offstock": ["S700MC"],
+       "cases": [{"key": "road", "title": "วิ่งบนถนน", "checks": [{"label": "คานยาว", "what": "ความเค้น", "util": 0.95, "status": "marginal",
+                                                                 "case": "road", "part": "rail", "kind": "stress"}]}], "rules": []}
+_sy.pop("materials", None)
+_sr = _sv20.fea_ready(_sy)
+ok("ผ่านแบบเฉียดเกณฑ์ และเหล็กนอกสต็อก เป็นเรื่องค้าง (ไม่ใช่ผ่าน) — เฉียดเกณฑ์ให้วิศวกรพิจารณาและชี้กรณีบนภาพ",
+   _sr["state"] == "open" and {i["k"] for i in _sr["items"] if i["sev"] == "open"} == {"marginal", "offstock"}
+   and next(i for i in _sr["items"] if i["k"] == "marginal")["case"] == "road")
+_sy2 = _cp20.deepcopy(_sy)
+_sy2["offstock"], _sy2["cases"][0]["checks"][0]["status"] = [], "pass"
+_sy2["rules"] = [{"label": "ข้อกำหนดน้ำหนัก", "what": "น้ำหนักรวมรถ (GVM)", "value": 3000.0, "limit": 3270.0, "unit": "กก.", "util": 0.92,
+                  "status": "pass", "case": "rules", "key": "gvm", "basis": "ประมาณ (ยังไม่ชั่ง)"}]
+_sp = _sv20.fea_ready(_sy2)
+_sy3 = _cp20.deepcopy(_sy2)
+_sy3["spec"]["stage"] = "built"
+_sb = _sv20.fea_ready(_sy3)
+ok("งานใหม่ที่น้ำหนักยังเป็นค่าประมาณ: เป็นหมายเหตุ ไม่กันสถานะผ่าน (ยังไม่มีของให้ชั่ง) · คันที่ผลิตแล้ว: เป็นเรื่องค้าง ต้องชั่งคันจริง",
+   _sp["state"] == "pass" and any(i["k"] == "est" and i["sev"] == "note" for i in _sp["items"])
+   and _sb["state"] == "open" and any(i["k"] == "weigh" and i["act"] == "meas" for i in _sb["items"]), f'{_sp["state"]} / {_sb["state"]}')
+_all_txt = " ".join(i["text"] for r_ in (_rd, _rf, _rn, _rb, _rt20, _sr, _sp, _sb) for i in r_["items"]) + _rd["basis"] + _rd["scope"] + _rd["unchecked"]
+ok("การ์ดไม่พูดคำว่า \"พร้อมผลิต\" \"อนุมัติ\" \"ใช้งานได้\" · \"ตามมาตรฐาน\" มีได้เฉพาะในวลีปฏิเสธ",
+   not any(w_ in _all_txt for w_ in ("พร้อมผลิต", "อนุมัติ", "ใช้งานได้"))
+   and _all_txt.count("ตามมาตรฐาน") == _all_txt.count("ไม่ได้รับรองตามมาตรฐาน") + _all_txt.count("ไม่ใช่การรับรองตามมาตรฐาน"))
+ok("การ์ดมีบรรทัดที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ เสมอ", all(r_["basis"].startswith("ตัดสินด้วย: ") and "ยังไม่มีผู้รับรอง" in r_["basis"]
+   and r_["unchecked"] == "โปรแกรมไม่ได้ตรวจ: รอยเชื่อม สลัก น็อต ความล้า การโก่งเดาะ" and "ไม่ใช่การรับรองตามมาตรฐาน" in r_["scope"]
+   for r_ in (_rd, _rf, _rt20, _sr)))
+# ที่มาของเกณฑ์
+_c0 = {k_: _cr.rows(body.normalize(body.defaults(k_))) for k_ in ("dump", "flat", "trailer")}
+ok("เกณฑ์ทุกข้อมีที่มาหนึ่งในสี่ชั้น และสถานะ \"ร่าง รอวิศวกรรับรอง\" · แบบตั้งต้นไม่มีข้อใดถูกนับว่าแก้เกณฑ์",
+   all(c["origin"] in _cr.ORIGINS and c["status"] == _cr.DRAFT and not c["changed"] for v in _c0.values() for c in v)
+   and len(_cr.ORIGINS) == 4 and all(len(v) >= 5 for v in _c0.values())
+   and {c["key"] for c in _c0["dump"]} >= {"limits.sf", "limits.floor_ratio", "limits.beam_ratio", "limits.cantilever_ratio", "df", "df_lift"}
+   and {c["key"] for c in _c0["trailer"]} >= {"rules.ball", "rules.tare_max", "rules.gross_max", "rules.tail_drop"})
+ok("ตัวเลขในตารางเกณฑ์ตรงกับค่าที่โปรแกรมใช้คำนวณ (ไฟล์เกณฑ์ไม่เปลี่ยนตัวเลขใด)",
+   next(c for c in _c0["dump"] if c["key"] == "limits.sf")["value"] == f'{body.LIMITS["sf"]:g}'
+   and next(c for c in _c0["trailer"] if c["key"] == "rules.ball")["value"] == f"{body.BALL_MIN:g}–{body.BALL_MAX:g} %"
+   and next(c for c in _c0["trailer"] if c["key"] == "df")["value"] == f'{body.defaults("trailer")["df"]:g}')
+_cs = body.normalize({**body.defaults("trailer"), "limits": {"sf": 1.2}, "rules": {"ball_min": 8, "tare_max": None}})
+_cd = _cr.deviations(_cs)
+ok("แก้เกณฑ์ต่างจากค่าตั้งต้น (ค่าความปลอดภัย 1.2 · แรงกดลูกบอล 8–15 %): การ์ดแสดง \"เดิม → ใหม่\" ทุกข้อ",
+   len(_cd) == 2 and any("1.5 → 1.2" in d_ for d_ in _cd) and any("10–15 % → 8–15 %" in d_ for d_ in _cd) and "แก้ต่างจากค่าตั้งต้น 2 ข้อ" in _cr.basis(_cs),
+   str(_cd))
+ok("ข้อกำหนดที่เว้นว่าง (น้ำหนักหางเปล่า): พิมพ์ว่า \"ไม่ได้ตรวจ\" ไม่ข้ามเงียบ ๆ", _cr.unchecked_rules(_cs) == ["น้ำหนักหางเปล่าสูงสุด"]
+   and "ไม่ได้ตรวจ: น้ำหนักหางเปล่าสูงสุด" in _cr.basis(_cs)
+   and next(c for c in _cr.rows(_cs) if c["key"] == "rules.tare_max")["value"] == "ไม่ได้ตรวจ", str(_cr.unchecked_rules(_cs)))
+_cc = body.normalize({**body.defaults("trailer"), "df": 1.7, "calib": {"df": {"value": 1.7, "no": "RRS-M-0007"}}})
+_ccr = next(c for c in _cr.rows(_cc) if c["key"] == "df")
+ok("ตัวคูณแรงกระแทกที่ได้จากการปรับเทียบกับการวัด: ที่มา = ผลทดสอบของโรงงาน และไม่นับเป็นการแก้เกณฑ์",
+   _ccr["origin"] == _cr.TESTED and not _ccr["changed"] and "RRS-M-0007" in _ccr["note"] and _cr.deviations(_cc) == []
+   and len(_cr.deviations(body.normalize({**body.defaults("trailer"), "df": 1.7}))) == 1)
+# สถานะงานเป็นส่วนหนึ่งของแบบ
+ok("แบบตั้งต้นและ normalize ไม่เดาสถานะงานให้ · ค่าที่ไม่รู้จักถูกทิ้ง · ค่าที่ตอบแล้วอยู่ต่อ",
+   all("stage" not in body.defaults(k_) and "stage" not in body.normalize(body.defaults(k_)) for k_ in ("dump", "flat", "trailer"))
+   and "stage" not in body.normalize({**body.defaults("flat"), "stage": "maybe"})
+   and body.normalize({**body.defaults("flat"), "stage": "built"})["stage"] == "built" and body.SPEC_VERSION == 3)
+_dfs = _fd20.spec_diff(body.defaults("flat"), {**body.defaults("flat"), "stage": "built"})
+ok("หน้าเทียบสองฉบับเรียกว่า \"สถานะงาน\" และแสดงเป็นภาษาคน · ยกค่าไปแบบแก้ไขได้ · เป็นส่วนหนึ่งของฉบับ (ต้องบันทึกใหม่เมื่อเปลี่ยน)",
+   [(d_["label"], d_["a"], d_["b"]) for d_ in _dfs] == [("สถานะงาน", "—", "คันที่ผลิตแล้ว")] and "stage" in _fd20.JOB_KEYS
+   and _sv20._spec_sig(body.defaults("flat")) != _sv20._spec_sig({**body.defaults("flat"), "stage": "new"}), str(_dfs))
+ok("การ์ดไม่อยู่ในลายเซ็นผล: งานเก่าที่บันทึกไว้ วิเคราะห์ซ้ำแล้วยังเป็น \"บันทึกแล้ว\"",
+   _sv20._res_sig({**_rf_r, "ready": _rf}) == _sv20._res_sig(_rf_r))
+_rfull = body.analyze({**body.defaults("flat"), "mesh": 150, "stage": "built"}, detail=False)
+_rfull["pending"] = []
+_rh20 = _rp20.html(_rfull, {"rev": 1, "latest": 1, "report_no": "T-20", "date": "2026-12-09"})
+ok("รายงาน: ที่มาของเกณฑ์ และสิ่งที่ไม่ได้ตรวจ อยู่ติดกับคำตัดสิน · มีตารางเกณฑ์พร้อมที่มา · พิมพ์สถานะงาน",
+   _rh20.index("ผลรวม:") < _rh20.index("ตัดสินด้วย: เกณฑ์ตั้งต้นของโปรแกรม") < _rh20.index("โปรแกรมไม่ได้ตรวจ: รอยเชื่อม") < _rh20.index("1. ข้อมูลแบบ")
+   and "เกณฑ์ที่ใช้ตัดสิน" in _rh20 and "ร่าง รอวิศวกรรับรอง" in _rh20 and "คันที่ผลิตแล้ว" in _rh20 and "พร้อมผลิต" not in _rh20)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

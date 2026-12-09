@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from html import escape as e
 
+from . import criteria
 from .body import EXAMPLE_STAMP, is_example, pct, weld_label
 
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
@@ -212,7 +213,18 @@ def html(res: dict, meta: dict | None = None) -> str:
     rows += [("น้ำหนักบรรทุกพิกัด", f'{_n(s["payload_kg"])} กก.'),
              ("น้ำหนักโครงสร้างในโมเดล", f'{_n(res["mass"]["body_kg"])} กก.'),
              ("ตัวคูณแรงกระแทกขณะวิ่ง", f'{s["df"]:g}')]
+    stage = {"new": "งานใหม่ ยังไม่ผลิต", "built": "คันที่ผลิตแล้ว"}.get(s.get("stage"))
+    rows.append(("สถานะงาน", stage or "ยังไม่ได้ระบุ (ผลิตแล้วหรือยัง)"))
     spec_tbl = "".join(f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in rows)
+    # ที่มาของเกณฑ์ และสิ่งที่ไม่ได้ตรวจ ต้องอยู่ติดกับคำตัดสินเสมอ (2.20) — "ผ่าน" คือผ่านการคำนวณเทียบเกณฑ์ภายใน ไม่ใช่พร้อมผลิต
+    basis = (f'<div class="basis">{e(criteria.basis(s))}<br>{e(criteria.UNCHECKED)}<br>{e(criteria.SCOPE)}</div>')
+    crit_tbl = ('<table><tr><th>เกณฑ์ที่ใช้ตัดสิน</th><th class="r">ค่าของงานนี้</th><th class="r">ค่าตั้งต้น</th><th>ที่มา</th><th>สถานะ</th></tr>'
+                + "".join(f'<tr><td>{e(c["name"])}</td><td class="r">{"<b>" if c["changed"] else ""}{e(c["value"])}{"</b>" if c["changed"] else ""}</td>'
+                          f'<td class="r">{e(c["default"] or "—")}</td>'
+                          f'<td>{e(c["origin"])}{(" · " + e(c["note"])) if c["note"] else ""}</td><td>{e(c["status"])}</td></tr>'
+                          for c in criteria.rows(s))
+                + '</table><p class="note">ที่มาของเกณฑ์มีสี่ชั้น: ' + " · ".join(e(o) for o in criteria.ORIGINS)
+                + " — ค่าตัวหนา = แก้ต่างจากค่าตั้งต้น</p>")
     notes = ""
     example = bool(res.get("example")) or is_example(s)
     if example:
@@ -392,6 +404,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .verdict{{font-size:15px;padding:8px 12px;margin:8px 0;border-left:5px solid}}
 .verdict.pass{{background:#dff0e6;border-color:#24704a}} .verdict.fail{{background:#f9e1df;border-color:#b3261e}}
 .verdict.marginal{{background:#fbefd9;border-color:#b06d06}}
+.basis{{font-size:11.5px;padding:5px 12px;margin:-4px 0 8px;border-left:5px solid #6b7480;background:#f1f3f6}}
 .stamp{{display:inline-block;margin:8px 0 0;padding:4px 10px;border:2px solid #1d5c3c;color:#1d5c3c;font-weight:600;border-radius:3px}}
 .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}}
 .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
@@ -406,6 +419,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
 {stamp}{stale}{_old_banner(res)}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
+{basis}
 {notes}
 
 {answers}
@@ -417,6 +431,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <p>ความเค้นที่ยอมให้ = กำลังครากขั้นต่ำ ÷ {lim["sf"]:g} · ระยะยุบที่ยอมให้: แผ่นพื้น ช่วง/{lim["floor_ratio"]:g} ·
 คาน ช่วง/{lim["beam_ratio"]:g} · ปลายยื่น ระยะยื่น/{lim["cantilever_ratio"]:g} ·
 ความเค้นตัดสินที่น้ำหนักคูณตัวคูณแรงกระแทก ระยะยุบตัดสินที่น้ำหนักใช้งานจริง (ไม่คูณ)</p>
+{crit_tbl}
 <h2>3. วิธีวิเคราะห์และน้ำหนักโครงสร้าง</h2>
 <p>วิเคราะห์ด้วย RRS FEA (ไฟไนต์เอลิเมนต์สถิตเชิงเส้น): แผ่นพื้นและฝาเป็น Shell 4 จุดต่อ (MITC4 + QM6)
 คานเป็นคาน 3 มิติแบบ Timoshenko ยึดกับแผ่นด้วยระยะเยื้องศูนย์จริง · ขนาด Mesh {mdl["mesh"]:g} มม. ·

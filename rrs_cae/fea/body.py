@@ -296,6 +296,8 @@ def normalize(spec: dict) -> dict:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
     s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    if s.get("stage") not in ("new", "built"):                 # สถานะงาน (2.20): ไม่ตอบ = ไม่มีคีย์ โปรแกรมไม่เดาให้
+        s.pop("stage", None)
     if kind == "trailer":
         # แรงกดลูกบอล: ไม่กรอก = มาตรฐาน 10 % (ต่ำสุด) และ 15 % (สูงสุด) — ไม่ใช่ปิดการตรวจ
         ru = s["rules"] = dict(s.get("rules") or {})

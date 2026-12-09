@@ -19,6 +19,8 @@ const FEA = (() => {
                       frame: "เสา + ขอบบน อย่างเดียว (ไม่คิดแผ่นผนัง)", none: "คิดเป็นน้ำหนักอย่างเดียว (ผนังไม่ช่วยรับแรง)" };
   const KIND = { dump: "กระบะดั้มพ์", flat: "กระบะพื้นเรียบ", trailer: "หางลาก" };
   const STL = { pass: "ผ่าน", marginal: "ก้ำกึ่ง", fail: "ไม่ผ่าน", info: "ข้อมูล" };
+  // สถานะงาน (2.20): ยังไม่ผลิต = แก้แบบได้ · ผลิตแล้ว = เสริมได้อย่างเดียว · ไม่มีค่า = ยังไม่ตอบ (โปรแกรมไม่เดาให้)
+  const STAGE = { new: "งานใหม่ ยังไม่ผลิต", built: "คันที่ผลิตแล้ว" };
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
   const tagc = s => (s === "marginal" ? "warn" : s || "info");
   const tag = s => `<span class="tag ${tagc(s)}">${STL[s] || "ยังไม่วิเคราะห์"}</span>`;
@@ -625,43 +627,77 @@ const FEA = (() => {
   /* ---------- ข้อเสนอทางเลือก (รุ่น 2.17): ลดน้ำหนักบรรทุกเหลือเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร ----------
      ใช้เสนอผู้บริหารและปรึกษาลูกค้า — ทุกตัวเลือกคำนวณยืนยันแล้วที่น้ำหนักบรรทุกนั้น · เกณฑ์ความแข็งแรงไม่เสนอให้ผ่อน */
   const nk = (v, d = 0) => (v == null || !isFinite(v) ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const askD = a => (a.unit === "%" ? 1 : 0);
+  // ถ้าปัดแล้วค่าที่ได้ดูเท่ากับเกณฑ์ (เกินนิดเดียว) ให้แสดงทศนิยมเพิ่ม 2 ตำแหน่ง — ตรงกับ assist._dp
+  const askD = a => { const d = a.unit === "%" ? 1 : 0;
+    return a.value != null && a.limit != null && Number(a.value).toFixed(d) === Number(a.limit).toFixed(d) && Math.abs(a.value - a.limit) > 1e-9 ? d + 2 : d; };
+  // ขนาดการขอปรับเทียบเกณฑ์เดิม (รุ่น 2.20): −17.0 % = ลดขีดล่างลง · +9.7 % = ยกเกณฑ์ขึ้น
+  const relTxt = a => (a.rel == null ? "" : `${a.side === "lower" ? "−" : "+"}${f(a.rel, 1)} %`);
+  const relTag = a => (a.rel == null ? "" : ` <span class="prop-rel" title="ขนาดการขอปรับ คิดเป็นร้อยละของเกณฑ์เดิม">${relTxt(a)}</span>`);
   function askHtml(a) {
     const d = askD(a);
-    if (a.equip) return `<li><b>${esc(a.what)}</b>: ต้องใช้ ${nk(a.value)} กก. · พิกัดกระบอกเดิม ${nk(a.limit)} กก. → <b>เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย ${nk(a.need)} กก.</b></li>`;
+    if (a.equip) return `<li><b>${esc(a.what)}</b>: ต้องใช้ ${nk(a.value)} กก.${(a.cases || []).length > 1 ? ` <small>(${a.cases.map(c => `${esc(c.name)} ${nk(c.value)} กก.`).join(" · ")})</small>` : ""} · พิกัดกระบอกเดิม ${nk(a.limit)} กก. → <b>เปลี่ยนเป็นกระบอกพิกัดอย่างน้อย ${nk(a.need)} กก.</b>${relTag(a)} — ไม่ใช่เกณฑ์ที่ขอปรับ</li>`;
+    if (a.vehicle) return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value)} กก. · พิกัดรถ ${nk(a.limit)} กก. → <b>ต้องใช้รถที่พิกัดข้อนี้อย่างน้อย ${nk(a.need)} กก.</b>${relTag(a)} หรือให้ผู้ผลิตรถรับรองพิกัดที่สูงขึ้น — ปรับเองไม่ได้</li>`;
     if (a.uplift) return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} % (แทบไม่มีแรงกดหรือติดลบ = หัวลากถูกยกขึ้น) — <b>ขอปรับเกณฑ์ไม่ได้</b> ต้องย้ายเพลาหรือจัดตำแหน่งของบรรทุก</li>`;
-    return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} ${a.unit} · ${a.side === "lower" ? "ขีดล่าง" : "เกณฑ์"}เดิม ${nk(a.limit, d)} ${a.unit}
-      → ขอปรับเป็น${a.side === "lower" ? "ไม่เกิน" : "อย่างน้อย"} <b>${nk(a.need, d)} ${a.unit}</b> <span class="prop-sug">เสนอ ${nk(a.propose, d)} ${a.unit}</span></li>`;
+    const each = (a.cases || []).length > 1 ? ` <small>(${a.cases.map(c => `${esc(c.name)} ${nk(c.value, 1)} %`).join(" · ")})</small>` : "";
+    return `<li><b>${esc(a.what)}</b>: ได้ ${nk(a.value, d)} ${a.unit}${each} · ${a.side === "lower" ? "ขีดล่าง" : "เกณฑ์"}เดิม ${nk(a.limit, d)} ${a.unit}
+      → ขอปรับเป็น${a.side === "lower" ? "ไม่เกิน" : "อย่างน้อย"} <b>${nk(a.need, d)} ${a.unit}</b>${relTag(a)}${Math.abs(a.propose - a.need) > 1e-9 ? ` <span class="prop-sug" title="ค่าที่เสนอ — ปัดจากค่าต่ำสุดให้มีเผื่อน้อยที่สุด">เสนอ ${nk(a.propose, d)} ${a.unit}</span>` : ""}${a.always ? ` <span class="tag info" title="ลดน้ำหนักบรรทุกเท่าไร ข้อนี้ก็ไม่เปลี่ยน">ไม่ขึ้นกับน้ำหนักบรรทุก</span>` : ""}</li>`;
   }
-  const askShort = a => (a.equip ? `กระบอก ≥ ${nk(a.need)} กก.` : a.uplift ? `${esc(a.what)} ${nk(a.value, 1)} % — ขอปรับไม่ได้ ต้องแก้แบบ` : `${esc(a.what.replace(/บรรทุกเต็มพิกัด/, "").trim())} ${a.side === "lower" ? "≤" : "≥"} ${nk(a.need, askD(a))} ${a.unit}`);
+  const askName = a => esc(a.what.replace(/บรรทุกเต็มพิกัด/, "").trim());
+  const askShort = a => (a.equip ? `เปลี่ยนกระบอกเป็นพิกัด ${nk(a.need)} กก. ขึ้นไป${a.rel == null ? "" : ` <small>(${relTxt(a)})</small>`}`
+    : a.vehicle ? `${askName(a)}: ใช้รถพิกัด ${nk(a.need)} กก. ขึ้นไป${a.rel == null ? "" : ` <small>(${relTxt(a)})</small>`}`
+    : a.uplift ? `${esc(a.what)} ${nk(a.value, 1)} % — ขอปรับไม่ได้ ต้องแก้แบบ`
+    : `${askName(a)}: ${a.side === "lower" ? "ขีดล่างใหม่" : "เกณฑ์ใหม่"} ${nk(a.need, askD(a))} ${a.unit}${a.rel == null ? "" : ` <small>(${relTxt(a)})</small>`}`);
   const propNow = pr => [...pr.now.struct_fails.map(k => `<li><span class="tag fail">ความแข็งแรง</span> <b>${esc(k.label)}</b> — ${esc(k.what)} ใช้ไป <b>${upct(k.util)} %</b> ของเกณฑ์ <small>(${esc(k.case)})</small></li>`),
-    ...pr.now.asks.map(a => `<li><span class="tag warn">ข้อกำหนด</span> <b>${esc(a.what)}</b> ${nk(a.value, askD(a))} ${a.unit} — ${a.side === "lower" ? "ต่ำกว่าขีดล่าง" : "เกินเกณฑ์"} ${nk(a.limit, askD(a))} ${a.unit} อยู่ <b>${nk(a.over, askD(a))} ${a.unit}</b></li>`)].join("");
+    ...pr.now.asks.map(a => `<li><span class="tag warn">ข้อกำหนด</span> <b>${esc(a.what)}</b> ${nk(a.value, askD(a))} ${a.unit} — ${a.side === "lower" ? "ต่ำกว่าขีดล่าง" : "เกินเกณฑ์"} ${nk(a.limit, askD(a))} ${a.unit} อยู่ <b>${nk(a.over, askD(a))} ${a.unit}</b>${a.rel == null ? "" : ` <small>(${f(a.rel, 1)} % ของเกณฑ์)</small>`}</li>`)].join("");
+  // ส่วนประกอบของขนาดการปรับรวม: [ชนิด, ร้อยละ, คำอธิบาย] — น้ำหนักบรรทุกที่ลด + เกณฑ์แต่ละข้อที่ขอปรับ
+  const propSegs = o => [o.cut_kg > 0 ? ["cut", o.cut_pct, `ลดน้ำหนักบรรทุก ${f(o.cut_pct, 1)} %`] : null,
+    ...o.asks.filter(a => !a.uplift && a.rel != null).map(a => [a.equip || a.vehicle ? "hard" : "ask", a.rel, `${a.what.replace(/บรรทุกเต็มพิกัด/, "").trim()} ${relTxt(a)}`])].filter(Boolean);
   function propOpt(o, use) {
+    const segs = propSegs(o);
     return `<div class="prop-opt${o.recommended ? " rec" : ""}" data-prop-opt="${o.id}">
       <div class="prop-h"><span class="prop-l">${o.letter}</span><div><b>${esc(o.title)}</b>${o.recommended ? ' <span class="tag pass">แนะนำ</span>' : ""}<small>${esc(o.how)}</small></div></div>
+      ${(o.best || []).length ? `<p class="prop-badges">${o.best.map(b => `<span class="prop-badge">${esc(b)}</span>`).join(" ")}</p>` : ""}
       <div class="prop-big"><b>${nk(o.payload)}</b> กก. <small>น้ำหนักบรรทุกพิกัด · ${o.cut_kg > 0 ? `ลดจากเดิม <b>${nk(o.cut_kg)} กก.</b> (${f(o.cut_pct, 1)} %)` : "เท่าเดิม ไม่ต้องลด"}</small></div>
       <p class="prop-kv">${o.gross_kg ? `น้ำหนักหางเปล่า ${nk(o.tare_kg)} กก. · น้ำหนักรวมบรรทุกเต็ม ${nk(o.gross_kg)} กก. · ` : ""}ความแข็งแรง ${tag("pass")} ใช้กำลังสูงสุด ${upct(o.struct_util)} % ของเกณฑ์ <small>(คำนวณยืนยันแล้ว)</small></p>
-      ${o.limited_by ? `<p class="prop-kv"><small>ตัวจำกัดน้ำหนักบรรทุก: ${esc(o.limited_by.label)} — ${esc(o.limited_by.what)}${o.limited_by.case ? ` (${esc(o.limited_by.case)})` : ""}</small></p>` : ""}
-      ${o.asks.length ? `<p class="prop-ask"><b>เกณฑ์ที่ต้องขอปรับ ${o.asks.length} ข้อ</b></p><ul class="prop-asks">${o.asks.map(askHtml).join("")}</ul>` : `<p class="prop-ask ok"><b>ไม่ต้องขอปรับเกณฑ์ข้อใด</b> — ผ่านทุกเกณฑ์เดิม</p>`}
+      ${o.limited_by ? `<p class="prop-kv"><small>ตัวจำกัดน้ำหนักบรรทุก: ${esc(o.limited_by.label)} — ${esc(o.limited_by.what)}${o.limited_by.case && o.limited_by.case !== o.limited_by.label ? ` (${esc(o.limited_by.case)})` : ""}</small></p>` : ""}
+      ${o.asks.length ? `<p class="prop-ask"><b>ข้อที่ต้องขอปรับหรือเปลี่ยน ${o.asks.length} ข้อ</b> <small>(ค่าต่ำสุดที่ทำให้ผ่าน)</small></p><ul class="prop-asks">${o.asks.map(askHtml).join("")}</ul>` : `<p class="prop-ask ok"><b>ไม่ต้องขอปรับเกณฑ์ข้อใด</b> — ผ่านทุกเกณฑ์เดิม</p>`}
+      ${(o.tight || []).length ? `<p class="prop-tight" data-prop-tight><b>ผ่านแบบเฉียดเกณฑ์:</b> ${o.tight.map(q => `${esc(q.what.replace(/บรรทุกเต็มพิกัด/, "").trim())} ${nk(q.value)} จาก ${nk(q.limit)} ${q.unit} <small>(เหลือเผื่อ ${nk(q.left)} ${q.unit})</small>`).join(" · ")}${o.tight.some(q => q.est) ? " — ตัวเลขยังเป็นค่าประมาณจากโมเดล ของจริงอาจเกิน" : ""}</p>` : ""}
+      ${o.dev == null ? "" : `<p class="prop-dev" data-prop-dev title="ร้อยละที่ลดน้ำหนักบรรทุก + ร้อยละที่ขอปรับของแต่ละเกณฑ์ (เทียบค่าเดิม) — ใช้เทียบทางเลือกเท่านั้น">ขนาดการปรับรวม <b>${f(o.dev, 1)} %</b> ของค่าเดิม${segs.length > 1 ? ` <small>= ${segs.map(s => esc(s[2])).join(" + ")}</small>` : ""}</p>`}
       ${o.why ? `<p class="prop-why">เหตุที่แนะนำ: ${esc(o.why)}</p>` : ""}
       ${use ? `<div class="bal-btns"><button class="btn ${o.recommended ? "" : "ghost"} sm" data-prop-use="${o.payload}" title="ตั้งน้ำหนักบรรทุกพิกัดของแบบเป็นค่านี้ (พร้อมแบบที่ผู้ช่วยแก้) แล้ววิเคราะห์ใหม่ — เกณฑ์ในข้อกำหนดไม่ถูกแก้">ใช้น้ำหนักบรรทุก ${nk(o.payload)} กก. และวิเคราะห์ใหม่</button></div>` : ""}</div>`;
   }
+  // เทียบขนาดการปรับของทุกทางเลือกในภาพเดียว (รุ่น 2.20): แถบซ้อน = น้ำหนักบรรทุกที่ลด + เกณฑ์แต่ละข้อที่ขอปรับ (ร้อยละของค่าเดิม)
+  function propSum(pr) {
+    if (pr.options.length < 2 || pr.options.some(o => o.dev == null)) return "";
+    const max = Math.max(0.1, ...pr.options.map(o => o.dev));
+    const kinds = new Set(pr.options.flatMap(o => propSegs(o).map(s => s[0])));
+    return `<div class="prop-sum" data-prop-sum><h6>เทียบขนาดการปรับของแต่ละทางเลือก <small>ร้อยละของค่าเดิม — แถบสั้นกว่า = ปรับน้อยกว่า</small></h6>
+      ${pr.options.map(o => { const segs = propSegs(o);
+        return `<div class="prop-sr${o.recommended ? " rec" : ""}"><span class="prop-l sm">${o.letter}</span>
+          <div class="prop-bar" title="${esc(segs.map(s => s[2]).join(" + ") || "ไม่ต้องปรับ")}">${segs.map(s => `<i class="${s[0]}" style="width:${(100 * s[1] / max).toFixed(2)}%"></i>`).join("")}</div>
+          <span class="prop-sv"><b>${f(o.dev, 1)} %</b> <small>บรรทุก ${nk(o.payload)} กก.${o.cut_kg > 0 ? ` (−${f(o.cut_pct, 1)} %)` : ""} · ${o.asks.length ? `ต้องปรับ/เปลี่ยน ${o.asks.length} ข้อ` : "ไม่ต้องขอปรับเกณฑ์"}</small></span></div>`; }).join("")}
+      <p class="prop-leg">${kinds.has("cut") ? `<span><i class="cut"></i>ลดน้ำหนักบรรทุก</span>` : ""}${kinds.has("ask") ? `<span><i class="ask"></i>ขอปรับเกณฑ์</span>` : ""}${kinds.has("hard") ? `<span><i class="hard"></i>เปลี่ยนรถ / อุปกรณ์</span>` : ""}</p></div>`;
+  }
   function propTable(pr) {
-    const tr = pr.kind === "trailer";
-    return `<table class="fea-tbl prop-tbl"><thead><tr><th>น้ำหนักบรรทุกพิกัด</th><th>ลดจากเดิม</th>${tr ? "<th>น้ำหนักรวม</th>" : ""}<th>ความแข็งแรง</th><th>เกณฑ์ที่ต้องขอปรับ (ค่าต่ำสุดที่ต้องได้)</th></tr></thead><tbody>
+    const tr = pr.kind === "trailer", dv = pr.table.every(r => r.dev != null);
+    return `<table class="fea-tbl prop-tbl"><thead><tr><th>น้ำหนักบรรทุกพิกัด</th><th>ลดจากเดิม</th>${tr ? "<th>น้ำหนักรวม</th>" : ""}<th>ความแข็งแรง</th><th>เกณฑ์ที่ต้องขอปรับ (ค่าต่ำสุดที่ต้องได้)</th>${dv ? "<th>ปรับรวม</th>" : ""}</tr></thead><tbody>
       ${pr.table.map(r => `<tr class="${r.struct_ok ? "" : "left"}"><td class="num"><b>${nk(r.payload)} กก.</b>${r.tag ? `<br><small>${esc(r.tag)}</small>` : ""}</td>
         <td class="num">${r.cut_kg > 0 ? `${nk(r.cut_kg)} กก.<br><small>${f(r.cut_pct, 1)} %</small>` : "—"}</td>${tr ? `<td class="num">${nk(r.gross_kg)} กก.</td>` : ""}
         <td>${tag(r.struct_ok ? "pass" : "fail")} ${upct(r.struct_util)} %${r.struct_ok ? "" : `<br><small>${esc((r.struct_fails[0] || {}).label || "")} — ${esc((r.struct_fails[0] || {}).what || "")}</small>`}</td>
-        <td>${r.asks.length ? r.asks.map(askShort).join("<br>") : (r.struct_ok ? "ไม่ต้องขอปรับ" : "—")}</td></tr>`).join("")}</tbody></table>`;
+        <td>${r.asks.length ? r.asks.map(askShort).join("<br>") : (r.struct_ok ? "ไม่ต้องขอปรับ" : "—")}</td>${dv ? `<td class="num">${r.struct_ok && !r.asks.some(a => a.uplift) ? `${f(r.dev, 1)} %` : "—"}</td>` : ""}</tr>`).join("")}</tbody></table>`;
   }
   const PROP_NOTE = pr => `${pr.weighed ? "น้ำหนักอ้างอิงใบชั่งจริง" : "<b>น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่ชั่ง)</b> — ชั่งของจริงก่อนตกลงตัวเลขสุดท้าย"}
-    · เกณฑ์ความแข็งแรง (ความเค้น ระยะยุบ) ไม่เสนอให้ผ่อน · ทุกแถวมาจากการคำนวณไฟไนต์เอลิเมนต์ที่น้ำหนักบรรทุกนั้นจริง · ค่า "เสนอ" ปัดขึ้นให้มีเผื่อ`;
+    · เกณฑ์ความแข็งแรง (ความเค้น ระยะยุบ) ไม่เสนอให้ผ่อน · ทุกแถวมาจากการคำนวณไฟไนต์เอลิเมนต์ที่น้ำหนักบรรทุกนั้นจริง
+    · ค่าที่ขอปรับคือค่าต่ำสุดที่ทำให้ผ่าน ค่า "เสนอ" ปัดให้มีเผื่อน้อยที่สุด (น้ำหนักทีละ ${nk(pr.step_kg || 10)} กก. · ร้อยละทีละ ${pr.step_pct || 0.5})
+    · ขนาดการปรับรวม = ร้อยละที่ลดน้ำหนักบรรทุก + ร้อยละที่ขอปรับของแต่ละเกณฑ์ ใช้เทียบทางเลือกเท่านั้น`;
+  const propBall = pr => (pr.options.some(o => o.asks.some(a => a.key === "ball_min")) ? `<p class="prop-alt warn" data-prop-ball><b>คำเตือนเรื่องแรงกดลูกบอล:</b> แรงกดลูกบอลยิ่งต่ำ หางยิ่งส่ายง่ายเมื่อวิ่งเร็ว — การขอลดขีดล่างต้องให้วิศวกรและลูกค้ายืนยันก่อนตกลง${pr.axle_hint ? `<br><b>ทางที่ไม่ต้องขอปรับ:</b> ${esc(pr.axle_hint)}` : ""}</p>` : "");
+  const propRates = pr => ((pr.rates || []).length && pr.options.length ? `<p class="prop-alt" data-prop-rates><b>ลดน้ำหนักบรรทุกทุก 10 กก. ข้อที่ไม่ผ่านเปลี่ยนเท่าไร:</b> ${pr.rates.map(q => `${esc(q.what)} <b>${Math.abs(q.per10) < (q.unit === "%" ? 0.005 : 0.05) ? "ไม่เปลี่ยน" : `${q.per10 > 0 ? "+" : "−"}${nk(Math.abs(q.per10), q.unit === "%" ? 2 : 0)} ${q.unit}`}</b>`).join(" · ")}</p>` : "");
   // ในหน้าต่างผู้ช่วย: สรุปสั้นของทางเลือกที่แนะนำ + ปุ่มเปิดหน้าต่างข้อเสนอทางเลือก (รายละเอียดเต็มอยู่ที่นั่น)
   function propBrief(a) {
     const pr = a.proposal, o = pr.options[0];
     return `<div class="prop prop-brief" data-prop-brief><div class="prop-top"><div><h5>ข้อเสนอทางเลือก — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า</h5>
         <p>${o ? `มี ${pr.options.length} ทางเลือก · แนะนำ <b>ทางเลือก ${o.letter}: น้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.</b>${o.cut_kg > 0 ? ` (ลดจากเดิม ${nk(o.cut_kg)} กก. = ${o.cut_pct.toFixed(1)} %)` : " (เท่าเดิม)"}
-          · ${o.asks.length ? `ขอปรับเกณฑ์ ${o.asks.length} ข้อ: ${o.asks.map(askShort).join(" · ")}` : "ไม่ต้องขอปรับเกณฑ์ข้อใด"}`
+          · ${o.asks.length ? `ต้องปรับ/เปลี่ยน ${o.asks.length} ข้อ: ${o.asks.map(askShort).join(" · ")}` : "ไม่ต้องขอปรับเกณฑ์ข้อใด"}${o.dev == null || pr.options.length < 2 ? "" : (o.best || []).includes("ปรับรวมน้อยที่สุด") ? ` · <b>ปรับรวมน้อยที่สุด ${f(o.dev, 1)} %</b> ของค่าเดิม` : ` · ปรับรวม <b>${f(o.dev, 1)} %</b> ของค่าเดิม`}`
           : (pr.blocked || []).length ? "ยังเสนอทางเลือกไม่ได้ — แรงกดลูกบอลติดลบ ขอปรับเกณฑ์ไม่ได้ ต้องแก้ที่แบบก่อน"
           : "ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน"}</p></div>
         <div class="prop-acts"><button class="btn sm" data-prop-open>${icon("sheet")}เปิดข้อเสนอทางเลือก</button></div></div></div>`;
@@ -674,12 +710,15 @@ const FEA = (() => {
       <div class="prop-top"><div><h5>ข้อเสนอทางเลือก — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า</h5>
         <p>${esc(pr.design)} ที่น้ำหนักบรรทุกพิกัด <b>${nk(pr.rated)} กก.</b> ยังไม่ผ่าน ${n} ข้อ:</p></div></div>
       <ul class="prop-now">${propNow(pr)}</ul>
+      ${propSum(pr)}
       ${pr.options.length ? `<div class="prop-opts">${pr.options.map(o => propOpt(o, true)).join("")}</div>`
         : (pr.blocked || []).length ? `<div class="warnbar" data-prop-blocked><b>ยังเสนอทางเลือกไม่ได้ — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้</b>
             <ul>${pr.blocked.map(b => `<li>ที่น้ำหนักบรรทุก ${nk(b.payload)} กก.: ${b.asks.map(a => `${esc(a.what)} ${nk(a.value, 1)} %`).join(" · ")}</li>`).join("")}</ul>
-            ต้องแก้ที่แบบก่อน: ย้ายเพลา หรือจัดตำแหน่งของบรรทุก${pr.advised ? "" : " หรือกด <b>แก้แบบให้ผ่าน</b> ให้ผู้ช่วยแก้ แล้วเปิดข้อเสนอทางเลือกอีกครั้ง"}</div>`
+            ต้องแก้ที่แบบก่อน: ย้ายเพลา หรือจัดตำแหน่งของบรรทุก${pr.advised ? "" : " หรือกด <b>แก้แบบให้ผ่าน</b> ให้ผู้ช่วยแก้ แล้วเปิดข้อเสนอทางเลือกอีกครั้ง"}${pr.axle_hint ? `<p data-prop-axle>${esc(pr.axle_hint)}</p>` : ""}</div>`
         : `<div class="warnbar"><b>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน</b> — ต้องแก้โครงสร้างก่อน (เพิ่มขนาดเหล็กใน "สต็อกเหล็ก" หรือเปลี่ยนแบบ)</div>`}
       ${pr.tare_cut ? `<p class="prop-alt"><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b>${pr.fixed_design ? " — เหล็กโครงลดต่อไม่ได้แล้วโดยที่ความแข็งแรงยังผ่าน" : ""}</p>` : ""}
+      ${propBall(pr)}
+      ${propRates(pr)}
       ${pr.table.length > 1 ? `<h6>ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h6><div class="scroll">${propTable(pr)}</div>` : ""}
       <p class="note">${PROP_NOTE(pr)}</p></div>`;
   }
@@ -748,7 +787,7 @@ const FEA = (() => {
       st.prop = { proposal: r.proposal, spec, sig, fixed: null, adv: false }; done = true;
       const o = r.proposal.options[0];
       swDone(o ? `<b>ทางเลือกที่แนะนำ: น้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.</b>` : "<b>ต้องแก้โครงสร้างก่อน</b>", true);
-      log(`ข้อเสนอทางเลือก (${r.proposal.design}): ${r.proposal.options.length} ทาง` + (o ? ` · แนะนำน้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.` + (o.asks.length ? ` ขอปรับเกณฑ์ ${o.asks.length} ข้อ` : " ไม่ต้องขอปรับเกณฑ์") : " — ต้องแก้โครงสร้างก่อน"), o ? "o" : "w");
+      log(`ข้อเสนอทางเลือก (${r.proposal.design}): ${r.proposal.options.length} ทาง` + (o ? ` · แนะนำน้ำหนักบรรทุกพิกัด ${nk(o.payload)} กก.` + (o.asks.length ? ` ขอปรับเกณฑ์ ${o.asks.length} ข้อ` : " ไม่ต้องขอปรับเกณฑ์") + (o.dev == null ? "" : ` (ปรับรวม ${f(o.dev, 1)} % ของค่าเดิม)`) : " — ต้องแก้โครงสร้างก่อน"), o ? "o" : "w");
     });
     if (done && st.prop && st.prop.sig === propSig()) propShow();
     else if (done) toast("แบบบนจอเปลี่ยนระหว่างคำนวณ — กด \"ข้อเสนอทางเลือก\" อีกครั้งเพื่อคำนวณจากแบบล่าสุด", 6000);
@@ -793,6 +832,16 @@ const FEA = (() => {
       .prop-big{margin:6px 0 2px} .prop-big>b{font-size:24px} .prop-kv,.prop-ask,.prop-why{margin:3px 0}
       .prop-sug{border:1px solid #1667c7;color:#1667c7;border-radius:3px;padding:0 5px;font-size:11.5px;white-space:nowrap}
       .prop-why{color:#24704a} tr.left td{background:#f9e1df}
+      .prop-badge{display:inline-block;border:1px solid #1667c7;color:#1667c7;border-radius:10px;padding:0 7px;font-size:11px} .prop-badges{margin:4px 0 0}
+      .prop-tight{margin:3px 0;color:#8a5604} .prop-alt.warn{background:#fbefd9;border-left:5px solid #b06d06;padding:6px 10px}
+      .prop-rel{font-weight:700;white-space:nowrap} .prop-dev{margin:3px 0;font-weight:600} .prop-dev small{font-weight:400}
+      .prop-sum{margin:8px 0;break-inside:avoid} .prop-sum h6{display:block;font-size:12.5px;margin:0 0 4px} .prop-sum h6 small{font-weight:400}
+      .prop-sr{display:grid;grid-template-columns:26px 1fr 250px;gap:8px;align-items:center;margin:3px 0}
+      .prop-l.sm{width:22px;height:22px;font-size:12px} .prop-bar{display:flex;height:12px;background:#eef1f5;border:1px solid #c3cad3}
+      .prop-bar i,.prop-leg i{display:block;height:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .prop-bar i.cut,.prop-leg i.cut{background:#1667c7} .prop-bar i.ask,.prop-leg i.ask{background:#b06d06} .prop-bar i.hard,.prop-leg i.hard{background:#b3261e}
+      .prop-bar i+i{border-left:1px solid #fff} .prop-leg{display:flex;gap:14px;margin:4px 0 0 34px;font-size:11.5px;color:#55606c}
+      .prop-leg span{display:inline-flex;align-items:center;gap:5px} .prop-leg i{display:inline-block;width:12px;height:10px}
       .sign{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:44px} .sign div{border-top:1px solid #16202a;padding-top:4px;text-align:center}
       @media print{body{margin:0} .noprint{display:none} tr{break-inside:avoid}}</style></head><body>
       <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
@@ -803,8 +852,11 @@ const FEA = (() => {
       <h2>1. สถานะปัจจุบัน — น้ำหนักบรรทุกพิกัด ${nk(pr.rated)} กก.</h2>
       <p>${a.fixed ? `ผู้ช่วยแก้แบบด้วยเหล็กในสต็อกแล้ว ${a.fixed.n} ข้อ (รายการไม่ผ่าน ${a.fixed.before} → ${a.fixed.after}) ` : ""}ยังไม่ผ่าน ${pr.now.struct_fails.length + pr.now.asks.length} ข้อ:</p><ul>${propNow(pr)}</ul>
       <h2>2. ทางเลือก</h2>
-      ${pr.options.length ? pr.options.map(o => propOpt(o, false)).join("") : (pr.blocked || []).length ? "<p><b>ยังเสนอทางเลือกไม่ได้</b> — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้ ต้องแก้ที่แบบก่อน (ย้ายเพลา หรือจัดตำแหน่งของบรรทุก)</p>" : "<p>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน</p>"}
+      ${propSum(pr)}
+      ${pr.options.length ? pr.options.map(o => propOpt(o, false)).join("") : (pr.blocked || []).length ? "<p><b>ยังเสนอทางเลือกไม่ได้</b> — แรงกดลูกบอลแทบไม่มีหรือติดลบ (หัวลากถูกยกขึ้น) ซึ่งขอปรับเกณฑ์ไม่ได้ ต้องแก้ที่แบบก่อน (ย้ายเพลา หรือจัดตำแหน่งของบรรทุก)</p>" + (pr.axle_hint ? `<p>${esc(pr.axle_hint)}</p>` : "") : "<p>ลดน้ำหนักบรรทุกหรือปรับข้อกำหนดน้ำหนักอย่างเดียวไม่ทำให้ความแข็งแรงผ่าน — ต้องแก้โครงสร้างก่อน</p>"}
       ${pr.tare_cut ? `<p><b>ทางที่ไม่ต้องขอปรับเกณฑ์น้ำหนักหางเปล่า:</b> ลดน้ำหนักส่วนประกอบบนโครง (ตู้ อุปกรณ์ ส่วนที่ไม่ใช่โครงรับแรง) ลงอย่างน้อย <b>${nk(pr.tare_cut)} กก.</b></p>` : ""}
+      ${propBall(pr)}
+      ${propRates(pr)}
       ${pr.table.length > 1 ? `<h2>3. ตารางเทียบ: บรรทุกเท่าไร ต้องขอปรับเกณฑ์อะไรบ้าง</h2>${propTable(pr)}` : ""}
       <h2>${pr.table.length > 1 ? 4 : 3}. ผลการพิจารณา</h2>
       ${pr.options.length ? `<p>ทางเลือกที่ตกลง: ☐ ${pr.options.map(o => `ทางเลือก ${o.letter}`).join(" ☐ ")} ☐ อื่น ๆ ...............................................................</p>
@@ -832,6 +884,9 @@ const FEA = (() => {
         <div><small>รายการไม่ผ่าน</small><b>${b.fails} → ${af.fails}</b></div>
         <div><small>น้ำหนักโครง</small><b>${n0(b.body_kg)} → ${n0(af.body_kg)} กก.</b><small>${dk >= 0 ? "+" : ""}${n0(dk)} กก.</small></div>
         <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? f(b.min_sf, 2) : "—"} → ${af.min_sf ? f(af.min_sf, 2) : "—"}</b></div></div>`;
+    // รุ่น 2.20: ผู้ช่วยตรวจย้อนแล้วถอดเหล็กที่เพิ่มเกินจำเป็นออก · ปริมาณงานของช่าง (ชิ้น · รอยเชื่อมตลอดแนว)
+    const po = a.polish || {}, wk = a.work || {};
+    if (a.changes.length && (po.n || wk.pieces)) h += `<p class="note fx-ref" data-adv-work>${po.n ? `<b>ตรวจย้อนแล้ว:</b> ถอดเหล็กที่เพิ่มเกินจำเป็นออก ${po.n} รายการ (เบาลงราว ${n0(po.kg)} กก.) — รายการด้านล่างคือเท่าที่จำเป็น${wk.pieces ? " · " : ""}` : ""}${wk.pieces ? `<b>งานของช่าง:</b> เหล็กใหม่ ${wk.pieces} ชิ้น รวมราว ${n0(wk.total_kg)} กก.${wk.weld_m ? ` · รอยเชื่อมตลอดแนวของชิ้นเสริมราว ${f(wk.weld_m, 1)} ม.` : ""}` : ""}</p>`;
     if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4>
       <p class="note fx-ref">ระยะตามยาวทุกค่า <b>วัดจากขอบหน้าของพื้น (ด้าน${st.spec && st.spec.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย</b> หน่วย มม. — ตรงกับช่องในฟอร์มและใบสั่งงานช่าง</p>
       <ol class="fixes">${a.changes.map(x => fixCard(x, a)).join("")}</ol>`;
@@ -1485,6 +1540,7 @@ const FEA = (() => {
     st.spec.assumed = (st.spec.assumed || []).filter(a => a.t !== q.text);
     if (!st.spec.assumed.length) delete st.spec.assumed;
     r.example = (st.spec.assumed || []).some(a => a.k === "example");
+    if (r.ready) r.ready.items = (r.ready.items || []).filter(i => !(i.k === "assumed" && i.text === q.text) && !(i.k === "example" && !r.example));
     r.saved = false; st.touched = true; keep(); renderDocs();
     log(`ยืนยันค่าตั้งต้นแล้ว: ${q.text}`, "o");
   }
@@ -1652,6 +1708,7 @@ const FEA = (() => {
       fld("ชื่อแบบ", T("name"))
       + fld("ลูกค้า (ขึ้นในรายงาน)", T("customer", "เว้นว่างได้")) + fld("เลขที่งาน / SO", T("so_no", "เว้นว่างได้"))
       + fld("ผู้คำนวณ", T("by", "ชื่อผู้กรอกและตรวจค่า"))
+      + fld("สถานะงาน", `<select data-p="stage" data-t="txt"><option value="">— ยังไม่ระบุ —</option>${Object.entries(STAGE).map(([k_, t_]) => `<option value="${k_}" ${s.stage === k_ ? "selected" : ""}>${t_}</option>`).join("")}</select>`)
       + fld("ความยาวพื้น", N("L", "mm", 10)) + fld("ความกว้างพื้น", N("W", "mm", 10))
       + fld("น้ำหนักบรรทุกพิกัด", N("payload_kg", "kg", 50))
       + (k !== "trailer" ? fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10)) + fld("วางน้ำหนักนี้ที่", XA("extra_at", k === "dump" ? "floor" : "ring"))
@@ -1835,7 +1892,7 @@ const FEA = (() => {
           return;
         }
         setp(s, p, el.value.trim());
-      } else if (["customer", "so_no", "by"].includes(p)) { const v = el.value.trim(); if (v) s[p] = v; else delete s[p]; }
+      } else if (["customer", "so_no", "by", "stage"].includes(p)) { const v = el.value.trim(); if (v) s[p] = v; else delete s[p]; }
       else setp(s, p, el.value);
     });
     if (pitchEmpty && !(s.cross.x && s.cross.x.length)) errs.push([pitchEmpty, "ใส่ระยะห่างคานขวาง หรือกรอกรายการตำแหน่งด้านบน"]);
@@ -2812,12 +2869,107 @@ const FEA = (() => {
     }).join("")}</tbody></table></div>`;
   }
 
+  // ---------------------------------------------------------------- การ์ดสถานะงาน (2.20)
+  // "งานนี้ส่งวิศวกรรับรองเพื่อสั่งผลิตได้หรือยัง — ถ้ายัง ต้องทำอะไรต่อ" · รายการมาจากเซิร์ฟเวอร์ (service.fea_ready)
+  // คำตัดสินคิดจากรายการเท่านั้น หน้าจอจึงคิดซ้ำได้ทันทีเมื่อผู้ใช้ตอบเรื่องค้าง โดยไม่ต้องวิเคราะห์ใหม่
+  const stageOf = () => (st.spec && STAGE[st.spec.stage] ? st.spec.stage : null);
+  const RDY_EST = { k: "est", sev: "note", act: "", p: [], text: "น้ำหนักเป็นค่าประมาณจากโมเดล (ยังไม่มีของให้ชั่ง) — ชั่งคันแรกแล้วเทียบอีกครั้ง" };
+  const RDY_WEIGH = { k: "weigh", sev: "open", act: "meas", p: [], text: "คันนี้ผลิตแล้วแต่น้ำหนักยังเป็นค่าประมาณ — ชั่งคันจริงแล้วบันทึกในผลวัดจริง" };
+  function readyNow(r) {
+    const rd = r && r.ready;
+    if (!rd) return null;
+    const stage = stageOf();
+    let items = (rd.items || []).filter(i => !(i.k === "stage" && stage))
+      .map(i => i.k === "est" && stage === "built" ? RDY_WEIGH : i.k === "weigh" && stage !== "built" ? RDY_EST : i);
+    const saved = r.saved && st.id && !st.dirty;
+    if (st.dirty) items = [{ k: "dirty", sev: "open", act: "run", p: [], text: "แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่ — รายการด้านล่างเป็นผลของค่าก่อนแก้" }, ...items];
+    else if (!saved) items = [...items, { k: "save", sev: "open", act: "save", p: [],
+      text: st.id ? `ผลบนจอนี้ยังไม่ได้บันทึก (ฉบับล่าสุดในทะเบียนคือ ${r.report_no})` : "ผลนี้ยังไม่ได้บันทึก จึงยังไม่มีเลขรายงาน" }];
+    const sev = new Set(items.map(i => i.sev));
+    const state = sev.has("nodata") ? "nodata" : sev.has("block") ? "fail" : sev.has("open") ? "open" : "pass";
+    return { ...rd, items, state, stage };
+  }
+  const fixBtn = stage => stage === "built" ? ["retro", "หาทางเสริมให้ผ่าน"] : stage === "new" ? ["adv", "หาทางแก้ให้"] : null;
+  const RDY_BTN = { prop: ["prop", "ลดพิกัด / ขอปรับเกณฑ์"], edit: ["edit", "แก้ค่า"], meas: ["meas", "บันทึกผลวัดจริง"],
+                    save: ["save", "บันทึกและออกเลขรายงาน"], run: ["run", "วิเคราะห์ใหม่"] };
+  const RDY_STAGE = cls => Object.entries(STAGE).map(([k, t]) => `<button class="btn ${cls}" data-rdy-stage="${k}">${t}</button>`).join("");
+  function readyHtml(r) {
+    const rd = readyNow(r);
+    if (!rd) return "";
+    const built = rd.stage === "built", cnt = k => rd.items.filter(i => i.sev === k).length;
+    const nb = cnt("block"), no = cnt("open"), dis = st.busy || st.work ? "disabled" : "";
+    const head = rd.state === "nodata" ? "ยังตอบไม่ได้ — ยังเป็นค่าตัวอย่างของโปรแกรม"
+      : rd.state === "fail" ? (built ? "คันนี้ยังไม่ผ่านการคำนวณที่พิกัดนี้ — ต้องเสริม หรือลดพิกัด" : `ยังสั่งผลิตไม่ได้ — ไม่ผ่าน ${nb} เรื่อง`) + (no ? ` · เรื่องค้าง ${no} เรื่อง` : "")
+      : rd.state === "open" ? `ผ่านการคำนวณ — ยังเหลือเรื่องค้าง ${no} เรื่อง`
+      : built ? "โครงเหล็กผ่านการคำนวณ — ส่งวิศวกรตรวจคันจริงและรับรอง" : "ผ่านการคำนวณครบทุกข้อ — ส่งวิศวกรรับรองก่อนสั่งผลิต";
+    const big = ([a, t]) => `<button class="btn" data-fea="${a}" ${dis}>${t} ▶</button>`;
+    const fx = fixBtn(rd.stage);
+    let prim, alt = "";
+    if (st.dirty) prim = big(RDY_BTN.run);
+    else if (rd.state === "nodata") prim = big(["edit", "กรอกค่าจริง"]);
+    else if (rd.state === "fail") {
+      const b = rd.items.find(i => i.sev === "block");
+      if (b.act === "prop") prim = big(RDY_BTN.prop);
+      else {
+        prim = fx ? big(fx) : `<span class="rdy-ask">งานนี้ผลิตไปแล้วหรือยัง</span> ${RDY_STAGE("")}`;
+        alt = `<span class="rdy-alt">ทางอื่น: <button class="btn sm ghost" data-fea="prop" ${dis}>ลดพิกัด / ขอปรับเกณฑ์</button></span>`;
+      }
+    } else if (rd.state === "open") {
+      // เรื่อง "เฉียดเกณฑ์" เป็นเรื่องที่วิศวกรพิจารณา ไม่มีปุ่มให้กดแก้ — ปุ่มหลักไปที่เรื่องค้างที่ทำต่อได้ก่อน
+      const o = rd.items.find(i => i.sev === "open" && i.act !== "see");
+      prim = !o ? big(["report", "พิมพ์รายงานให้วิศวกรพิจารณา"])
+        : o.act === "stage" ? `<span class="rdy-ask">งานนี้ผลิตไปแล้วหรือยัง</span> ${RDY_STAGE("")}`
+        : o.act === "editat" ? `<button class="btn" data-fea-fix="${esc(o.p[0] || "")}">แก้ค่า: ${esc(o.text.split(" — ")[0].slice(0, 46))} ▶</button>`
+        : big(RDY_BTN[o.act] || RDY_BTN.edit);
+    } else prim = big(["report", "พิมพ์รายงานให้วิศวกรรับรอง"]);
+    const pend = r.pending || [];
+    const btns = i => {
+      let h = "";
+      if (i.case) h += `<button class="btn sm ghost" data-fea-pick="${esc(i.case)}">ดูบนภาพ</button>`;
+      if (i.act === "editat" && i.p[0]) h += `<button class="btn sm ghost" data-fea-fix="${esc(i.p[0])}">แก้ค่า</button>`;
+      if (i.k === "assumed") { const n = pend.findIndex(q => q.key === "assumed" && q.text === i.text);
+        if (n >= 0) h += `<button class="btn sm ghost" data-fea-pend="${n}" title="ยืนยันว่าค่าตั้งต้นนี้ตรงกับของจริงแล้ว">ค่านี้ถูกแล้ว</button>`; }
+      if (i.act === "stage") h += RDY_STAGE("sm ghost");
+      if (i.act === "fix" && fx) h += `<button class="btn sm ghost" data-fea="${fx[0]}" ${dis}>${fx[1]}</button>`;
+      if (RDY_BTN[i.act]) h += `<button class="btn sm ghost" data-fea="${RDY_BTN[i.act][0]}" ${dis}>${RDY_BTN[i.act][1]}</button>`;
+      return h ? `<span class="pend-btns">${h}</span>` : "";
+    };
+    const SV = { nodata: ["i", "ค่าตัวอย่าง"], block: ["✕", "ขวาง"], open: ["!", "ค้าง"], note: ["·", "หมายเหตุ"] };
+    const li = rd.items.map(i => `<li class="rdy-${i.sev}" data-rdy-k="${esc(i.k)}"><span class="rdy-ic" title="${SV[i.sev][1]}">${SV[i.sev][0]}</span><span>${esc(i.text)} ${btns(i)}</span></li>`).join("");
+    const crit = (rd.criteria || []).map(c => `<tr class="${c.changed ? "chg" : ""}"><td>${esc(c.name)}</td><td class="num">${esc(c.value)}</td><td class="num">${esc(c.default || "—")}</td><td>${esc(c.origin)}${c.note ? `<br><small>${esc(c.note)}</small>` : ""}</td><td>${esc(c.status)}</td></tr>`).join("");
+    return `<div class="rdy ${rd.state}" data-rdy="${rd.state}">
+      <div class="rdy-head"><span class="rdy-mark">${{ nodata: "i", fail: "✕", open: "!", pass: "✓" }[rd.state]}</span>
+        <div><b data-rdy-head>${head}</b><small>${KIND[r.kind]}${st.spec.so_no ? ` · SO ${esc(st.spec.so_no)}` : ""} · สถานะงาน: <span data-rdy-stage-now>${rd.stage ? STAGE[rd.stage] : "ยังไม่ได้ระบุ"}</span>${rd.stage ? ` <a href="#" data-rdy-stage="">เปลี่ยน</a>` : ""}</small></div></div>
+      ${li ? `<ul class="rdy-list">${li}</ul>` : ""}
+      <div class="rdy-act" data-rdy-act>${prim}${alt}</div>
+      <div class="rdy-foot"><span data-rdy-basis>${esc(rd.basis || "")}</span>
+        <details class="rdy-crit"><summary>ดูเกณฑ์ที่ใช้ตัดสิน และที่มาของแต่ละข้อ</summary>
+          <div class="scroll"><table class="fea-tbl"><thead><tr><th>เกณฑ์</th><th class="num">ค่าของงานนี้</th><th class="num">ค่าตั้งต้น</th><th>ที่มา</th><th>สถานะ</th></tr></thead><tbody>${crit}</tbody></table></div>
+          <p class="note">ที่มามีสี่ชั้น: ข้อกำหนดลูกค้า · ค่าอ้างอิงยืมจากมาตรฐานอื่น (ไม่ได้รับรองตามมาตรฐาน) · ผลทดสอบของโรงงาน · ดุลยพินิจวิศวกร รอพิสูจน์ — แถวพื้นเหลือง = แก้ต่างจากค่าตั้งต้น · แก้เกณฑ์ได้ในฟอร์ม หัวข้อ "เกณฑ์ตัดสิน" (เป็นงานของวิศวกร)</p></details>
+        <span data-rdy-unchecked><b>${esc(rd.unchecked || "")}</b> · ${esc(rd.scope || "")}</span></div></div>`;
+  }
+  // ตอบสถานะงานบนการ์ด: ตัวเลขไม่เปลี่ยน จึงไม่ต้องวิเคราะห์ใหม่ แต่เป็นส่วนหนึ่งของฉบับ ต้องบันทึกใหม่
+  function setStage(v) {
+    if (!st.spec) return;
+    if (STAGE[v]) st.spec.stage = v; else delete st.spec.stage;
+    if (st.res) { if (st.res.spec) { if (STAGE[v]) st.res.spec.stage = v; else delete st.res.spec.stage; } st.res.saved = false; }
+    st.touched = true; keep(); renderDocs();
+    log(STAGE[v] ? `สถานะงาน: ${STAGE[v]}` : "ล้างสถานะงาน — เลือกใหม่บนการ์ด", "o");
+  }
+  // ปุ่ม "หาทางแก้ให้" บนคำตอบที่ไม่ผ่าน: เลือกวิธีตามสถานะงาน ถ้ายังไม่ตอบ ให้ตอบก่อน
+  function fixGo() {
+    const s = stageOf();
+    if (s) return advise(s === "built" ? "retrofit" : "redesign");
+    showView("[data-rdy]"); toast("ตอบบนการ์ดด้านบนก่อนว่า งานนี้ผลิตไปแล้วหรือยัง — โปรแกรมจะเลือกวิธีแก้ให้ถูก", 6000);
+  }
+
   const QIC = { pass: "✓", marginal: "!", fail: "✕", info: "i" };
   function answersHtml(r) {
     if (!r.answers || !r.answers.length) return "";
     return `<div class="qa">${r.answers.map(a => `<div class="qa-item ${tagc(a.status)} ${a.case && a.case === st.view.case ? "here" : ""}" ${a.case ? `data-fea-pick="${a.case}" title="คลิกเพื่อดูกรณีนี้บนภาพ"` : ""}>
       <span class="qa-ic">${QIC[a.status] || "i"}</span><div><b>${esc(a.q)}</b><p>${esc(a.a)}</p>${a.detail ? `<small>${esc(a.detail)}</small>` : ""}
-      ${a.case ? `<em class="qa-see">${a.case === st.view.case ? "กำลังแสดงบนภาพ" : "คลิกเพื่อดูบนภาพ"}</em>` : ""}</div></div>`).join("")}</div>`;
+      ${a.case ? `<em class="qa-see">${a.case === st.view.case ? "กำลังแสดงบนภาพ" : "คลิกเพื่อดูบนภาพ"}</em>` : ""}
+      ${a.status === "fail" && r.ready ? `<span class="qa-btns">${a.key !== "weight" || (r.kind === "trailer" && a.detail && a.detail.includes("ลูกบอล")) ? `<button class="btn sm" data-qa-act="fix">${(fixBtn(stageOf()) || ["", "หาทางแก้ให้"])[1]}</button>` : ""}<button class="btn sm ghost" data-qa-act="prop">ลดพิกัด / ขอปรับเกณฑ์</button></span>` : ""}</div></div>`).join("")}</div>`;
   }
 
   function assistHtml(r) {
@@ -2918,18 +3070,19 @@ const FEA = (() => {
     const head = `<div class="pg-head"><div><h2>${esc(r.name)} ${tag(r.status)}${pend.length && r.status !== "fail" ? ` <span class="tag warn" title="ผลนี้ยังไม่ใช่คำตอบสุดท้าย ดูรายการด้านล่าง">ยังตรวจไม่ครบ ${pend.length} ข้อ</span>` : ""}${st.dirty ? ` <span class="tag warn">แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่</span>` : ""}</h2>
       <p>${s.customer ? `ลูกค้า ${esc(s.customer)} · ` : ""}${KIND[r.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก. · ${repTxt}</p>
       <p class="sub">${n0(r.model.nodes)} จุดต่อ · ${n0(r.model.dof)} องศาอิสระ · Mesh ${r.model.mesh} มม. · ${r.seconds} วินาที</p></div>${btns}</div>`;
-    const pendHtml = (r.example ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
+    const card = !!r.ready;
+    const pendHtml = (r.example && !card ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
-      + (r.mesh_note ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
+      + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
       + (r.weld_mesh_note ? `<div class="warnbar">${esc(r.weld_mesh_note)}</div>` : "")
       + (r.chassis_note ? `<div class="warnbar"><b>${esc(r.chassis_note)}</b></div>` : "")
       + (r.box_note ? `<div class="${r.box && r.box.calibrated ? "infobar" : "warnbar"}" data-box-note><b>${esc(r.box_note)}</b></div>` : "")
       + ((r.assumptions || []).length ? `<div class="cmd-note asm-list" data-fea-asm><b>สมมติฐานในการคำนวณ (ปรับให้ตรงของจริงได้เมื่อวัดหรือตรวจแบบแล้ว):</b>
         <ul>${r.assumptions.map(a => `<li>${esc(a.t)}</li>`).join("")}</ul></div>` : "")
-      + (offs.length ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
+      + (offs.length && !card ? `<div class="failbar"><b>คำนวณด้วยเหล็ก ${esc(offs.join(", "))} ซึ่งไม่มีในสต็อก</b> — ผลนี้ใช้ได้เมื่อสั่งเหล็กเกรดนี้มาผลิตจริงเท่านั้น
         ถ้าจะผลิตด้วยเหล็กในสต็อก (${esc(st.grades.join(", "))}) ให้กด <b>แก้ค่า</b> เปลี่ยนวัสดุแล้ววิเคราะห์ใหม่ · ซื้อเกรดนี้เป็นประจำ: เพิ่มใน "สต็อกเหล็ก"</div>` : "")
-      + (pend.length ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>
+      + (pend.length && !card ? `<div class="warnbar pend"><b>ยังตรวจไม่ครบ ${pend.length} ข้อ — ${r.status === "fail" ? "นอกจากรายการที่ไม่ผ่าน ยังมีค่าที่ต้องตรวจ" : `ผล "${STL[r.status]}" นี้ยังไม่ใช่คำตอบสุดท้าย`}</b>
         <ul>${pend.map((q, i) => `<li>${esc(q.text)} <span class="pend-btns">${q.p && q.p.length ? `<button class="btn sm ghost" data-fea-fix="${esc(q.p[0])}">แก้ค่า</button>` : ""}${q.key === "assumed" ? `<button class="btn sm ghost" data-fea-pend="${i}" title="ยืนยันว่าค่าตั้งต้นนี้ตรงกับของจริงแล้ว">ค่านี้ถูกแล้ว</button>` : ""}</span></li>`).join("")}</ul></div>` : "");
     const stats = `<div class="stats">
       <div class="stat ${r.status}"><b style="font-family:var(--sans)">${STL[r.status]}</b><small>${w ? `${esc(w.label)}: ${esc(w.what)} ${upct(w.util)} % ของเกณฑ์` : "ผลรวม"}</small></div>
@@ -3001,7 +3154,7 @@ const FEA = (() => {
         · แผ่นพื้นที่ยุบมากกว่าราว 0.3 เท่าความหนา มีแรงดึงในแผ่นช่วยรับ: แสดงช่วงค่าที่คาดว่าจะวัดได้จริง (ตัดสินที่ค่าบน) คู่กับค่าเชิงเส้น (ปลอดภัยไว้ก่อน)
         · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
     // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
-    return head + impHtml() + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
+    return head + impHtml() + readyHtml(r) + `<div class="fea-top"><div class="fea-ans">${pendHtml}${answersHtml(r)}</div>${view}<div class="fea-side">${side}</div></div>`
       + balHtml(r) + assistHtml(r) + stats + over;
   }
 
@@ -3070,7 +3223,7 @@ const FEA = (() => {
   function workHtml(a) {
     const w = a.work;
     if (!w || !(w.rows.length || w.moves.length)) return "";
-    return `<details class="work" open><summary>รายการตัดเหล็กและตำแหน่ง สำหรับส่งช่าง — ${w.rows.length} รายการ รวมราว ${n0(w.total_kg)} กก.</summary>
+    return `<details class="work" open><summary>รายการตัดเหล็กและตำแหน่ง สำหรับส่งช่าง — ${w.rows.length} รายการ รวมราว ${n0(w.total_kg)} กก.${w.pieces ? ` · ${w.pieces} ชิ้น` : ""}${w.weld_m ? ` · เชื่อมตลอดแนวราว ${f(w.weld_m, 1)} ม.` : ""}</summary>
       <div class="scroll">${workTable(w)}</div><p class="note">${WORK_NOTE}</p>
       <button class="btn ghost" data-fea="workprint">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button></details>`;
   }
@@ -3109,7 +3262,7 @@ const FEA = (() => {
           <td><b>${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</b>${(d.where || []).length ? `<ul style="margin:3px 0 0;padding-left:16px">${d.where.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
           ${d.draw && d.draw.type === "section" ? `<div style="max-width:300px">${skDraw(d.draw)}</div>` : ""}</td><td>${esc(d.check || "")}</td></tr>
           ${d.draw && d.draw.type === "axle" ? `<tr><td></td><td colspan="3"><small>รูปข้อ ${i + 1} — มองจากด้านข้าง (หน่วย มม.)</small>${skDraw(d.draw)}</td></tr>` : ""}`; }).join("")}</table>
-      <h2>2. รายการตัดเหล็ก (รวมราว ${n0(w.total_kg)} กก.)</h2>${workTable(w)}<p class="note">${WORK_NOTE}</p>
+      <h2>2. รายการตัดเหล็ก (รวมราว ${n0(w.total_kg)} กก.${w.pieces ? ` · ${w.pieces} ชิ้น` : ""}${w.weld_m ? ` · รอยเชื่อมตลอดแนวราว ${f(w.weld_m, 1)} ม. (สองข้างของชิ้นเสริม ไม่รวมรอยเชื่อมปลายชิ้น)` : ""})</h2>${workTable(w)}<p class="note">${WORK_NOTE}</p>
       <h2>3. ผังตำแหน่งคานขวาง (มองจากด้านบน ระยะจากหน้า มม.)</h2>${svg}
       <p class="note">เส้นตั้ง = คานขวาง ${p.cross.length} เส้น${p.new.length ? ` · <b style="color:#b3261e">เส้นประสีแดง = คานที่ต้องเพิ่ม ${p.new.length} เส้น</b>` : ""} · เส้นนอนหนา = คานยาว</p>
       <h2>4. ข้อกำหนดงานเชื่อม</h2><p>ชิ้นเสริมต้องเชื่อมตลอดแนวทั้งสองข้างให้เป็นเนื้อเดียวกับชิ้นเดิม · ขัดสีและสนิมออกก่อนเชื่อม · ใช้เหล็กตามขนาดและความหนาในตารางเท่านั้น
@@ -3201,6 +3354,8 @@ const FEA = (() => {
                    ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
+    $$("[data-rdy-stage]", pg).forEach(b => b.onclick = e => { e.preventDefault(); setStage(b.dataset.rdyStage); });
+    $$("[data-qa-act]", pg).forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.qaAct === "fix") fixGo(); else propOpen(); });
     $$("[data-bal-case]", pg).forEach(b => b.onclick = () => { st.view.bal = { k: b.dataset.balCase, at: st.view.case }; renderDocs(); });
     $$("[data-bal-axle]", pg).forEach(b => b.onclick = () => balAxle(+b.dataset.balAxle));
     $$("[data-bal-go]", pg).forEach(b => b.onclick = () => showView("[data-bal]"));

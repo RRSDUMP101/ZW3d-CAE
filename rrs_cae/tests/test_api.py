@@ -322,6 +322,18 @@ try:
        and "ยังตรวจไม่ครบ" in rep and "น้ำหนักลงเพลา" in rep)
     same = long_post("/api/fea/run", {"id": fr["id"], "spec": fr["spec"], "detail": False})
     ok("วิเคราะห์ซ้ำค่าเดิมโดยไม่บันทึก: ยังตรงกับฉบับเดิม", same["saved"] is True and same["report_no"] == fr["report_no"])
+    # ---- การ์ดสถานะงาน (2.20): มากับผลทุกครั้ง · ไม่ทำให้ฉบับที่บันทึกไว้กลายเป็นยังไม่บันทึก · สถานะงานเป็นส่วนหนึ่งของฉบับ
+    rdy = same.get("ready") or {}
+    ok("ผลวิเคราะห์มีการ์ดสถานะงาน: คำตัดสิน รายการ ที่มาของเกณฑ์ และสิ่งที่ไม่ได้ตรวจ",
+       rdy.get("state") in ("nodata", "fail", "open", "pass") and isinstance(rdy.get("items"), list) and rdy.get("stage") is None
+       and any(i["k"] == "stage" and i["sev"] == "open" for i in rdy["items"]) and rdy["basis"].startswith("ตัดสินด้วย: ")
+       and "รอยเชื่อม" in rdy["unchecked"] and len(rdy["criteria"]) >= 5, str(rdy.get("state")))
+    ok("แบบตั้งต้นจากเซิร์ฟเวอร์ไม่มีสถานะงาน (โปรแกรมไม่เดาให้)",
+       all("stage" not in call(f"/api/fea/defaults?kind={k}")["spec"] for k in ("dump", "flat", "trailer")))
+    stg = long_post("/api/fea/run", {"id": fr["id"], "spec": {**fr["spec"], "stage": "built"}, "detail": False})
+    ok("ตอบสถานะงานบนงานที่บันทึกแล้ว: ตัวเลขเดิม แต่ต้องบันทึกเป็นฉบับใหม่ (สถานะงานอยู่ในฉบับและรายงาน)",
+       stg["saved"] is False and stg["spec"]["stage"] == "built" and stg["ready"]["stage"] == "built"
+       and not any(i["k"] == "stage" for i in stg["ready"]["items"]) and stg["status"] == same["status"])
     chg = long_post("/api/fea/run", {"id": fr["id"], "spec": {**fr["spec"], "payload_kg": 900}, "detail": False})
     ok("แก้ค่าแล้วยังไม่บันทึก: บอกว่าไม่ตรงกับฉบับในทะเบียน และเลขที่เป็นของฉบับที่เก็บจริง",
        chg["saved"] is False and chg["id"] == fr["id"] and chg["report_no"] == fr["report_no"], chg["report_no"])
