@@ -1980,7 +1980,7 @@ _st = next(c for c in _fr["cases"] if c["key"] == "static")
 ok("ระยะยุบสูงสุด: มีช่วง [ยึดแน่น, เลื่อนได้] ที่จุดเดียวกัน ค่าบน = ค่าที่ใช้ตัดสิน",
    _st.get("max_dz_range") and min(_st["max_dz_range"]) < 0.8 * _st["max_dz"] and abs(max(_st["max_dz_range"]) - _st["max_dz"]) < 1e-6,
    str(_st.get("max_dz_range")))
-ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ == "2.20")
+ok("ผลมีเลขรุ่นโปรแกรม (รายงานของผลรุ่นเก่ารู้ได้)", _fr.get("program_version") == __import__("rrs_cae").__version__ and bool(_fr.get("program_version")))
 _rh = rp.html(_fr, {"rev": 1, "latest": 1})
 ok("รายงาน 2.12: ข้อจำกัดไม่บอกว่ามุมฉาก/จุดรองรับแข็งเกร็งแล้ว และบอกรัศมีมุมกับจุดรองรับที่ใช้จริง",
    "มุมฉากไม่มีรัศมีพับ" not in _rh and "รัศมีมุม" in _rh and "จุดรองรับ:" in _rh and "รุ่นก่อน 2.12" not in _rh)
