@@ -959,3 +959,8 @@ a{color:var(--accent)}
 .rdy-crit tr.chg td{background:var(--amber-soft)}
 .rdy-crit small{color:var(--ink-2)}
 .qa-btns{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+
+/* ข้อเสนอแนะเรื่องน้ำหนักในหน้าต่างผู้ช่วย (รุ่น 2.26) */
+.adv-weight .infobar ul{margin:4px 0 6px 18px;padding:0}
+.adv-weight .infobar .btn,.adv-weight .warnbar .btn{margin-top:4px}
+.adv-weight .warnbar ul{margin:0 0 4px 18px;padding:0}

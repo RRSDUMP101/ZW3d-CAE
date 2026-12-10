@@ -346,7 +346,7 @@ ok("หางลาก: หลังแก้ แรงกดลูกบอล�
 fb = tadv["fallback"]
 ok("หางลาก: น้ำหนักเปล่าเกินเกณฑ์ บอกตรง ๆ พร้อมน้ำหนักบรรทุกที่ผ่านได้จริง",
    tadv["after"]["status"] == "fail" and fb and 2000 < fb["payload_max"] < 3200
-   and any("หางเปล่า" in q["what"] for q in fb["fixed"]) and any("หางเปล่า" in n for n in tadv["notes"]),
+   and any("หางเปล่า" in q["what"] for q in fb["fixed"]) and any("หางเปล่า" in n for n in tadv["rule_notes"]),
    str(fb and fb["payload_max"]))
 ok("หางลาก: คานยาว 5.7 ม. ไม่เสนอชิ้นพับ (ยาวเกินเครื่องพับ) ใช้ท่อในสต็อก",
    from_stock(tadv["spec"], body.normalize({"kind": "trailer"}))
@@ -2400,7 +2400,7 @@ ok("ย้ายเพลา: ผลบอกแรงกดลูกบอล�
    len(axle["steps"]) == 3 and all(q["value"][0] < 10.0 <= q["value"][1] <= 15.0 for q in axle["steps"]),
    str([(q["id"], q["value"]) for q in axle["steps"]]))
 _tr = assist.advise({"kind": "trailer", "mesh": 120}, mode="retrofit", max_runs=10)
-_bn = [n for n in _tr["notes"] if "ลูกบอล" in n]
+_bn = [n for n in _tr["notes"] + _tr["rule_notes"] if "ลูกบอล" in n]
 _rax = next((c for c in _tr["changes"] if c["part"] == "ตำแหน่งชุดเพลา"), None)
 _rr = assist.axle_range(_tr["spec"], body.analyze(_tr["spec"], detail=False, bounds=False))
 ok("เสริมของที่ผลิตแล้ว (หางลาก) รุ่น 2.16: ย้ายเพลาได้ · ตำแหน่งใหม่อยู่ในช่วงที่แรงกดลูกบอลผ่านทุกกรณี ไม่เหลือบันทึกค้าง",
@@ -2729,6 +2729,36 @@ _f2 = assist.advise({"kind": "flat", "mesh": 100, "payload_kg": 3000}, mode="ret
 ok("งานเสริมที่ทำไม่ได้จริง: บอกเหตุที่ติด (แผ่นพื้นเปลี่ยนไม่ได้ในงานที่ผลิตแล้ว) ไม่ใช่ \"ลองครบทุกทางแล้ว\" และบอกน้ำหนักที่บรรทุกได้",
    _f2["after"]["fails"] == 0 or (any("งานที่ผลิตแล้วเปลี่ยนความหนาแผ่นไม่ได้" in n_ for n_ in _f2["notes"]) and (_f2.get("fallback") or {}).get("payload_max", 0) > 0),
    str([n_[:60] for n_ in _f2["notes"]][:2]))
+
+print("\n[2.26] ผู้ช่วยแก้ความแข็งแรงก่อน · ข้อกำหนดน้ำหนักเป็นข้อเสนอแนะแยก")
+ok("ผลของผู้ช่วยตัดสินความแข็งแรงแยกจากข้อกำหนดน้ำหนัก: หางลากตามแบบ ความแข็งแรงหลังแก้ไม่มีข้อไม่ผ่านเพิ่ม · น้ำหนักหางเปล่าที่เกินไปอยู่ในบันทึกน้ำหนัก ไม่ปนกับบันทึกโครง",
+   tadv["after"]["struct_fails"] <= 1 and tadv["after"]["rule_fails"] >= 1 and tadv["before"]["struct_status"] == "fail"
+   and not any("หางเปล่า" in n_ for n_ in tadv["notes"]) and any(r_["key"] == "tare" and r_["status"] == "fail" and r_["before"] for r_ in tadv["rules"])
+   and "ข้อกำหนดน้ำหนักที่ยังไม่ผ่าน (ข้อเสนอแนะแยก" in tadv["text"], str(tadv["after"]))
+# น้ำหนักเกินเกณฑ์ต้องไม่ทำให้ผู้ช่วยเสริมเหล็กน้อยลง: เกณฑ์น้ำหนักหางเปล่าที่เข้มมาก ได้ทางแก้ความแข็งแรงชุดเดียวกับตอนไม่มีเกณฑ์นั้น
+_w0 = assist.advise({"kind": "trailer", "mesh": 120, "rules": {"tare_max": 1080}})
+ok("เกณฑ์น้ำหนักเข้ม (หางเปล่าไม่เกิน 1,080 กก.): ผู้ช่วยยังเสริมจนความแข็งแรงผ่านเท่ากับตอนไม่มีเกณฑ์นี้ — น้ำหนักโครงหลังแก้เท่ากัน",
+   _w0["after"]["struct_fails"] == tadv["after"]["struct_fails"] and abs(_w0["after"]["body_kg"] - tadv["after"]["body_kg"]) < 0.5
+   and [c_["to"] for c_ in _w0["changes"]] == [c_["to"] for c_ in tadv["changes"]],
+   f'{_w0["after"]["body_kg"]:.1f} / {tadv["after"]["body_kg"]:.1f} กก.')
+ok("ลดขนาดชิ้นไม่ได้อีก: ไม่มีแบบข้อเสนอแนะน้ำหนัก บอกว่าไม่มีทาง · ยังมีข้อเสนอทางเลือก (ลดพิกัด/ขอปรับเกณฑ์)",
+   _w0["weight"]["plan"] is None and _w0["weight"]["note"] == "none" and _w0["weight"]["fails"] >= 1 and bool(_w0.get("proposal") or _w0.get("fallback")))
+# แบบที่แข็งแรงเกินจำเป็นและน้ำหนักเกินเกณฑ์เล็กน้อย: ทางแก้ความแข็งแรงไม่มีอะไรต้องทำ · ข้อเสนอแนะน้ำหนักเสนอลดขนาดชิ้นที่เหลือกำลัง
+_ws = copy.deepcopy(tadv["spec"])
+_ws["cross"]["sec"] = "box 100x50x3"
+_wt = next(q["value"] for q in body.analyze(_ws, detail=False, bounds=False)["rules"] if q["key"] == "tare")
+_ws["rules"] = {**(_ws.get("rules") or {}), "tare_max": round(_wt - 12)}
+_w1 = assist.advise(_ws)
+_wp = _w1["weight"]["plan"]
+ok("แบบแข็งแรงเกินจำเป็น น้ำหนักหางเปล่าเกิน 12 กก.: ขั้นความแข็งแรงไม่เปลี่ยนแบบ (ไม่ลดเหล็กเอง) · ข้อเสนอแนะน้ำหนักเป็นแบบแยกให้เลือก",
+   not _w1["changes"] and _w1["spec"] is None and _w1["after"]["struct_status"] != "fail" and _wp is not None, str(_w1["weight"]["note"]))
+ok("แบบข้อเสนอแนะน้ำหนัก: ลดขนาดชิ้นที่เหลือกำลัง ติดป้ายเป็นข้อที่ทำเพิ่ม · คำนวณยืนยันแล้วความแข็งแรงยังไม่มีข้อไม่ผ่าน · น้ำหนักหางเปล่าผ่าน · โครงเบาลง",
+   bool(_wp) and _wp["extra_n"] >= 1 and all(c_["extra"] and c_["kind"] == "trim" for c_ in _wp["changes"]) and _wp["after"]["struct_fails"] == 0
+   and not any(r_["key"] == "tare" and r_["status"] == "fail" for r_ in _wp["rules"]) and _wp["after"]["body_kg"] < _w1["after"]["body_kg"] - 5
+   and _wp["spec"]["cross"]["sec"] != _ws["cross"]["sec"] and bool(_wp["work"]) and "ลดน้ำหนัก" in _wp["text"],
+   str(_wp and [(c_["part"], c_["to"]) for c_ in _wp["changes"]]))
+ok("ข้อความส่งผู้เขียนแบบของแบบแก้ความแข็งแรง: บอกข้อกำหนดน้ำหนักเป็นหัวข้อแยก พร้อมสรุปข้อเสนอแนะ",
+   "ข้อเสนอแนะแยก" in _w1["text"] and "ข้อเสนอแนะ: ทำเพิ่ม" in _w1["text"])
 
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402

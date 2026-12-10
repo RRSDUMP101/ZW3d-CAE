@@ -355,7 +355,7 @@ const FEA = (() => {
         if (!j.done) continue;
         st.prog = null;
         if (j.error) throw new Error(j.error);
-        st.adv = j.result; st.advSig = sig0;
+        st.adv = st.advBase = j.result; st.advSig = sig0;
         break;
       }
     } catch (e) { st.prog = null; st.advRun.err = e.message; dlgRender(); throw e; }
@@ -441,7 +441,7 @@ const FEA = (() => {
           <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ค่าที่ได้</th><th>เทียบเกณฑ์</th></tr></thead><tbody>
           ${run.start.map(k => `<tr><td><b>${esc(k.label)}</b> — ${esc(k.what)}<br><small>${esc(caseName(k))}</small></td><td>${valTxt(k)}</td><td>${utilBar(k)}</td></tr>`).join("")}</tbody></table></div>`;
     } else body = dlgResult(a);
-    const foot = a ? `${a.changes.length && a.spec ? `<button class="btn" data-dlg="apply">${icon("refresh")}ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>` : ""}
+    const foot = a ? `${a.changes.length && a.spec ? `<button class="btn" data-dlg="apply">${icon("refresh")}${a._plan ? "ใช้แบบที่รวมข้อเสนอแนะน้ำหนัก และวิเคราะห์ใหม่" : "ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่"}</button>` : ""}
         ${a.work && (a.work.rows.length || a.work.moves.length) ? `<button class="btn ghost" data-dlg="print">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button>` : ""}
         ${a.changes.length && a.text ? `<button class="btn ghost" data-dlg="copy" title="คัดลอกสรุปทางแก้ ส่งผู้เขียนแบบ — วางในอีเมลหรือ Word ได้ข้อความพร้อมภาพตำแหน่ง · วางในไลน์ได้ข้อความ">${icon("list")}คัดลอกส่งผู้เขียนแบบ</button>` : ""}
         ${a.changes.length && a.text && a.changes.some(x => locOf(x)) ? `<button class="btn ghost" data-dlg="copyimg" title="คัดลอกภาพตำแหน่งของทุกข้อเป็นรูปแผ่นเดียว — วางในไลน์ต่อจากข้อความได้">${icon("body")}คัดลอกภาพตำแหน่ง</button>` : ""}
@@ -459,6 +459,7 @@ const FEA = (() => {
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
     $$("[data-prop-open]", box).forEach(b => b.onclick = () => propOpen(false, true));
+    $$("[data-adv-plan]", box).forEach(b => b.onclick = () => advPlan(b.dataset.advPlan === "1"));
     $$("[data-fx-loc]", box).forEach(b => b.onclick = () => {
       const i = +b.dataset.fxLoc, bx = $(`[data-fx-box="${i}"]`, box), x = st.adv && st.adv.changes[i];
       if (!bx || !x) return;
@@ -614,7 +615,7 @@ const FEA = (() => {
       return `<li><b>${esc(s.what)}</b> ${s.util[1] < s.util[0] ? "ลดจาก" : ""} ${upct(s.util[0])} % ${s.util[1] < s.util[0] ? "เหลือ" : "→"} <b>${upct(s.util[1])} %</b> ของเกณฑ์${end && end.util < s.util[1] - 0.02 ? ` · เมื่อแก้ครบทุกข้อเหลือ <b>${upct(end.util)} %</b>` : ""}</li>`; }).join("");
     const rows = (d.rows || []).filter(r => r.kg > 0);
     return `<li class="${x.kind === "trim" ? "trim" : ""}">
-      <div class="fx-h"><b>${esc(x.part)}</b>${x.kind === "trim" ? ` <span class="tag info">ลดน้ำหนัก</span>` : ""}</div>
+      <div class="fx-h"><b>${esc(x.part)}</b>${x.kind === "trim" ? ` <span class="tag info">ลดน้ำหนัก</span>` : ""}${a._plan && x.extra ? ` <span class="tag info">ข้อเสนอแนะน้ำหนัก</span>` : ""}</div>
       <p class="fx-what">${esc(d.what || `${x.how || "เปลี่ยนเป็น"} ${x.to}`)}</p>
       <div class="fx-ft"><span class="from">${esc(x.from)}</span><span class="arr">→</span><span class="to">${esc(x.to)}</span>${x.sec ? `<code title="รหัสหน้าตัดในโปรแกรม">${esc(x.sec)}</code>` : ""}</div>
       ${d.draw ? `<div class="fx-sk ${d.draw.type}">${skDraw(d.draw)}</div>` : ""}
@@ -960,11 +961,47 @@ const FEA = (() => {
       </body></html>`);
     win.document.close();
   }
+  /* ข้อเสนอแนะเรื่องน้ำหนัก (รุ่น 2.26) — แยกจากการแก้ความแข็งแรง: ผู้ช่วยเสริมให้แข็งแรงพอก่อนโดยไม่นำข้อกำหนดน้ำหนักมาจำกัด
+     แล้วบอกว่าข้อกำหนดน้ำหนักเป็นอย่างไร และมีทางปรับแบบให้น้ำหนักผ่านด้วยไหม (เลือกใช้หรือไม่ก็ได้) */
+  function weightHtml(a) {
+    const w = a.weight, rules = a.rules || [];
+    if (!w || !rules.length) return "";
+    const num = (v, u) => u === "%" ? f(v, 1) : n0(v), bad = rules.filter(r => r.status === "fail"), p = w.plan;
+    let h = `<h4>ข้อเสนอแนะเรื่องน้ำหนัก <small>(แยกจากการแก้ความแข็งแรง)</small></h4><div class="adv-weight" data-adv-weight>
+      <p class="note fx-ref">ผู้ช่วยเสริมให้แข็งแรงพอก่อน <b>โดยไม่นำข้อกำหนดน้ำหนัก (กก.) มาจำกัด</b>${a.changes.length ? ` — โครงหลังแก้${a.after.body_kg >= a.before.body_kg ? "หนักขึ้น" : "เบาลง"} ${n0(Math.abs(a.after.body_kg - a.before.body_kg))} กก.` : ""} · ตารางนี้คือข้อกำหนดน้ำหนักของแบบ${a._plan ? "ที่รวมข้อเสนอแนะน้ำหนัก" : a.changes.length ? "หลังแก้ความแข็งแรง" : "ปัจจุบัน"}</p>
+      <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>ข้อกำหนด</th><th>ก่อนแก้</th><th>หลังแก้</th><th>เกณฑ์</th><th>ผล</th></tr></thead><tbody>
+      ${rules.map(r => `<tr class="${r.status === "fail" ? "left" : ""}"><td>${esc(r.what)}</td><td>${r.before ? `${num(r.before.value, r.unit)} ${esc(r.unit)}` : "—"}</td>
+        <td><b>${num(r.value, r.unit)} ${esc(r.unit)}</b></td><td>${r.lower != null ? `${num(r.lower, r.unit)}–` : "ไม่เกิน "}${num(r.limit, r.unit)} ${esc(r.unit)}</td>
+        <td>${tag(r.status)}${r.status === "fail" && r.lower == null ? ` <small>เกิน ${num(r.value - r.limit, r.unit)} ${esc(r.unit)}</small>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+    if (a._plan) h += `<div class="infobar"><b>กำลังดู: แบบที่รวมข้อเสนอแนะน้ำหนัก</b> — ข้อที่ติดป้าย <span class="tag info">ข้อเสนอแนะน้ำหนัก</span> คือส่วนที่ทำเพิ่มจากการแก้ความแข็งแรง · ปุ่มใช้แบบ ใบสั่งงาน และคัดลอก จะเป็นของแบบนี้
+        <button class="btn sm ghost" data-adv-plan="0">กลับไปดูแบบที่แก้ความแข็งแรงอย่างเดียว</button></div>`;
+    else if (p) {
+      const ex = p.changes.filter(c => c.extra), pa = p.after;
+      h += `<div class="infobar"><b>ข้อเสนอแนะ (เลือกทำหรือไม่ก็ได้):</b> ทำเพิ่ม ${ex.length} ข้อ แล้ว${pa.rule_fails ? `ข้อกำหนดน้ำหนักเหลือไม่ผ่าน ${pa.rule_fails} ข้อ (จาก ${w.fails})` : "ข้อกำหนดน้ำหนักผ่านทุกข้อ"}
+        · ความแข็งแรง ${tag(pa.struct_status)} · น้ำหนักโครง ${n0(a.after.body_kg)} → <b>${n0(pa.body_kg)} กก.</b> — คำนวณยืนยันแล้ว
+        <ul>${ex.map(c => `<li><b>${esc(c.part)}</b>: ${esc((c.detail || {}).what || `${c.from} → ${c.to}`)}</li>`).join("")}</ul>
+        <button class="btn sm" data-adv-plan="1">ดูและใช้แบบที่รวมข้อเสนอแนะนี้</button></div>`;
+    } else if (bad.length) {
+      h += `<div class="warnbar"><ul>${(a.rule_notes || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        ${w.note === "weak" ? "ผู้ช่วยลองปรับแบบให้ข้อกำหนดน้ำหนักผ่านแล้ว แต่ทำให้ความแข็งแรงไม่ผ่าน จึงไม่เสนอ — " : a.mode === "retrofit" ? "งานที่ผลิตแล้วลดขนาดชิ้นเดิมไม่ได้ — " : "ผู้ช่วยลองลดขนาดชิ้นที่ยังเหลือกำลังแล้ว ไม่มีทางที่ทำให้ข้อกำหนดน้ำหนักดีขึ้นโดยความแข็งแรงยังผ่าน — "}
+        ทางเลือกคือลดน้ำหนักบรรทุกพิกัด ลดอุปกรณ์บนโครง หรือขอปรับเกณฑ์ (ดู "ข้อเสนอทางเลือก" ด้านล่าง)</div>`;
+    } else h += `<p class="note">ข้อกำหนดน้ำหนักผ่านทุกข้อ${rules.some(r => r.status === "marginal") ? " (บางข้อก้ำกึ่ง)" : ""} — ไม่มีข้อเสนอแนะเพิ่ม</p>`;
+    return h + "</div>";
+  }
+  function advPlan(on) {
+    const b = st.advBase, p = b && b.weight && b.weight.plan;
+    if (!b) return;
+    st.adv = on && p ? { ...b, ...p, weight: b.weight, polish: null, _plan: true } : b;
+    dlgRender();
+  }
   function dlgResult(a) {
     const b = a.before, af = a.after, dk = af.body_kg - b.body_kg, fb = a.fallback, items = a.items || [];
     const left = items.filter(x => x.after && x.after.status === "fail");
     let v;
-    if (!a.changes.length && b.status !== "fail") v = { c: b.status === "pass" ? "pass" : "warn", h: b.status === "pass" ? "แบบนี้ผ่านทุกรายการอยู่แล้ว ไม่ต้องแก้" : "แบบนี้ผ่าน มีบางรายการก้ำกึ่ง",
+    const sOk = af.struct_status && af.struct_status !== "fail";       // รุ่น 2.26: ความแข็งแรงตัดสินแยกจากข้อกำหนดน้ำหนัก
+    if (sOk && af.rule_fails) v = { c: "warn", h: `${a.changes.length ? "ความแข็งแรงผ่านแล้ว" : "ความแข็งแรงผ่านอยู่แล้ว"}${af.struct_status === "marginal" ? " (บางรายการก้ำกึ่ง)" : ""} — ข้อกำหนดน้ำหนักยังไม่ผ่าน ${af.rule_fails} ข้อ`,
+      p: `${a.changes.length ? `ทำตาม ${a.changes.length} ข้อด้านล่างแล้วรายการความแข็งแรงไม่มีข้อไม่ผ่าน` : "ไม่ต้องเสริมเหล็ก"} · ผู้ช่วยไม่นำข้อกำหนดน้ำหนักมาจำกัดการเสริมความแข็งแรง — เรื่องน้ำหนักแยกเป็นหัวข้อ "ข้อเสนอแนะเรื่องน้ำหนัก" ด้านล่าง` };
+    else if (!a.changes.length && b.status !== "fail") v = { c: b.status === "pass" ? "pass" : "warn", h: b.status === "pass" ? "แบบนี้ผ่านทุกรายการอยู่แล้ว ไม่ต้องแก้" : "แบบนี้ผ่าน มีบางรายการก้ำกึ่ง",
       p: b.status === "pass" ? "ผลวิเคราะห์ CAE และข้อกำหนดทุกข้อผ่าน ผลิตตามแบบได้" : "ยังผ่านเกณฑ์ ถ้าต้องการเผื่อมากขึ้นให้ดูรายการก้ำกึ่งด้านล่าง" };
     else if (!a.changes.length) v = { c: "fail", h: "ยังไม่มีทางแก้ด้วยเหล็กในสต็อก", p: "ผู้ช่วยลองครบทุกทางเลือกแล้วไม่มีทางที่ทำให้ดีขึ้น — ดูสาเหตุและทางเลือกอื่นด้านล่าง" };
     else if (af.status === "pass") v = { c: "pass", h: "แก้แล้วผ่านทุกรายการ", p: `ทำตาม ${a.changes.length} ข้อด้านล่าง แล้วแบบนี้ผ่านทั้งการวิเคราะห์ CAE และข้อกำหนดที่ตั้งไว้` };
@@ -972,6 +1009,7 @@ const FEA = (() => {
     else v = { c: "fail", h: "ยังผ่านไม่ครบ — นี่คือแบบที่ใกล้เคียงที่สุดที่ทำได้", p: `ทำตาม ${a.changes.length} ข้อด้านล่างแล้วรายการไม่ผ่านลดจาก ${b.fails} เหลือ ${af.fails} · ส่วนที่เหลือต้องใช้ทางเลือกในข้อ 3` };
     let h = `<div class="verdict ${v.c}"><b>${v.h}</b><p>${v.p}</p></div>
       <div class="kpis"><div><small>ผลรวม ก่อน → หลังแก้</small><b>${tag(b.status)} → ${tag(af.status)}</b></div>
+        ${af.struct_status ? `<div><small>ความแข็งแรง ก่อน → หลังแก้</small><b>${tag(b.struct_status)} → ${tag(af.struct_status)}</b></div>` : ""}
         <div><small>รายการไม่ผ่าน</small><b>${b.fails} → ${af.fails}</b></div>
         <div><small>น้ำหนักโครง</small><b>${n0(b.body_kg)} → ${n0(af.body_kg)} กก.</b><small>${dk >= 0 ? "+" : ""}${n0(dk)} กก.</small></div>
         <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? f(b.min_sf, 2) : "—"} → ${af.min_sf ? f(af.min_sf, 2) : "—"}</b></div></div>`;
@@ -981,6 +1019,7 @@ const FEA = (() => {
     if (a.changes.length) h += `<h4>1. สิ่งที่ต้องแก้ (${a.changes.length} ข้อ ทำตามลำดับ)</h4>
       <p class="note fx-ref">ระยะตามยาวทุกค่า <b>วัดจากขอบหน้าของพื้น (ด้าน${st.spec && st.spec.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย</b> หน่วย มม. — ตรงกับช่องในฟอร์มและใบสั่งงานช่าง</p>
       <ol class="fixes">${a.changes.map((x, i) => fixCard(x, a, i)).join("")}</ol>`;
+    h += weightHtml(a);
     if (items.length) h += `<h4>${a.changes.length ? "2." : "1."} รายการตรวจที่เกี่ยวข้อง ก่อน → หลังแก้</h4>
       <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการตรวจ</th><th>ก่อนแก้</th><th>หลังแก้</th><th>แก้ด้วย / สาเหตุที่เหลือ</th><th></th></tr></thead><tbody>
       ${items.map(x => { const k = x.after || x.before; return `<tr class="${x.after && x.after.status === "fail" ? "left" : ""}"><td><b>${esc(x.label)}</b> — ${esc(x.what)}<br><small>${esc(caseName(k))}</small></td>
@@ -3192,6 +3231,7 @@ const FEA = (() => {
           ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${f(a.after.min_sf, 2)}` : ""} · คำนวณยืนยัน ${a.runs} รอบ ${a.seconds} วินาที</p>
           ${workHtml(a)}<button class="btn" data-fea="apply">ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>`;
       if (a.notes.length) h += `<div class="warnbar">ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้:<ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+      if ((a.rule_notes || []).length) h += `<div class="infobar"><b>ข้อกำหนดน้ำหนัก (ข้อเสนอแนะแยกจากการแก้ความแข็งแรง):</b><ul>${a.rule_notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${a.weight && a.weight.plan && !a._plan ? "มีข้อเสนอแนะให้น้ำหนักผ่านด้วย — เปิดหน้าต่างสรุปผู้ช่วยเพื่อดู" : ""}</div>`;
       if (fb) h += `<div class="infobar">${fb.payload_max > 0 && fb.status_at_max !== "fail"
         ? `ทางที่เป็นไปได้: ใช้แบบที่แก้แล้วนี้ และลดน้ำหนักบรรทุกพิกัดจาก ${n0(fb.rated)} เหลือ <b>${n0(fb.payload_max)} กก.</b> คำนวณยืนยันแล้ว รายการที่ขึ้นกับน้ำหนักบรรทุกผ่านทั้งหมด${fb.payload_min > 0 ? ` (ต้องบรรทุกอย่างน้อย ${n0(fb.payload_min)} กก.)` : ""}${fb.governed ? ` (ตัวจำกัด: ${esc(fb.governed.label)} — ${esc(fb.governed.what)})` : ""}`
         : fb.payload_max > 0 ? `ลดน้ำหนักบรรทุกเหลือ ${n0(fb.payload_max)} กก. แล้วคำนวณยืนยัน ยังมีรายการไม่ผ่าน`
@@ -3441,7 +3481,7 @@ const FEA = (() => {
       <div class="head"><div><h1>ใบสั่งงานช่าง — ${a.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบก่อนผลิต"}</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
         <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.</div></div>
       <div class="warn"><b>ผลหลังทำตามใบนี้: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
-        ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}
+        ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}${(a.rule_notes || []).length ? `<br>ข้อกำหนดน้ำหนัก (แยกจากการแก้ความแข็งแรง): ${a.rule_notes.map(esc).join(" · ")}` : ""}
         <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล" เพื่อออกเลขรายงานคำนวณของแบบที่แก้</div>
       <h2>1. สิ่งที่ต้องทำ</h2><p class="note">ระยะตามยาววัดจากขอบหน้าของพื้น (ด้าน${s.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย หน่วย มม.</p>
         <table><tr><th>ข้อ</th><th>ชิ้นส่วน</th><th>สิ่งที่ต้องทำ และตำแหน่ง</th><th>วิธีตรวจหลังทำ</th></tr>
