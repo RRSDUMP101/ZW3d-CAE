@@ -443,7 +443,8 @@ const FEA = (() => {
     } else body = dlgResult(a);
     const foot = a ? `${a.changes.length && a.spec ? `<button class="btn" data-dlg="apply">${icon("refresh")}ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>` : ""}
         ${a.work && (a.work.rows.length || a.work.moves.length) ? `<button class="btn ghost" data-dlg="print">${icon("sheet")}พิมพ์ใบสั่งงานช่าง</button>` : ""}
-        ${a.changes.length && a.text ? `<button class="btn ghost" data-dlg="copy" title="คัดลอกสรุปทางแก้เป็นข้อความ ส่งผู้เขียนแบบทางไลน์หรืออีเมล">${icon("list")}คัดลอกส่งผู้เขียนแบบ</button>` : ""}
+        ${a.changes.length && a.text ? `<button class="btn ghost" data-dlg="copy" title="คัดลอกสรุปทางแก้ ส่งผู้เขียนแบบ — วางในอีเมลหรือ Word ได้ข้อความพร้อมภาพตำแหน่ง · วางในไลน์ได้ข้อความ">${icon("list")}คัดลอกส่งผู้เขียนแบบ</button>` : ""}
+        ${a.changes.length && a.text && a.changes.some(x => locOf(x)) ? `<button class="btn ghost" data-dlg="copyimg" title="คัดลอกภาพตำแหน่งของทุกข้อเป็นรูปแผ่นเดียว — วางในไลน์ต่อจากข้อความได้">${icon("body")}คัดลอกภาพตำแหน่ง</button>` : ""}
         ${a.after.status === "fail" ? `<button class="btn ghost" data-dlg="edit">${icon("body")}แก้ค่าแบบ / ข้อกำหนดเอง</button>` : ""}
         <button class="btn ghost" data-dlg="close">ปิด</button>`
       : `<button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
@@ -453,7 +454,7 @@ const FEA = (() => {
       ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
     const nb = $(".dlg-body", box);
     if (nb && a) nb.scrollTop = 0; else if (nb) nb.scrollTop = keepScroll;
-    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice,
+    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice, copyimg: copyLocSheet,
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
@@ -626,12 +627,93 @@ const FEA = (() => {
         ${rows.length ? `<dt>เหล็กที่ใช้</dt><dd><ul>${rows.map(r => `<li><b>${esc(r.sec)}</b> ${r.qty} ท่อน × ${n0(r.len)} มม. ≈ ${f(r.kg, 1)} กก. — ${esc(r.action)}</li>`).join("")}</ul></dd>` : ""}
       </dl></li>`;
   }
+  /* คัดลอกส่งผู้เขียนแบบ (รุ่น 2.25: มีภาพตำแหน่ง) — คลิปบอร์ดได้สองแบบพร้อมกัน:
+     ข้อความล้วน (ไลน์) และข้อความพร้อมภาพตำแหน่งใต้แต่ละข้อ (อีเมล Word) · ไลน์วางภาพได้ทีละรูป จึงมีปุ่ม "คัดลอกภาพตำแหน่ง" แยก */
+  function adviceHtml(a, shots) {
+    const out = [], img = i => { const s = shots[i] || []; if (s.length) out.push(`<p style="margin:4px 0 2px 18px;font-size:12px;color:#55606c">ตำแหน่งของข้อ ${i + 1} บนโมเดล — สีน้ำเงิน = ชิ้นที่ต้องแก้${a.changes[i] && /^(cross\.x|tow\.axle_x)$/.test(a.changes[i].path) ? " · เส้นแดง = ตำแหน่งใหม่ (ระยะจากขอบหน้าพื้น มม.)" : ""}</p><p style="margin:0 0 10px 18px">${s.map(m => `<img src="${m.data}" alt="${esc(m.title)}" width="360" style="border:1px solid #c3cad3;margin-right:6px">`).join("")}</p>`); };
+    let cur = null;
+    for (const ln of a.text.split("\n")) {
+      const m = /^(\d+)\. /.exec(ln), sub = /^\s+- /.test(ln);
+      if (cur != null && !sub) { img(cur); cur = null; }
+      if (m && +m[1] >= 1 && +m[1] <= a.changes.length) cur = +m[1] - 1;
+      out.push(ln ? `<div style="${sub ? "margin-left:18px" : m ? "margin-top:8px;font-weight:600" : ""}">${esc(ln)}</div>` : "<br>");
+    }
+    if (cur != null) img(cur);
+    out.push(`<p style="font-size:12px;color:#55606c">ภาพจากโมเดลของแบบก่อนแก้ ใช้บอกว่าแก้ชิ้นไหน ตรงไหนของคัน — ขนาดและระยะให้ยึดตัวเลขในข้อความ</p>`);
+    return `<div style="font-family:'Segoe UI',Tahoma,sans-serif;font-size:14px;color:#1a2230">${out.join("")}</div>`;
+  }
   async function copyAdvice() {
-    const t = (st.adv && st.adv.text) || "";
+    const a = st.adv, t = (a && a.text) || "";
     if (!t) return;
-    try { await navigator.clipboard.writeText(t); }
-    catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
-    toast("คัดลอกสรุปทางแก้แล้ว — วางในไลน์หรืออีเมลถึงผู้เขียนแบบได้เลย", 4000);
+    let shots = [];
+    try { shots = a.changes.map(x => locShots(x, true)); } catch (e) { shots = []; }
+    const pics = shots.some(s => s.length);
+    let rich = false;
+    if (pics && window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([t], { type: "text/plain" }), "text/html": new Blob([adviceHtml(a, shots)], { type: "text/html" }) })]);
+        rich = true;
+      } catch (e) { /* เบราว์เซอร์ไม่รับ = คัดลอกเป็นข้อความล้วน */ }
+    }
+    if (!rich) {
+      try { await navigator.clipboard.writeText(t); }
+      catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e2) { /* คัดลอกไม่ได้ */ } ta.remove(); }
+    }
+    toast(rich ? "คัดลอกแล้ว — วางในอีเมลหรือ Word ได้ข้อความพร้อมภาพตำแหน่ง · ไลน์ได้เฉพาะข้อความ: กด \"คัดลอกภาพตำแหน่ง\" แล้ววางต่ออีกครั้ง"
+      : pics ? "คัดลอกข้อความแล้ว (เบราว์เซอร์นี้คัดลอกภาพพร้อมข้อความไม่ได้) — กด \"คัดลอกภาพตำแหน่ง\" เพื่อส่งภาพ"
+        : "คัดลอกสรุปทางแก้แล้ว — วางในไลน์หรืออีเมลถึงผู้เขียนแบบได้เลย", rich || pics ? 7000 : 4000);
+  }
+  // ภาพตำแหน่งของทุกข้อรวมเป็นรูปแผ่นเดียว (PNG) — หัวข้อแต่ละแถวตรงกับเลขข้อในข้อความ
+  async function locSheet(a) {
+    const rows = a.changes.map((x, i) => ({ i, x, s: locShots(x, true) })).filter(r => r.s.length);
+    if (!rows.length) return null;
+    const load = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
+    for (const r of rows) r.im = await Promise.all(r.s.map(m => load(m.data)));
+    const W = 1120, P = 16, GW = (W - 3 * P) / 2, GH = Math.round(GW * 320 / 540), HEAD = 74, ROW = 34 + GH + 26 + 12, FOOT = 34;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = HEAD + rows.length * ROW + FOOT;
+    const g = cv.getContext("2d"), F = "'Segoe UI', Tahoma, 'Leelawadee UI', sans-serif";
+    const fit = (t, w) => { if (g.measureText(t).width <= w) return t; while (t.length > 4 && g.measureText(t + "…").width > w) t = t.slice(0, -1); return t + "…"; };
+    g.fillStyle = "#fff"; g.fillRect(0, 0, W, cv.height);
+    g.textBaseline = "middle"; g.fillStyle = "#1a2230"; g.font = `600 21px ${F}`;
+    g.fillText(fit(`ภาพตำแหน่งที่ต้องแก้${st.spec && st.spec.name ? ` — ${st.spec.name}` : ""}`, W - 2 * P), P, 24);
+    g.font = `14px ${F}`; g.fillStyle = "#55606c";
+    const lg = [["#1565d8", "ชิ้นที่ต้องแก้"], ["#c8cdd4", "ชิ้นอื่น"]];
+    if (rows.some(r => /^(cross\.x|tow\.axle_x)$/.test(r.x.path))) lg.push(["#d32f2f", "ตำแหน่งใหม่ (ระยะจากขอบหน้าพื้น มม.)"]);
+    let lx = P;
+    for (const [c, t] of lg) { g.fillStyle = c; g.fillRect(lx, 45, 16, 12); g.fillStyle = "#55606c"; g.fillText(t, lx + 22, 52); lx += 22 + g.measureText(t).width + 22; }
+    rows.forEach((r, k) => {
+      const y = HEAD + k * ROW, d = r.x.detail || {};
+      g.fillStyle = "#eef2f7"; g.fillRect(P, y, W - 2 * P, 30);
+      g.fillStyle = "#1a2230"; g.font = `600 16px ${F}`;
+      g.fillText(fit(`${r.i + 1}. ${r.x.part}: ${d.what || r.x.to || ""}`, W - 2 * P - 16), P + 8, y + 15);
+      r.im.forEach((im, j) => {
+        const x = P + j * (GW + P);
+        g.drawImage(im, x, y + 34, GW, GH);
+        g.strokeStyle = "#c3cad3"; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 34.5, GW - 1, GH - 1);
+        g.fillStyle = "#55606c"; g.font = `13px ${F}`; g.fillText(r.s[j].title, x + 4, y + 34 + GH + 13);
+      });
+    });
+    g.fillStyle = "#55606c"; g.font = `13px ${F}`;
+    g.fillText(fit("ภาพจากโมเดลของแบบก่อนแก้ ใช้บอกว่าแก้ชิ้นไหน ตรงไหนของคัน — ขนาดและระยะให้ยึดตัวเลขในข้อความ · RRS CAE", W - 2 * P), P, cv.height - 17);
+    return new Promise(ok => cv.toBlob(ok, "image/png"));
+  }
+  async function copyLocSheet() {
+    const a = st.adv;
+    if (!a) return;
+    let blob = null, done = false;
+    try {
+      const pr = locSheet(a);
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        try { await navigator.clipboard.write([new ClipboardItem({ "image/png": pr.then(b => b || Promise.reject(new Error("no image"))) })]); done = true; } catch (e) { /* ลองบันทึกเป็นไฟล์แทน */ }
+      }
+      blob = await pr;
+    } catch (e) { blob = null; }
+    if (!blob) { toast("ทางแก้ชุดนี้ไม่มีชิ้นที่ชี้บนภาพโมเดลได้", 4000); return; }
+    if (done) { toast("คัดลอกภาพตำแหน่งแล้ว — วางในไลน์หรืออีเมลต่อจากข้อความได้เลย", 5000); return; }
+    const u = URL.createObjectURL(blob), l = document.createElement("a");
+    l.href = u; l.download = "RRS_CAE_fix_location.png"; document.body.appendChild(l); l.click(); l.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 4000);
+    toast("เบราว์เซอร์นี้คัดลอกภาพไม่ได้ — บันทึกเป็นไฟล์ภาพแทนแล้ว (ดูในโฟลเดอร์ดาวน์โหลด) แนบส่งผู้เขียนแบบได้", 7000);
   }
   /* ---------- ข้อเสนอทางเลือก (รุ่น 2.17): ลดน้ำหนักบรรทุกเหลือเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร ----------
      ใช้เสนอผู้บริหารและปรึกษาลูกค้า — ทุกตัวเลือกคำนวณยืนยันแล้วที่น้ำหนักบรรทุกนั้น · เกณฑ์ความแข็งแรงไม่เสนอให้ผ่อน */
@@ -2422,7 +2504,7 @@ const FEA = (() => {
         pickPart(L.path, L.label);
         Object.assign(v, { yaw: whole ? -0.65 : 0.8, el, zf: 1, pan: [0, 0], marks: L.marks });
         const cv = document.createElement("canvas");
-        cv._w = paper ? 540 : 760; cv._h = paper ? 320 : 440; cv._pick = true;      // ใบพิมพ์: ภาพเล็กลง ตัวหนังสือบนภาพจึงอ่านได้เมื่อย่อลงกระดาษ cv._whole = whole; cv._plain = true;
+        cv._w = paper ? 540 : 760; cv._h = paper ? 320 : 440; cv._pick = true; cv._whole = whole; cv._plain = true;      // ใบพิมพ์: ภาพเล็กลง ตัวหนังสือบนภาพจึงอ่านได้เมื่อย่อลงกระดาษ
         draw(cv);
         if (paper) {
           const g = cv.getContext("2d");
