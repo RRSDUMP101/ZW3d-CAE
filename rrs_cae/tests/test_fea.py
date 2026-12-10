@@ -2760,6 +2760,28 @@ ok("แบบข้อเสนอแนะน้ำหนัก: ลดขน�
 ok("ข้อความส่งผู้เขียนแบบของแบบแก้ความแข็งแรง: บอกข้อกำหนดน้ำหนักเป็นหัวข้อแยก พร้อมสรุปข้อเสนอแนะ",
    "ข้อเสนอแนะแยก" in _w1["text"] and "ข้อเสนอแนะ: ทำเพิ่ม" in _w1["text"])
 
+print("\n[2.27] ผู้ช่วยความแข็งแรง: ระบบแยก น้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสิน")
+_s0 = assist.advise({"kind": "trailer", "mesh": 120, "rules": {"tare_max": 1080}}, focus="strength")
+ok("ผู้ช่วยความแข็งแรง (หางลาก เกณฑ์หางเปล่าเข้มมาก): ผลตัดสินจากความแข็งแรงอย่างเดียว — ไม่มีข้อกำหนดน้ำหนักในรายการ ไม่มีบันทึกเรื่องน้ำหนัก ไม่มีแบบข้อเสนอแนะน้ำหนัก",
+   _s0["focus"] == "strength" and _s0["after"]["status"] != "fail" and _s0["after"]["fails"] == 0 and _s0["after"]["rule_fails"] == 0
+   and not any(r_["key"] in ("tare", "gross") for r_ in _s0["rules"]) and not any(x_["part"] == "rule" and "น้ำหนัก" in x_["what"] for x_ in _s0["items"])
+   and _s0["weight"] is None and not _s0["rule_notes"] and not _s0.get("proposal"), str(_s0["after"]))
+ok("ผู้ช่วยความแข็งแรง: ได้ทางแก้ชุดเดียวกับผู้ช่วยแก้แบบขั้นความแข็งแรง (เกณฑ์น้ำหนักไม่มีผลกับเหล็กที่เสริม)",
+   [(c_["part"], c_["to"]) for c_ in _s0["changes"]] == [(c_["part"], c_["to"]) for c_ in _w0["changes"]],
+   str([c_["to"] for c_ in _s0["changes"]]))
+_wi = _s0["weight_info"]
+ok("น้ำหนักแสดงเป็นข้อมูลต่างหาก: โครง ก่อน → หลังแก้ · น้ำหนักบรรทุกที่ใช้คำนวณ (ไม่เปลี่ยน) · หางเปล่า/น้ำหนักรวม · บอกเกณฑ์ที่ไม่ถูกตรวจ",
+   len(_wi["rows"]) == 4 and abs(_wi["rows"][0]["after"] - _s0["after"]["body_kg"]) < 0.01 and _wi["rows"][1]["before"] == _wi["rows"][1]["after"] == 3200.0
+   and abs((_wi["rows"][2]["after"] - _wi["rows"][2]["before"]) - (_wi["rows"][0]["after"] - _wi["rows"][0]["before"])) < 0.5
+   and _wi["skipped"] == ["น้ำหนักหางเปล่า", "น้ำหนักรวมบรรทุกเต็มพิกัด"], str(_wi["skipped"]))
+ok("แบบที่ส่งกลับยังมีเกณฑ์น้ำหนักเดิมครบ (พักไว้เฉพาะตอนคำนวณ) — วิเคราะห์ใหม่ตามปกติแล้วข้อกำหนดน้ำหนักถูกตรวจและแสดงแยก",
+   _s0["spec"]["rules"]["tare_max"] == 1080 and _s0["spec"]["rules"]["gross_max"] == 4500
+   and any(q["key"] == "tare" and q["status"] == "fail" for q in body.analyze(_s0["spec"], detail=False, bounds=False)["rules"]))
+ok("ข้อความส่งผู้เขียนแบบบอกว่าเป็นผลเฉพาะความแข็งแรง ไม่ได้ตรวจข้อกำหนดน้ำหนัก",
+   "เฉพาะความแข็งแรง ไม่ได้ตรวจข้อกำหนดน้ำหนัก" in _s0["text"].splitlines()[0] and "ข้อกำหนดน้ำหนักที่ยังไม่ผ่าน" not in _s0["text"])
+ok("ผู้ช่วยแก้แบบเดิม (focus ปกติ) ไม่เปลี่ยน: ยังตรวจข้อกำหนดน้ำหนักและไม่มีตารางน้ำหนักแบบข้อมูล",
+   _w0["focus"] == "all" and "weight_info" not in _w0 and _w0["after"]["rule_fails"] >= 1)
+
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402
 from rrs_cae import fea_docs as _fd20                 # noqa: E402

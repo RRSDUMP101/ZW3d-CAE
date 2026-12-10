@@ -51,6 +51,8 @@ SHELL_PATH = {"floor": ("floor", "t"), "side": ("sides", "t"), "front": ("front"
 HELPERS = {"floor": ["cross", "spine", "rail"], "cross": ["spine", "rail"], "spine": ["cross"], "edge": ["cross"],
            "side": ["top", "post"], "rail": ["drawbar"], "drawbar": ["rail"],
            "cyl": ["rail"]}       # คานหัวกระบอกต่อชนคานยาว: เมื่อคานหัวกระบอกใหญ่สุดแล้ว ทางแก้อยู่ที่คานยาว (รุ่น 2.20)
+LIMIT_TH = {"tare_max": "น้ำหนักหางเปล่า", "gross_max": "น้ำหนักรวมบรรทุกเต็มพิกัด", "gvm": "น้ำหนักรวมรถ (GVM)",
+            "gawr_f": "น้ำหนักลงเพลาหน้า", "gawr_r": "น้ำหนักลงเพลาหลัง"}
 WEIGHT_RUNS = 22       # จำนวนรอบคำนวณสูงสุดของขั้นข้อเสนอแนะเรื่องน้ำหนัก (ขั้นที่ 2 ของผู้ช่วย) — รุ่น 2.26
 POLISH_RUNS = 12       # จำนวนรอบคำนวณสูงสุดของขั้น "ถอยให้พอดี" (ถอดเหล็กเสริมที่ไม่จำเป็นออก) — รุ่น 2.20
 POLISH_TOL = 0.005     # ขั้นถอยให้พอดียอมให้รายการที่ไม่เกี่ยวข้องขยับได้ไม่เกินเท่านี้ (0.5 % ของเกณฑ์)
@@ -1482,6 +1484,7 @@ def _rows_for(key, work: dict | None) -> list:
 def designer_text(spec: dict, res: dict) -> str:
     """ข้อความสรุปทางแก้สำหรับส่งผู้เขียนแบบ/ช่าง (คัดลอกไปวางในไลน์หรืออีเมลได้)"""
     out = [f'ผู้ช่วย RRS CAE — {"เสริมของที่ผลิตแล้ว" if res.get("mode") == "retrofit" else "แก้แบบให้ผ่าน"}'
+           + (" (เฉพาะความแข็งแรง ไม่ได้ตรวจข้อกำหนดน้ำหนัก)" if res.get("focus") == "strength" else "")
            + (f' · {spec.get("name")}' if spec.get("name") else ""),
            f'ผล ก่อนแก้: ไม่ผ่าน {res["before"]["fails"]} รายการ → หลังแก้: ไม่ผ่าน {res["after"]["fails"]} รายการ · '
            f'น้ำหนักโครง {res["before"]["body_kg"]:,.0f} → {res["after"]["body_kg"]:,.0f} กก.',
@@ -1602,7 +1605,7 @@ def items(first: dict, final: dict, changes: list, hint: dict | None = None) -> 
 
 
 def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_runs: int = 44,
-           max_steps: int | None = None) -> dict:
+           max_steps: int | None = None, focus: str = "all") -> dict:
     """แก้แบบให้ความแข็งแรงผ่าน (หรือใกล้เกณฑ์ที่สุด) ด้วยเหล็กในสต็อก โดยเพิ่มน้ำหนักน้อยที่สุด
 
     รุ่น 2.26: สองขั้น — (1) ความแข็งแรง: ไม่นำข้อกำหนดน้ำหนัก (กก.) มาจำกัดหรือปัดทางแก้ทิ้ง · ตำแหน่งชุดเพลา/แรงกดลูกบอล
@@ -1611,11 +1614,22 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
 
     mode: redesign = ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · retrofit = ผลิตแล้ว เสริมได้อย่างเดียว (ไม่เปลี่ยนชิ้นเดิม)
     progress: ฟังก์ชันรับ dict {text, runs, fails, worst} เรียกทุกครั้งที่คำนวณเสร็จหนึ่งรอบ
+    focus: all = ผู้ช่วยแก้แบบ (มีข้อเสนอแนะเรื่องน้ำหนัก) · strength = ผู้ช่วยความแข็งแรง (รุ่น 2.27): น้ำหนักโครงและน้ำหนักบรรทุก
+        ไม่มีเกณฑ์ตัดสิน — ข้อกำหนดน้ำหนักหางเปล่า/น้ำหนักรวม/น้ำหนักรวมรถ/พิกัดเพลาไม่ถูกตรวจเลย ผลบอกน้ำหนักเป็นข้อมูลเท่านั้น
     """
     t0 = time.time()
     stock = stock_of(stock)
     retro = mode == "retrofit"
     cur = copy.deepcopy(body.normalize(spec))
+    strength_only = focus == "strength"
+    held: dict = {}                    # เกณฑ์น้ำหนักที่พักไว้ระหว่างคำนวณ — ใส่คืนในแบบที่ส่งกลับ
+    if strength_only:
+        for sect, keys in (("rules", ("tare_max", "gross_max")), ("vehicle", ("gvm", "gawr_f", "gawr_r"))):
+            box = cur.get(sect)
+            if isinstance(box, dict):
+                held[sect] = {k: box[k] for k in keys if box.get(k)}
+                for k in held[sect]:
+                    box[k] = 0
     cur.pop("materials", None)
     mats = spec.get("materials")
     real_mesh = float(cur["mesh"])
@@ -2409,7 +2423,10 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                   "lower": q.get("lower"), "status": q["status"], "util": float(q["util"]),
                   "before": ({"value": float(r0[q["key"]]["value"]), "status": r0[q["key"]]["status"]} if q["key"] in r0 else None)}
                  for q in final["rules"] if q["status"] != "info"]
-        o = {"changes": out_changes, "spec": copy.deepcopy(cur) if out_changes else None, "mode": mode,
+        spec_out = copy.deepcopy(cur) if out_changes else None
+        for sect, vals in held.items() if spec_out else ():
+            spec_out[sect].update(vals)
+        o = {"changes": out_changes, "spec": spec_out, "mode": mode, "focus": "strength" if strength_only else "all",
              "items": items(first, final, out_changes, hint),
              "work": work if out_changes else None,
              "before": brief(first), "after": brief(final), "notes": notes, "rule_notes": rule_notes, "rules": rules,
@@ -2497,7 +2514,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     ball_left = [k for k in rule_left if "ลูกบอล" in k["what"]]
     weight = {"added_kg": round(float(final["mass"]["body_kg"]) - float(first["mass"]["body_kg"]), 1),
               "fails": len({k["what"] for k in rule_left}), "plan": None, "note": ""}
-    can = bool(kg_left and not retro)          # ของที่ผลิตแล้วลดขนาดชิ้นเดิมไม่ได้ — ทางที่เหลือคือลดพิกัด/ขอปรับเกณฑ์ (ข้อเสนอทางเลือก)
+    can = bool(kg_left and not retro) and not strength_only          # ของที่ผลิตแล้วลดขนาดชิ้นเดิมไม่ได้ — ทางที่เหลือคือลดพิกัด/ขอปรับเกณฑ์ (ข้อเสนอทางเลือก)
     s_struct_ok = not struct_fail(final)
     if rule_left and can:
         s_cur, s_changes = copy.deepcopy(cur), {k: (c["from"], c["to"]) for k, c in changes.items()}
@@ -2540,7 +2557,18 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         state["weight"] = False
     elif rule_left:
         weight["note"] = "none"
-    out["weight"] = weight
+    out["weight"] = None if strength_only else weight
+    if strength_only:
+        # น้ำหนักเป็นข้อมูล ไม่มีเกณฑ์: โครง ก่อน → หลังแก้ · น้ำหนักบรรทุกที่ใช้คำนวณ · หางลาก: น้ำหนักหางเปล่า/น้ำหนักรวม
+        def tw(r, key):
+            c = next((c for c in r["cases"] if c["key"] == key), None)
+            return float(c["trailer"]["gross_kg"]) if c and c.get("trailer") else None
+        info = [{"what": "น้ำหนักโครง (เหล็ก + อุปกรณ์ที่กรอก)", "before": float(first["mass"]["body_kg"]), "after": float(final["mass"]["body_kg"])},
+                {"what": "น้ำหนักบรรทุกที่ใช้คำนวณ", "before": float(cur["payload_kg"]), "after": float(cur["payload_kg"])}]
+        for key, what in (("empty", "น้ำหนักหางเปล่า"), ("uniform", "น้ำหนักรวมบรรทุกเต็ม")):
+            if tw(first, key) is not None and tw(final, key) is not None:
+                info.append({"what": what, "before": tw(first, key), "after": tw(final, key)})
+        out["weight_info"] = {"rows": info, "skipped": [LIMIT_TH[k] for vals in held.values() for k in vals]}
     out.update(stock=stock, log=log[-40:], runs=state["runs"], seconds=round(time.time() - t0, 1))
     out["text"] = designer_text(cur, out)
     return out

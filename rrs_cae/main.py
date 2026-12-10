@@ -433,7 +433,8 @@ def api_fea_proposal(_q, body):
 def api_fea_advise(_q, body):
     """แก้แบบด้วยเหล็กในสต็อก — รันเบื้องหลัง (หลายสิบรอบคำนวณ) ให้หน้าจอถามความคืบหน้าได้ · wait = รอผลในคำขอเดียว"""
     with LOCK:                             # อ่านฐานข้อมูล (สต็อก วัสดุ) แล้วปล่อย — คำนวณนอก LOCK ทีละงานใต้ FEA_LOCK
-        work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign"))
+        work = _fea_error(lambda: service.fea_advise_job(CON, body.get("spec") or {}, body.get("mode") or "redesign",
+                                                          body.get("focus") or "all"))
     if body.get("wait"):
         return _fea_job(work)
     return _job_start(work)
