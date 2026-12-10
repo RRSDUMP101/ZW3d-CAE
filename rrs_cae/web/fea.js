@@ -3031,16 +3031,21 @@ const FEA = (() => {
     const SV = { nodata: ["i", "ค่าตัวอย่าง"], block: ["✕", "ขวาง"], open: ["!", "ค้าง"], note: ["·", "หมายเหตุ"] };
     const li = rd.items.map(i => `<li class="rdy-${i.sev}" data-rdy-k="${esc(i.k)}"><span class="rdy-ic" title="${SV[i.sev][1]}">${SV[i.sev][0]}</span><span>${esc(i.text)} ${btns(i)}</span></li>`).join("");
     const crit = (rd.criteria || []).map(c => `<tr class="${c.changed ? "chg" : ""}"><td>${esc(c.name)}</td><td class="num">${esc(c.value)}</td><td class="num">${esc(c.default || "—")}</td><td>${esc(c.origin)}${c.note ? `<br><small>${esc(c.note)}</small>` : ""}</td><td>${esc(c.status)}</td></tr>`).join("");
+    // รุ่น 2.24: การ์ดย่อเป็นค่าเริ่มต้น (หัวข้อ + ปุ่มไปต่อ + สรุปบรรทัดเดียว) ให้เห็นภาพโมเดลทันที — กดเปิดดูรายการเต็มได้ และจำไว้ระหว่างใช้งาน
+    const nn = cnt("note"), nd = cnt("nodata");
+    const sum = [nd ? `ค่าตัวอย่าง ${nd} เรื่อง` : "", nb ? `ขวาง ${nb} เรื่อง` : "", no ? `ค้าง ${no} เรื่อง` : "", nn ? `หมายเหตุ ${nn} ข้อ` : ""].filter(Boolean).join(" · ");
+    const first = rd.items.find(i => i.sev === "block") || rd.items.find(i => i.sev === "nodata") || rd.items.find(i => i.sev === "open");
     return `<div class="rdy ${rd.state}" data-rdy="${rd.state}">
       <div class="rdy-head"><span class="rdy-mark">${{ nodata: "i", fail: "✕", open: "!", pass: "✓" }[rd.state]}</span>
         <div><b data-rdy-head>${head}</b><small>${KIND[r.kind]}${st.spec.so_no ? ` · SO ${esc(st.spec.so_no)}` : ""} · สถานะงาน: <span data-rdy-stage-now>${rd.stage ? STAGE[rd.stage] : "ยังไม่ได้ระบุ"}</span>${rd.stage ? ` <a href="#" data-rdy-stage="">เปลี่ยน</a>` : ""}</small></div></div>
-      ${li ? `<ul class="rdy-list">${li}</ul>` : ""}
       <div class="rdy-act" data-rdy-act>${prim}${alt}</div>
+      <details class="rdy-more" data-rdy-more${st.rdyOpen ? " open" : ""}><summary><b>${sum || "รายละเอียด"}</b>${first ? ` <span class="rdy-first">— ${esc(first.text.split(" — ")[0])}</span>` : ""} <span class="rdy-tog"></span></summary>
+      ${li ? `<ul class="rdy-list">${li}</ul>` : ""}
       <div class="rdy-foot"><span data-rdy-basis>${esc(rd.basis || "")}</span>
         <details class="rdy-crit"><summary>ดูเกณฑ์ที่ใช้ตัดสิน และที่มาของแต่ละข้อ</summary>
           <div class="scroll"><table class="fea-tbl"><thead><tr><th>เกณฑ์</th><th class="num">ค่าของงานนี้</th><th class="num">ค่าตั้งต้น</th><th>ที่มา</th><th>สถานะ</th></tr></thead><tbody>${crit}</tbody></table></div>
           <p class="note">ที่มามีสี่ชั้น: ข้อกำหนดลูกค้า · ค่าอ้างอิงยืมจากมาตรฐานอื่น (ไม่ได้รับรองตามมาตรฐาน) · ผลทดสอบของโรงงาน · ดุลยพินิจวิศวกร รอพิสูจน์ — แถวพื้นเหลือง = แก้ต่างจากค่าตั้งต้น · แก้เกณฑ์ได้ในฟอร์ม หัวข้อ "เกณฑ์ตัดสิน" (เป็นงานของวิศวกร)</p></details>
-        <span data-rdy-unchecked><b>${esc(rd.unchecked || "")}</b> · ${esc(rd.scope || "")}</span></div></div>`;
+        <span data-rdy-unchecked><b>${esc(rd.unchecked || "")}</b> · ${esc(rd.scope || "")}</span></div></details></div>`;
   }
   // ตอบสถานะงานบนการ์ด: ตัวเลขไม่เปลี่ยน จึงไม่ต้องวิเคราะห์ใหม่ แต่เป็นส่วนหนึ่งของฉบับ ต้องบันทึกใหม่
   function setStage(v) {
@@ -3459,6 +3464,7 @@ const FEA = (() => {
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     $$("[data-rdy-stage]", pg).forEach(b => b.onclick = e => { e.preventDefault(); setStage(b.dataset.rdyStage); });
+    $$("[data-rdy-more]", pg).forEach(d => d.ontoggle = () => { if (st.rdyOpen !== d.open) { st.rdyOpen = d.open; fitView(); redraw(); } });
     $$("[data-qa-act]", pg).forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.qaAct === "fix") fixGo(); else propOpen(); });
     $$("[data-bal-case]", pg).forEach(b => b.onclick = () => { st.view.bal = { k: b.dataset.balCase, at: st.view.case }; renderDocs(); });
     $$("[data-bal-axle]", pg).forEach(b => b.onclick = () => balAxle(+b.dataset.balAxle));

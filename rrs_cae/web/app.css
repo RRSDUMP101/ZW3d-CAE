@@ -924,7 +924,17 @@ a{color:var(--accent)}
 .bal-sk .seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
 
 /* ---- การ์ดสถานะงาน (2.20): คำตอบเดียว + ปุ่มไปต่อปุ่มเดียว + ที่มาของเกณฑ์ ---- */
-.rdy{margin-top:10px;border:1px solid var(--line-2);border-left:6px solid var(--ink-3,#6b7480);background:var(--surface-2,#fff);border-radius:0 4px 4px 0;padding:10px 12px}
+.rdy{margin-top:10px;border:1px solid var(--line-2);border-left:6px solid var(--ink-3,#6b7480);background:var(--surface-2,#fff);border-radius:0 4px 4px 0;padding:8px 12px;
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.rdy > .rdy-head{flex:1 1 320px;min-width:0}
+.rdy > .rdy-more{flex:1 1 100%;min-width:0}
+.rdy-more > summary{cursor:pointer;font-size:12.5px;color:var(--ink-2);list-style:none;display:flex;gap:6px;align-items:baseline}
+.rdy-more > summary::-webkit-details-marker{display:none}
+.rdy-more > summary b{color:var(--ink);white-space:nowrap}
+.rdy-first{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rdy-tog{flex:none;color:var(--accent);white-space:nowrap}
+.rdy-tog::after{content:"ดูทั้งหมด ▾"} .rdy-more[open] .rdy-tog::after{content:"ย่อ ▴"}
+.rdy-more[open] .rdy-first{display:none}
 .rdy.fail{border-left-color:var(--fail);background:var(--fail-soft)}
 .rdy.open{border-left-color:var(--amber);background:var(--amber-soft)}
 .rdy.pass{border-left-color:var(--pass);background:var(--pass-soft)}
@@ -939,7 +949,7 @@ a{color:var(--accent)}
 .rdy-ic{flex:none;width:17px;height:17px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:#fff;margin-top:1px;background:var(--ink-2)}
 .rdy-block .rdy-ic{background:var(--fail)} .rdy-open .rdy-ic{background:var(--amber)} .rdy-nodata .rdy-ic{background:var(--accent)}
 .rdy-note{color:var(--ink-2)} .rdy-note .rdy-ic{background:transparent;color:var(--ink-2)}
-.rdy-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.rdy-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .rdy-act > .btn{font-size:14px;padding:7px 14px}
 .rdy-ask{font-weight:600;font-size:13px}
 .rdy-alt{font-size:12px;color:var(--ink-2);margin-left:6px}
