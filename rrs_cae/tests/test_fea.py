@@ -2805,6 +2805,47 @@ ok("ป้ายของแถวแรงกดลูกบอลคือ \"�
    all(q["label"] == ("ข้อกำหนดการลาก" if str(q["key"]).startswith("ball_") else "ข้อกำหนดน้ำหนัก") for q in _br if q["status"] != "info")
    and sum(1 for q in _br if q["label"] == "ข้อกำหนดการลาก") == 3)
 
+print("\n[2.30] จุดต่อคันลาก: แขนหักมุมแนบใต้คานยาว และคานยาวที่ชิดขอบพื้น")
+
+
+def _tr30(**kw):
+    s_ = body.defaults("trailer")
+    s_["mesh"] = 150
+    for k_, v_ in kw.items():
+        a_, b_ = k_.split("__")
+        s_[a_] = {**s_[a_], b_: v_}
+    return s_
+
+
+def _u30(r_, part, case=None):
+    return max((k_["util"] for c_ in r_["cases"] if case in (None, c_["key"]) for k_ in c_["checks"] if k_["part"] == part and k_["status"] != "info"), default=0.0)
+
+
+_r30a = body.analyze(_tr30(), detail=False, bounds=False)
+_r30b = body.analyze(_tr30(tow__lap_x=0), detail=False, bounds=False)
+_b30 = lambda r_: [q["value"] for q in r_["rules"] if str(q["key"]).startswith("ball_")]
+ok("แขนคันลากแบบแนบใต้คานยาว (tow.lap_x) คำนวณได้ และแรงกดลูกบอลแทบไม่เปลี่ยนจากแขนตรง (สมดุลทั้งคันเท่าเดิม ต่างแค่น้ำหนักแขนที่ยาวขึ้น)",
+   len(_b30(_r30b)) == 3 and all(abs(a_ - b_) < 0.6 for a_, b_ in zip(_b30(_r30a), _b30(_r30b))) and _u30(_r30b, "drawbar") > 0,
+   str([round(v_, 2) for v_ in _b30(_r30a) + _b30(_r30b)]))
+ok("แขนแนบใต้คานยาว: แขนยาวกว่าแขนตรง น้ำหนักโครงในโมเดลจึงเพิ่มเล็กน้อย (มากกว่า 0 ไม่ถึง 25 กก.)",
+   0.0 < _r30b["mass"]["body_kg"] - _r30a["mass"]["body_kg"] < 25,
+   str(round(_r30b["mass"]["body_kg"] - _r30a["mass"]["body_kg"], 2)))
+try:
+    body.normalize(_tr30(tow__lap_x=900))
+    _e30 = ""
+except ValueError as e_:
+    _e30 = str(e_)
+ok("จุดเริ่มแนบต้องอยู่หน้าจุดยึดปลายคันลาก: ค่าที่เกินถูกปฏิเสธพร้อมบอกช่อง · ช่องว่าง = แขนตรงแบบเดิม",
+   "แนบใต้คานยาว" in _e30 and "lap_x" not in body.normalize(_tr30(tow__lap_x=""))["tow"], _e30[:80])
+ok("คานยาวห่างขอบพื้นไม่ถึง 25 มม. คิดว่าอยู่ใต้ขอบพื้น · ห่างมากกว่านั้นใช้ตามที่กรอก",
+   abs(body.rail_y({"W": 1682, "rails": {"spacing": 1674}}) - 841.0) < 1e-9 and abs(body.rail_y({"W": 1682, "rails": {"spacing": 1600}}) - 800.0) < 1e-9
+   and abs(body.rail_y({"W": 1800, "rails": {"spacing": 1800}}) - 900.0) < 1e-9)
+_r30c = body.analyze(_tr30(rails__spacing=1800), detail=False, bounds=False)
+_r30d = body.analyze(_tr30(rails__spacing=1792), detail=False, bounds=False)
+ok("คานยาวห่างขอบพื้น 4 มม. ให้ผลแผ่นพื้นเท่ากับคานยาวใต้ขอบพื้นพอดี (ไม่มีแถบแผ่นพื้นแคบในตารางที่ทำให้ความเค้นสูงเกินจริง)",
+   abs(_u30(_r30c, "floor") - _u30(_r30d, "floor")) < 0.02 * max(_u30(_r30c, "floor"), 0.01) and abs(_u30(_r30c, "cross") - _u30(_r30d, "cross")) < 0.02 * max(_u30(_r30c, "cross"), 0.01),
+   f"{_u30(_r30c, 'floor'):.3f} {_u30(_r30d, 'floor'):.3f}")
+
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402
 from rrs_cae import fea_docs as _fd20                 # noqa: E402

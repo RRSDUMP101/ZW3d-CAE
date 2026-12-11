@@ -233,6 +233,18 @@ def _get(s: dict, path: str):
     return v
 
 
+RAIL_EDGE_SNAP = 25.0    # คานยาวห่างขอบพื้นน้อยกว่านี้ (มม.) = คิดว่าอยู่ใต้ขอบพื้นพอดี (ค่าที่โปรแกรมเลือก)
+
+
+def rail_y(s: dict) -> float:
+    """ระยะแนวคานยาวจากกึ่งกลาง (มม.) ที่โมเดลใช้ — แนวคานยาวที่เกือบชิดขอบพื้นถูกเลื่อนไปที่ขอบพื้น (รุ่น 2.30)
+
+    เดิมคานยาวห่างขอบพื้น 4 มม. ทำให้ตารางมีแถบแผ่นพื้นกว้าง 4 มม. ตลอดความยาว แรงที่ถ่ายระหว่างคานขอบกับคานยาวไปกองในแถบนั้น
+    ได้ความเค้นแผ่นพื้นสูงเกินจริงหลายเท่า (หางเปล่ายังเกินเกณฑ์) — เป็นผลของตาราง ไม่ใช่ของโครงจริง"""
+    ry, half = float(s["rails"]["spacing"]) / 2, float(s["W"]) / 2
+    return half if 0 < half - ry < RAIL_EDGE_SNAP else ry
+
+
 def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_open=False,
          unit="มม.", hint="", need=False) -> float | None:
     """อ่านตัวเลขตามพาธ (เช่น 'lift.cyl_angle') แล้วตรวจช่วง — ผิดแล้วบอกเป็นภาษาไทยว่าช่องไหน กรอกไว้เท่าไร ต้องเป็นเท่าไร
@@ -342,7 +354,7 @@ def normalize(spec: dict) -> dict:
     rx1 = _num(s, "rails.x1", "จุดสิ้นสุดคานยาว")
     rx0 = 0.0 if rx0 is None else rx0
     rx1 = L if rx1 is None else rx1
-    ry = float(rl["spacing"]) / 2
+    ry = rail_y(s)
     on_rail = f"ต้องอยู่บนช่วงคานยาว {rx0:,.0f}–{rx1:,.0f} มม."
     inner = s.get("inner")
     if inner and inner.get("sec") and not (0 < float(inner.get("spacing") or 0) < s["W"]):
@@ -414,7 +426,13 @@ def normalize(spec: dict) -> dict:
         dx = _num(s, "tow.hanger_dx", "ระยะหูแหนบจากศูนย์เพลา", lo=0) or 0.0
         if ax - dx < rx0 - 0.5 or ax + dx > rx1 + 0.5:
             raise ValueError(f"หูแหนบที่ {ax - dx:,.0f} และ {ax + dx:,.0f} มม. {on_rail} — ลดระยะหูแหนบหรือย้ายศูนย์เพลา")
-        _num(s, "tow.attach_x", "จุดยึดปลายคันลาก", lo=0, hi=L)
+        xa_ = _num(s, "tow.attach_x", "จุดยึดปลายคันลาก", lo=0, hi=L)
+        if s["tow"].get("lap_x") in (None, ""):
+            s["tow"].pop("lap_x", None)
+        else:
+            # แขนคันลากหักมุมเข้าแนบใต้คานยาวที่ lap_x แล้ววิ่งแนบถึงจุดยึดปลาย (รุ่น 2.30) — ไม่กรอก = แขนตรงจากหัวลากถึงจุดยึดปลาย
+            _num(s, "tow.lap_x", "จุดที่แขนคันลากเริ่มแนบใต้คานยาว", lo=float(s["tow"]["coupling_x"]), lo_open=True,
+                 hi=xa_ or 0.0, hi_open=True, hint="ต้องอยู่หลังหัวลากและหน้าจุดยึดปลายคันลาก (มม. จากหน้าตู้)")
     pal = s.get("pallets")
     if pal:
         if not isinstance(pal, list):
@@ -851,7 +869,10 @@ def _weld_nodes(s: dict, g: dict) -> set:
         xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
         pts = [(xa, -ry), (xa, ry)]
         if xa > 1:
-            pts += [(0.0, ry * (0 - xc) / (xa - xc)), (0.0, -ry * (0 - xc) / (xa - xc))]
+            if tow.get("lap_x") is not None:
+                pts += [(x, y) for x in xs if max(float(tow["lap_x"]), 0.0) - 0.5 <= x <= xa + 0.5 for y in (-ry, ry)]
+            else:
+                pts += [(0.0, ry * (0 - xc) / (xa - xc)), (0.0, -ry * (0 - xc) / (xa - xc))]
             if tow.get("tongue"):
                 pts += [(0.0, 0.0)] + ([] if tow.get("cross") else [(xa, 0.0)])
         for x, y in pts:
@@ -1077,9 +1098,9 @@ def build(spec: dict):
     cm_x = _cross_positions(s)
     rl = s["rails"]
     rail_sec = sx.parse(rl["sec"])
-    ry = float(rl["spacing"]) / 2
-    if ry > W / 2 + 1e-6:
+    if float(rl["spacing"]) / 2 > W / 2 + 1e-6:
         raise ValueError("ระยะห่างคานยาวมากกว่าความกว้างพื้น")
+    ry = rail_y(s)
     rx0, rx1 = float(rl.get("x0", 0)), float(rl.get("x1", L))
     stacked = bool(rl.get("stacked", True))
 
@@ -1130,7 +1151,10 @@ def build(spec: dict):
         equalizer = bool(tow.get("equalizer")) and len(hang_x) == 2
         xpts += hang_x + [float(tow.get("attach_x", 0))] + ([ax] if equalizer else [])
         xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
-        if xa > 1:                    # คันลากลอดใต้คานขวางหน้า
+        if xa > 1 and tow.get("lap_x") is not None:
+            if float(tow["lap_x"]) > 1:
+                xpts += [float(tow["lap_x"])]
+        elif xa > 1:                  # คันลากลอดใต้คานขวางหน้า
             ypts += [ry * (0 - xc) / (xa - xc), -ry * (0 - xc) / (xa - xc)]
     pt = s.get("point")
     if pt and float(pt.get("kg", 0)) > 0:
@@ -1339,7 +1363,31 @@ def build(spec: dict):
         xc, xa = float(tow["coupling_x"]), float(tow.get("attach_x", 0))
         zd = -(tf / 2 + (rail_sec.h if not stacked else cm_sec.h + rail_sec.h) + ds.z_top)
         coupling = m.node(xc, 0.0, zd)
-        for sgn in (-1, 1):
+        lap = float(tow["lap_x"]) if tow.get("lap_x") is not None and xa > 1 else None
+
+        def seat(x, y):
+            """จุดที่คันลากยึดกับโครง: คานยาววางใต้คานขวาง (stacked) = ยึดที่ระดับคานยาว (ใต้ท้องคานยาว/คานขวางล่าง) ไม่ใช่ที่แผ่นพื้น"""
+            n_ = m.find(x, y, zr) if stacked else None
+            return n_ if n_ is not None else m.find(x, y, 0.0)
+        for sgn in (-1, 1) if lap is not None else ():
+            # แขนหักมุม: เฉียงจากหัวลากถึงแนวคานยาวที่ lap แล้ววิ่งแนบใต้คานยาวถึงจุดยึดปลาย — ยึดกับคานยาวทุกจุดตารางตลอดช่วงที่แนบ
+            st = [(xc, 0.0)] + ([(0.0, sgn * ry * (0 - xc) / (lap - xc))] if lap > 1 else []) + [(lap, sgn * ry)]
+            chain = []
+            for a, b in zip(st, st[1:]):
+                n = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * h)))
+                chain += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n)]
+            run = sorted({max(lap, 0.0), xa} | {float(x) for x in xs if max(lap, 0.0) < x < xa})
+            chain += ([(lap, sgn * ry)] if lap < run[0] - 1e-6 else []) + [(x, sgn * ry) for x in run]
+            ids = [m.node(x, y, zd) for x, y in chain]
+            for a, b in zip(ids, ids[1:]):
+                if a != b:
+                    m.beam(a, b, ds, dm, "drawbar")
+            for x in run:
+                top = seat(x, sgn * ry)
+                if top is not None:
+                    m.link(m.node(x, sgn * ry, zd), top, dm)
+                    hot_nodes.append(top)
+        for sgn in (-1, 1) if lap is None else ():
             pts = [(xc, 0.0)]
             if xa > 1:
                 pts.append((0.0, sgn * ry * (0 - xc) / (xa - xc)))
@@ -1374,7 +1422,7 @@ def build(spec: dict):
             ids.append(m.node(xa, 0.0, zd))
             for a, b in zip(ids, ids[1:]):
                 m.beam(a, b, ts, dm, "drawbar", off=t_off)
-            top = m.find(0.0, 0.0, 0.0)
+            top = seat(0.0, 0.0) if lap is not None else m.find(0.0, 0.0, 0.0)
             if top is not None:
                 m.link(m.node(0.0, 0.0, zd), top, dm)
                 hot_nodes.append(top)
@@ -2894,7 +2942,7 @@ def _decor(meta: dict) -> list:
     if s["kind"] != "trailer" or not s.get("tow"):
         return out
     tow, W = s["tow"], s["W"]
-    ry = float(s["rails"]["spacing"]) / 2
+    ry = rail_y(s)
     rail = meta["sec"]["rail"]
     tf = float(s["floor"]["t"])
     z_rail = -(tf / 2 + rail.h) if not meta["stacked"] else -(tf / 2 + meta["sec"]["cross"].h + rail.h)

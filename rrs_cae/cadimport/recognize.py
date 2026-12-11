@@ -1196,6 +1196,20 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                     todo.append("tow.tongue_sec")
             # แขนคันลาก (วางเฉียง): อ่านได้ความสูงและความหนาผนัง ความกว้างยังเป็นค่าตั้งต้น
             side_arms = [q for q in arms if q not in mid_bar]
+            # แขนที่หักมุมเข้าแนบใต้คานยาว (รุ่น 2.30): จุดยอดของแขนที่อยู่บนแนวคานยาวกินระยะตามยาวตั้งแต่จุดหักถึงปลายแขน
+            ry_ = float((spec.get("rails") or {}).get("spacing") or 0) / 2
+            laps = []
+            for q in side_arms if ry_ > 0 else ():
+                P_ = np.asarray(q["raw"].get("pts") if q["raw"].get("pts") is not None else [], float)
+                if P_.ndim != 2 or len(P_) < 8:
+                    continue
+                xm = (P_[:, ax_x] - flo[ax_x]) if front_low else (fhi[ax_x] - P_[:, ax_x])
+                on = np.sort(xm[np.abs(np.abs(P_[:, ax_y] - y_mid) - ry_) <= 45.0])
+                if len(on) >= 8 and on[-1] - on[0] >= 250:
+                    first = on[on <= on[0] + 250.0]
+                    laps.append(float((first[0] + first[-1]) / 2))
+            if len(laps) >= 2 and max(laps) - min(laps) <= 120:
+                spec["tow"]["lap_x"] = ri(sum(laps) / len(laps))
             d0 = sx.parse(spec["tow"]["drawbar"])
             if side_arms and all(q["t"] for q in side_arms):
                 ha = float(np.median([q["dz"] for q in side_arms]))
@@ -1223,6 +1237,11 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                                         f"ตัวอื่นคิดเป็นน้ำหนัก")
                 else:
                     todo.append("tow.cross")
+            lp = spec["tow"].get("lap_x")
+            if lp is not None and not (spec["tow"]["coupling_x"] < lp < spec["tow"].get("attach_x", 0)):
+                spec["tow"].pop("lap_x")
+            elif lp is not None:
+                read.append(f"แขนคันลากหักมุมเข้าแนบใต้คานยาวที่ {lp:,} มม. แล้วแนบถึงจุดยึดปลาย (ยึดกับคานยาวตลอดช่วงที่แนบ)")
             warnings.append(f"หัวลากและคันลากอ่านจากแบบ: หัวลากอยู่หน้าตู้ {-spec['tow']['coupling_x']:,} มม. คันลากยึดถึง "
                             f"{spec['tow']['attach_x']:,} มม." + (f" · {' · '.join(read)}" if read else "")
                             + (" — ตรวจหน้าตัดคันลากให้ตรงแบบ" if todo else ""))

@@ -1133,6 +1133,9 @@ def _length(spec: dict, path: tuple) -> float:
         return float(spec["rails"]["spacing"])
     if path == ("tow", "drawbar"):
         t = spec["tow"]
+        if t.get("lap_x") is not None:               # แขนหักมุมแนบใต้คานยาว: ช่วงเฉียง + ช่วงที่แนบ
+            return (math.hypot(float(t["lap_x"]) - float(t["coupling_x"]), body.rail_y(spec))
+                    + float(t.get("attach_x", 0)) - float(t["lap_x"]))
         return math.hypot(float(t.get("attach_x", 0)) - float(t["coupling_x"]), float(spec["rails"]["spacing"]) / 2)
     if path == ("sides", "post"):
         return float(spec["sides"]["h"])
