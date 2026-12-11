@@ -515,7 +515,7 @@ def fea_proposal(con, spec: dict, db=None, progress=None) -> dict:
     return {"proposal": pr, "rated": rated}
 
 
-def fea_advise_job(con, spec: dict, mode: str = "redesign", focus: str = "all"):
+def fea_advise_job(con, spec: dict, mode: str = "redesign", focus: str = "all", ball: str = "fix"):
     """เตรียมงานแก้แบบ: คืนฟังก์ชันที่รันได้นอกเธรดฐานข้อมูล (รับ progress callback)"""
     _fea_body()
     from .fea import assist
@@ -523,9 +523,10 @@ def fea_advise_job(con, spec: dict, mode: str = "redesign", focus: str = "all"):
     stock = fea_stock(con)["stock"]
     mode = "retrofit" if mode == "retrofit" else "redesign"
     focus = "strength" if focus == "strength" else "all"
+    ball = "info" if ball == "info" and focus == "strength" else "fix"
 
     def work(progress=None) -> dict:
-        out = assist.advise(full, stock=stock, mode=mode, progress=progress, focus=focus)
+        out = assist.advise(full, stock=stock, mode=mode, progress=progress, focus=focus, ball=ball)
         if out.get("spec"):
             out["spec"].pop("materials", None)
         return out

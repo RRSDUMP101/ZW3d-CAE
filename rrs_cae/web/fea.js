@@ -339,14 +339,15 @@ const FEA = (() => {
   // แก้แบบด้วยเหล็กในสต็อก: งานรันเบื้องหลังที่เครื่อง แล้วถามความคืบหน้าเป็นระยะ
   // ผู้ช่วยความแข็งแรง (รุ่น 2.27): ระบบแยก — แก้ให้ความแข็งแรงผ่านโดยน้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสิน
   // ใช้วิธีทำงานตามสถานะงาน: คันที่ผลิตแล้ว = เสริมเหล็ก · นอกนั้น = เปลี่ยนขนาดชิ้นส่วนได้
-  const adviseStrength = () => advise(stageOf() === "built" ? "retrofit" : "redesign", "strength");
-  const advise = (mode = "redesign", focus = "all") => assist(focus === "strength" ? "ผู้ช่วยความแข็งแรงกำลังคำนวณ…" : "กำลังแก้แบบด้วยเหล็กในสต็อก…", async () => {
+  // รุ่น 2.28: สองแบบ — ball "fix" ย้ายชุดเพลาให้แรงกดลูกบอลอยู่ในช่วงด้วย · ball "info" (หางลาก) คงตำแหน่งชุดเพลา แรงกดลูกบอลเป็นข้อมูล
+  const adviseStrength = (ball = "fix") => advise(stageOf() === "built" ? "retrofit" : "redesign", "strength", ball);
+  const advise = (mode = "redesign", focus = "all", ball = "fix") => assist(focus === "strength" ? "ผู้ช่วยความแข็งแรงกำลังคำนวณ…" : "กำลังแก้แบบด้วยเหล็กในสต็อก…", async () => {
     // หน้าต่างผู้ช่วย: เปิดทันทีที่กด บอกสถานะระหว่างคำนวณ แล้วสรุปผลกับทางแก้ในหน้าต่างเดียวกัน
-    st.adv = null; st.advRun = { mode, focus, log: [], err: "", start: issues(st.res).filter(k => focus !== "strength" || !KG_RULE.has(k.key)) }; st.prog = { text: "เริ่มคำนวณ", runs: 0 };
+    st.adv = null; st.advRun = { mode, focus, ball, log: [], err: "", start: issues(st.res).filter(k => focus !== "strength" || !(KG_RULE.has(k.key) || (ball === "info" && String(k.key || "").startsWith("ball_")))) }; st.prog = { text: "เริ่มคำนวณ", runs: 0 };
     const sig0 = propSig();        // แบบที่ส่งให้ผู้ช่วย — ปุ่ม "ข้อเสนอทางเลือก" ใช้ผลนี้ต่อได้เฉพาะเมื่อแบบบนจอยังเป็นแบบเดิม
     dlgOpen(); renderDocs();
     try {
-      const { job } = await post("/api/fea/advise", { spec: st.spec, mode, focus });
+      const { job } = await post("/api/fea/advise", { spec: st.spec, mode, focus, ball });
       for (;;) {
         await sleep(700);
         const j = await get(`/api/fea/job?id=${job}`);
@@ -428,7 +429,7 @@ const FEA = (() => {
     const box = $(".dlg", d), keepScroll = ($(".dlg-body", box) || {}).scrollTop || 0;
     const run = st.advRun || { mode: (st.adv && st.adv.mode) || "redesign", log: [], start: [] };
     const a = st.adv, step = run.err ? 0 : dlgStep(), sOnly = (a ? a.focus : run.focus) === "strength",
-      title = sOnly ? `ผู้ช่วยความแข็งแรง — ${run.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบ"} (ไม่คิดเกณฑ์น้ำหนัก)` : run.mode === "retrofit" ? "ผู้ช่วยเสริมของที่ผลิตแล้ว" : "ผู้ช่วยแก้แบบให้ผ่าน";
+      title = sOnly ? `ผู้ช่วยความแข็งแรง — ${run.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบ"} (${(a ? a.ball : run.ball) === "info" ? "คงตำแหน่งชุดเพลา · ไม่คิดเกณฑ์น้ำหนักและแรงกดลูกบอล" : "ไม่คิดเกณฑ์น้ำหนัก"})` : run.mode === "retrofit" ? "ผู้ช่วยเสริมของที่ผลิตแล้ว" : "ผู้ช่วยแก้แบบให้ผ่าน";
     const steps = `<ol class="dlg-steps">${DLG_STEPS.map((t, i) => `<li class="${i + 1 < step || (a && i + 1 === step) ? "done" : i + 1 === step ? "now" : ""}"><span>${a && i + 1 <= step || i + 1 < step ? "✓" : i + 1}</span>${t}</li>`).join("")}</ol>`;
     let body = "";
     if (run.err) {
@@ -997,10 +998,13 @@ const FEA = (() => {
   function weightInfoHtml(a) {
     const w = a.weight_info;
     if (!w) return "";
-    return `<h4>น้ำหนัก <small>(แสดงเป็นข้อมูล — ผู้ช่วยนี้ไม่มีเกณฑ์น้ำหนัก)</small></h4><div class="adv-weight" data-adv-winfo>
+    const bi = a.ball === "info", val = (r, x) => r.unit === "%" ? `${f(x, 1)} %` : `${n0(x)} กก.`;
+    const outs = w.rows.filter(r => r.out), up = w.rows.some(r => r.uplift);
+    return `<h4>${bi ? "น้ำหนักและแรงกดลูกบอล" : "น้ำหนัก"} <small>(แสดงเป็นข้อมูล — ผู้ช่วยนี้ไม่มีเกณฑ์${bi ? "น้ำหนักและแรงกดลูกบอล" : "น้ำหนัก"})</small></h4><div class="adv-weight" data-adv-winfo>
       <div class="scroll"><table class="fea-tbl dlg-tbl"><thead><tr><th>รายการ</th><th>ก่อนแก้</th><th>หลังแก้</th><th>เปลี่ยน</th></tr></thead><tbody>
-      ${w.rows.map(r => { const d = r.after - r.before; return `<tr><td>${esc(r.what)}</td><td>${n0(r.before)} กก.</td><td><b>${n0(r.after)} กก.</b></td><td>${Math.abs(d) < 0.5 ? "—" : `${d > 0 ? "+" : "−"}${n0(Math.abs(d))} กก.`}</td></tr>`; }).join("")}</tbody></table></div>
-      <div class="warnbar"><b>ผู้ช่วยนี้ไม่ได้ตรวจข้อกำหนดน้ำหนัก</b>${w.skipped.length ? ` — เกณฑ์ที่แบบนี้ตั้งไว้และไม่ถูกตรวจ: ${w.skipped.map(esc).join(" · ")}` : ""}
+      ${w.rows.map(r => { const d = r.after - r.before, pc = r.unit === "%"; return `<tr><td>${esc(r.what)}${r.out ? ` <small data-winfo-out>(นอกช่วงที่แบบตั้งไว้)</small>` : ""}</td><td>${val(r, r.before)}</td><td><b>${val(r, r.after)}</b></td><td>${Math.abs(d) < (pc ? 0.05 : 0.5) ? "—" : `${d > 0 ? "+" : "−"}${pc ? f(Math.abs(d), 1) + " %" : n0(Math.abs(d)) + " กก."}`}</td></tr>`; }).join("")}</tbody></table></div>
+      ${bi ? `<div class="infobar" data-winfo-axle>ผู้ช่วยแบบนี้<b>คงตำแหน่งชุดเพลา</b>${w.axle_x != null ? ` (x = ${n0(w.axle_x)} มม.)` : ""} และไม่ใช้แรงกดลูกบอลตัดสิน${outs.length ? ` · แรงกดลูกบอล ${outs.length} กรณีอยู่นอกช่วงที่แบบตั้งไว้` : ""}${up ? ` — <b>แรงกดติดลบหรือแทบไม่มี = หัวลากถูกยก หางส่ายง่าย</b> ต้องให้วิศวกรพิจารณาตำแหน่งชุดเพลาก่อนใช้งานจริง` : ""}</div>` : ""}
+      <div class="warnbar"><b>ผู้ช่วยนี้ไม่ได้ตรวจข้อกำหนดน้ำหนัก${bi ? "และแรงกดลูกบอล" : ""}</b>${w.skipped.length ? ` — เกณฑ์ที่แบบนี้ตั้งไว้และไม่ถูกตรวจ: ${w.skipped.map(esc).join(" · ")}` : ""}
         · หลังกด "ใช้แบบที่แก้แล้ว" โปรแกรมวิเคราะห์ใหม่ตามปกติ และแสดงผลข้อกำหนดน้ำหนักในหน้าผลแยกต่างหาก — ถ้าเกิน ใช้ปุ่ม "แก้แบบให้ผ่าน" หรือ "ข้อเสนอทางเลือก"</div></div>`;
   }
   function advPlan(on) {
@@ -1016,7 +1020,7 @@ const FEA = (() => {
     const sOk = af.struct_status && af.struct_status !== "fail";       // รุ่น 2.26: ความแข็งแรงตัดสินแยกจากข้อกำหนดน้ำหนัก
     if (a.focus === "strength" && af.status !== "fail") v = { c: af.status === "pass" ? "pass" : "warn",
       h: `${a.changes.length ? "แก้แล้วความแข็งแรงผ่าน" : "ความแข็งแรงผ่านอยู่แล้ว ไม่ต้องแก้"}${af.status === "marginal" ? " (บางรายการก้ำกึ่ง)" : ""}`,
-      p: `${a.changes.length ? `ทำตาม ${a.changes.length} ข้อด้านล่าง แล้วรายการความแข็งแรงไม่มีข้อไม่ผ่าน` : "รายการความแข็งแรงไม่มีข้อไม่ผ่าน"} · น้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสินในผู้ช่วยนี้ — แสดงเป็นข้อมูลในหัวข้อ "น้ำหนัก" ด้านล่าง` };
+      p: `${a.changes.length ? `ทำตาม ${a.changes.length} ข้อด้านล่าง แล้วรายการความแข็งแรงไม่มีข้อไม่ผ่าน` : "รายการความแข็งแรงไม่มีข้อไม่ผ่าน"} · ${a.ball === "info" ? "น้ำหนักและแรงกดลูกบอลไม่มีเกณฑ์ตัดสินในผู้ช่วยนี้ (คงตำแหน่งชุดเพลา) — แสดงเป็นข้อมูลในหัวข้อ \"น้ำหนักและแรงกดลูกบอล\" ด้านล่าง" : "น้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสินในผู้ช่วยนี้ — แสดงเป็นข้อมูลในหัวข้อ \"น้ำหนัก\" ด้านล่าง"}` };
     else if (sOk && af.rule_fails) v = { c: "warn", h: `${a.changes.length ? "ความแข็งแรงผ่านแล้ว" : "ความแข็งแรงผ่านอยู่แล้ว"}${af.struct_status === "marginal" ? " (บางรายการก้ำกึ่ง)" : ""} — ข้อกำหนดน้ำหนักยังไม่ผ่าน ${af.rule_fails} ข้อ`,
       p: `${a.changes.length ? `ทำตาม ${a.changes.length} ข้อด้านล่างแล้วรายการความแข็งแรงไม่มีข้อไม่ผ่าน` : "ไม่ต้องเสริมเหล็ก"} · ผู้ช่วยไม่นำข้อกำหนดน้ำหนักมาจำกัดการเสริมความแข็งแรง — เรื่องน้ำหนักแยกเป็นหัวข้อ "ข้อเสนอแนะเรื่องน้ำหนัก" ด้านล่าง` };
     else if (!a.changes.length && b.status !== "fail") v = { c: b.status === "pass" ? "pass" : "warn", h: b.status === "pass" ? "แบบนี้ผ่านทุกรายการอยู่แล้ว ไม่ต้องแก้" : "แบบนี้ผ่าน มีบางรายการก้ำกึ่ง",
@@ -3216,7 +3220,8 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="cap" ${dis}>${icon("cargo")}บรรทุกได้สูงสุดเท่าไร</button>
       <button class="btn ghost" data-fea="adv" ${dis} title="แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก">${icon("help")}แก้แบบให้ผ่าน</button>
       <button class="btn ghost" data-fea="retro" ${dis} title="งานที่ผลิตแล้ว: เสริมเหล็กจากสต็อกโดยไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้">${icon("link")}เสริมของที่ผลิตแล้ว</button>
-      <button class="btn ghost" data-fea="advs" ${dis} title="ระบบแยก: แก้ให้ความแข็งแรงผ่านอย่างเดียว น้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสิน (แสดงน้ำหนักเป็นข้อมูล) · ${stageOf() === "built" ? "คันที่ผลิตแล้ว: เสริมเหล็ก" : "เปลี่ยนขนาดชิ้นส่วนได้ — ถ้าเป็นคันที่ผลิตแล้วให้ตอบสถานะงานก่อน"}">${icon("help")}ผู้ช่วยความแข็งแรง</button>
+      <button class="btn ghost" data-fea="advs" ${dis} title="ระบบแยก: แก้ให้ความแข็งแรงผ่านอย่างเดียว น้ำหนักโครงและน้ำหนักบรรทุกไม่มีเกณฑ์ตัดสิน (แสดงน้ำหนักเป็นข้อมูล) · ${stageOf() === "built" ? "คันที่ผลิตแล้ว: เสริมเหล็ก" : "เปลี่ยนขนาดชิ้นส่วนได้ — ถ้าเป็นคันที่ผลิตแล้วให้ตอบสถานะงานก่อน"}">${icon("help")}ผู้ช่วยความแข็งแรง${st.spec && st.spec.kind === "trailer" ? " (ย้ายชุดเพลาได้)" : ""}</button>
+      ${st.spec && st.spec.kind === "trailer" ? `<button class="btn ghost" data-fea="advsb" ${dis} title="แบบที่ 2 ของผู้ช่วยความแข็งแรง: คงตำแหน่งชุดเพลาไว้ตามแบบ เสริมเฉพาะเหล็ก · แรงกดลูกบอลไม่ใช่เกณฑ์ตัดสิน แสดงเป็นข้อมูลเหมือนน้ำหนัก">${icon("help")}ผู้ช่วยความแข็งแรง (คงชุดเพลา)</button>` : ""}
       <button class="btn ghost" data-fea="prop" ${dis} title="เมื่อยังผ่านไม่ครบ: น้ำหนักบรรทุกพิกัดที่แนะนำ และเกณฑ์ที่ต้องขอปรับ — สำหรับเสนอผู้บริหารและปรึกษาลูกค้า">${icon("sheet")}ข้อเสนอทางเลือก</button>
       <button class="btn ghost" data-fea="stock" ${dis}>${icon("material")}สต็อกเหล็ก</button>
       <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
@@ -3239,7 +3244,7 @@ const FEA = (() => {
     const a = st.adv;
     if (a) {
       const dk = a.after.body_kg - a.before.body_kg, fb = a.fallback;
-      h += `<div class="panel adv"><h3>${a.focus === "strength" ? "ผู้ช่วยความแข็งแรง (ไม่คิดเกณฑ์น้ำหนัก)" : "ผู้ช่วยแก้แบบด้วยเหล็กในสต็อก"} <small>(${MODE_TH[a.mode] || ""})</small> — ก่อนแก้: ${tag(a.before.status)} → หลังแก้: ${tag(a.after.status)}
+      h += `<div class="panel adv"><h3>${a.focus === "strength" ? (a.ball === "info" ? "ผู้ช่วยความแข็งแรง (คงชุดเพลา · ไม่คิดเกณฑ์น้ำหนักและแรงกดลูกบอล)" : "ผู้ช่วยความแข็งแรง (ไม่คิดเกณฑ์น้ำหนัก)") : "ผู้ช่วยแก้แบบด้วยเหล็กในสต็อก"} <small>(${MODE_TH[a.mode] || ""})</small> — ก่อนแก้: ${tag(a.before.status)} → หลังแก้: ${tag(a.after.status)}
         <button class="btn ghost sm" data-fea="advdlg">${icon("result")}เปิดหน้าต่างสรุปผู้ช่วย</button></h3>`;
       if (!a.changes.length) h += `<p>${a.before.status === "fail" ? "ลองครบทุกทางเลือกจากเหล็กในสต็อกแล้ว ยังไม่มีทางที่ทำให้ดีขึ้น" : "แบบนี้ผ่านอยู่แล้ว ไม่ต้องแก้"}</p>`;
       else h += `<div class="scroll"><table class="fea-tbl"><thead><tr><th>ชิ้นส่วน</th><th>ของเดิม</th><th>สิ่งที่ต้องทำ</th><th>เพราะ</th></tr></thead><tbody>
@@ -3499,7 +3504,7 @@ const FEA = (() => {
       <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
       <div class="head"><div><h1>ใบสั่งงานช่าง — ${a.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบก่อนผลิต"}</h1><div>${esc(s.name || "")}${s.customer ? `<br>ลูกค้า <b>${esc(s.customer)}</b>` : ""}${s.so_no ? `<br>เลขที่งาน / SO <b>${esc(s.so_no)}</b>` : ""}</div></div>
         <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.</div></div>
-      <div class="warn">${a.focus === "strength" ? "<b>ใบนี้มาจากผู้ช่วยความแข็งแรง — ไม่ได้ตรวจข้อกำหนดน้ำหนัก</b><br>" : ""}<b>ผลหลังทำตามใบนี้${a.focus === "strength" ? " (ความแข็งแรง)" : ""}: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
+      <div class="warn">${a.focus === "strength" ? `<b>ใบนี้มาจากผู้ช่วยความแข็งแรง — ไม่ได้ตรวจข้อกำหนดน้ำหนัก${a.ball === "info" ? "และแรงกดลูกบอล (คงตำแหน่งชุดเพลา)" : ""}</b><br>` : ""}<b>ผลหลังทำตามใบนี้${a.focus === "strength" ? " (ความแข็งแรง)" : ""}: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
         ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}${(a.rule_notes || []).length ? `<br>ข้อกำหนดน้ำหนัก (แยกจากการแก้ความแข็งแรง): ${a.rule_notes.map(esc).join(" · ")}` : ""}
         <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล" เพื่อออกเลขรายงานคำนวณของแบบที่แก้</div>
       <h2>1. สิ่งที่ต้องทำ</h2><p class="note">ระยะตามยาววัดจากขอบหน้าของพื้น (ด้าน${s.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย หน่วย มม.</p>
@@ -3590,7 +3595,7 @@ const FEA = (() => {
   }
 
   function wire(pg) {
-    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), advs: adviseStrength, retro: () => advise("retrofit"),
+    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), advs: () => adviseStrength("fix"), advsb: () => adviseStrength("info"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
                    meas: measOpen, measnew: () => { st.meas.edit = measBlank(); st.meas.cal = null; renderDocs(); showView(".meas-form"); },

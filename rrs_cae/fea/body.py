@@ -2764,7 +2764,10 @@ def balance(s: dict, cases: list) -> dict | None:
                       if rng else None)}
 
 
-def _rule_row(rows, what, value, limit, unit, lower=None, note="", key="", src=None):
+RULE_LABEL, BALL_LABEL = "ข้อกำหนดน้ำหนัก", "ข้อกำหนดการลาก"     # แรงกดลูกบอลไม่ใช่เกณฑ์น้ำหนัก (กก.) — ป้ายแยก (รุ่น 2.28)
+
+
+def _rule_row(rows, what, value, limit, unit, lower=None, note="", key="", src=None, label=RULE_LABEL):
     if lower is not None and value < lower:
         util, st = 1.01 + (lower - value) / max(abs(lower), 1.0), "fail"
     else:
@@ -2772,7 +2775,7 @@ def _rule_row(rows, what, value, limit, unit, lower=None, note="", key="", src=N
         st = "fail" if util > FAIL_AT else "pass"
         if st == "fail" and unit == "กก." and value - limit <= RULE_TOL_KG:
             util, st = FAIL_AT, "pass"            # ชั่งได้เท่าเกณฑ์พอดี: ไม่ตัดสินไม่ผ่านจากเศษทศนิยม
-    row = {"case": "rules", "part": "rule", "label": "ข้อกำหนดน้ำหนัก", "what": what,
+    row = {"case": "rules", "part": "rule", "label": label, "what": what,
            "value": float(value), "limit": float(limit), "unit": unit, "util": float(util),
            "status": st, "where": note, "kind": "rule", "lower": lower, "key": key or what}
     if src:                                     # กรณีโหลดที่ใช้คิดข้อนี้ (แรงกดลูกบอล) — ให้หาช่วงน้ำหนักบรรทุกที่ผ่านได้
@@ -2855,7 +2858,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                 if key in by:
                     _rule_row(rows, f"แรงกดลูกบอล — {name}", by[key]["trailer"]["ball_pct"],
                               ru["ball_max"], "%", lower=ru.get("ball_min", BALL_MIN),
-                              note=f"{by[key]['trailer']['ball_kg']:,.0f} กก.", key=f"ball_{key}", src=key)
+                              note=f"{by[key]['trailer']['ball_kg']:,.0f} กก.", key=f"ball_{key}", src=key, label=BALL_LABEL)
         return rows
     lift = s.get("lift") or {}
     if s["kind"] == "dump" and lift.get("cyl_cap_kg") and "lift" in by:

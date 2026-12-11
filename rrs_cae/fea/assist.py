@@ -1484,7 +1484,8 @@ def _rows_for(key, work: dict | None) -> list:
 def designer_text(spec: dict, res: dict) -> str:
     """ข้อความสรุปทางแก้สำหรับส่งผู้เขียนแบบ/ช่าง (คัดลอกไปวางในไลน์หรืออีเมลได้)"""
     out = [f'ผู้ช่วย RRS CAE — {"เสริมของที่ผลิตแล้ว" if res.get("mode") == "retrofit" else "แก้แบบให้ผ่าน"}'
-           + (" (เฉพาะความแข็งแรง ไม่ได้ตรวจข้อกำหนดน้ำหนัก)" if res.get("focus") == "strength" else "")
+           + ((" (เฉพาะความแข็งแรง คงตำแหน่งชุดเพลา ไม่ได้ตรวจข้อกำหนดน้ำหนักและแรงกดลูกบอล)" if res.get("ball") == "info"
+               else " (เฉพาะความแข็งแรง ไม่ได้ตรวจข้อกำหนดน้ำหนัก)") if res.get("focus") == "strength" else "")
            + (f' · {spec.get("name")}' if spec.get("name") else ""),
            f'ผล ก่อนแก้: ไม่ผ่าน {res["before"]["fails"]} รายการ → หลังแก้: ไม่ผ่าน {res["after"]["fails"]} รายการ · '
            f'น้ำหนักโครง {res["before"]["body_kg"]:,.0f} → {res["after"]["body_kg"]:,.0f} กก.',
@@ -1605,7 +1606,7 @@ def items(first: dict, final: dict, changes: list, hint: dict | None = None) -> 
 
 
 def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_runs: int = 44,
-           max_steps: int | None = None, focus: str = "all") -> dict:
+           max_steps: int | None = None, focus: str = "all", ball: str = "fix") -> dict:
     """แก้แบบให้ความแข็งแรงผ่าน (หรือใกล้เกณฑ์ที่สุด) ด้วยเหล็กในสต็อก โดยเพิ่มน้ำหนักน้อยที่สุด
 
     รุ่น 2.26: สองขั้น — (1) ความแข็งแรง: ไม่นำข้อกำหนดน้ำหนัก (กก.) มาจำกัดหรือปัดทางแก้ทิ้ง · ตำแหน่งชุดเพลา/แรงกดลูกบอล
@@ -1622,6 +1623,9 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     retro = mode == "retrofit"
     cur = copy.deepcopy(body.normalize(spec))
     strength_only = focus == "strength"
+    # รุ่น 2.28 — ผู้ช่วยความแข็งแรงมีสองแบบ: ball="fix" ย้ายชุดเพลาให้แรงกดลูกบอลอยู่ในช่วงด้วย (แบบเดิม) ·
+    # ball="info" คงตำแหน่งชุดเพลา แรงกดลูกบอลไม่ใช่เกณฑ์ตัดสิน แสดงเป็นข้อมูลเหมือนน้ำหนัก
+    ball_info = strength_only and ball == "info" and cur["kind"] == "trailer"
     held: dict = {}                    # เกณฑ์น้ำหนักที่พักไว้ระหว่างคำนวณ — ใส่คืนในแบบที่ส่งกลับ
     if strength_only:
         for sect, keys in (("rules", ("tare_max", "gross_max")), ("vehicle", ("gvm", "gawr_f", "gawr_r"))):
@@ -1645,8 +1649,17 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
 
     def run(s, mesh=None):
         state["runs"] += 1
-        return body.analyze({**s, "mesh": mesh or state["mesh"], **({"materials": mats} if mats else {})},
-                            detail=False, bounds=False)
+        r = body.analyze({**s, "mesh": mesh or state["mesh"], **({"materials": mats} if mats else {})},
+                         detail=False, bounds=False)
+        if ball_info:
+            # แรงกดลูกบอลเป็นข้อมูล: เก็บค่าที่คำนวณได้ไว้ แต่ไม่นับเป็นรายการตัดสิน แล้วสรุปผลรวมใหม่จากรายการที่เหลือ
+            for q in r["rules"]:
+                if str(q.get("key", "")).startswith("ball_"):
+                    q["judged"] = q["status"]
+                    q["status"] = "info"
+            worst = max(_judged(r), key=lambda c: c["util"], default=None)
+            r["status"], r["worst"] = (worst["status"] if worst else "pass"), worst
+        return r
 
     say("คำนวณแบบตั้งต้น")
     first = run(cur, real_mesh)
@@ -2404,7 +2417,8 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             full = {**cur, **({"materials": mats} if mats else {})}
             shared: dict = {}
             try:
-                cap = capacity(full, ignore_fixed=True, cache=shared)
+                cap = capacity(full, ignore_fixed=True, cache=shared,
+                               only=(lambda q: not str(q.get("key", "")).startswith("ball_")) if ball_info else None)
                 fallback = {"payload_max": cap["payload_max"], "rated": cap["rated"], "governed": cap["governed"],
                             "fixed": cap["fixed"], "payload_min": cap["payload_min"],
                             "status_at_max": cap["status_at_max"], "confirm_fails": cap["confirm_fails"]}
@@ -2414,7 +2428,8 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 # ข้อเสนอทางเลือกสำหรับผู้บริหาร/ลูกค้า: ลดน้ำหนักบรรทุกเท่าไร หรือต้องขอปรับเกณฑ์ข้อไหนเป็นเท่าไร (รุ่น 2.17)
                 say("จัดทำข้อเสนอทางเลือก (น้ำหนักบรรทุกที่แนะนำ และเกณฑ์ที่ต้องขอปรับ)", final)
                 try:
-                    prop = proposal(full, cap, shared, fixed_design=bool(out_changes), advised=True)
+                    # ข้อเสนอทางเลือกคิดแรงกดลูกบอลเป็นเกณฑ์ — ไม่ใช้กับแบบที่แรงกดลูกบอลเป็นข้อมูล
+                    prop = None if ball_info else proposal(full, cap, shared, fixed_design=bool(out_changes), advised=True)
                 except ValueError:
                     prop = None
             state["runs"] += len(shared)
@@ -2427,6 +2442,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         for sect, vals in held.items() if spec_out else ():
             spec_out[sect].update(vals)
         o = {"changes": out_changes, "spec": spec_out, "mode": mode, "focus": "strength" if strength_only else "all",
+             "ball": "info" if ball_info else "fix",
              "items": items(first, final, out_changes, hint),
              "work": work if out_changes else None,
              "before": brief(first), "after": brief(final), "notes": notes, "rule_notes": rule_notes, "rules": rules,
@@ -2446,7 +2462,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     # รุ่น 2.20: โครงยังเกินเกณฑ์เล็กน้อยทั้งที่เสริมจนสุดทางแล้ว — ขยับชุดเพลาภายในช่วงที่แรงกดลูกบอลยังผ่าน (ไม่เพิ่มเหล็กเลย)
     # ลองสองจุด: ค่อนมาทางหน้าและค่อนไปทางท้ายของช่วง (เว้นขอบช่วงไว้ร้อยละ 20) แล้วรับจุดที่ส่วนเกินรวมลดลงจริง
     near = [q for q in struct_fail(final) if q["util"] <= 1.12]
-    if cur["kind"] == "trailer" and near and len(near) == len(struct_fail(final)) and state["runs"] + 2 <= budget + 4:
+    if cur["kind"] == "trailer" and not ball_info and near and len(near) == len(struct_fail(final)) and state["runs"] + 2 <= budget + 4:
         rng = axle_range(cur, final)
         if rng and rng["ok"] and rng["hi"] - rng["lo"] >= 40:
             a_now, w = float(cur["tow"]["axle_x"]), rng["hi"] - rng["lo"]
@@ -2558,6 +2574,10 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     elif rule_left:
         weight["note"] = "none"
     out["weight"] = None if strength_only else weight
+    if ball_info and struct_fail(final):
+        # คงตำแหน่งชุดเพลาแล้วยังไม่ผ่าน: บอกตรง ๆ ว่าตำแหน่งชุดเพลามีผลกับแรงในโครง และมีผู้ช่วยอีกแบบที่ย้ายชุดเพลาได้
+        out["notes"].append(f'ผู้ช่วยแบบนี้คงตำแหน่งชุดเพลาไว้ที่ x = {float(cur["tow"]["axle_x"]):,.0f} มม. — ตำแหน่งชุดเพลากำหนดแรงในคานยาวและคันลาก '
+                            'ถ้าย้ายชุดเพลาได้ ให้ลอง "ผู้ช่วยความแข็งแรง (ย้ายชุดเพลาได้)" ซึ่งอาจผ่านโดยเสริมเหล็กน้อยกว่า')
     if strength_only:
         # น้ำหนักเป็นข้อมูล ไม่มีเกณฑ์: โครง ก่อน → หลังแก้ · น้ำหนักบรรทุกที่ใช้คำนวณ · หางลาก: น้ำหนักหางเปล่า/น้ำหนักรวม
         def tw(r, key):
@@ -2568,7 +2588,20 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
         for key, what in (("empty", "น้ำหนักหางเปล่า"), ("uniform", "น้ำหนักรวมบรรทุกเต็ม")):
             if tw(first, key) is not None and tw(final, key) is not None:
                 info.append({"what": what, "before": tw(first, key), "after": tw(final, key)})
-        out["weight_info"] = {"rows": info, "skipped": [LIMIT_TH[k] for vals in held.values() for k in vals]}
+        for q in info:
+            q["unit"] = "กก."
+        skipped = [LIMIT_TH[k] for vals in held.values() for k in vals]
+        if ball_info:
+            ru = cur.get("rules") or {}
+            b0 = {q["key"]: q for q in first["rules"] if str(q.get("key", "")).startswith("ball_")}
+            for q in final["rules"]:
+                if q["key"] in b0:
+                    # นอกช่วงที่แบบตั้งไว้ = บอกเป็นข้อมูล (ไม่ตัดสิน) — แรงกดติดลบหรือแทบไม่มีคือหัวลากถูกยก ต้องบอกให้เห็น
+                    info.append({"what": q["what"], "before": float(b0[q["key"]]["value"]), "after": float(q["value"]), "unit": "%",
+                                 "out": q.get("judged") == "fail", "uplift": float(q["value"]) < UPLIFT_PCT})
+            skipped.append(f'แรงกดลูกบอล {float(ru.get("ball_min", body.BALL_MIN)):g}–{float(ru.get("ball_max", body.BALL_MAX)):g} %')
+        out["weight_info"] = {"rows": info, "skipped": skipped,
+                              "axle_x": float(cur["tow"]["axle_x"]) if ball_info else None}
     out.update(stock=stock, log=log[-40:], runs=state["runs"], seconds=round(time.time() - t0, 1))
     out["text"] = designer_text(cur, out)
     return out

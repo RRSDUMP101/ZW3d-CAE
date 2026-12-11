@@ -2782,6 +2782,29 @@ ok("ข้อความส่งผู้เขียนแบบบอกว�
 ok("ผู้ช่วยแก้แบบเดิม (focus ปกติ) ไม่เปลี่ยน: ยังตรวจข้อกำหนดน้ำหนักและไม่มีตารางน้ำหนักแบบข้อมูล",
    _w0["focus"] == "all" and "weight_info" not in _w0 and _w0["after"]["rule_fails"] >= 1)
 
+print("\n[2.28] ผู้ช่วยความแข็งแรงสองแบบ: ย้ายชุดเพลาได้ / คงชุดเพลา (แรงกดลูกบอลเป็นข้อมูล)")
+_b0 = assist.advise({"kind": "trailer", "mesh": 120}, focus="strength", ball="info")
+_bw = _b0["weight_info"]
+_bb = [r_ for r_ in _bw["rows"] if r_.get("unit") == "%"]
+ok("แบบคงชุดเพลา: ไม่ย้ายชุดเพลา และแรงกดลูกบอลไม่อยู่ในรายการตัดสิน (ไม่มีแถวลูกบอลในรายการตรวจ ไม่นับเป็นข้อไม่ผ่าน)",
+   _b0["ball"] == "info" and not any("เพลา" in c_["part"] for c_ in _b0["changes"]) and _b0["after"]["rule_fails"] == 0
+   and not any("ลูกบอล" in x_["what"] for x_ in _b0["items"]) and not any(str(r_["key"]).startswith("ball_") for r_ in _b0["rules"])
+   and (_b0["spec"] is None or _b0["spec"]["tow"]["axle_x"] == body.defaults("trailer")["tow"]["axle_x"]),
+   str([c_["part"] for c_ in _b0["changes"]]))
+ok("แบบคงชุดเพลา: แรงกดลูกบอลทุกกรณีแสดงเป็นข้อมูล (ก่อน → หลังแก้ เป็น %) บอกว่าอยู่นอกช่วงและหัวลากถูกยก · ระบุช่วงที่ไม่ถูกตรวจ",
+   len(_bb) == 3 and all(r_["out"] and r_["uplift"] and r_["after"] < 0 for r_ in _bb) and any("แรงกดลูกบอล 10–15 %" in x_ for x_ in _bw["skipped"])
+   and all(r_.get("unit") == "กก." for r_ in _bw["rows"] if r_ not in _bb), str([(r_["what"], round(r_["after"], 1)) for r_ in _bb]))
+ok("แบบคงชุดเพลาแล้วความแข็งแรงยังไม่ผ่าน: บอกตรง ๆ ว่าคงชุดเพลาไว้ และแนะนำแบบที่ย้ายชุดเพลาได้ · ข้อความส่งผู้เขียนแบบบอกขอบเขต",
+   _b0["after"]["struct_fails"] >= 1 and any("คงตำแหน่งชุดเพลา" in x_ and "ย้ายชุดเพลาได้" in x_ for x_ in _b0["notes"])
+   and "คงตำแหน่งชุดเพลา" in _b0["text"].splitlines()[0] and not _b0.get("proposal"), str(_b0["after"]))
+ok("แบบย้ายชุดเพลาได้ (ค่าเริ่มต้น) ไม่เปลี่ยน: ยังย้ายชุดเพลาและตรวจแรงกดลูกบอล · รถที่ไม่ใช่หางลากไม่มีแบบคงชุดเพลา",
+   _s0["ball"] == "fix" and any("เพลา" in c_["part"] for c_ in _s0["changes"])
+   and assist.advise({"kind": "flat", "mesh": 150}, focus="strength", ball="info", max_runs=3)["ball"] == "fix")
+_br = body.analyze({"kind": "trailer", "mesh": 150}, detail=False, bounds=False)["rules"]
+ok("ป้ายของแถวแรงกดลูกบอลคือ \"ข้อกำหนดการลาก\" ไม่ใช่ \"ข้อกำหนดน้ำหนัก\" · แถวน้ำหนัก (กก.) ยังเป็น \"ข้อกำหนดน้ำหนัก\"",
+   all(q["label"] == ("ข้อกำหนดการลาก" if str(q["key"]).startswith("ball_") else "ข้อกำหนดน้ำหนัก") for q in _br if q["status"] != "info")
+   and sum(1 for q in _br if q["label"] == "ข้อกำหนดการลาก") == 3)
+
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402
 from rrs_cae import fea_docs as _fd20                 # noqa: E402
