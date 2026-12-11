@@ -1672,6 +1672,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     blocked: set = set()
     stuck: dict = {}                   # รหัสรายการ → (เหตุที่แก้ไม่ได้, ค่าที่ดีที่สุดที่ลองได้) — ใช้เขียนบันทึกให้ตรงกับที่เกิดจริง
     polished = {"n": 0, "kg": 0.0, "tries": 0}
+    axle_cost: list = []               # (ส่วนเกินสูงสุดของโครงก่อนย้ายเพลา, หลังย้ายเพลา) — เมื่อการย้ายเพลาทำให้โครงรับแรงมากขึ้น
     tried: set = set()
 
     def get(path):
@@ -1941,6 +1942,12 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                     continue
                 after = util_of(r2, k)
                 worse = max((q["util"] for q in scope(r2)), default=0.0) > max((q["util"] for q in scope(res)), default=0.0) * 1.05 + 0.02
+                # ย้ายชุดเพลาเพื่อแก้แรงกดลูกบอล (รุ่น 2.29): แรงกดลูกบอลที่ถูกต้องทำให้คันลากและโครงด้านหน้ารับแรงจริง
+                # รายการพวกนั้นจึง "แย่ลง" เสมอเมื่อเทียบกับตอนที่หัวลากลอย — ไม่ใช้เป็นเหตุปัดการย้ายเพลาทิ้ง เหล็กเสริมคิดตามหลัง
+                if worse and m["key"] == ("tow", "axle_x") and k["part"] == "rule":
+                    worse = False
+                    axle_cost.append((round(max((q["util"] for q in struct_fail(res)), default=0.0), 4),
+                                      round(max((q["util"] for q in struct_fail(r2)), default=0.0), 4)))
                 # ทำให้รายการความแข็งแรงที่เคยผ่านกลายเป็นไม่ผ่าน: รับได้ก็ต่อเมื่อส่วนที่เกินเกณฑ์รวมทั้งคันลดลงจริง
                 # (ย้ายชุดเพลาเปลี่ยนแรงทั้งคัน — เหล็กเสริมคิดตามหลัง จึงไม่ใช้กติกานี้)
                 if not worse and m["key"] != ("tow", "axle_x"):
@@ -2574,6 +2581,12 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
     elif rule_left:
         weight["note"] = "none"
     out["weight"] = None if strength_only else weight
+    if axle_cost and AX in changes and struct_fail(final):
+        # ย้ายชุดเพลาให้แรงกดลูกบอลถูกต้องแล้วโครงรับแรงมากขึ้น: บอกเหตุ ไม่ให้เข้าใจว่าผู้ช่วยทำให้แบบแย่ลงเอง
+        u0, u1 = axle_cost[0]
+        out["notes"].append(f'ก่อนแก้ หัวลากแทบไม่กดลูกบอล คันลากและโครงด้านหน้าจึงแทบไม่ได้รับแรง — เมื่อย้ายชุดเพลาให้แรงกดลูกบอลอยู่ในช่วง '
+                            f'ส่วนนั้นต้องรับแรงจริง (รายการความแข็งแรงที่หนักสุดจาก {body.pct(u0)} % เป็น {body.pct(u1)} % ก่อนเสริมเหล็ก) '
+                            'ผู้ช่วยจึงเสริมคันลากและโครงด้านหน้าเพิ่ม · ถ้าต้องการดูผลโดยไม่ย้ายชุดเพลา ใช้ "ผู้ช่วยความแข็งแรง (คงชุดเพลา)"')
     if ball_info and struct_fail(final):
         # คงตำแหน่งชุดเพลาแล้วยังไม่ผ่าน: บอกตรง ๆ ว่าตำแหน่งชุดเพลามีผลกับแรงในโครง และมีผู้ช่วยอีกแบบที่ย้ายชุดเพลาได้
         out["notes"].append(f'ผู้ช่วยแบบนี้คงตำแหน่งชุดเพลาไว้ที่ x = {float(cur["tow"]["axle_x"]):,.0f} มม. — ตำแหน่งชุดเพลากำหนดแรงในคานยาวและคันลาก '
