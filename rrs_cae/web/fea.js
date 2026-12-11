@@ -1805,6 +1805,7 @@ const FEA = (() => {
   }
   const LIST = {            // ช่องรายการ: [หน่วยนับ, ต้องเรียงจากหน้าไปท้าย, ค่ามากสุดที่เป็นไปได้มาจากช่องใด]
     "cross.x": ["ตำแหน่ง", true, "L"], "lower.x": ["ตำแหน่ง", true, "L"], "mounts.x": ["ตำแหน่ง", true, "L"], "lift.cyl_y": ["ตำแหน่ง", false, "W"],
+    "tow.brace_x": ["ตำแหน่ง", true, "L"], "tow.clamp_x": ["ตำแหน่ง", true, "L"],
   };
   function readList(el, body) {
     const [word, asc, lim] = LIST[el.dataset.p] || ["ค่า", false, ""];
@@ -1952,6 +1953,11 @@ const FEA = (() => {
         + fld("คันลาก", X("tow.drawbar")) + fld("คันลากยึดคานยาวที่", N("tow.attach_x", "mm", 50)) + fld("แขนคันลากเริ่มแนบใต้คานยาวที่ (ว่าง = แขนตรง)", N("tow.lap_x", "mm", 5))
         + fld("คานขวางใต้คานยาว รับปลายคันลาก", X("tow.cross", "ว่าง = ไม่มี"))
         + fld("", B("tow.tongue", "มีคานกลางคันลาก (จากหัวลากตรงเข้าใต้ตู้)", false), "full")
+        + fld("คานขวางหน้าของโครงคันลาก (ตรงจุดที่แขนมาถึงหน้าตู้)", X("tow.cross_front", "ว่าง = ไม่มี"))
+        + fld("คานกลางโครงบน วางทับคานกลางคันลาก", X("tow.center", "ว่าง = ไม่มี"))
+        + fld("ค้ำระหว่างแขนคันลาก", X("tow.brace_sec", "ว่าง = ไม่มี"))
+        + fld("ตำแหน่งค้ำ (หน้าตู้ = ค่าลบ)", Ls("tow.brace_x"))
+        + fld("ตำแหน่งแผ่นประกบคันลากกับโครงบน (ว่าง = เชื่อมตลอดแนวที่แนบ)", Ls("tow.clamp_x"), "full")
         + fld("น้ำหนักส่วนที่ไม่อยู่ในโมเดล", N("extra_kg", "kg", 10)) + fld("วางน้ำหนักนี้ที่", XA("extra_at", "ring"))
         + fld("ล้อ เพลา แหนบ", N("unsprung_kg", "kg", 10))
         + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full")
@@ -2038,7 +2044,7 @@ const FEA = (() => {
         if (el.value.trim() === "") {
           if (p === "spine.sec") s.spine = null;
           else if (p === "chassis.sec") setp(s, p, null);
-          else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
+          else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "tow.cross_front", "tow.center", "tow.brace_sec", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
           else if (root === "box") { if (gp(st.spec, p) !== undefined) setp(s, p, null); }   // ผนังตู้ใหม่ เว้นว่าง = ค่าตั้งต้น · ลบหน้าตัดเดิม = ไม่มี
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
           return;
@@ -2098,6 +2104,12 @@ const FEA = (() => {
     // ขนาดคานขวางล่างรายตัวจากแบบ: ใช้ได้ตราบที่หน้าตัดและตำแหน่งยังเป็นของเดิม
     const l0 = st.spec.lower || {};
     if (s.lower && s.lower.secs && (s.lower.sec !== l0.sec || JSON.stringify(s.lower.x) !== JSON.stringify(l0.x))) delete s.lower.secs;
+    // ค้ำระหว่างแขนคันลาก: ต้องมีทั้งหน้าตัดและตำแหน่ง · ขนาดรายตัวจากแบบใช้ได้ตราบที่หน้าตัดและตำแหน่งยังเป็นของเดิม
+    if (s.tow) {
+      const t0 = st.spec.tow || {};
+      if (!(s.tow.brace_sec && (s.tow.brace_x || []).length)) { s.tow.brace_sec = null; s.tow.brace_x = null; s.tow.brace_secs = null; }
+      else if (s.tow.brace_secs && (s.tow.brace_sec !== t0.brace_sec || JSON.stringify(s.tow.brace_x) !== JSON.stringify(t0.brace_x))) s.tow.brace_secs = null;
+    }
     if (s.vehicle && !s.vehicle.name && !s.vehicle.wheelbase) s.vehicle = null;
     // ค่าตั้งต้นที่ยังไม่ได้ยืนยัน: แก้ค่าช่องนั้นแล้ว หรือติ๊กว่าตรวจแล้ว = ถือว่ายืนยัน
     if (Array.isArray(s.assumed)) {
@@ -2484,7 +2496,7 @@ const FEA = (() => {
   const PATH_GRP = { "floor.t": "floor", "floor.mat": "floor", "cross.sec": "cross", "cross.n": "cross", "cross.x": "cross",
     "rails.sec": "rail", "rails.spacing": "rail", "spine.sec": "spine", "edge.sec": "edge", "edge.front": "edge", "edge.rear": "edge",
     "inner.sec": "inner", "lower.sec": "lower", "lower.x": "lower", "sides.top": "top", "sides.post": "post", "sides.t": "side",
-    "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar",
+    "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar", "tow.cross_front": "drawbar", "tow.center": "drawbar", "tow.brace_sec": "drawbar", "tow.brace_x": "drawbar",
     "tow.axle_x": "decor", "tow.hanger_dx": "decor", "tow.equalizer": "decor",
     "box.post": "box_post", "box.pitch": "box_post", "box.top": "box_top", "box.skin_t": "box_skin", "box.h": "box_post" };
   const UNDER = { cross: 1, rail: 1, spine: 1, inner: 1, lower: 1, drawbar: 1, cyl: 1, decor: 1 };
@@ -3355,6 +3367,7 @@ const FEA = (() => {
             เกจอ่านเฉพาะส่วนที่ของทำให้ยุบเพิ่ม ไม่รวมที่ยุบจากน้ำหนักตัวรถเอง · ตรงกับค่าโปรแกรมในตารางเทียบผลวัด ("เทียบพื้น/โครงวัดที่ไม่ขยับ")</small></td>
             <td class="num" data-fea-maxdz-live>${dzTxt(c.max_dz_live_range, c.max_dz_live, c.max_dz_mode, false)}</td></tr>` : ""}</tbody></table>
         ${c.trailer ? `<div class="${r.balance && c.factor === 1 && (c.trailer.ball_pct < r.balance.pmin || c.trailer.ball_pct > r.balance.pmax) ? "failbar" : "infobar"}">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b>${c.trailer.ball_kg < 0 ? " — หัวลากถูกยก" : ""} · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.${r.balance ? ` <button class="btn sm ghost" data-bal-go>ดูรูปและวิธีแก้</button>` : ""}</div>` : ""}
+        ${c.trailer && c.trailer.joint && c.trailer.joint.bolted ? `<div class="cmd-note" data-tow-joint>แรงที่จุดยึดคันลากกับโครงบน (กก. · บวก = ถูกดึงแยก · ลบ = กดเข้าหากัน · รวมตัวคูณของกรณีนี้แล้ว): ${c.trailer.joint.rows.map(j => `x ${n0(j.x)} / y ${n0(j.y)}: <b>${j.kg > 0 ? "+" : ""}${n0(j.kg)}</b>`).join(" · ")} — ใช้ตรวจสลักและแผ่นประกบเอง โปรแกรมไม่ตรวจให้</div>` : ""}
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     const view = `<div class="fea-view">
@@ -3414,7 +3427,8 @@ const FEA = (() => {
   /* ต้นไม้ในแผงซ้ายเมื่ออยู่หน้า FEA: ขนาด ชิ้นส่วน ผลแต่ละกรณี และแบบที่บันทึก — คลิกเพื่อแก้ค่าหรือดูบนภาพ */
   const TREE_PARTS = [["cross.sec", "คานขวาง"], ["rails.sec", "คานยาว"], ["spine.sec", "คานกลาง"], ["edge.sec", "คานขอบข้าง"], ["inner.sec", "คานยาวคู่ใน"],
     ["lower.sec", "คานขวางล่าง"], ["sides.top", "ขอบบนฝา"], ["sides.post", "เสาฝา"], ["front.top", "ขอบบนหน้าโปร"], ["lift.cyl_sec", "คานรับหัวกระบอก"],
-    ["tow.drawbar", "คันลาก"], ["tow.cross", "คานรับคันลาก"], ["box.post", "เสาผนังตู้"], ["box.top", "ขอบบนผนังตู้"]];
+    ["tow.drawbar", "คันลาก"], ["tow.cross", "คานรับคันลาก"], ["tow.cross_front", "คานขวางหน้าคันลาก"], ["tow.brace_sec", "ค้ำแขนคันลาก"],
+    ["tow.center", "คานกลางโครงบน"], ["box.post", "เสาผนังตู้"], ["box.top", "ขอบบนผนังตู้"]];
   // ผนังตู้หางลาก (2.13): แสดงเสาและขอบบนผนังในต้นไม้เฉพาะเมื่อคิดผนังเป็นโครงสร้าง (เสามีระยะห่างต่อท้าย)
   const boxOn = s => !!(s.kind === "trailer" && s.box && s.box.enabled !== false && s.box.skin_shear !== "none");
   const treeVal = (s, p) => p === "box.post" && s.box && s.box.pitch ? `${gp(s, p)} @${n0(s.box.pitch)}` : gp(s, p);

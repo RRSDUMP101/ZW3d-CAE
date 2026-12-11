@@ -2846,6 +2846,121 @@ ok("คานยาวห่างขอบพื้น 4 มม. ให้ผ�
    abs(_u30(_r30c, "floor") - _u30(_r30d, "floor")) < 0.02 * max(_u30(_r30c, "floor"), 0.01) and abs(_u30(_r30c, "cross") - _u30(_r30d, "cross")) < 0.02 * max(_u30(_r30c, "cross"), 0.01),
    f"{_u30(_r30c, 'floor'):.3f} {_u30(_r30d, 'floor'):.3f}")
 
+print("\n[2.31] โครงคันลาก: ค้ำระหว่างแขน คานขวางหน้า คานกลางโครงบน และแผ่นประกบ")
+import math as _m31                                   # noqa: E402
+
+
+def _tr31(**tow):
+    s_ = _tr30()
+    s_["rails"] = {"sec": "box 100x50x3", "spacing": 1712, "stacked": True, "mat": "SS400"}
+    s_["lower"] = {"sec": "box 100x50x2.3", "x": [0, 700, 1500, 2540, 3600, 4700, 5700], "mat": "SS400"}
+    s_["tow"] = {**s_["tow"], "lap_x": -40, "axle_x": 3300, **tow}
+    return s_
+
+
+def _err31(spec):
+    try:
+        body.normalize(spec)
+        return ""
+    except ValueError as e_:
+        return str(e_)
+
+
+_dk31 = lambda r_: next(g_["kg"] for g_ in r_["mass"]["groups"] if g_["group"] == "drawbar")
+_BR31 = {"brace_x": [-1000, -300], "brace_sec": "box 50x50x2.3"}
+_r31a = body.analyze(_tr31(), detail=False, bounds=False)
+_r31b = body.analyze(_tr31(**_BR31), detail=False, bounds=False)
+_r31c = body.analyze(_tr31(**_BR31, cross_front="box 100x50x2.3"), detail=False, bounds=False)
+_r31d = body.analyze(_tr31(**_BR31, cross_front="box 100x50x2.3", center="box 50x50x3"), detail=False, bounds=False)
+_d31 = [_dk31(b_) - _dk31(a_) for a_, b_ in ((_r31a, _r31b), (_r31b, _r31c), (_r31c, _r31d))]
+ok("ชิ้นใหม่ของโครงคันลากเข้าโมเดลเป็นคาน: น้ำหนักกลุ่มคันลากเพิ่มตามความยาวจริงของ ค้ำ 2 ตัว · คานขวางหน้า · คานกลางโครงบน",
+   5.0 < _d31[0] < 9.0 and 7.5 < _d31[1] < 10.0 and 2.0 < _d31[2] < 4.0, str([round(v_, 2) for v_ in _d31]))
+ok("ใส่ชิ้นใหม่แล้วโมเดลยังสมดุล และแรงกดลูกบอลเปลี่ยนตามน้ำหนักชิ้นที่เพิ่มเท่านั้น (ไม่ถึง 1 % ของน้ำหนักรวม)",
+   max(c_["unbalance"] for c_ in _r31d["cases"]) < 0.02 and all(abs(a_ - b_) < 1.0 for a_, b_ in zip(_b30(_r31a), _b30(_r31d))),
+   str([round(v_, 2) for v_ in _b30(_r31a) + _b30(_r31d)]))
+ok("ไม่กรอกแผ่นประกบ = ยึดแข็งตลอดช่วงที่แนบ (เหมือนเชื่อมตลอดแนว) และบอกไว้ในสมมติฐาน · แขนตรงแบบเดิมไม่มีข้อนี้",
+   _r31a["tow_joint"]["bolted"] is False and any(a_["k"] == "tow_joint" and "เชื่อมตลอดแนว" in a_["t"] for a_ in _r31a["assumptions"])
+   and "tow_joint" not in _r30a)
+_r31e = body.analyze(_tr31(**_BR31, cross_front="box 100x50x2.3", clamp_x=[300]), detail=False, bounds=False)
+_j31 = _r31e["tow_joint"]
+_e31 = []
+for c_ in _r31e["cases"]:
+    f_ = sum(q_["kg"] for q_ in c_["trailer"]["joint"]["rows"]) / c_["factor"]
+    _e31.append(abs(f_ + c_["trailer"]["ball_kg"] - _dk31(_r31e)))
+ok("แผ่นประกบ: แรงดิ่งที่จุดยึดทุกจุดรวมกัน = น้ำหนักโครงคันลาก − แรงที่ลูกบอลรับ ทุกกรณีโหลด (สมดุลของโครงคันลากทั้งชิ้น)",
+   len(_e31) >= 5 and max(_e31) < 3.0, str([round(v_, 2) for v_ in _e31]))
+_c31 = next(c_ for c_ in _r31e["cases"] if c_["key"] == "uniform")
+_cl31 = sum(q_["kg"] for q_ in _c31["trailer"]["joint"]["rows"] if q_["x"] > 1)
+_lev31 = _c31["trailer"]["ball_kg"] * 1556 / 300
+ok("แผ่นประกบ: หัวลากกดลูกบอล → แผ่นประกบถูกดึง ผิวสัมผัสจุดเริ่มแนบถูกกด และแรงดึงรวมใกล้ค่าคานงัด (แรงลูกบอล × ระยะหัวลาก ÷ ระยะแผ่นประกบ)",
+   _c31["trailer"]["ball_kg"] > 50 and all((q_["kg"] > 0) == (q_["x"] > 1) for q_ in _c31["trailer"]["joint"]["rows"])
+   and 0.75 * _lev31 < _cl31 < 1.05 * _lev31 and _j31["bolted"] and _j31["clamp_pull"]["x"] == 300 and _j31["bear_pull"] is None
+   and "ไม่ได้ตรวจสลักเกลียว" in _j31["text"], f"{_cl31:.0f} {_lev31:.0f}")
+_r31f = body.analyze(_tr31(**_BR31, cross_front="box 100x50x2.3", clamp_x=[300, 650]), detail=False, bounds=False)
+ok("แผ่นประกบสองชุด: แรงดึงที่แผ่นประกบจุดที่มากที่สุดลดลงจากชุดเดียว (คานงัดยาวขึ้น)",
+   _r31f["tow_joint"]["clamp_pull"]["kg"] < 0.7 * _j31["clamp_pull"]["kg"],
+   f'{_r31f["tow_joint"]["clamp_pull"]["kg"]:.0f} {_j31["clamp_pull"]["kg"]:.0f}')
+_r31g = body.analyze(_tr31(clamp_x=[300], axle_x=2540), detail=False, bounds=False)
+ok("แผ่นประกบ: แรงกดลูกบอลติดลบ → จุดเริ่มแนบถูกดึงทั้งที่ไม่มีแผ่นประกบ โปรแกรมบอกไว้ในสมมติฐาน",
+   _r31g["tow_joint"]["bear_pull"] is not None and "ไม่มีแผ่นประกบรับ" in _r31g["tow_joint"]["text"], _r31g["tow_joint"]["text"][-120:])
+_n31 = body.normalize(_tr31(brace_x=[-300, -1000], brace_secs=["box 50x50x2.3", "box 100x50x2.3"], cross_front="", center="", clamp_x=[]))["tow"]
+ok("ค่าที่กรอก: ตำแหน่งค้ำเรียงจากหัวลาก (ขนาดรายตัวเรียงตาม) · ไม่กรอกหน้าตัดค้ำ = ใช้หน้าตัดคันลาก · ช่องว่างไม่ถูกเก็บ",
+   _n31["brace_x"] == [-1000.0, -300.0] and _n31["brace_secs"] == ["box 100x50x2.3", "box 50x50x2.3"] and _n31["brace_sec"] == _n31["drawbar"]
+   and not any(k_ in _n31 for k_ in ("cross_front", "center", "clamp_x")), str({k_: _n31.get(k_) for k_ in ("brace_x", "brace_secs", "brace_sec")}))
+_s31 = _tr31()
+_s31["tow"].pop("lap_x")
+ok("ค่าที่เป็นไปไม่ได้ถูกปฏิเสธพร้อมบอกช่อง: ค้ำอยู่นอกช่วงแขนเฉียง · แผ่นประกบโดยไม่มีจุดเริ่มแนบ · แผ่นประกบชิดจุดเริ่มแนบ · คานกลางโครงบนโดยไม่มีคานกลางคันลาก",
+   "ค้ำระหว่างแขน" in _err31(_tr31(brace_x=[200])) and "แผ่นประกบ" in _err31({**_s31, "tow": {**_s31["tow"], "clamp_x": [300]}})
+   and "อย่างน้อย 50" in _err31(_tr31(clamp_x=[20])) and "คานกลางโครงบน" in _err31(_tr31(center="box 50x50x3", tongue=False)))
+_t31 = _tr31(**_BR31, cross_front="box 100x50x2.3")
+ok("ผู้ช่วยแก้แบบ: ค้ำและคานขวางหน้าของโครงคันลากเกินเกณฑ์ ไม่ถูกเอาไปแก้ที่แขนคันลากแทน · แขนคันลากยังแก้ได้ตามเดิม",
+   assist._beam_path(_t31, "drawbar", "x=-1000 y=157") is None and assist._beam_path(_t31, "drawbar", "x=0 y=-428") is None
+   and assist._beam_path(_t31, "drawbar", "x=-500 y=-560") == ("tow", "drawbar") and assist._beam_path(_t31, "drawbar", "x=700 y=100") == ("tow", "cross"))
+
+# นำเข้าแบบ: หางลากสมมุติที่แขนคันลากหักมุมแนบใต้คานยาว มีค้ำ คานขวางหน้า คานกลางโครงบน และแผ่นประกบสองชุด (ชุดหลังเลยปลายแขน)
+_L31, _RY31, _Y31 = 3000.0, 450.0, -3 - 60 - 100
+
+
+def _arm31(sgn):
+    c_, k_, e_ = (_L31 + 1500.0, 0.0), (_L31 + 40.0, sgn * _RY31), (_L31 - 700.0, sgn * _RY31)
+    d_ = (k_[0] - c_[0], k_[1] - c_[1])
+    n_ = _m31.hypot(*d_)
+    nx_, nz_ = -d_[1] / n_ * 25, d_[0] / n_ * 25
+    o_ = 25 * (1 if nz_ > 0 else -1)
+    pts_ = [(c_[0] + nx_, c_[1] + nz_), (k_[0], k_[1] + o_), (e_[0], e_[1] + o_), (e_[0], e_[1] - o_), (k_[0], k_[1] - o_), (c_[0] - nx_, c_[1] - nz_)]
+    lp_ = [(x_, -z_) for x_, z_ in pts_]
+    ar_ = sum(a_[0] * b_[1] - b_[0] * a_[1] for a_, b_ in zip(lp_, lp_[1:] + lp_[:1]))
+    return ("แขนคันลาก", [lp_ if ar_ > 0 else lp_[::-1]], 100.0, (0.0, _Y31 - 100.0, 0.0), (0, 1, 0), (1, 0, 0))
+
+
+_AC31, _AL31 = ((0, 0, 1), (1, 0, 0)), ((1, 0, 0), (0, 0, -1))
+_x31 = [_arm31(1), _arm31(-1),
+        ("คานกลางคันลาก", stepgen.box(100, 50, 3), 2200, (_L31 - 700, _Y31 - 100, 25), *_AL31),
+        ("ค้ำ", stepgen.box(50, 50, 3), 554.0, (_L31 + 600 - 25, _Y31 - 50, -277.0), *_AC31),
+        ("คานกลางโครงบน", stepgen.box(50, 50, 3), 700, (_L31 - 700, _Y31, 25), *_AL31)]
+for x_ in (295, 900):
+    for sg_ in (-1, 1):
+        z_ = sg_ * (_RY31 - 25) - (88 if sg_ > 0 else 0)
+        _x31.append(("แผ่นประกบบน", stepgen.rect(150, 7), 88, (_L31 - x_ - 75, _Y31, z_), *_AC31))
+        _x31.append(("แผ่นประกบล่าง", stepgen.rect(150, 7), 88, (_L31 - x_ - 75, _Y31 - 13, z_), *_AC31))
+_i31 = recognize.recognize(step.read(stepgen.flat_tray({"extra": _x31, "front_h": 200, "mount_x": [0, 700, 1500, 2700]})))
+_w31 = _i31["spec"]["tow"]
+ok("นำเข้าแบบ: อ่านจุดหักมุมของแขน · คานขวางหน้า · ค้ำ · คานกลางโครงบน จากรูปและตำแหน่งชิ้น",
+   _i31["info"]["kind"] == "trailer" and abs(_w31.get("lap_x", 999) + 40) <= 30 and _w31.get("cross_front") == "box 50x50x3"
+   and _w31.get("brace_x") == [-600] and _w31.get("brace_sec") == "box 50x50x3" and _w31.get("center") == "box 50x50x3", str(_w31))
+ok("นำเข้าแบบ: แผ่นประกบชุดที่อยู่บนแขนคันลากเป็นจุดยึด · ชุดที่เลยปลายแขนไม่นับ และเตือนให้ตรวจแบบ",
+   _w31.get("clamp_x") == [295] and any("แผ่นประกบที่ 900" in w_ and "ไม่นับเป็นจุดยึด" in w_ for w_ in _i31["warnings"]), str(_w31.get("clamp_x")))
+_a31 = body.analyze({**_i31["spec"], "mesh": 150}, detail=False, bounds=False)
+ok("นำเข้าแบบแล้ววิเคราะห์ได้ทันที: รอยต่อคันลากเป็นแบบแผ่นประกบตามที่อ่านจากแบบ",
+   _a31["tow_joint"]["bolted"] and _a31["tow_joint"]["clamp_x"] == [295.0] and _a31["tow_joint"]["ties"] == 6, str(_a31["tow_joint"]["ties"]))
+_k31 = recognize.recognize(step.read(stepgen.flat_tray({"extra": [q_ for q_ in _x31 if q_[0] not in ("ค้ำ", "คานกลางโครงบน")],
+                                                        "front_h": 200, "mount_x": [0, 700, 1500, 2700]})))
+_g31 = lambda r_: next(g_["cad_kg"] for g_ in r_["info"]["mass"]["groups"] if g_["group"] == "drawbar")
+ok("นำเข้าแบบ: ค้ำและคานกลางโครงบนที่รับเข้าโมเดลนับเป็นน้ำหนักกลุ่มคันลาก ไม่ถูกนับซ้ำเป็นน้ำหนักส่วนที่ไม่อยู่ในโมเดล",
+   abs(_i31["info"]["mass"]["loose_kg"] - _k31["info"]["mass"]["loose_kg"]) < 0.3 and 4.5 < _g31(_i31) - _g31(_k31) < 6.5
+   and "brace_x" not in _k31["spec"]["tow"] and "center" not in _k31["spec"]["tow"],
+   f'{_i31["info"]["mass"]["loose_kg"]} {_k31["info"]["mass"]["loose_kg"]} {_g31(_i31) - _g31(_k31):.2f}')
+
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402
 from rrs_cae import fea_docs as _fd20                 # noqa: E402

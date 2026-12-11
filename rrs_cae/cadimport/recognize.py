@@ -382,6 +382,117 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
 FRONT_WORDS = ("หน้า", "front", "หัว")
 REAR_WORDS = ("ท้าย", "หลัง", "rear", "back", "tail")
 WHEEL_WORDS = ("ล้อ", "ยาง", "wheel", "tyre", "tire")
+def _tow_frame(spec: dict, solids: list, parts: list, arms: list, mid_bar: list, side_arms: list, axes: tuple,
+               L: float, read: list, warnings: list) -> None:
+    """ชิ้นของโครงคันลากที่โมเดลรับเป็นโครงสร้างตั้งแต่รุ่น 2.31: คานขวางหน้า · ค้ำระหว่างแขน · คานกลางโครงบน · แผ่นประกบ
+
+    อ่านจากตำแหน่งและรูปชิ้นอย่างเดียว (ไม่อ่านชื่อชิ้น) — ชิ้นที่รับเข้าโมเดลถูกทำเครื่องหมาย จึงไม่นับน้ำหนักซ้ำ
+    """
+    ax_x, ax_y, up, up_sign = axes
+    tw = spec["tow"]
+    xc, xa, lp = float(tw["coupling_x"]), float(tw.get("attach_x", 0)), tw.get("lap_x")
+    if xa <= 1:
+        return
+    ri = lambda v: int(round(float(v)))
+    mid = lambda q, k: (q[k][0] + q[k][1]) / 2
+    wid = lambda q, k: q[k][1] - q[k][0]
+    ry = float((spec.get("rails") or {}).get("spacing") or 0) / 2
+    shaped = lambda sec: sec.split(" ")[0] in ("box", "channel", "hat", "pipe", "c", "angle")
+    # จุดยึดปลายคันลากห่างคานขวางล่างไม่กี่มิลลิเมตร = ตำแหน่งเดียวกัน (ไม่ให้เกิดแถบตารางแคบ)
+    near = [float(v) for v in ((spec.get("lower") or {}).get("x") or []) if 0 < abs(float(v) - xa) <= 10]
+    if near and (lp is None or near[0] > lp):
+        xa = min(near, key=lambda v: abs(v - xa))
+        tw["attach_x"] = ri(xa)
+    end = float(lp) if lp is not None else xa
+    x0 = max(float(lp), 0.0) if lp is not None else 0.0
+    used = {id(q) for q in arms} | {id(q) for q in mid_bar}
+    az = [min(q["z"][0] for q in side_arms), max(q["z"][1] for q in side_arms)] if side_arms else None
+
+    # คานขวางหน้าของโครงคันลาก: คานขวางใต้คานยาวตรงจุดที่แขนมาถึงหน้าตู้/แนวคานยาว
+    cf = [q for q in parts if q["role"] == "mount" and q["sec"] and not q.get("tow") and abs(mid(q, "x") - x0) <= 80]
+    if cf:
+        c1 = min(cf, key=lambda q: abs(mid(q, "x") - x0))
+        c1["tow"] = True
+        tw["cross_front"] = c1["sec"]
+        read.append(f"คานขวางหน้าของโครงคันลาก {c1['sec']}")
+
+    # ค้ำระหว่างแขน: ชิ้นกลวงวางขวาง อยู่หน้าตู้ ระดับเดียวกับแขน ระหว่างแขนซ้าย-ขวา
+    groups: list[list] = []
+    for q in sorted((q for q in solids if id(q) not in used and q["role"] in ("other", "long", "mount") and not q.get("tow")
+                     and q.get("view") != "wheel" and "x" in q and q.get("t") and az and wid(q, "x") <= 130 and wid(q, "y") >= 150 and wid(q, "z") >= 25
+                     and q["t"] * 2.05 < min(wid(q, "x"), wid(q, "z"))
+                     and xc + 10 < mid(q, "x") < min(end, 0.0) - 10
+                     and min(q["z"][1], az[1]) - max(q["z"][0], az[0]) >= 0.5 * wid(q, "z")
+                     and max(abs(q["y"][0]), abs(q["y"][1])) <= ry * (mid(q, "x") - xc) / max(end - xc, 1.0) + 90),
+                    key=lambda q: mid(q, "x")):
+        if groups and mid(q, "x") - mid(groups[-1][-1], "x") <= 40:
+            groups[-1].append(q)
+        else:
+            groups.append([q])
+    bx, bsec = [], []
+    for g in groups:
+        sec = _section(max(g, key=lambda q: wid(q, "y")), ax_y, ax_x, up, up_sign)["sec"]
+        if not shaped(sec):
+            continue
+        for q in g:
+            q["view"] = "drawbar"
+        bx.append(ri(sum(mid(q, "x") for q in g) / len(g)))
+        bsec.append(sec)
+    if bx:
+        tw["brace_x"], tw["brace_sec"] = bx, max(set(bsec), key=bsec.count)
+        if len(set(bsec)) > 1:
+            tw["brace_secs"] = bsec
+        read.append("ค้ำระหว่างแขนคันลาก " + " · ".join(f"{s_} ที่ {x:,} มม." for x, s_ in zip(bx, bsec)))
+
+    rails = [q for q in parts if q["role"] == "rail"]
+    stacked = bool((spec.get("rails") or {}).get("stacked", True))
+    if not rails or not stacked:
+        return
+    zb, zt = min(q["z"][0] for q in rails), max(q["z"][1] for q in rails)
+
+    # คานกลางโครงบน: ชิ้นกลวงตามยาวกลางความกว้าง ระดับคานยาว วางทับคานกลางคันลาก
+    if tw.get("tongue"):
+        cc = [q for q in solids if id(q) not in used and q["role"] in ("other", "long") and q.get("view") not in ("wheel", "drawbar")
+              and "x" in q and q.get("t") and abs(q["y"][0] + q["y"][1]) < 120 and wid(q, "y") < 160 and wid(q, "x") >= 0.5 * xa
+              and -200 <= q["x"][0] <= 150 and q["x"][1] <= xa + 200 and q["z"][0] >= zb - 15 and q["z"][1] <= zt + 15]
+        if cc:
+            c1 = max(cc, key=lambda q: wid(q, "x"))
+            sec = _section(c1, ax_x, ax_y, up, up_sign)["sec"]
+            if shaped(sec):
+                c1["tow"] = True
+                tw["center"] = sec
+                read.append(f"คานกลางโครงบนรับคานกลางคันลาก {sec}")
+
+    # แผ่นประกบ: แผ่นแบนคู่บน-ล่างที่ระนาบท้องคานยาว = จุดที่โครงคันลากยึดกับโครงบน
+    if lp is None or not side_arms:
+        return
+    pl = [q for q in solids if q["role"] == "other" and "x" in q and q.get("view") not in ("wheel", "drawbar") and 4 <= wid(q, "z") <= 14
+          and 60 <= wid(q, "x") <= 320 and 40 <= wid(q, "y") <= 260 and abs(mid(q, "z") - zb) <= 25
+          and q["x"][0] > x0 - 5 and q["x"][1] < 0.45 * L]
+    hi_, lo_ = [q for q in pl if mid(q, "z") >= zb], [q for q in pl if mid(q, "z") < zb]
+    pairs = [(a, b) for a in hi_ for b in lo_ if abs(mid(a, "x") - mid(b, "x")) <= 30
+             and min(a["y"][1], b["y"][1]) - max(a["y"][0], b["y"][0]) >= 0.5 * min(wid(a, "y"), wid(b, "y"))]
+    arm_end = max(q["x"][1] for q in side_arms)
+    st: list[list] = []
+    for a, b in sorted(pairs, key=lambda ab: mid(ab[1], "x")):
+        if st and mid(b, "x") - mid(st[-1][-1][1], "x") <= 40:
+            st[-1].append((a, b))
+        else:
+            st.append([(a, b)])
+    on, off = [], []
+    for g in st:
+        x = ri(sum(mid(b, "x") for _, b in g) / len(g))
+        (on if min(b["x"][0] for _, b in g) + 20 <= arm_end else off).append((x, len(g)))
+    if on:
+        tw["clamp_x"] = [x for x, _ in on]
+        read.append(f"แผ่นประกบคันลากกับโครงบน {sum(n for _, n in on)} คู่ ที่ {' · '.join(f'{x:,}' for x, _ in on)} มม. "
+                    f"(โมเดลยึดคันลากกับโครงบนถึงแผ่นประกบตัวท้าย)")
+    if off:
+        warnings.append(f"แผ่นประกบที่ {' · '.join(f'{x:,}' for x, _ in off)} มม. ({sum(n for _, n in off)} คู่): แผ่นล่างไม่ติดกับชิ้นใดของโครงคันลากในแบบ "
+                        f"(แขนคันลากจบที่ {arm_end:,.0f} มม.) — ไม่นับเป็นจุดยึด คิดเป็นน้ำหนักอย่างเดียว "
+                        f"ถ้าของจริงแขนคันลากยาวถึงแผ่นประกบชุดนี้ ให้แก้ \"คันลากยึดคานยาวที่\" และ \"ตำแหน่งแผ่นประกบ\" ในฟอร์ม")
+
+
 KIND_WORDS = {"trailer": ("หางลาก", "trailer", "เพลา", "axle", "คันลาก", "drawbar"),
               "dump": ("ดั้ม", "ดัมพ์", "ดัมป์", "dump", "กระบอก", "hoist", "tipper")}
 
@@ -1230,6 +1341,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                     rc["tow"] = True
                     spec["tow"]["cross"] = rc["sec"]
                     spec["tow"]["attach_x"] = ri(min((rc["x"][0] + rc["x"][1]) / 2, 0.4 * L))
+                    # คานรับปลายคันลากอยู่ใต้คานขวางล่างพอดี (ห่างกันไม่กี่มิลลิเมตร) = ตำแหน่งเดียวกัน ไม่ให้เกิดแถบตารางแคบ
+                    near = [float(v) for v in ((spec.get("lower") or {}).get("x") or []) if 0 < abs(float(v) - spec["tow"]["attach_x"]) <= 10]
+                    if near:
+                        spec["tow"]["attach_x"] = ri(min(near, key=lambda v: abs(v - spec["tow"]["attach_x"])))
                     read.append(f"คานรับปลายคันลาก {rc['sec']} ที่ {spec['tow']['attach_x']:,} มม.")
                     more = [q for q in parts if q["role"] == "mount" and not q.get("tow") and xe - 150 <= (q["x"][0] + q["x"][1]) / 2 < xe + 50]
                     if more:
@@ -1241,7 +1356,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             if lp is not None and not (spec["tow"]["coupling_x"] < lp < spec["tow"].get("attach_x", 0)):
                 spec["tow"].pop("lap_x")
             elif lp is not None:
-                read.append(f"แขนคันลากหักมุมเข้าแนบใต้คานยาวที่ {lp:,} มม. แล้วแนบถึงจุดยึดปลาย (ยึดกับคานยาวตลอดช่วงที่แนบ)")
+                read.append(f"แขนคันลากหักมุมเข้าแนบใต้คานยาวที่ {lp:,} มม. แล้วแนบถึงจุดยึดปลาย")
+            _tow_frame(spec, solids, parts, arms, mid_bar, side_arms, (ax_x, ax_y, up, up_sign), L, read, warnings)
             warnings.append(f"หัวลากและคันลากอ่านจากแบบ: หัวลากอยู่หน้าตู้ {-spec['tow']['coupling_x']:,} มม. คันลากยึดถึง "
                             f"{spec['tow']['attach_x']:,} มม." + (f" · {' · '.join(read)}" if read else "")
                             + (" — ตรวจหน้าตัดคันลากให้ตรงแบบ" if todo else ""))

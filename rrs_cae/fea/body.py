@@ -245,6 +245,66 @@ def rail_y(s: dict) -> float:
     return half if 0 < half - ry < RAIL_EDGE_SNAP else ry
 
 
+def tow_tie_end(tow: dict) -> float:
+    """ปลายช่วงที่โครงคันลากยึดกับโครงบน (มม. จากหน้าตู้): ถึงแผ่นประกบตัวท้ายสุด — ไม่กรอกแผ่นประกบ = ยึดตลอดถึงจุดยึดปลาย"""
+    xa = float(tow.get("attach_x", 0))
+    cl = [float(v) for v in (tow.get("clamp_x") or [])]
+    return min(max(cl), xa) if cl and tow.get("lap_x") is not None else xa
+
+
+def tow_braces(tow: dict) -> list[tuple[float, str]]:
+    """ค้ำระหว่างแขนคันลาก: (ตำแหน่ง, หน้าตัด) เรียงจากหัวลาก — brace_secs = ขนาดรายตัวจากแบบที่นำเข้า (ถ้าจำนวนตรงกัน)"""
+    xs = [float(v) for v in (tow.get("brace_x") or [])]
+    secs = tow.get("brace_secs") if len(tow.get("brace_secs") or []) == len(xs) else None
+    return sorted((x, (secs[k] if secs else None) or tow.get("brace_sec") or tow["drawbar"]) for k, x in enumerate(xs))
+
+
+def _tow_extras(s: dict, xa: float) -> None:
+    """ตรวจชิ้นของโครงคันลากที่เพิ่มในรุ่น 2.31: ค้ำระหว่างแขน · คานขวางหน้า · คานกลางโครงบน · แผ่นประกบ"""
+    tw = s["tow"]
+    xc, lap = float(tw["coupling_x"]), tw.get("lap_x")
+    for k in ("cross_front", "center", "brace_sec"):
+        if tw.get(k) in (None, ""):
+            tw.pop(k, None)
+    for k in ("brace_x", "clamp_x", "brace_secs"):
+        if not tw.get(k):
+            tw.pop(k, None)
+    end = float(lap) if lap is not None else xa                     # ปลายช่วงแขนเฉียง
+    for key, label, lo, hi, hint in (
+            ("brace_x", "ตำแหน่งค้ำระหว่างแขนคันลาก", xc + 10.0, end - 10.0, "ต้องอยู่ระหว่างหัวลากกับปลายช่วงแขนเฉียง"),
+            ("clamp_x", "ตำแหน่งแผ่นประกบคันลาก", max(float(lap or 0.0), 0.0), float(s["L"]), "ต้องอยู่ในช่วงที่แขนคันลากแนบใต้คานยาว")):
+        if key not in tw:
+            continue
+        try:
+            xs = sorted({float(v) for v in tw[key]})
+        except (TypeError, ValueError):
+            raise ValueError(f"{label}ต้องเป็นตัวเลข (มม. จากหน้าตู้)") from None
+        bad = [v for v in xs if v < lo - 0.5 or v > hi + 0.5]
+        if bad:
+            raise ValueError(f"{label} {', '.join(f'{v:,.0f}' for v in bad)} มม. {hint} ({lo:,.0f} ถึง {hi:,.0f} มม. จากหน้าตู้)")
+        if key == "brace_x" and len(xs) != len(tw[key]):
+            tw.pop("brace_secs", None)
+        elif key == "brace_x" and "brace_secs" in tw:
+            order = sorted(range(len(tw[key])), key=lambda k: float(tw[key][k]))
+            tw["brace_secs"] = [tw["brace_secs"][k] for k in order] if len(tw["brace_secs"]) == len(order) else None
+            if not tw["brace_secs"]:
+                tw.pop("brace_secs")
+        tw[key] = xs
+    if "brace_x" in tw:
+        tw.setdefault("brace_sec", tw["drawbar"])
+    else:
+        tw.pop("brace_secs", None)
+    if "clamp_x" in tw and lap is not None and min(tw["clamp_x"]) < max(float(lap), 0.0) + 50.0:
+        raise ValueError(f"แผ่นประกบคันลากต้องอยู่หลังจุดที่แขนเริ่มแนบใต้คานยาวอย่างน้อย 50 มม. (ตั้งแต่ {max(float(lap), 0.0) + 50:,.0f} มม. จากหน้าตู้)")
+    if "clamp_x" in tw and lap is None:
+        raise ValueError("ตำแหน่งแผ่นประกบคันลากใช้ได้เมื่อกรอก \"แขนคันลากเริ่มแนบใต้คานยาวที่\" — กรอกจุดเริ่มแนบ หรือลบตำแหน่งแผ่นประกบ")
+    if "center" in tw:
+        if not tw.get("tongue") or xa <= 1:
+            raise ValueError("คานกลางโครงบนรับคันลากใช้ได้เมื่อมีคานกลางคันลากสอดใต้ตู้ — ติ๊ก \"มีคานกลางคันลาก\" หรือลบช่องนี้")
+        if not bool((s.get("rails") or {}).get("stacked", True)):
+            raise ValueError("คานกลางโครงบนรับคันลากใช้ได้เมื่อคานยาววางใต้คานขวาง — ลบช่องนี้")
+
+
 def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_open=False,
          unit="มม.", hint="", need=False) -> float | None:
     """อ่านตัวเลขตามพาธ (เช่น 'lift.cyl_angle') แล้วตรวจช่วง — ผิดแล้วบอกเป็นภาษาไทยว่าช่องไหน กรอกไว้เท่าไร ต้องเป็นเท่าไร
@@ -433,6 +493,7 @@ def normalize(spec: dict) -> dict:
             # แขนคันลากหักมุมเข้าแนบใต้คานยาวที่ lap_x แล้ววิ่งแนบถึงจุดยึดปลาย (รุ่น 2.30) — ไม่กรอก = แขนตรงจากหัวลากถึงจุดยึดปลาย
             _num(s, "tow.lap_x", "จุดที่แขนคันลากเริ่มแนบใต้คานยาว", lo=float(s["tow"]["coupling_x"]), lo_open=True,
                  hi=xa_ or 0.0, hi_open=True, hint="ต้องอยู่หลังหัวลากและหน้าจุดยึดปลายคันลาก (มม. จากหน้าตู้)")
+        _tow_extras(s, float(xa_ or 0.0))
     pal = s.get("pallets")
     if pal:
         if not isinstance(pal, list):
@@ -870,7 +931,9 @@ def _weld_nodes(s: dict, g: dict) -> set:
         pts = [(xa, -ry), (xa, ry)]
         if xa > 1:
             if tow.get("lap_x") is not None:
-                pts += [(x, y) for x in xs if max(float(tow["lap_x"]), 0.0) - 0.5 <= x <= xa + 0.5 for y in (-ry, ry)]
+                x0_ = max(float(tow["lap_x"]), 0.0)
+                cl_ = [float(v) for v in (tow.get("clamp_x") or []) if float(v) <= xa + 0.5]
+                pts += [(x, y) for x in (([x0_] + cl_) if cl_ else [x for x in xs if x0_ - 0.5 <= x <= xa + 0.5]) for y in (-ry, ry)]
             else:
                 pts += [(0.0, ry * (0 - xc) / (xa - xc)), (0.0, -ry * (0 - xc) / (xa - xc))]
             if tow.get("tongue"):
@@ -1154,6 +1217,7 @@ def build(spec: dict):
         if xa > 1 and tow.get("lap_x") is not None:
             if float(tow["lap_x"]) > 1:
                 xpts += [float(tow["lap_x"])]
+            xpts += [float(v) for v in (tow.get("clamp_x") or []) if float(v) <= xa]      # แผ่นประกบ = จุดยึดกับโครงบน
         elif xa > 1:                  # คันลากลอดใต้คานขวางหน้า
             ypts += [ry * (0 - xc) / (xa - xc), -ry * (0 - xc) / (xa - xc)]
     pt = s.get("point")
@@ -1364,73 +1428,125 @@ def build(spec: dict):
         zd = -(tf / 2 + (rail_sec.h if not stacked else cm_sec.h + rail_sec.h) + ds.z_top)
         coupling = m.node(xc, 0.0, zd)
         lap = float(tow["lap_x"]) if tow.get("lap_x") is not None and xa > 1 else None
+        if lap is not None and abs(lap) <= 1.0:                 # หักมุมตรงหน้าตู้พอดี
+            lap = 0.0
+        end = lap if lap is not None else xa                    # ปลายช่วงแขนเฉียง
+        tie_end = tow_tie_end(tow) if lap is not None else xa   # ยึดกับโครงบนถึงแผ่นประกบตัวท้าย (ไม่กรอก = ตลอดช่วงที่แนบ)
+        x0 = max(lap, 0.0) if lap is not None else 0.0          # จุดที่แขนมาถึงหน้าตู้/แนวคานยาว (ตำแหน่งคานขวางหน้าของโครงคันลาก)
+        arm_y = (lambda x: ry * (x - xc) / (end - xc)) if end - xc > 1 else (lambda x: 0.0)
+        braces = [(bx, sec_) for bx, sec_ in tow_braces(tow) if xc + 1 < bx < end - 1] if xa > 1 else []
+        # จุดที่โครงคันลากยึดกับโครงบน ใช้รายงานแรงที่รอยต่อ: ("link", ตัวต่อ, x, y) หรือ ("bolt", จุดต่อฝั่งคันลาก, x, y)
+        tie_links: list[tuple] = []
+        # มีแผ่นประกบ = ยึดด้วยสลักเกลียว: รับแรงที่ผิวสัมผัสจุดเริ่มแนบและที่แผ่นประกบแต่ละชุด ส่งแรงสามทิศ ไม่ส่งโมเมนต์
+        clamps = sorted({float(v) for v in (tow.get("clamp_x") or []) if float(v) <= xa + 0.5}) if lap is not None else []
+        bolted = bool(clamps)
+        tie_x = ([x0] + [v for v in clamps if v > x0 + 1]) if bolted else None
 
         def seat(x, y):
             """จุดที่คันลากยึดกับโครง: คานยาววางใต้คานขวาง (stacked) = ยึดที่ระดับคานยาว (ใต้ท้องคานยาว/คานขวางล่าง) ไม่ใช่ที่แผ่นพื้น"""
             n_ = m.find(x, y, zr) if stacked else None
             return n_ if n_ is not None else m.find(x, y, 0.0)
-        for sgn in (-1, 1) if lap is not None else ():
-            # แขนหักมุม: เฉียงจากหัวลากถึงแนวคานยาวที่ lap แล้ววิ่งแนบใต้คานยาวถึงจุดยึดปลาย — ยึดกับคานยาวทุกจุดตารางตลอดช่วงที่แนบ
-            st = [(xc, 0.0)] + ([(0.0, sgn * ry * (0 - xc) / (lap - xc))] if lap > 1 else []) + [(lap, sgn * ry)]
-            chain = []
-            for a, b in zip(st, st[1:]):
+
+        def tie(x, y):
+            top = seat(x, y)
+            if top is None:
+                return
+            hot_nodes.append(top)
+            if not bolted:
+                tie_links.append(("link", m.link(m.node(x, y, zd), top, dm), float(x), float(y)))
+                return
+            zi = zd + ds.z_top                                   # ผิวบนคันลาก = ระนาบรอยต่อ
+            na, nb = m.node_new(x, y, zi), m.node_new(x, y, zi)
+            m.link(m.node(x, y, zd), na, dm)
+            m.link(top, nb, dm)
+            for dof in ("x", "y", "z"):
+                m.spring(na, dof, TIE_K, None, nb)
+            tie_links.append(("bolt", na, float(x), float(y)))
+
+        def path(corners):
+            """จุดต่อตามแนวชิ้น: ผ่านทุกมุม แบ่งช่วงยาวไม่เกิน 2 เท่าของ Mesh"""
+            out_ = []
+            for a, b in zip(corners, corners[1:]):
                 n = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * h)))
-                chain += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n)]
-            run = sorted({max(lap, 0.0), xa} | {float(x) for x in xs if max(lap, 0.0) < x < xa})
-            chain += ([(lap, sgn * ry)] if lap < run[0] - 1e-6 else []) + [(x, sgn * ry) for x in run]
-            ids = [m.node(x, y, zd) for x, y in chain]
+                out_ += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n)]
+            return out_ + [corners[-1]]
+
+        for sgn in (-1, 1):
+            # แขนเฉียงจากหัวลาก ผ่านจุดค้ำ (และแนวหน้าตู้) ถึงปลายช่วงเฉียง
+            mids = sorted({bx for bx, _ in braces} | ({0.0} if xc < 0.0 < end - 1 and xa > 1 else set()))
+            st = [(xc, 0.0)] + [(x, sgn * arm_y(x)) for x in mids] + [(end, sgn * ry)]
+            if lap is not None:
+                # แขนหักมุม: วิ่งแนบใต้คานยาวถึงจุดยึดปลาย — ยึดกับคานยาวที่จุดตารางตั้งแต่จุดเริ่มแนบถึงแผ่นประกบตัวท้าย
+                run = sorted({x0, xa} | {float(x) for x in xs if x0 < x < xa})
+                st += [(x, sgn * ry) for x in run if x > lap + 1e-6]
+                ties = [(x, sgn * ry) for x in (tie_x if bolted else run) if x <= tie_end + 0.5]
+            else:
+                ties = ([(0.0, sgn * arm_y(0.0))] if xa > 1 else []) + [(xa, sgn * ry)]
+            ids = [m.node(x, y, zd) for x, y in path(st)]
             for a, b in zip(ids, ids[1:]):
                 if a != b:
                     m.beam(a, b, ds, dm, "drawbar")
-            for x in run:
-                top = seat(x, sgn * ry)
-                if top is not None:
-                    m.link(m.node(x, sgn * ry, zd), top, dm)
-                    hot_nodes.append(top)
-        for sgn in (-1, 1) if lap is None else ():
-            pts = [(xc, 0.0)]
-            if xa > 1:
-                pts.append((0.0, sgn * ry * (0 - xc) / (xa - xc)))
-            pts.append((xa, sgn * ry))
-            chain = []
-            for a, b in zip(pts, pts[1:]):
-                n = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * h)))
-                for k in range(n + (1 if b is pts[-1] else 0)):
-                    chain.append((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n))
-            ids = [m.node(x, y, zd) for x, y in chain]
-            for a, b in zip(ids, ids[1:]):
-                m.beam(a, b, ds, dm, "drawbar")
-            for (x, y) in pts[1:]:
-                top = m.find(x, y, 0.0)
-                if top is not None:
-                    m.link(m.node(x, y, zd), top, dm)
-                    hot_nodes.append(top)
+            for x, y in ties:
+                if lap is not None:
+                    tie(x, y)
+                else:                                        # แขนตรง (แบบเดิม): ยึดเข้าแผ่นพื้น
+                    top = m.find(x, y, 0.0)
+                    if top is not None:
+                        m.link(m.node(x, y, zd), top, dm)
+                        hot_nodes.append(top)
         if tow.get("cross") and xa > 1:      # คานขวางใต้คานยาว รับปลายคันลาก
             cs2 = sx.parse(tow["cross"])
             line = [m.node(xa, ys[j], zd) for j in range(jr[0], jr[1] + 1)]
             for a, b in zip(line, line[1:]):
                 m.beam(a, b, cs2, dm, "drawbar")
+        center = sx.parse(tow["center"]) if tow.get("center") and tow.get("tongue") and stacked and xa > 1 else None
+        if center:                           # คานกลางโครงบน (ระดับคานยาว ท้องเสมอท้องคานยาว) วางทับคานกลางคันลาก ต่อกับคานขวางล่างที่พาดผ่าน
+            cx_ = sorted({0.0, xa} | {float(x) for x in xs if 0.0 < x < xa})
+            ids = [m.node(x, 0.0, zr) for x in cx_]
+            for a, b in zip(ids, ids[1:]):
+                m.beam(a, b, center, dm, "drawbar", off=(0.0, 0.0, center.z_bot - rail_sec.z_bot))
+            for x in (cx_[0], cx_[-1]):          # ปลายที่ไม่มีคานขวางล่างรับ: ยึดขึ้นโครงพื้น (ไม่ให้ชิ้นลอยหมุนได้)
+                if not any(abs(x - lx) < 0.5 for lx in low):
+                    m.link(N[I(x), J(0.0)], m.node(x, 0.0, zr), dm)
         if tow.get("tongue") and xa > 1:     # คานกลางคันลาก จากหัวลากตรงเข้าใต้ตู้
             # หน้าตัดคานกลางแยกจากแขนได้ (tongue_sec เช่น เหล็กกล่องวางนอน) · ผิวบนเสมอผิวบนแขนคันลาก (2.12)
             ts = sx.parse(tow.get("tongue_sec") or tow["drawbar"])
             t_off = (0.0, 0.0, ds.z_top - ts.z_top)
-            stations = [xc, 0.0, xa]
-            ids = []
-            for a, b in zip(stations, stations[1:]):
-                n = max(1, math.ceil((b - a) / (2 * h)))
-                ids += [m.node(a + (b - a) * k / n, 0.0, zd) for k in range(n)]
-            ids.append(m.node(xa, 0.0, zd))
+            stations = sorted({xc, 0.0, xa, x0} | {bx for bx, _ in braces if bx < xa - 1}
+                              | ({float(x) for x in xs if 0.0 < x < xa} if center else set()))
+            ids = [m.node(x, 0.0, zd) for x, _ in path([(x, 0.0) for x in stations])]
             for a, b in zip(ids, ids[1:]):
-                m.beam(a, b, ts, dm, "drawbar", off=t_off)
-            top = seat(0.0, 0.0) if lap is not None else m.find(0.0, 0.0, 0.0)
-            if top is not None:
-                m.link(m.node(0.0, 0.0, zd), top, dm)
-                hot_nodes.append(top)
+                if a != b:
+                    m.beam(a, b, ts, dm, "drawbar", off=t_off)
+            if center:                       # คานกลางคันลากแนบใต้คานกลางโครงบน: ยึดถึงแผ่นประกบตัวท้ายเหมือนแขน
+                for x in (tie_x if bolted else stations):
+                    if -0.5 <= x <= tie_end + 0.5:
+                        tie(x, 0.0)
+            elif lap is not None:
+                tie(0.0, 0.0)
+            else:
+                top = m.find(0.0, 0.0, 0.0)
+                if top is not None:
+                    m.link(m.node(0.0, 0.0, zd), top, dm)
+                    hot_nodes.append(top)
             if not tow.get("cross"):
                 top = m.find(xa, 0.0, 0.0)
                 if top is not None:
                     m.link(m.node(xa, 0.0, zd), top, dm)
                     hot_nodes.append(top)
+
+        def span(x, ya, sec_txt):
+            """ชิ้นขวางของโครงคันลาก ระหว่างแขนซ้าย-ขวาที่ระยะ x (ผ่านคานกลางคันลากถ้ามี) · ผิวบนเสมอผิวบนแขน"""
+            bs = sx.parse(sec_txt)
+            mid = m.find(x, 0.0, zd) if tow.get("tongue") else None
+            line = [m.node(x, -ya, zd)] + ([mid] if mid is not None else []) + [m.node(x, ya, zd)]
+            for a, b in zip(line, line[1:]):
+                if a != b:
+                    m.beam(a, b, bs, dm, "drawbar", off=(0.0, 0.0, ds.z_top - bs.z_top))
+        for bx, sec_ in braces:              # ค้ำระหว่างแขนคันลาก (รุ่น 2.31)
+            span(bx, arm_y(bx), sec_)
+        if tow.get("cross_front") and xa > 1:    # คานขวางหน้าของโครงคันลาก ที่จุดซึ่งแขนมาถึงหน้าตู้/แนวคานยาว (รุ่น 2.31)
+            span(x0, ry if lap is not None else arm_y(0.0), tow["cross_front"])
 
     # มวลที่ไม่ใช่โครงสร้าง กระจายตามพื้นที่พื้น
     area_n = np.zeros(len(m.xyz))
@@ -1575,7 +1691,7 @@ def build(spec: dict):
         ylines |= {J(-yi), J(yi)}
     if not stacked:
         ylines |= set(jr)
-    meta = {"spec": s, "spec_nominal": s_nom, "test": test, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
+    meta = {"tow_ties": (tie_links if tow else []), "spec": s, "spec_nominal": s_nom, "test": test, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
             "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
             "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
@@ -2512,6 +2628,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
                                "ball_pct": 100 * ball / gross if gross else 0.0,
                                "axle_kg": gross - ball, "tail_drop": tail_drop, "tail_drop_live": tail_live,
                                "level_x": level_x}
+            if meta.get("tow_ties"):                         # แรงที่รอยต่อโครงคันลากกับโครงบน (รวมตัวคูณของกรณีนั้น)
+                info["trailer"]["joint"] = _tow_joint(meta, r)
         worst = max((c for c in rows if c["status"] != "info"), key=lambda c: c["util"], default=None)
         if lc.name == "point" and "point0" in res:
             pa = _point_allow(meta, m, r, res["point0"], mask, lim, gf)
@@ -2593,6 +2711,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         out["weld_mesh_note"] = (f"แผ่นพื้นไม่ได้เชื่อมตลอดแนว: ที่ Mesh {s['mesh']:g} มม. ความเค้นแผ่นพื้นอาจต่ำกว่าค่าที่ Mesh 25 มม. ราว 10–20 % "
                                  f"— ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh ไม่เกิน {WELD_MESH:g} มม.")
     out["assumptions"] = _assumptions(s, meta, bound)
+    tj = _tow_joint_summary(s, cases_out)
+    if tj:
+        out["tow_joint"] = tj
+        out["assumptions"].append({"k": "tow_joint", "t": tj["text"]})
     if needs_chassis:
         w = max(needs_chassis, key=lambda c: c["bound"]["util"])
         out["chassis_note"] = (f"ต้องมีข้อมูลแชสซี: {w['label']} ตัดสินที่จุดยึดแข็งได้ {pct(w['util'])} % ของเกณฑ์ "
@@ -2603,6 +2725,66 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
+
+
+TIE_K = 1.0e6     # ความแข็งของจุดยึดด้วยแผ่นประกบ (นิวตัน/มม. ต่อทิศ) — แข็งกว่าโครงมาก จึงเท่ากับยึดแน่นแต่ไม่ส่งโมเมนต์
+
+
+def _tow_joint(meta: dict, r: dict) -> dict:
+    """แรงแนวดิ่งที่จุดยึดโครงคันลากกับโครงบนในกรณีโหลดหนึ่ง (กก. รวมตัวคูณของกรณี) · บวก = ดึงแยก (สลักเกลียวรับ) ลบ = กดแนบ (ผิวสัมผัสรับ)
+
+    ยึดด้วยแผ่นประกบ ("bolt"): แรงจริงที่จุดนั้น · ยึดแข็งตลอดแนว ("link"): ตัวต่อส่งโมเมนต์ด้วย ค่าแรงดิ่งจึงไม่ใช่แรงที่สลักเกลียว — ไม่รายงาน
+    """
+    spz = {sp["node"]: sp["force"] for sp in r.get("springs") or [] if sp["other"] is not None and sp["dof"] == 2}
+    bolted = any(k == "bolt" for k, *_ in meta["tow_ties"])
+    rows = [{"x": round(x), "y": round(y), "kg": float(spz.get(ref, 0.0)) / G * 1000}
+            for k, ref, x, y in meta["tow_ties"] if k == "bolt"]
+    return {"n": len(meta["tow_ties"]), "bolted": bolted, "rows": rows}
+
+
+def _tow_joint_summary(s: dict, cases: list) -> dict | None:
+    """สรุปรอยต่อโครงคันลากกับโครงบน: วิธียึด และแรงที่แผ่นประกบ/ผิวสัมผัสสูงสุดในกรณีที่ใช้ตัดสิน — ข้อมูลให้ผู้ออกแบบตรวจจุดยึดเอง"""
+    rows = [(c, c["trailer"]["joint"]) for c in cases if (c.get("trailer") or {}).get("joint") and not c.get("advisory")]
+    if not rows:
+        return None
+    tw = s["tow"]
+    x0, x1 = max(float(tw.get("lap_x") or 0.0), 0.0), tow_tie_end(tw)
+    n = rows[0][1]["n"]
+    if not rows[0][1]["bolted"]:
+        text = (f"รอยต่อคันลากกับโครงบน: ยึดแข็งที่จุดตารางตั้งแต่ {x0:,.0f} ถึง {x1:,.0f} มม. จากหน้าตู้ ({n} จุด) "
+                f"ตลอดช่วงที่แขนแนบใต้คานยาว (เหมือนเชื่อมตลอดแนว) — โปรแกรมไม่ได้ตรวจรอยเชื่อม ผู้ออกแบบต้องตรวจเอง "
+                f"· ถ้าของจริงยึดด้วยแผ่นประกบ ให้กรอกตำแหน่งแผ่นประกบในฟอร์ม")
+        return {"x0": x0, "x1": x1, "clamp_x": [], "ties": n, "bolted": False, "text": text}
+    clamps = [float(v) for v in (tw.get("clamp_x") or []) if float(v) <= float(tw.get("attach_x", 0)) + 0.5]
+    at_clamp = lambda q: q["x"] > x0 + 1
+    best = {"clamp_pull": (0.0, None, None), "bear_push": (0.0, None, None), "bear_pull": (0.0, None, None), "clamp_sum": (0.0, None, None)}
+
+    def keep(key, kg, q, c):
+        if kg > best[key][0]:
+            best[key] = (kg, q, c)
+    for c, j in rows:
+        keep("clamp_sum", sum(max(q["kg"], 0.0) for q in j["rows"] if at_clamp(q)), None, c)
+        for q in j["rows"]:
+            keep("clamp_pull" if at_clamp(q) else "bear_pull", q["kg"], q, c)
+            if not at_clamp(q):
+                keep("bear_push", -q["kg"], q, c)
+    where = lambda q: f"x={q['x']:,} y={q['y']:,}"
+    cp, bp, bl, cs = best["clamp_pull"], best["bear_push"], best["bear_pull"], best["clamp_sum"]
+    text = (f"รอยต่อคันลากกับโครงบน: ยึดด้วยแผ่นประกบที่ {' · '.join(f'{v:,.0f}' for v in clamps)} มม. จากหน้าตู้ "
+            f"และรับแรงกดที่ผิวสัมผัสตรงจุดเริ่มแนบ ({x0:,.0f} มม.) — ส่งแรงที่จุดยึด ไม่ส่งโมเมนต์ ส่วนของคันลากที่เลยแผ่นประกบตัวท้ายไม่ยึด")
+    if cp[1]:
+        text += (f" · แรงดึงที่แผ่นประกบ: จุดที่มากที่สุด {cp[0]:,.0f} กก. ที่ {where(cp[1])} รวมทุกจุด {cs[0]:,.0f} กก. (กรณี {cp[2]['title']})")
+    else:
+        text += " · แผ่นประกบไม่ถูกดึงในกรณีที่ใช้ตัดสิน"
+    if bp[1]:
+        text += f" · แรงกดที่ผิวสัมผัส: จุดที่มากที่สุด {bp[0]:,.0f} กก. ที่ {where(bp[1])} (กรณี {bp[2]['title']})"
+    if bl[1] and bl[0] >= 1.0:
+        text += (f" · ที่จุดเริ่มแนบเกิดแรงดึง {bl[0]:,.0f} กก. ที่ {where(bl[1])} (กรณี {bl[2]['title']}) ซึ่งไม่มีแผ่นประกบรับ "
+                 f"— เกิดเมื่อหัวลากถูกกดลง (แรงกดลูกบอลติดลบ) ของจริงผิวสัมผัสจะแยกออกและแรงไปลงที่แผ่นประกบกับปลายคันลากแทน")
+    text += " — โปรแกรมไม่ได้ตรวจสลักเกลียว แผ่นประกบ และรอยเชื่อม ผู้ออกแบบต้องตรวจเอง"
+    pick = lambda v: None if v[1] is None else {"kg": v[0], "x": v[1]["x"], "y": v[1]["y"], "case": v[2]["key"]}
+    return {"x0": x0, "x1": x1, "clamp_x": clamps, "ties": n, "bolted": True, "clamp_pull": pick(cp), "clamp_pull_sum_kg": cs[0],
+            "bear_push": pick(bp), "bear_pull": pick(bl) if bl[0] >= 1.0 else None, "text": text}
 
 
 def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:

@@ -1086,6 +1086,10 @@ def _beam_path(spec: dict, part: str, where: str = ""):
         t = spec.get("tow") or {}
         if t.get("cross") and abs(x - float(t.get("attach_x", -1))) < 1:
             return ("tow", "cross")
+        # ชิ้นขวางของโครงคันลาก (คานขวางหน้า ค้ำระหว่างแขน — รุ่น 2.31): ผู้ช่วยยังไม่ปรับขนาดให้เอง ไม่เอาไปแก้ที่แขนคันลากแทน
+        x0 = max(float(t["lap_x"]), 0.0) if t.get("lap_x") is not None else 0.0
+        if (t.get("cross_front") and abs(x - x0) < 1) or any(abs(x - float(bx)) < 1 for bx in (t.get("brace_x") or [])):
+            return None
         return ("tow", "drawbar") if t.get("drawbar") else None
     if part == "top":
         if x < 1 and (spec.get("front") or {}).get("top"):
