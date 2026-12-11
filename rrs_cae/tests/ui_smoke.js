@@ -1,0 +1,54 @@
+// ทดสอบหน้าจอจริงในเบราว์เซอร์ กับโปรแกรมที่เปิดอยู่ (ใช้ใน CI บน Windows กับ RRS_CAE.exe ที่ติดตั้งแล้ว และ Microsoft Edge)
+// ใช้: node ui_smoke.js <url> <โฟลเดอร์เก็บภาพ> [ช่องเบราว์เซอร์ เช่น msedge]
+// ต้องมี playwright หรือ playwright-core ใน NODE_PATH · ไม่แก้ข้อมูลที่บันทึกไว้ (ไม่กดบันทึกแบบ)
+let pw;
+try { pw = require('playwright'); } catch (e) { pw = require('playwright-core'); }
+const fs = require('fs');
+const [url, out, channel] = process.argv.slice(2);
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  const b = await pw.chromium.launch(channel ? { channel } : {});
+  let n = 0, bad = 0; const errs = [];
+  const ok = (t, c, d = '') => { n++; if (!c) bad++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${t} ${d === '' ? '' : JSON.stringify(d)}`); };
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 1000 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', e => errs.push('PAGE ' + e.message));
+  p.on('console', m => { if (m.type() === 'error') errs.push('CON ' + m.text()); });
+  console.log(`เบราว์เซอร์: ${b.version()} · ${await p.evaluate(() => navigator.userAgent)}`);
+  await p.goto(url); await p.waitForTimeout(2000);
+  const idle = async () => { await p.waitForTimeout(500); await p.waitForFunction(() => !FEA.st.busy && !FEA.st.work, null, { timeout: 600000 }); await p.waitForTimeout(1200); };
+  const state = await p.evaluate(() => fetch('/api/state').then(r => r.json()));
+  ok('เปิดหน้าโปรแกรมได้ และหน้าจอแสดงรุ่นเดียวกับตัวโปรแกรม', !!state.version && (await p.locator('body').innerText()).includes(state.version), state.version);
+  await p.screenshot({ path: `${out}/1_home.png` });
+  const d = p.locator('#advDlg');
+  // หางลาก: วิเคราะห์ แล้วใช้ผู้ช่วยความแข็งแรงทั้งสองแบบ
+  await p.click('.rbtn:has-text("หางลาก")'); await p.waitForTimeout(900);
+  await p.fill('#cmdBody [data-p="mesh"]', '120'); await p.click('#cmdOk'); await idle();
+  const r0 = await p.evaluate(() => ({ status: FEA.st.res.status, cases: FEA.st.res.cases.length, ball: FEA.st.res.rules.filter(q => String(q.key).startsWith('ball_')).map(q => q.label) }));
+  ok('วิเคราะห์หางลากได้ผลในหน้าจอ · แถวแรงกดลูกบอลใช้ป้าย "ข้อกำหนดการลาก"', r0.cases > 0 && r0.ball.length === 3 && r0.ball.every(x => x === 'ข้อกำหนดการลาก'), r0);
+  ok('ภาพโมเดล 3 มิติวาดขึ้น (ผืนภาพไม่ว่าง)', await p.evaluate(() => { const c = [...document.querySelectorAll('canvas')].find(x => x.width > 300 && x.offsetParent); if (!c) return false; const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const s = new Set(); for (let i = 0; i < g.length; i += 4 * 97) s.add(`${g[i]},${g[i + 1]},${g[i + 2]}`); return s.size > 8; }));
+  await p.screenshot({ path: `${out}/2_trailer.png` });
+  const b1 = await p.locator('.assist [data-fea="advs"]').innerText(), b2 = await p.locator('.assist [data-fea="advsb"]').innerText();
+  ok('หางลาก: ผู้ช่วยความแข็งแรงมีสองปุ่ม "ย้ายชุดเพลาได้" และ "คงชุดเพลา"', b1.includes('ย้ายชุดเพลาได้') && b2.includes('คงชุดเพลา'), [b1, b2]);
+  await p.click('.assist [data-fea="advsb"]'); await idle();
+  const a = await p.evaluate(() => ({ ball: FEA.st.adv.ball, focus: FEA.st.adv.focus, parts: FEA.st.adv.changes.map(c => c.part), items: FEA.st.adv.items.map(x => x.what) }));
+  const wi = d.locator('[data-adv-winfo]');
+  ok('แบบคงชุดเพลา: ไม่ย้ายชุดเพลา รายการตรวจไม่มีแรงกดลูกบอล', a.focus === 'strength' && a.ball === 'info' && !a.parts.some(x => x.includes('เพลา')) && !a.items.some(x => x.includes('ลูกบอล')), a.parts);
+  ok('แบบคงชุดเพลา: ตารางข้อมูลมีน้ำหนัก 4 แถวและแรงกดลูกบอล 3 แถว ไม่มีป้ายผ่าน/ไม่ผ่าน และบอกว่าคงตำแหน่งชุดเพลา',
+    await wi.locator('tbody tr').count() === 7 && await wi.locator('.tag').count() === 0 && (await wi.locator('[data-winfo-axle]').innerText()).includes('คงตำแหน่งชุดเพลา'));
+  await wi.scrollIntoViewIfNeeded(); await p.waitForTimeout(300); await p.screenshot({ path: `${out}/3_keep_axle.png` });
+  await p.evaluate(() => { const x = document.querySelector('#advDlg:not([hidden]) [data-dlg="close"]'); if (x) x.click(); });
+  await p.waitForTimeout(400);
+  await p.click('.assist [data-fea="advs"]'); await idle();
+  const a1 = await p.evaluate(() => ({ ball: FEA.st.adv.ball, parts: FEA.st.adv.changes.map(c => c.part), st: FEA.st.adv.after.status, n: FEA.st.adv.changes.length }));
+  ok('แบบย้ายชุดเพลาได้: ย้ายชุดเพลา และความแข็งแรงไม่มีข้อไม่ผ่าน', a1.ball === 'fix' && a1.parts.some(x => x.includes('เพลา')) && a1.st !== 'fail', a1);
+  ok('หน้าต่างผู้ช่วยแสดงทางแก้ครบทุกข้อ และตารางน้ำหนักแบบข้อมูล 4 แถว', await d.locator('.fx-h').count() >= a1.n && await d.locator('[data-adv-winfo] tbody tr').count() === 4,
+    await d.locator('.fx-h').count());
+  await p.screenshot({ path: `${out}/4_move_axle.png` });
+  await d.locator('[data-dlg="apply"]').click(); await idle();
+  const r = await p.evaluate(() => ({ struct: FEA.st.res.cases.flatMap(c => c.advisory ? [] : c.checks).filter(k => k.status === 'fail').length, ball: FEA.st.res.rules.filter(q => String(q.key).startsWith('ball_')).map(q => q.status) }));
+  ok('กด "ใช้แบบที่แก้แล้ว": วิเคราะห์ใหม่แล้วความแข็งแรงไม่มีข้อไม่ผ่าน แรงกดลูกบอลผ่านทุกกรณี', r.struct === 0 && r.ball.length === 3 && r.ball.every(x => x !== 'fail'), r);
+  await p.screenshot({ path: `${out}/5_applied.png` });
+  ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
+  console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

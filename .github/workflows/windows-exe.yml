@@ -137,6 +137,30 @@ jobs:
           "รุ่น $($after.version) · $($after.heat_count) Heat หลังติดตั้งทับ"
           Invoke-WebRequest http://127.0.0.1:8742/api/shutdown -Method POST -ContentType 'application/json' -Body '{}' -UseBasicParsing | Out-Null
 
+      - name: ทดสอบหน้าจอจริงบน Windows — เปิดโปรแกรมที่ติดตั้งแล้วด้วย Microsoft Edge
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\RRS CAE"
+          npm install --no-save --no-audit --no-fund --prefix "$env:RUNNER_TEMP\pw" playwright-core
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = "$env:RUNNER_TEMP\pw\node_modules"
+          Start-Process "$dir\RRS_CAE.exe" -ArgumentList '--no-browser' -WindowStyle Hidden
+          $up = $false
+          foreach ($i in 1..120) { try { Invoke-WebRequest http://127.0.0.1:8742/api/state -UseBasicParsing -TimeoutSec 5 | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 } }
+          if (!$up) { throw "โปรแกรมที่ติดตั้งไว้เปิดไม่ขึ้น" }
+          node rrs_cae\tests\ui_smoke.js http://127.0.0.1:8742 "$env:RUNNER_TEMP\ui" msedge
+          $code = $LASTEXITCODE
+          try { Invoke-WebRequest http://127.0.0.1:8742/api/shutdown -Method POST -ContentType 'application/json' -Body '{}' -UseBasicParsing | Out-Null } catch {}
+          if ($code) { exit $code }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-windows-screens
+          path: ${{ runner.temp }}/ui
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: แพ็กแบบพกพา (ไม่ต้องติดตั้ง)
         shell: pwsh
         run: |
