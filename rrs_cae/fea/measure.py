@@ -48,7 +48,7 @@ SUPPORTS = {"rest": "บนรถ/เฟรมจริง (ตามแบบ)"
             "lift": "ยกดั้มพ์ (บานพับท้าย + หัวกระบอก)", "tow": "บนล้อตัวเอง หัวลากวางบนขาตั้ง"}
 FACES = {"top": "ผิวบน", "bottom": "ผิวล่าง"}
 MEMBERS = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rail": "คานยาว", "edge": "คานขอบพื้น", "spine": "คานกลาง",
-           "inner": "คานยาวคู่ใน", "lower": "คานขวางล่าง", "drawbar": "คันลาก", "cyl": "คานรับหัวกระบอก",
+           "inner": "คานยาวคู่ใน", "lower": "คานขวางล่าง", "rib": "กระดูกพื้นตามยาว", "drawbar": "คันลาก", "cyl": "คานรับหัวกระบอก",
            "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
            "box_post": "เสาผนังตู้", "box_top": "ขอบบนผนังตู้"}
 # เกณฑ์ยอมรับ (แผน D6): (สัดส่วน, ค่าต่ำสุดที่ยอมคลาด) — ค่าต่ำสุดกันค่าที่วัดได้น้อยมากจนร้อยละไม่มีความหมาย
@@ -273,7 +273,7 @@ def _fields(meta: dict, wz: np.ndarray, nn: int) -> dict:
     out = {"rel": {k: np.zeros_like(wz) for k in ("lin", "held", "free")},
            "corr": {k: np.zeros_like(wz) for k in ("lin", "held", "free")}, "inbay": np.zeros(wz.shape, bool),
            "bays": [], "on": False}
-    if len(meta["cm_i"]) < 2 or not meta["floor_structural"]:
+    if not body.has_bays(meta) or not meta["floor_structural"]:
         return out
     out["bays"] = body._floor_bays(meta, wz)
     for bay in out["bays"]:

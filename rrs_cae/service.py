@@ -147,7 +147,7 @@ def fea_report_no(mid: int | None, rev: int | None) -> str:
 
 
 CAD_KEYS = ("L", "W", "floor", "cross", "rails", "edge", "spine", "front", "sides", "tail", "mounts")
-CAD_KEYS_NEW = ("inner", "lower")      # เพิ่มภายหลัง: นับเฉพาะเมื่อมี ลายเซ็นของแบบที่นำเข้าไว้ก่อนหน้าจึงไม่เปลี่ยน
+CAD_KEYS_NEW = ("inner", "lower", "ribs", "sub")      # เพิ่มภายหลัง: นับเฉพาะเมื่อมี ลายเซ็นของแบบที่นำเข้าไว้ก่อนหน้าจึงไม่เปลี่ยน
 
 
 # ค่าตั้งต้นที่รุ่นหลังเติมให้ในหมวดรูปทรง (normalize) — แบบที่นำเข้าก่อนมีค่านี้ ลายเซ็นตอนนำเข้าไม่มีค่านี้
@@ -176,6 +176,7 @@ def cad_sig(spec: dict, legacy: bool = False) -> str:
             return round(float(v), 4)
         if isinstance(v, dict):                 # structural = True เป็นค่าตั้งต้น ฟอร์มเติมให้เอง ไม่ถือว่าแก้แบบ
             return {k: canon(x) for k, x in v.items() if not (k == "structural" and x is True)
+                    and not (k == "between_rails" and x is False)
                     and not (legacy and (k, x) in SIG_LATER_DEFAULTS)}
         if isinstance(v, (list, tuple)):
             return [canon(x) for x in v]

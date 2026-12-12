@@ -72,6 +72,26 @@ const [url, out, channel] = process.argv.slice(2);
   const r = await p.evaluate(() => ({ struct: FEA.st.res.cases.flatMap(c => c.advisory ? [] : c.checks).filter(k => k.status === 'fail').length, ball: FEA.st.res.rules.filter(q => String(q.key).startsWith('ball_')).map(q => q.status) }));
   ok('กด "ใช้แบบที่แก้แล้ว": วิเคราะห์ใหม่แล้วความแข็งแรงไม่มีข้อไม่ผ่าน แรงกดลูกบอลผ่านทุกกรณี', r.struct === 0 && r.ball.length === 3 && r.ball.every(x => x !== 'fail'), r);
   await p.screenshot({ path: `${out}/5_applied.png` });
+  // รุ่น 2.36: ฟอร์มกระบะดั้มพ์ — คานขวางเฉพาะตัว กระดูกพื้นตามยาว ชุดยกแบบกรรไกร
+  await p.click('.rbtn:has-text("กระบะดั้มพ์")'); await p.waitForTimeout(700);
+  const drop = p.locator('dialog.ask [data-v="drop"]');
+  if (await drop.count()) { await drop.click(); await p.waitForTimeout(900); }
+  await p.waitForSelector('#cmdBody [data-ribs]', { state: 'attached', timeout: 15000 });
+  await p.evaluate(() => document.querySelectorAll('#cmdBody [data-ribs], #cmdBody [data-p="lift.type"]').forEach(e => { const q = e.closest('details'); if (q) q.open = true; }));
+  await p.fill('#cmdBody [data-p="mesh"]', '150');
+  await p.fill('#cmdBody [data-ribs]', 'box 50x25x2.3  0  0  2400');
+  await p.fill('#cmdBody [data-more]', '700  box 50x25x2.3  ทแยง');
+  await p.click('#cmdOk'); await p.waitForTimeout(900);
+  ok('ฟอร์มดั้มพ์: ช่วงของคานขวางเฉพาะตัวที่พิมพ์ผิดถูกแจ้งที่ช่อง ไม่ส่งไปคำนวณ',
+    (await p.locator('#cmdBody .fld-err').allInnerTexts()).join(' ').includes('ไม่รู้จักช่วง'));
+  await p.fill('#cmdBody [data-more]', '700  box 50x25x2.3  ยื่น');
+  await p.selectOption('#cmdBody [data-p="lift.type"]', 'scissor');
+  await p.click('#cmdOk'); await idle();
+  const dm = await p.evaluate(() => ({ kind: FEA.st.res.kind, groups: FEA.st.res.mass.groups.map(g => g.group), ribs: (FEA.st.spec.ribs || []).length,
+    more: ((FEA.st.spec.cross || {}).more || []).map(q => q.span), rule: FEA.st.res.rules.filter(q => String(q.key).startsWith('cyl_')).map(q => q.what) }));
+  ok('ฟอร์มดั้มพ์: กระดูกพื้นตามยาวและคานยื่นเข้าโมเดล · ชุดยกแบบกรรไกรเทียบแรงยกที่จุดยก',
+    dm.kind === 'dump' && dm.groups.includes('rib') && dm.ribs === 1 && dm.more.join() === 'out' && dm.rule.length === 2 && dm.rule.every(w => w.includes('จุดยก')), dm);
+  await p.screenshot({ path: `${out}/6_dump.png` });
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

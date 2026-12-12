@@ -1073,6 +1073,11 @@ def _beam_path(spec: dict, part: str, where: str = ""):
     x, y = _xy(where)
     L, W = float(spec["L"]), float(spec["W"])
     if part == "cross":
+        # คานขวางเพิ่มเฉพาะตัว/คานยื่นรับขอบพื้น (รุ่น 2.36) มีหน้าตัดของตัวเอง: ผู้ช่วยยังไม่ปรับรายตัว จึงไม่เสนอเปลี่ยนคานขวางชุดหลักแทน
+        more = (spec.get("cross") or {}).get("more") or []
+        if not math.isnan(x) and any(abs(x - float(q.get("x", -1))) < 1 for q in more) \
+                and not any(abs(x - float(v)) < 1 for v in _cross_x(spec)):
+            return None
         return ("cross", "sec")
     if part == "rail":
         return ("rails", "sec")

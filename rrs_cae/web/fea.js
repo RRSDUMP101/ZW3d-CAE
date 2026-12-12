@@ -13,7 +13,7 @@ const FEA = (() => {
   };
   const ENV = "__env";
   const GL = { floor: "แผ่นพื้น", cross: "คานขวาง", rail: "คานยาว", edge: "คานขอบ", side: "ฝาข้าง", front: "หน้าโปร",
-               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง", inner: "คานยาวคู่ใน", lower: "คานขวางล่าง",
+               top: "ขอบบนฝา", post: "เสาฝา", cyl: "คานรับกระบอก", drawbar: "คันลาก", spine: "คานกลาง", inner: "คานยาวคู่ใน", lower: "คานขวางล่าง", rib: "กระดูกพื้นตามยาว",
                box_skin: "แผ่นผนังตู้", box_post: "เสาผนังตู้", box_top: "ขอบบนผนังตู้" };
   const BOX_SHEAR = { skin: "เสา + ขอบบน + แผ่นผนัง (ตัดสินที่เสา + ขอบบน · แสดงขอบเขตแผ่นผนังช่วยรับ)",
                       frame: "เสา + ขอบบน อย่างเดียว (ไม่คิดแผ่นผนัง)", none: "คิดเป็นน้ำหนักอย่างเดียว (ผนังไม่ช่วยรับแรง)" };
@@ -1633,7 +1633,9 @@ const FEA = (() => {
     const sc = v => `<b>${esc((i.sec_names || {})[v] || v)}</b> <code>${esc(v)}</code>`;
     const row = (k, v) => kv.push(`<tr><th>${k}</th><td>${v}</td></tr>`);
     row("พื้น", `${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม.`);
-    if (s.cross && s.cross.x) row("คานขวาง", `${sc(s.cross.sec)} · ${s.cross.x.length} ตัว ที่ระยะจากหน้า ${s.cross.x.map(n0).join(" · ")} มม.`);
+    if (s.cross && s.cross.x) row("คานขวาง", `${sc(s.cross.sec)} · ${s.cross.x.length} ตัว ที่ระยะจากหน้า ${s.cross.x.map(n0).join(" · ")} มม.${s.cross.between_rails ? " · อยู่ระหว่างคานยาวเท่านั้น" : ""}`);
+    if (s.cross && (s.cross.more || []).length) row("คานขวางเฉพาะตัว", s.cross.more.map(q => `${sc(q.sec)} ที่ ${n0(q.x)} มม. (${SPAN_TXT[q.span || "full"] || q.span})`).join("<br>"));
+    if ((s.ribs || []).length) row("กระดูกพื้นตามยาว", s.ribs.map(q => `${sc(q.sec)} ${+q.y ? `คู่ซ้าย-ขวา ห่างแนวกลาง ±${n0(q.y)} มม.` : "แนวกลางพื้น"} ช่วง ${n0(q.x0)}–${n0(q.x1)} มม.`).join("<br>"));
     if (s.rails) row("คานยาว", `${sc(s.rails.sec)} · ห่างกัน ${n0(s.rails.spacing)} มม. · ${s.rails.stacked ? "ซ้อนใต้คานขวาง" : "เสมอคานขวาง"}`);
     if (s.spine) row("คานกลาง", sc(s.spine.sec));
     if (s.inner) row("คานยาวคู่ใน", `${sc(s.inner.sec)} · ห่างกัน ${n0(s.inner.spacing)} มม.`);
@@ -1641,7 +1643,11 @@ const FEA = (() => {
     if (s.kind === "trailer" && s.tow) row("ชุดลากและเพลา", `หัวลากอยู่หน้าตู้ ${n0(-s.tow.coupling_x)} มม. · ศูนย์ชุดเพลา ${n0(s.tow.axle_x)} มม. · หูแหนบ ±${n0(s.tow.hanger_dx)} มม.${s.tow.equalizer ? " มีโตงเตง (3 จุด)" : ""}`);
     if (s.edge) row("คานขอบ", [["sec", "ข้าง"], ["front", "หน้า"], ["rear", "ท้าย"]].filter(([k]) => s.edge[k]).map(([k, t]) => `${t} ${sc(s.edge[k])}`).join(" · "));
     if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
-    if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.`);
+    if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.${s.sides.structural === false ? ` · เปิดได้ ไม่คิดให้ช่วยรับแรง${s.sides.kg != null ? ` (น้ำหนักจากแบบ ${n0(s.sides.kg)} กก. วางที่ขอบพื้น)` : ""}` : ""}`);
+    if (s.kind === "dump" && s.lift) row("ชุดยก", `บานพับท้ายที่ ${n0(s.lift.hinge_x)} มม. · ${s.lift.type === "scissor" ? "จุดยกของชุดยก (แบบกรรไกร/คานงัด)" : "หัวกระบอก"}ที่ ${n0(s.lift.cyl_x)} มม.`
+      + ((s.lift.cyl_y || []).length > 1 ? ` แรงยกเข้าโครงที่ ±${n0(Math.abs(s.lift.cyl_y[0]))} มม. จากแนวกลาง` : ""));
+    if (s.kind === "dump" && s.sub) row("เฟรมล่าง", `กระบะนั่งบนเฟรมล่างช่วง ${n0(s.sub.x0)}–${n0(s.sub.x1)} มม.`
+      + (n.mass && n.mass.sub_kg ? ` · เฟรมล่างและชุดยกในแบบ ${f(n.mass.sub_kg, 1)} กก. ไม่นับเป็นน้ำหนักกระบะ (ใส่ไว้ในข้อมูลรถ) · ยังไม่ตรวจกำลัง` : ""));
     if (s.mounts) row("จุดยึดแชสซี", `ที่ระยะจากหน้า ${s.mounts.x.map(n0).join(" · ")} มม.`);
     if (s.box) row("ตู้ (จากแบบ)", `${n0(s.box.n)} ชิ้น หนัก <b>${n0(s.box.kg)} กก.</b> · สูงภายใน ${n0(s.box.h)} มม. · ผิวผนังหนา ${s.box.skin_t} มม.`
       + (s.box.roof_t ? ` · หลังคาหนา ${s.box.roof_t} มม.` : "") + (s.box.post ? ` · เสา/เหล็กเสริมผนัง ${sc(s.box.post)}${s.box.pitch ? ` ห่างกันราว ${n0(s.box.pitch)} มม.` : ""}` : "")
@@ -1824,6 +1830,10 @@ const FEA = (() => {
     if (!out) { out = document.createElement("small"); out.className = "fld-err"; host.appendChild(out); }
     out.textContent = msg;
   }
+  // ดั้มพ์ (รุ่น 2.36): คานขวางเพิ่มเฉพาะตัว — ช่วงที่คานกิน · ชุดยก
+  const SPAN_WORD = { full: "เต็ม", in: "ใน", out: "ยื่น" };
+  const SPAN_TXT = { full: "เต็มความกว้างพื้น", in: "ระหว่างคานยาว", out: "คานยื่นจากคานยาวถึงขอบพื้น ซ้าย-ขวา" };
+  const LIFT_TYPE = { cyl: "กระบอกดันตรง", scissor: "ชุดยกแบบกรรไกร/คานงัดใต้พื้น" };
   const specSig = o => JSON.stringify(o, (_k, v) => (v === null || v === "" ? undefined : v));
 
   /* ------------------------------ ฟอร์ม ------------------------------ */
@@ -1897,6 +1907,20 @@ const FEA = (() => {
       + fld("ตำแหน่งคานขวางล่าง (ห่างจากหน้า)", Ls("lower.x"), "full")
       + `<p class="cmd-note">คานยาวคู่ใน = คานตามยาวซ้าย-ขวาของคานกลาง แนบใต้พื้น · คานขวางล่าง = คานขวางที่สอดระหว่างคานยาวหลักสองเส้น รับคานคู่ในจากด้านล่าง (ใช้เมื่อคานขวางบนวางบนคานยาว)
         ${s.lower && s.lower.secs ? `<br><b>จากแบบที่นำเข้า คานขวางล่างแต่ละตัวมีขนาดต่างกัน:</b> ${esc([...new Set(s.lower.secs)].join(" · "))} — โปรแกรมใช้ขนาดรายตัว · ถ้าแก้หน้าตัดหรือตำแหน่งในฟอร์มนี้ จะใช้ขนาดเดียวทุกตัว` : ""}</p>`, !!(s.inner || s.lower));
+    if (k === "dump") {
+      const more = (s.cross && s.cross.more) || [], ribs = s.ribs || [];
+      h += sec("โครงใต้พื้นของกระบะดั้มพ์: คานขวางเฉพาะตัว · กระดูกพื้นตามยาว · เฟรมล่าง",
+        fld("", B("cross.between_rails", "คานขวางชุดหลักอยู่ระหว่างคานยาวเท่านั้น (ไม่ยื่นถึงขอบพื้น)", false), "full")
+        + fld("คานขวางเพิ่มเฉพาะตัว / คานยื่นรับขอบพื้น", `<textarea rows="${Math.min(8, Math.max(2, more.length))}" data-more placeholder="เช่น 500  channel 85x35x2.5  ยื่น">${esc(more.map(q =>
+            [q.x, q.sec, SPAN_WORD[q.span || "full"] || q.span].join("  ")).join("\n"))}</textarea>
+          <small>บรรทัดละตัว: ระยะจากหน้า (มม.) · หน้าตัด · ช่วง — ${Object.entries(SPAN_WORD).map(([k2, w]) => `${w} = ${SPAN_TXT[k2]}`).join(" / ")}</small>`, "full")
+        + fld("กระดูกพื้นตามยาว (ชิ้นตามยาวแนบใต้พื้นที่ไม่ใช่คานยาว เช่น คานรับชุดยก)", `<textarea rows="${Math.min(8, Math.max(2, ribs.length))}" data-ribs placeholder="เช่น channel 100x50x5  224  0  1056">${esc(ribs.map(q =>
+            [q.sec, q.y, q.x0, q.x1].join("  ")).join("\n"))}</textarea>
+          <small>บรรทัดละแนว: หน้าตัด · ห่างจากแนวกลางพื้น (0 = แนวกลางเส้นเดียว · มากกว่า 0 = คู่ซ้าย-ขวา) · เริ่มที่ · สิ้นสุดที่ (ห่างจากหน้า มม.)</small>`, "full")
+        + fld("กระบะนั่งบนเฟรมล่าง เริ่มที่", N("sub.x0", "mm")) + fld("ถึง", N("sub.x1", "mm"))
+        + `<p class="cmd-note">ส่วนนี้มาจากแบบที่นำเข้า (รุ่น 2.36) หรือกรอกเองได้ · เว้นช่วงเฟรมล่างว่าง = กระบะนั่งตลอดแนวคานยาว
+          · โปรแกรมยังไม่ตรวจกำลังของเฟรมล่าง กลไกชุดยก และสลักบานพับ</p>`, !!(more.length || ribs.length || s.sub));
+    }
     if (k !== "trailer") {
       h += sec("ฝาข้าง หน้าโปร ฝาท้าย",
         fld("", opt("sides", "มีฝาข้าง"), "full")
@@ -1904,20 +1928,26 @@ const FEA = (() => {
         + fld("ขอบบนฝา", X("sides.top", "box 50x50x2.3")) + fld("เสาฝา", X("sides.post", "box 50x25x2.3"))
         + fld("ระยะเสา", N("sides.post_pitch", "mm", 50))
         + fld("", B("sides.structural", "ฝาข้างเชื่อมติดพื้น (ไม่ติ๊ก = เปิดได้ คิดแต่น้ำหนัก)"), "full")
+        + (k === "dump" ? fld("ฝาข้างเปิดได้ หนักรวมสองข้าง (ว่าง = ประมาณจากขนาด)", N("sides.kg", "kg")) : "")
         + fld("", opt("front", "มีหน้าโปร"), "full")
         + fld("หน้าโปร สูง", N("front.h", "mm", 10)) + fld("หน้าโปร หนา", N("front.t", "mm", 0.1))
         + fld("ขอบบนหน้าโปร (ว่าง = ไม่มี)", X("front.top", "box 50x50x2.3"))
         + (k === "dump" ? fld("", opt("tail", "มีฝาท้าย (คิดแต่น้ำหนัก)"), "full")
-          + fld("ฝาท้าย สูง", N("tail.h", "mm", 10)) + fld("ฝาท้าย หนา", N("tail.t", "mm", 0.1)) : ""), false);
+          + fld("ฝาท้าย สูง", N("tail.h", "mm", 10)) + fld("ฝาท้าย หนา", N("tail.t", "mm", 0.1))
+          + fld("ฝาท้าย หนัก (ว่าง = ประมาณจากขนาด)", N("tail.kg", "kg")) : ""), false);
     }
     if (k === "dump") {
       h += sec("ชุดยกดั้มพ์",
-        fld("บานพับท้าย ห่างจากหน้า", N("lift.hinge_x", "mm", 10))
+        fld("แบบชุดยก", `<select data-p="lift.type" data-t="txt">${Object.entries(LIFT_TYPE).map(([v, w]) =>
+          `<option value="${v}" ${(gp(s, "lift.type") || "cyl") === v ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>`)
+        + fld("บานพับท้าย ห่างจากหน้า", N("lift.hinge_x", "mm", 10))
         + fld("หัวกระบอก ห่างจากหน้า", N("lift.cyl_x", "mm", 10))
         + fld("ตำแหน่งกระบอกตามขวาง", Ls("lift.cyl_y"))
         + fld("คานรับหัวกระบอก", X("lift.cyl_sec"))
         + fld("มุมกระบอกตอนเริ่มยก", N("lift.cyl_angle", "° จากแนวนอน", 1))
-        + fld("กระบอกรับได้", N("lift.cyl_cap_kg", "kg", 100)));
+        + fld("กระบอกรับได้", N("lift.cyl_cap_kg", "kg", 100))
+        + `<p class="cmd-note"><b>ชุดยกแบบกรรไกร/คานงัดใต้พื้น:</b> ช่อง "หัวกระบอก" = จุดที่ชุดยกดันกระบะ (เพลาตัวบนของชุดยก) · "ตำแหน่งกระบอกตามขวาง" = แนวที่แรงยกเข้าโครง (เช่น คานรับชุดยกซ้าย-ขวา)
+          · "กระบอกรับได้" = พิกัดยกของชุดยก เทียบกับแรงยกแนวดิ่งที่จุดยกตอนเริ่มยก (ไม่ใช้มุมกระบอก) · เว้น "คานรับหัวกระบอก" ว่างเมื่อแรงยกเข้าที่กระดูกพื้นตามยาวหรือคานยาวโดยตรง</p>`);
       h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
         fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
         + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
@@ -2027,7 +2057,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (root === "vehicle" || p === "mounts.k" || root === "chassis") setp(s, p, null);
+          if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
           else if (p === "rules.ball_min" || p === "rules.ball_max") setp(s, p, null);   // ว่าง = มาตรฐาน 10 / 15 % (2.14)
@@ -2074,6 +2104,44 @@ const FEA = (() => {
       if (bad.length) errs.push([xi, `${bad.join(" · ")} — บรรทัดละ: กก. · ระยะเริ่ม · ระยะสิ้นสุด · วางที่ (${Object.values(EXTRA_WORD).join("/")})`]);
       else s.extra_items = rows;
     }
+    const mo = $("[data-more]", body);
+    if (mo && s.cross) {
+      const rows = [], bad = [], W2S = Object.fromEntries(Object.entries(SPAN_WORD).map(([k2, w]) => [w, k2]));
+      mo.value.split("\n").forEach((line, i) => {
+        const w = line.trim().split(/\s+/).filter(Boolean);
+        if (!w.length) return;
+        const x = pnum(w[0]), last = w[w.length - 1], span = W2S[last] || (SPAN_WORD[last] ? last : null);
+        const secTxt = w.slice(1, span ? -1 : undefined).join(" ");
+        if (x.err || x.empty || !secTxt) bad.push(`บรรทัด ${i + 1}: ${x.err || (!secTxt ? "ไม่มีหน้าตัด" : "ไม่มีระยะ")}`);
+        else if (!span && w.length >= 4 && !/\d/.test(last)) bad.push(`บรรทัด ${i + 1}: ไม่รู้จักช่วง "${last}"`);
+        else {
+          const it = { x: x.v, sec: secTxt, span: span || "full" }, old = ((st.spec.cross || {}).more || [])[rows.length];
+          if (old && old.mat != null && +old.x === it.x) it.mat = old.mat;
+          rows.push(it);
+        }
+      });
+      if (bad.length) errs.push([mo, `${bad.join(" · ")} — บรรทัดละ: ระยะจากหน้า · หน้าตัด · ช่วง (${Object.values(SPAN_WORD).join("/")})`]);
+      else s.cross.more = rows.length ? rows : null;
+    }
+    const rbx = $("[data-ribs]", body);
+    if (rbx) {
+      const rows = [], bad = [];
+      rbx.value.split("\n").forEach((line, i) => {
+        const w = line.trim().split(/\s+/).filter(Boolean);
+        if (!w.length) return;
+        const r = w.length >= 4 ? plist(w.slice(-3).join(" ")) : { err: "ต้องมี หน้าตัด · ระยะจากแนวกลาง · เริ่ม · สิ้นสุด" };
+        if (r.err || r.v.length !== 3) bad.push(`บรรทัด ${i + 1}: ${r.err || "อ่านตัวเลข 3 ค่าท้ายบรรทัดไม่ได้"}`);
+        else {
+          const it = { sec: w.slice(0, -3).join(" "), y: r.v[0], x0: r.v[1], x1: r.v[2] }, old = (st.spec.ribs || [])[rows.length];
+          if (old && old.mat != null && old.sec === it.sec) it.mat = old.mat;
+          rows.push(it);
+        }
+      });
+      if (bad.length) errs.push([rbx, `${bad.join(" · ")} — บรรทัดละ: หน้าตัด · ห่างจากแนวกลาง · เริ่มที่ · สิ้นสุดที่`]);
+      else s.ribs = rows.length ? rows : null;
+    }
+    if (s.sub && s.sub.x0 == null && s.sub.x1 == null) s.sub = null;
+    if (s.cross && s.cross.between_rails === false) delete s.cross.between_rails;      // ไม่ติ๊ก = ค่าตั้งต้น ไม่ถือว่าแก้แบบหลังนำเข้า
     const pal = $("[data-pallets]", body);
     if (pal) {
       const rows = [], bad = [];
@@ -2098,6 +2166,7 @@ const FEA = (() => {
     if (s.mounts && !(s.mounts.x || []).length) s.mounts = s.kind === "flat" ? s.mounts : null;
     if (s.chassis && !s.chassis.sec && !s.chassis.wheelbase && !s.chassis.rear_axle_x) s.chassis = null;
     if (s.edge && !s.edge.sec && !s.edge.front && !s.edge.rear) s.edge = null;
+    if (s.spine && !s.spine.sec) s.spine = null;           // เหลือแต่วัสดุ = ไม่มีคานกลาง (ไม่ถือว่าแก้แบบหลังนำเข้า)
     if (s.inner && !s.inner.sec) s.inner = null;
     if (s.inner && !(s.inner.spacing > 0)) errs.push([$('[data-p="inner.spacing"]', body), "ใส่ระยะห่างระหว่างคานยาวคู่ใน (วัดกึ่งกลางถึงกึ่งกลาง)"]);
     if (s.lower && !(s.lower.sec && (s.lower.x || []).length)) s.lower = null;
@@ -2110,7 +2179,8 @@ const FEA = (() => {
       if (!(s.tow.brace_sec && (s.tow.brace_x || []).length)) { s.tow.brace_sec = null; s.tow.brace_x = null; s.tow.brace_secs = null; }
       else if (s.tow.brace_secs && (s.tow.brace_sec !== t0.brace_sec || JSON.stringify(s.tow.brace_x) !== JSON.stringify(t0.brace_x))) s.tow.brace_secs = null;
     }
-    if (s.vehicle && !s.vehicle.name && !s.vehicle.wheelbase) s.vehicle = null;
+    // น้ำหนักเฟรมล่าง/ชุดยกที่อ่านจากแบบ (kit_kg) ต้องอยู่ต่อแม้ยังไม่ได้กรอกข้อมูลรถ (รุ่น 2.36)
+    if (s.vehicle && !s.vehicle.name && !s.vehicle.wheelbase && !(s.vehicle.kit_kg > 0)) s.vehicle = null;
     // ค่าตั้งต้นที่ยังไม่ได้ยืนยัน: แก้ค่าช่องนั้นแล้ว หรือติ๊กว่าตรวจแล้ว = ถือว่ายืนยัน
     if (Array.isArray(s.assumed)) {
       const all = $("[data-assumed-ok]", body), same = p => JSON.stringify(gp(s, p) ?? null) === JSON.stringify(gp(st.spec, p) ?? null);
@@ -2337,7 +2407,7 @@ const FEA = (() => {
 
   /* สีเหล็กในโหมดรูปทรง และสีชิ้นส่วนประกอบภาพ */
   const GCOL = { floor: [178, 186, 196], side: [186, 193, 202], front: [182, 189, 198], cross: [122, 136, 152], rail: [86, 100, 118],
-                 edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136],
+                 edge: [112, 124, 140], spine: [104, 118, 134], inner: [96, 110, 128], lower: [92, 106, 122], rib: [100, 114, 132], drawbar: [78, 92, 110], cyl: [200, 128, 44], top: [98, 112, 128], post: [108, 120, 136],
                  box_skin: [196, 204, 214], box_post: [104, 118, 136], box_top: [94, 108, 126] };
   const DCOL = { tyre: [40, 42, 46], rim: [196, 200, 206], axle: [72, 78, 88], spring: [58, 62, 70], hitch: [52, 58, 66],
                  hanger: [96, 104, 116], equalizer: [150, 98, 40] };
@@ -2378,9 +2448,19 @@ const FEA = (() => {
   }
 
   /* ------------------ รูปทรงจริงจากไฟล์ ZW3D (ภาพ 3 มิติหลังนำเข้าแบบ) ------------------ */
-  const CADG = { edge_front: "edge", edge_rear: "edge", long: "cadother", mount: "cadother", other: "cadother", wheel: "decor" };
+  const CADG = { edge_front: "edge", edge_rear: "edge", long: "cadother", mount: "cadother", other: "cadother", wheel: "decor",
+                 sub: "cadother", hinge: "cadother" };           // เฟรมล่าง · หูบานพับ (ดั้มพ์จากแบบ รุ่น 2.36): ไม่อยู่ในโมเดลคำนวณ
   const cadGroup = r => CADG[r] || r;
   const SHELLR = { floor: 1, front: 1, side: 1, tail: 1 };       // แผ่น: โหมดผลลัพธ์ใช้สีจาก Mesh ของโมเดลแทน
+  // กลุ่มของชิ้นในแบบเทียบกับโมเดลที่เปิดอยู่: แผ่นที่โมเดลไม่ได้คิดกำลัง (ฝาข้างเปิดได้ ฝาท้าย หน้ากระบะที่ไม่ใช่หน้าโปร)
+  // เป็น "ชิ้นอื่นในแบบ" — ตอนดูผลยังเห็นเป็นชิ้นสีเทา ไม่หายไปจากภาพ และซ่อนได้ด้วยปุ่มเดียวกัน (รุ่น 2.36)
+  const cadGrpOf = (CM, M) => {
+    if (CM._gm !== M) {
+      CM._gm = M;
+      CM._g = CM.grp.map((gn, si) => (SHELLR[CM.m.solids[si].r] && gn !== "decor" && !(M.quad_groups || []).includes(gn) ? "cadother" : gn));
+    }
+    return CM._g;
+  };
   const CADGREY = [172, 178, 186];
   let cadWant = "";                          // รหัสภาพที่ขอไปแล้ว (กันขอซ้ำระหว่างรอหรือเมื่อไม่มีไฟล์)
   function cadPrep(m) {
@@ -2499,7 +2579,7 @@ const FEA = (() => {
     "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar", "tow.cross_front": "drawbar", "tow.center": "drawbar", "tow.brace_sec": "drawbar", "tow.brace_x": "drawbar",
     "tow.axle_x": "decor", "tow.hanger_dx": "decor", "tow.equalizer": "decor",
     "box.post": "box_post", "box.pitch": "box_post", "box.top": "box_top", "box.skin_t": "box_skin", "box.h": "box_post" };
-  const UNDER = { cross: 1, rail: 1, spine: 1, inner: 1, lower: 1, drawbar: 1, cyl: 1, decor: 1 };
+  const UNDER = { cross: 1, rail: 1, spine: 1, inner: 1, lower: 1, rib: 1, drawbar: 1, cyl: 1, decor: 1 };
   const DIMC = [200, 205, 212], HLC = "#1565d8";
   const across = (a, c) => Math.abs(a[0] - c[0]) < 1 && Math.abs(a[1] - c[1]) > 1;      // ท่อนตามแนวขวาง
   const PATH_SEL = {
@@ -2804,9 +2884,10 @@ const FEA = (() => {
       const vals = F ? cadField(CM, M, F, `${v.case}|${mode}`) : null;
       const fast = !!v.fast && CM.fastMin > 0, NR = CM.nrm, CN = CM.cen;
       vis = [];
+      const CG = cadGrpOf(CM, M);
       for (let p = 0; p < CM.np; p++) {
         const si = m.ps[p];
-        if (v.hide[CM.grp[si]] || (cadWh && !cadTyre && CM.grp[si] === "decor") || (F && SHELLR[m.solids[si].r]) || (fast && CM.size[p] < CM.fastMin)) continue;
+        if (v.hide[CG[si]] || (cadWh && !cadTyre && CG[si] === "decor") || (F && SHELLR[m.solids[si].r] && CG[si] !== "cadother") || (fast && CM.size[p] < CM.fastMin)) continue;
         if (!(m.pf[p] & 2) && !v.xray && (NR[3 * p] * syw + NR[3 * p + 1] * cyw) * ce - NR[3 * p + 2] * se >= 0) continue;
         const x = CN[3 * p] - cen[0], y = CN[3 * p + 1] - cen[1], z = CN[3 * p + 2] - cen[2];
         key[p] = lay3(CM.cls[p]) - ((x * syw + y * cyw) * ce - z * se);
@@ -2816,14 +2897,14 @@ const FEA = (() => {
       piece = p => {
         const si = m.ps[p], fl = m.pf[p], n = [NR[3 * p], NR[3 * p + 1], NR[3 * p + 2]];
         let c, al = alphaS;
-        const dim = dimG(CM.grp[si]);
-        if (CM.grp[si] === "decor") c = F || m.pc[p] < 0 ? DCOL.tyre : m.cols[m.pc[p]];   // ล้อในแบบ: ยางสีเข้ม ไม่จางเป็นชิ้นสีเทา
+        const dim = dimG(CG[si]);
+        if (CG[si] === "decor") c = F || m.pc[p] < 0 ? DCOL.tyre : m.cols[m.pc[p]];   // ล้อในแบบ: ยางสีเข้ม ไม่จางเป็นชิ้นสีเทา
         else if (F) {
           if (vals[p] >= 0) c = colA(F.util ? vals[p] : vals[p] / (F.max || 1));
           else { c = [198, 202, 208]; al = alphaS * 0.6; }
-        } else c = m.pc[p] >= 0 ? m.cols[m.pc[p]] : (GCOL[CM.grp[si]] || CADGREY);
+        } else c = m.pc[p] >= 0 ? m.cols[m.pc[p]] : (GCOL[CG[si]] || CADGREY);
         if (dim) { c = DIMC; al = dimA; }
-        else if (CM.grp[si] === "box") al *= v.xray ? 0.5 : 0.22;       // ตู้: โปร่งให้เห็นโครงล่างข้างใน (2.13)
+        else if (CG[si] === "box") al *= v.xray ? 0.5 : 0.22;       // ตู้: โปร่งให้เห็นโครงล่างข้างใน (2.13)
         const two = fl & 2 ? (n[0] * syw + n[1] * cyw) * ce - n[2] * se > 0 : false;
         const fill = shade(c, kShade(lit(two ? [-n[0], -n[1], -n[2]] : n, false)));
         const ra = CM.r0[p], rb = CM.r0[p + 1];

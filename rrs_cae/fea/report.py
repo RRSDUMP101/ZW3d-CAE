@@ -183,6 +183,16 @@ def html(res: dict, meta: dict | None = None) -> str:
                                          f'{len(s["cross"]["x"])} ตัว ที่ {" · ".join(_n(v) for v in s["cross"]["x"])} มม. จากหน้า')),
             ("คานยาว", f'{s["rails"]["sec"]} {s["rails"].get("mat", "SS400")} ห่างกัน {s["rails"]["spacing"]:g} มม. '
                        + ("(คานขวางวางบนคานยาว)" if s["rails"].get("stacked", True) else "(ระดับเดียวกับคานขวาง)"))]
+    more = s["cross"].get("more") or []
+    if s["cross"].get("between_rails") or more:
+        span_th = {"full": "เต็มความกว้าง", "in": "ระหว่างคานยาว", "out": "คานยื่นจากคานยาวถึงขอบพื้น ซ้าย-ขวา"}
+        rows.append(("คานขวางเฉพาะตัว", ("คานขวางชุดหลักอยู่ระหว่างคานยาวเท่านั้น" if s["cross"].get("between_rails") else "")
+                     + (" · " if s["cross"].get("between_rails") and more else "")
+                     + " · ".join(f'{q["sec"]} ที่ {_n(q["x"])} มม. ({span_th.get(q.get("span") or "full", q.get("span"))})' for q in more)))
+    if s.get("ribs"):
+        rows.append(("กระดูกพื้นตามยาว", " · ".join(
+            f'{q["sec"]} {"กลางพื้น" if float(q["y"]) < 1 else "คู่ ±" + _n(q["y"]) + " มม."} ช่วง {_n(q["x0"])}–{_n(q["x1"])} มม.'
+            for q in s["ribs"])))
     if s.get("edge", {}).get("sec"):
         rows.append(("คานขอบพื้น", f'{s["edge"]["sec"]} {s["edge"].get("mat", "SS400")}'))
     if (s.get("spine") or {}).get("sec"):
@@ -197,11 +207,19 @@ def html(res: dict, meta: dict | None = None) -> str:
     if s.get("sides") and float(s["sides"].get("h", 0)) > 0:
         sd = s["sides"]
         rows.append(("ฝาข้าง", f'สูง {sd["h"]:g} มม. หนา {sd["t"]:g} มม. '
-                               + ("เชื่อมติดพื้น" if sd.get("structural", True) else "เปิดได้ ไม่คิดเป็นโครงสร้าง")))
+                               + ("เชื่อมติดพื้น" if sd.get("structural", True) else "เปิดได้ ไม่คิดเป็นโครงสร้าง"
+                                  + (f' (คิดเป็นน้ำหนัก {_n(sd["kg"])} กก.)' if sd.get("kg") not in (None, "") else ""))))
     if res["kind"] == "dump" and s.get("lift"):
         lf = s["lift"]
-        rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
-                              f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))
+        if lf.get("type") == "scissor":
+            rows.append(("ชุดยก", f'แบบกรรไกร/คานงัดใต้พื้น · บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · จุดยกที่ x = {_n(lf["cyl_x"])} มม. '
+                                  f'· พิกัดยกของชุดยก {_n(lf.get("cyl_cap_kg"))} กก. (แรงแนวดิ่งที่จุดยก) '
+                                  f'· ไม่ได้ตรวจกลไกชุดยก กระบอก และสลักบานพับ'))
+        else:
+            rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
+                                  f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))
+        if s.get("sub"):
+            rows.append(("เฟรมล่าง", f'กระบะนั่งบนเฟรมล่างช่วง x = {_n(s["sub"]["x0"])}–{_n(s["sub"]["x1"])} มม. ตอนวิ่ง (ไม่ได้ตรวจกำลังของเฟรมล่าง)'))
     if res["kind"] == "trailer" and s.get("tow"):
         tw = s["tow"]
         dx = float(tw.get("hanger_dx") or 0)

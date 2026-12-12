@@ -22,7 +22,10 @@ ROLE_LABEL = {"floor": "แผ่นพื้น", "cross": "คานขวา�
               "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
               "edge": "คานขอบข้าง", "edge_front": "คานขอบหน้า", "edge_rear": "คานขอบท้าย",
               "front": "ฝาหน้า", "side": "ฝาข้าง", "tail": "ฝาท้าย", "mount": "ฐานรองบนแชสซี",
+              "rib": "กระดูกพื้นตามยาว", "out": "คานยื่นรับขอบพื้น",
               "long": "คานตามยาวอื่น", "box": "ตู้ (ผนัง หลังคา ประตู เสา — คิดเป็นน้ำหนักรอบขอบพื้น)",
+              "hinge": "หูบานพับท้าย (คิดเป็นน้ำหนัก)",
+              "sub": "เฟรมล่าง ชุดยก และชิ้นใต้กระบะ (ไม่ยกไปกับกระบะ — ไม่นับเป็นน้ำหนักกระบะ)",
               "other": "ชิ้นส่วนอื่น (คิดเป็นน้ำหนัก)"}
 
 
@@ -317,7 +320,7 @@ def _mass(s: dict) -> float:
 
 # บทบาทของชิ้นในแบบ → กลุ่มน้ำหนักในโมเดล (Model.mass_by_group) ใช้เทียบน้ำหนักทีละกลุ่ม
 MASS_GROUP = {"floor": "floor", "cross": "cross", "rail": "rail", "spine": "spine", "inner": "inner", "lower": "lower",
-              "edge": "edge", "edge_front": "edge", "edge_rear": "edge", "front": "walls", "side": "walls", "tail": "tail"}
+              "rib": "rib", "out": "cross", "edge": "edge", "edge_front": "edge", "edge_rear": "edge", "front": "walls", "side": "walls", "tail": "tail"}
 
 
 def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[float, dict]:
@@ -329,7 +332,10 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
     """
     from ..fea import body
     cad: dict[str, float] = {}
-    loose = wheel = boxed = 0.0
+    loose = wheel = boxed = sub = carried = 0.0
+    L_, W_ = float(spec["L"]), float(spec["W"])
+    zones: dict[str, list] = {}                              # ดั้มพ์ (2.36): ชิ้นที่ไม่ใช่โครงสร้าง แยกตามตำแหน่งที่ยึดกับกระบะ
+    side_kg = (spec.get("sides") or {}).get("kg") if kind == "dump" and not (spec.get("sides") or {}).get("structural", True) else None
     for s in solids:
         if s["role"] in ("skip",):
             continue
@@ -340,11 +346,26 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
         if s["role"] == "box":
             boxed += kg
             continue
+        if s["role"] == "sub":                               # เฟรมล่าง ชุดยก: อยู่กับแชสซี ไม่ใช่น้ำหนักกระบะ
+            sub += kg
+            continue
+        if s["role"] == "side" and side_kg is not None:      # ฝาข้างเปิดได้: โมเดลวางเป็นน้ำหนักที่ขอบพื้นแล้ว (sides.kg)
+            carried += kg
+            continue
+        if s.get("edge_kg"):                                 # พื้นพับขอบ: เนื้อขอบพับนับเป็นคานขอบ
+            cad["edge"] = cad.get("edge", 0.0) + min(kg, s["edge_kg"])
+            kg -= min(kg, s["edge_kg"])
         g = "drawbar" if (s.get("view") == "drawbar" or s.get("tow")) else MASS_GROUP.get(s["role"])
         if g == "tail" and kind != "dump" or g == "walls" and not spec.get("front") and kind != "dump":
             g = None
         if g is None:
             loose += kg
+            if kind == "dump" and "x" in s:
+                xc_, x0_, x1_ = (s["x"][0] + s["x"][1]) / 2, max(0.0, s["x"][0]), min(L_, s["x"][1])
+                z = ("front" if xc_ <= 0.08 * L_ else "rear" if xc_ >= 0.92 * L_
+                     else "sides" if min(abs(s["y"][0]), abs(s["y"][1])) >= W_ / 2 - 200 and x1_ > x0_ else "mid")
+                q = zones.setdefault(z, [0.0, L_, 0.0])
+                q[0], q[1], q[2] = q[0] + kg, min(q[1], x0_), max(q[2], x1_)
         else:
             cad[g] = cad.get(g, 0.0) + kg
     model: dict[str, float] = {}
@@ -366,17 +387,19 @@ def _reconcile(spec: dict, solids: list, kind: str, warnings: list) -> tuple[flo
     if not model:                                            # สร้างโมเดลไม่ได้ (ค่าไม่ครบ): ใช้น้ำหนักชิ้นที่ไม่ใช่โครงสร้างอย่างเดียว
         add = 0.0
     extra = loose + add
-    cad_kg = loose + sum(cad.values())
+    cad_kg = loose + carried + sum(cad.values())
     steel = sum(model.values())
     big = [r for r in rows if r["add_kg"] >= 1.0]
-    warnings.append(f"น้ำหนักชิ้นในแบบรวม {cad_kg + boxed:,.0f} กก. (ไม่รวมล้อ เพลา)"
+    warnings.append(f"น้ำหนักชิ้นในแบบรวม {cad_kg + boxed:,.0f} กก. (ไม่รวมล้อ เพลา{' และเฟรมล่าง' if sub > 0.5 else ''})"
                     + (f" · ตู้ {boxed:,.0f} กก. (วางรอบขอบพื้น แยกรายการ)" if boxed else "")
                     + f" · เหล็กที่โมเดลคิดกำลัง {steel:,.0f} กก. "
                     f"· น้ำหนักส่วนที่ไม่อยู่ในโมเดล {extra:,.0f} กก. (ชิ้นที่ไม่ใช่โครงสร้าง {loose:,.0f}"
                     + (" · ส่วนต่างรายกลุ่ม " + " · ".join(f"{body.GROUP_LABEL.get(r['group'], r['group'])} +{r['add_kg']:,.1f}"
                                                          for r in big) if big else "") + " กก.)")
     return extra, {"cad_kg": round(cad_kg, 1), "model_kg": round(steel, 1), "loose_kg": round(loose, 1),
-                   "add_kg": round(add, 1), "wheel_kg": round(wheel, 1), "box_kg": round(boxed, 1), "groups": rows}
+                   "add_kg": round(add, 1), "wheel_kg": round(wheel, 1), "box_kg": round(boxed, 1), "groups": rows,
+                   "sub_kg": round(sub, 1), "carried_kg": round(carried, 1),
+                   "zones": {k: [round(v[0], 1), round(v[1]), round(v[2])] for k, v in zones.items()}}
 
 
 FRONT_WORDS = ("หน้า", "front", "หัว")
@@ -494,8 +517,9 @@ def _tow_frame(spec: dict, solids: list, parts: list, arms: list, mid_bar: list,
                         f"ถ้าของจริงแขนคันลากยาวถึงแผ่นประกบชุดนี้ ให้แก้ \"คันลากยึดคานยาวที่\" และ \"ตำแหน่งแผ่นประกบ\" ในฟอร์ม")
 
 
-KIND_WORDS = {"trailer": ("หางลาก", "trailer", "เพลา", "axle", "คันลาก", "drawbar"),
-              "dump": ("ดั้ม", "ดัมพ์", "ดัมป์", "dump", "กระบอก", "hoist", "tipper")}
+# ดั้มพ์ก่อนหางลาก (รุ่น 2.36): ชุดยกดั้มพ์มีชิ้นชื่อ "เพลา" (สลักของชุดยก) — เดิมจึงเดาเป็นหางลาก
+KIND_WORDS = {"dump": ("ดั้ม", "ดัมพ์", "ดัมป์", "dump", "กระบอก", "hoist", "tipper"),
+              "trailer": ("หางลาก", "trailer", "เพลา", "axle", "คันลาก", "drawbar")}
 
 
 ALIGN_MAX = 10.0       # องศา: แบบที่หมุน/เอียงจากแกนหลักเกินนี้ ให้ผู้ใช้วางแบบให้ตรงแกนใน ZW3D ก่อน
@@ -738,6 +762,111 @@ def _fascia(sec: str | None) -> bool:
     return bool(m) and float(m.group(2)) <= 3.2 and float(m.group(1)) >= 20 * float(m.group(2))
 
 
+def _pan(s: dict) -> dict | None:
+    """แผ่นพับขอบ (รุ่น 2.36): แผ่นเรียบผืนใหญ่ที่พับขอบลงเป็นคานขอบในตัว เช่น พื้นกระบะดั้มพ์ — กรอบชิ้นจึงลึกเท่าขอบพับ ไม่ใช่ความหนาแผ่น
+    คืน {"k" แกนตั้งฉากแผ่น, "t" ความหนาเนื้อแผ่น, "lo"/"hi" กรอบของเนื้อแผ่นเรียบ, "depth" ความลึกรวมขอบพับ} หรือ None
+
+    เงื่อนไข: กรอบชิ้นลึก 12–160 มม. อีกสองด้านอย่างน้อย 300 มม. · ผิวระนาบคู่ใหญ่สุดขนานกัน ห่างกัน 0.8–12 มม. (= ความหนา)
+    และแต่ละผิวกินพื้นที่อย่างน้อย 60 % ของกรอบ (รางหรือตัวยูกว้างไม่เข้า: เอวแคบกว่ากรอบมาก หรือด้านสั้นไม่ถึง 300 มม.)
+    """
+    ext = s["hi"] - s["lo"]
+    k = int(ext.argmin())
+    o = [i for i in range(3) if i != k]
+    pl = s["planes"]
+    if not (12.0 < ext[k] <= 160.0 and min(ext[o[0]], ext[o[1]]) >= 300.0 and len(pl) >= 2):
+        return None
+    P = pl[np.abs(pl[:, k]) > 0.999]
+    if len(P) < 2:
+        return None
+    P = P[np.argsort(-P[:, 4])[:2]]
+    th = abs(float(P[0, 5 + k] - P[1, 5 + k]))
+    foot = float(ext[o[0]] * ext[o[1]])
+    if not (0.8 <= th <= 12.0 and P[1, 4] >= 0.6 * foot and P[1, 4] >= 0.9 * P[0, 4]):
+        return None
+    lo, hi = s["lo"].copy(), s["hi"].copy()
+    lo[k], hi[k] = float(min(P[0, 5 + k], P[1, 5 + k])), float(max(P[0, 5 + k], P[1, 5 + k]))
+    return {"k": k, "t": th, "lo": lo, "hi": hi, "depth": float(ext[k])}
+
+
+def _pan_edge(s: dict, ax_x: int, ax_y: int, up: int, up_sign: float, L: float) -> list:
+    """ขอบพับของแผ่นพื้นพับขอบ → คานขอบข้างในตัว: คืน [(ฝั่ง −1/+1, หน้าตัด, กก.)] ของฝั่งที่มีขอบพับยาวเกือบตลอดพื้น
+
+    อ่านหน้าตัดจากผิวของขอบพับอย่างเดียว (ผนังตั้ง + ปีกพับกลับ) ไม่รวมเนื้อแผ่นพื้น — แผ่นพื้นอยู่ในโมเดลเป็นแผ่นแล้ว"""
+    from ..fea import sections as sx
+    pl, pan = s["planes"], s["pan"]
+    lo0, hi0 = s["box0"]
+    th = pan["t"]
+    out = []
+    for side in (-1, 1):
+        pos = float(lo0[ax_y] if side < 0 else hi0[ax_y])
+        wall = ((np.abs(pl[:, ax_y]) > 0.999) & (np.abs(pl[:, 5 + ax_y] - pos) <= th + 1.0)
+                & ((pl[:, 11 + ax_x] - pl[:, 8 + ax_x]) >= 0.6 * L) & ((pl[:, 11 + up] - pl[:, 8 + up]) >= 0.4 * pan["depth"]))
+        if not wall.any():
+            continue
+        off = (pl[:, 11 + up] < pan["lo"][up] - 0.5) | (pl[:, 8 + up] > pan["hi"][up] + 0.5)
+        sel = (np.abs(pl[:, 5 + ax_y] - pos) <= 90.0) & (off | wall) & ((pl[:, 11 + ax_x] - pl[:, 8 + ax_x]) >= 0.6 * L)
+        if not sel.any():
+            continue
+        q = pl[sel].copy()
+        # ผนังขอบพับที่วาดมุมฉาก (ไม่มีรัศมีพับ) ยาวขึ้นไปถึงเนื้อแผ่นพื้น: ตัดส่วนที่ซ้อนกับแผ่นพื้นออก
+        below = float(pl[wall][:, 8 + up].min()) < pan["lo"][up] - 0.5
+        if below:
+            q[:, 11 + up] = np.minimum(q[:, 11 + up], pan["lo"][up])
+        else:
+            q[:, 8 + up] = np.maximum(q[:, 8 + up], pan["hi"][up])
+        q[:, 5 + up] = (q[:, 8 + up] + q[:, 11 + up]) / 2
+        ps = {"lo": q[:, 8:11].min(axis=0), "hi": q[:, 11:14].max(axis=0), "planes": q, "t": th, "raw": {}}
+        sec = _section(ps, ax_x, ax_y, up, up_sign)["sec"]
+        try:
+            kg = sx.parse(sec).A * float(ps["hi"][ax_x] - ps["lo"][ax_x]) * RHO
+        except ValueError:
+            continue
+        if sec.split(" ")[0] in ("angle", "channel", "c", "flat"):
+            out.append((side, sec, kg))
+    return out
+
+
+def _holes(raw: dict, axis: int) -> list:
+    """รูกลมทะลุตามแกน axis ของชิ้น (รูสลักบานพับ) จากผิวโค้งที่อ่านพร้อมภาพ: คืน [(ศูนย์กลาง xyz, เส้นผ่านศูนย์กลาง)]
+
+    ผิวทรงกระบอกถูกแบ่งเป็นแถบ แนวตั้งฉากของแถบชี้ออกจากเนื้อเหล็ก = ชี้เข้าหาแกนรู — แถบสองแถบที่อยู่ตรงข้ามกันและชี้เข้าหากัน
+    คือผนังรูสองฝั่ง จุดกึ่งกลางคือศูนย์กลางรู (ขอบมนด้านนอกชี้ออกจากกัน จึงไม่ถูกนับ)"""
+    fc = raw.get("faces") or {}
+    if not len(fc.get("pts", [])):
+        return []
+    P, R = fc["pts"], fc["rings"]
+    o = [i for i in range(3) if i != axis]
+    strips, ri, pi = [], 0, 0
+    for nr, nrm, flag, *_ in fc["polys"]:
+        cnt = int(sum(R[ri:ri + nr]))
+        pts = P[pi:pi + cnt]
+        ri, pi = ri + nr, pi + cnt
+        if flag & 1 and cnt >= 3 and abs(float(nrm[axis])) < 0.05:
+            strips.append((pts.mean(axis=0), np.asarray(nrm, float)))
+    if len(strips) < 6 or len(strips) > 400:
+        return []
+    C = np.array([c for c, _ in strips])
+    Nn = np.array([n for _, n in strips])
+    found: list = []
+    for a in range(len(strips)):
+        d = C - C[a]
+        dist = np.hypot(d[:, o[0]], d[:, o[1]])
+        ok = (Nn @ Nn[a] < -0.985) & (dist >= 6.0) & (dist <= 400.0) & (np.abs(d[:, axis]) <= 0.5 * dist + 5.0)
+        along = (d[:, o[0]] * Nn[a, o[0]] + d[:, o[1]] * Nn[a, o[1]]) / np.maximum(dist, 1e-9)
+        for b in np.flatnonzero(ok & (along > 0.97)):
+            if b > a:
+                found.append(((C[a] + C[b]) / 2, float(dist[b])))
+    holes: list = []
+    for c, dia in found:                                     # รวมคู่แถบที่ให้ศูนย์กลางเดียวกัน
+        for h in holes:
+            if abs(c[o[0]] - h[0][o[0]]) <= 3.0 and abs(c[o[1]] - h[0][o[1]]) <= 3.0 and abs(dia - h[1]) <= 0.15 * h[1] + 2.0:
+                h[2] += 1
+                break
+        else:
+            holes.append([c, dia, 1])
+    return [(h[0], h[1]) for h in holes if h[2] >= 3]
+
+
 FLOOR_T_MIN = 0.8      # มม.: แผ่นพื้นบางที่สุดที่โมเดลรับได้ (body.normalize) — แผ่นที่บางกว่านี้คือผิวตู้ ผิวประตู ไม่ใช่พื้น
 
 
@@ -835,6 +964,24 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     if turned:
         warnings.append(f"แบบวางหมุนหรือเอียงจากแกนหลัก {turned:.2f}° — โปรแกรมหมุนให้ตรงแกนก่อนอ่านค่า ตรวจขนาดและหน้าตัดกับแบบ")
     assumed: list[dict] = []                                 # ค่าที่ไม่ได้มาจากแบบ — หน้าจอถือว่า "ยังตรวจไม่ครบ" จนกว่าผู้ใช้จะตรวจ
+    # ชิ้นที่วางซ้อนทับกันสนิทในแบบ (คัดลอกหรือ Mirror ซ้ำ): นับครั้งเดียว ไม่งั้นน้ำหนักและความหนาเป็นสองเท่า (รุ่น 2.36)
+    seen_at: set = set()
+    dup = 0
+    for s in solids:
+        key = (tuple(np.round(s["lo"], 1)), tuple(np.round(s["hi"], 1)), len(s["planes"]), int(s["raw"].get("ncurved") or 0))
+        if key in seen_at and float((s["hi"] - s["lo"]).max()) >= 30.0:
+            s["role"] = "skip"
+            dup += 1
+        seen_at.add(key)
+    if dup:
+        solids = [s for s in solids if s["role"] != "skip"]
+        warnings.append(f"ในแบบมีชิ้นวางซ้อนทับกันสนิท {dup} ชิ้น (คัดลอกหรือ Mirror ซ้ำ) — นับครั้งเดียว ตรวจและลบชิ้นซ้ำในแบบ")
+    # แผ่นพับขอบ (พื้นกระบะดั้มพ์พับขอบลงเป็นคานขอบในตัว): ใช้กรอบของเนื้อแผ่นเรียบแทนกรอบชิ้นระหว่างหาพื้น (รุ่น 2.36)
+    for s in solids:
+        pn = _pan(s)
+        if pn:
+            s["pan"], s["box0"] = pn, (s["lo"], s["hi"])
+            s["lo"], s["hi"] = pn["lo"], pn["hi"]
 
     def assume(text: str, *paths: str) -> None:
         assumed.append({"t": text, "p": list(paths)})
@@ -870,6 +1017,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     L, W = float(fhi[ax_x] - flo[ax_x]), float(fhi[ax_y] - flo[ax_y])
     for s in floor:
         s["role"] = "floor"
+    for s in solids:                                         # แผ่นพับขอบที่ไม่ใช่พื้น (ฝา แผง): กลับไปใช้กรอบชิ้นตามเดิม
+        if s.get("pan") and s["role"] != "floor":
+            s["lo"], s["hi"] = s.pop("box0")
+            s.pop("pan")
     if L < 800 or W < 500:
         raise RecognizeError(f"แผ่นพื้นที่พบมีขนาดเพียง {L:.0f} × {W:.0f} มม. — ไฟล์นี้อาจเป็นชิ้นส่วนย่อย ไม่ใช่กระบะทั้งชุด")
 
@@ -895,6 +1046,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     # ---- 3. ทิศหน้า: ชื่อชิ้นงาน (หน้า/ท้าย) · คันลากที่ยื่นเลยพื้น · โครงตั้งที่สูงกว่า (ฝาหน้า แผงกันห้องโดยสาร)
     score = 0.0                                              # ลบ = หน้าอยู่ทางพิกัดน้อย
     tall = {-1: 0.0, 1: 0.0}
+    reach = {-1: 0.0, 1: 0.0}                                # ดั้มพ์: โครงเหนือพื้นที่ยื่นเลยปลายพื้น (แผงกันห้องโดยสารอยู่ด้านหน้า)
     for s in solids:
         if s["role"] == "floor":
             continue
@@ -913,8 +1065,13 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         over = max(flo[ax_x] - s["lo"][ax_x], 0.0) - max(s["hi"][ax_x] - fhi[ax_x], 0.0)
         if abs(over) > 400 and zt < 100:                      # คันลาก
             score += -4.0 if over > 0 else 4.0
+        if kind == "dump" and zb > 50 and abs(over) > 150:
+            e_ = -1 if over > 0 else 1
+            reach[e_] = max(reach[e_], abs(over))
     if abs(tall[-1] - tall[1]) > 100:
         score += -1.0 if tall[-1] > tall[1] else 1.0
+    if abs(reach[-1] - reach[1]) > 150:
+        score += -1.5 if reach[-1] > reach[1] else 1.5
     front_known = abs(score) >= 1.0
     front_low = (score <= 0) != bool(flip)                   # หน้ากระบะอยู่ทางค่าพิกัดน้อย
 
@@ -1003,6 +1160,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                         best = (depth, a, b)
         return [best[1], best[2]] if best else []
     rails, stacked = pair(hung), True
+    if kind == "dump" and pair([s for s in touching if s["role"] == "other"]):
+        rails = []                                           # ดั้มพ์: คานยาวของกระบะแนบใต้พื้น ชิ้นยาวที่ซ้อนอยู่ใต้ลงไปคือเฟรมล่าง (รุ่น 2.36)
     if not rails:
         rails, stacked = pair([s for s in touching if s["role"] == "other"]), False
     if not rails:                                            # ไม่มีคานยาวด้านใน: คานขอบซ้ายขวาเป็นคานหลัก
@@ -1020,6 +1179,39 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         if s["role"] == "other":
             s["role"] = "long"
     rbot = min(s["z"][0] for s in rails) if rails else None
+    # ---- กระบะดั้มพ์ (รุ่น 2.36): แยกเฟรมล่าง/ชุดยก (ไม่ยกไปกับกระบะ) หูบานพับ คานยื่นรับขอบพื้น และกระดูกพื้นตามยาว
+    ry0 = hw = None
+    dumpy = kind == "dump" and bool(rails) and not stacked
+    if dumpy:
+        ra_, rb_ = sorted(rails, key=yc)
+        ry0 = (yc(rb_) - yc(ra_)) / 2
+        hw = float(np.median([s["y"][1] - s["y"][0] for s in rails])) / 2
+        for s in parts:
+            if s["role"] not in ("other", "long"):
+                continue
+            ext = s["hi"] - s["lo"]
+            if s["z"][1] <= rbot + 5.0:                      # อยู่ใต้ท้องคานยาวของกระบะทั้งชิ้น = เฟรมล่าง ฐานชุดยก ขายึดแชสซี บังโคลน
+                s["role"] = "sub"
+            elif s["z"][0] < rbot - 15.0 and s["z"][1] > rbot + 15.0 and s["z"][1] <= tf / 2 + 40:
+                # คร่อมระดับกระบะกับเฟรมล่าง: หูบานพับ (แผ่นประกบข้างคานยาว ครึ่งท้าย) หรือชุดยก (อยู่ระหว่างคานยาว)
+                if abs(abs(yc(s)) - ry0) <= hw + 40 and s["y"][1] - s["y"][0] <= 40 and (s["x"][0] + s["x"][1]) / 2 > 0.5 * L:
+                    s["role"] = "hinge"
+                elif max(abs(s["y"][0]), abs(s["y"][1])) < ry0:
+                    s["role"] = "sub"
+            elif (s["role"] == "other" and s["touch"] and s["t"] and ext[ax_y] >= 100 and ext[ax_x] <= 320 and s["dz"] <= 320
+                  and ext[ax_y] >= 2 * ext[ax_x] and s["y"][0] * s["y"][1] > 0
+                  and abs(min(abs(s["y"][0]), abs(s["y"][1])) - (ry0 + hw)) <= 60 and max(abs(s["y"][0]), abs(s["y"][1])) >= W / 2 - 80):
+                s["role"] = "out"                            # คานยื่นจากคานยาวออกไปรับขอบพื้น
+            elif (s["role"] == "other" and s["touch"] and s["t"] and ext[ax_x] <= 320 and s["dz"] <= 320 and ext[ax_y] >= 2 * ext[ax_x]
+                  and max(abs(s["y"][0]), abs(s["y"][1])) <= ry0 + hw + 5 and ext[ax_y] >= 0.8 * 2 * (ry0 - hw) and 5 < s["x"][0] and s["x"][1] < L - 5):
+                s["role"] = "cross"                          # คานขวางที่สอดระหว่างคานยาวสองเส้น (สั้นกว่าครึ่งความกว้างพื้นได้)
+        for s in parts:                                      # กระดูกพื้นตามยาว: ชิ้นยาวแนบใต้พื้นที่ไม่ใช่คานยาว/คานขอบ และไม่ยาวตลอดพื้น
+            ext = s["hi"] - s["lo"]
+            partial = s["x"][1] - s["x"][0] < 0.9 * L
+            if (s["role"] in ("spine", "inner") and partial) or s["role"] == "long" and s["touch"] or (
+                    s["role"] == "other" and s["touch"] and s["t"] and ext[ax_x] >= 300 and ext[ax_x] >= 3 * max(ext[ax_y], s["dz"])
+                    and ext[ax_y] <= 320 and s["dz"] <= 320 and max(abs(s["y"][0]), abs(s["y"][1])) < W / 2 - 15):
+                s["role"] = "rib"
     # คานขวางล่าง: ชิ้นขวางที่อยู่ระดับเดียวกับคานยาว สอดระหว่างคานยาวสองเส้น (โครงสองชั้น เช่น หางลาก)
     if rails and stacked:
         ra, rb = sorted(rails, key=yc)
@@ -1058,10 +1250,12 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
               and max(abs(s["y"][0]), abs(s["y"][1])) >= W / 2 - 80):
             s["role"] = "side"
     for s in parts:
-        if s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower"):
+        if s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower", "out"):
             s.update(_section(s, ax_y, ax_x, up, up_sign))
-        elif s["role"] in ("rail", "spine", "edge", "long", "inner"):
+        elif s["role"] in ("rail", "spine", "edge", "long", "inner", "rib"):
             s.update(_section(s, ax_x, ax_y, up, up_sign))
+        if s["role"] == "out":
+            s["view"] = "cross"                              # ภาพ 3 มิติ: ลงสีผลของกลุ่มคานขวาง
         # แผ่นปิดหน้า-ท้าย/แผ่นบังข้างของโครง (แผ่นตั้งบาง เช่น flat 154x2) ไม่ใช่คานขอบ — คิดเป็นน้ำหนัก (2.13)
         # ไม่งั้นแผ่นบางที่ยาวเท่าคานขอบจริงถูกเลือกเป็นหน้าตัดคานขอบ (แข็งเกินจริงทางตั้ง และไม่ใช่ชิ้นรับแรง)
         if s["role"] in ("edge", "edge_front", "edge_rear") and _fascia(s["sec"]):
@@ -1070,8 +1264,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     from ..fea import sections as sx
     solid_bars = []
     for s in parts:
-        cross_like = s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower")
-        if not (cross_like or s["role"] in ("rail", "spine", "edge", "long", "inner")):
+        cross_like = s["role"] in ("cross", "edge_front", "edge_rear", "mount", "lower", "out")
+        if not (cross_like or s["role"] in ("rail", "spine", "edge", "long", "inner", "rib")):
             continue
         ext = s["hi"] - s["lo"]
         h, b = float(ext[up]), float(ext[ax_x if cross_like else ax_y])
@@ -1136,20 +1330,78 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
 
     role = lambda r: [s for s in parts if s["role"] == r]
     mat = "SS400"
+    more: list = []                                          # คานขวางเพิ่มเฉพาะตัว (ดั้มพ์ รุ่น 2.36)
+    if dumpy:                                                # รวมคานขวางระหว่างคานยาวที่เพิ่งจำแนกในขั้นดั้มพ์
+        cross = sorted(role("cross"), key=lambda s: s["x"][0])
     if cross:
-        xs = sorted(ri((s["x"][0] + s["x"][1]) / 2) for s in cross)
+        main = cross
+        if dumpy:
+            # คานขวางที่อยู่ระหว่างคานยาวเท่านั้น กับคานขวางเต็มความกว้าง: ชุดที่มากกว่าเป็นชุดหลัก อีกชุดใส่เป็นรายตัว
+            inside = [s for s in cross if max(abs(s["y"][0]), abs(s["y"][1])) <= ry0 + hw + 30]
+            in_ids = {id(s) for s in inside}
+            full_w = [s for s in cross if id(s) not in in_ids]
+            main = inside if len(inside) >= len(full_w) else full_w
+            more = [{"x": ri((s["x"][0] + s["x"][1]) / 2), "sec": s["sec"], "span": "full" if main is inside else "in"}
+                    for s in (full_w if main is inside else inside)]
+        xs = sorted(ri((s["x"][0] + s["x"][1]) / 2) for s in main)
         xs = [x for i, x in enumerate(xs) if i == 0 or x - xs[i - 1] > 20]
         gaps = [b - a for a, b in zip(xs, xs[1:])] or [400]
-        spec["cross"] = {"sec": common(cross, "คานขวาง", weakest=True), "x": xs, "pitch": ri(np.median(gaps)), "first": xs[0], "mat": mat}
+        spec["cross"] = {"sec": common(main, "คานขวาง", weakest=True), "x": xs, "pitch": ri(np.median(gaps)), "first": xs[0], "mat": mat}
+        if dumpy and main is inside:
+            spec["cross"]["between_rails"] = True
+            warnings.append(f"คานขวาง {len(xs)} ตัวในแบบอยู่ระหว่างคานยาวเท่านั้น (ไม่ยื่นถึงขอบพื้น) — โมเดลใส่ตามแบบ")
     else:
         warnings.append("ไม่พบคานขวางใต้พื้น — ใส่ค่าตั้งต้นไว้ ตรวจและแก้ในฟอร์ม")
         assume(f'คานขวาง: ไม่พบในแบบ — หน้าตัด {spec["cross"]["sec"]} ทุก {spec["cross"]["pitch"]:g} มม. เป็นค่าตั้งต้น',
                "cross.sec", "cross.pitch", "cross.first", "cross.x")
+    if dumpy:
+        try:                                                 # ตำแหน่งคานขวางชุดหลัก (รายการ หรือระยะห่างเท่ากันของค่าตั้งต้น)
+            xs_main = [float(v) for v in body._cross_positions({**spec, "L": L})]
+        except (ValueError, KeyError, TypeError, ZeroDivisionError):
+            xs_main = []
+        outs = sorted(role("out"), key=lambda s: s["x"][0])
+        used_o: set = set()
+        for a in outs:
+            if id(a) in used_o or yc(a) > 0:
+                continue
+            b = next((q for q in outs if id(q) not in used_o and yc(q) > 0 and abs(q["x"][0] - a["x"][0]) <= 20
+                      and abs(yc(q) + yc(a)) <= 40), None)
+            if b is None:
+                continue
+            used_o |= {id(a), id(b)}
+            xo = ri((a["x"][0] + a["x"][1]) / 2)
+            if any(abs(xo - v) < 1 for v in xs_main) and not spec["cross"].get("between_rails") or any(abs(xo - q["x"]) < 1 and q["span"] != "in" for q in more):
+                used_o -= {id(a), id(b)}
+                continue
+            more.append({"x": xo, "sec": a["sec"], "span": "out"})
+        lone = [s for s in outs if id(s) not in used_o]
+        for s in lone:
+            s.update({"role": "other", "sec": None, "note": ""})
+            s.pop("view", None)
+        n_out = sum(1 for q in more if q["span"] == "out")
+        if n_out:
+            at_o = " · ".join("{:,}".format(q["x"]) for q in more if q["span"] == "out")
+            warnings.append(f"พบคานยื่นจากคานยาวออกไปรับขอบพื้น {n_out} คู่ (ซ้าย-ขวา) ที่ {at_o} มม. — โมเดลใส่เป็นคานยื่นตามแบบ")
+        if lone:
+            warnings.append(f"คานยื่นรับขอบพื้น {len(lone)} ชิ้นไม่มีคู่ฝั่งตรงข้ามที่ระยะเดียวกัน — คิดเป็นน้ำหนักอย่างเดียว")
+        if more:
+            spec["cross"]["more"] = sorted(more, key=lambda q: q["x"])
     edge: dict = {}
     for key, r, what in (("sec", "edge", "คานขอบข้าง"), ("front", "edge_front", "คานขอบหน้า"),
                          ("rear", "edge_rear", "คานขอบท้าย")):
         if role(r):
             edge[key] = common(role(r), what)
+    if "sec" not in edge:
+        # พื้นพับขอบ: ขอบที่พับลงทำหน้าที่คานขอบข้าง — อ่านหน้าตัดจากผิวขอบพับ และย้ายน้ำหนักส่วนนี้จากกลุ่มแผ่นพื้นไปกลุ่มคานขอบ (รุ่น 2.36)
+        pe = [(s_, q) for s_ in solids if s_["role"] == "floor" and s_.get("pan") for q in _pan_edge(s_, ax_x, ax_y, up, up_sign, L)]
+        sides_found = {q[0] for _, q in pe}
+        if sides_found == {-1, 1}:
+            pick = min(pe, key=lambda v: sx.parse(v[1][1]).Zy)[1][1]
+            edge["sec"] = pick
+            for s_, q in pe:
+                s_["edge_kg"] = s_.get("edge_kg", 0.0) + q[2]
+            depth = max(s_["pan"]["depth"] for s_, _ in pe)
+            warnings.append(f"แผ่นพื้นพับขอบลง {depth:.0f} มม. เป็นคานขอบข้างในตัว — โมเดลใส่ขอบพับเป็นคานขอบ {pick} (อ่านจากผิวขอบพับ ไม่รวมเนื้อแผ่นพื้น)")
     spec["edge"] = {**edge, "mat": mat} if edge else None
     spec["spine"] = {"sec": common(role("spine"), "คานกลาง"), "mat": mat} if role("spine") else None
     if role("inner"):
@@ -1170,6 +1422,64 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                             f"ถ้าแก้หน้าตัดหรือตำแหน่งคานขวางล่างในฟอร์ม จะใช้ขนาดเดียวทุกตัว")
     else:
         spec["lower"] = None
+    if dumpy and role("rib"):
+        # กระดูกพื้นตามยาว: แนวกลางพื้น (y = 0) หรือคู่ซ้าย-ขวาที่สมมาตร ยาวเฉพาะช่วงที่มีในแบบ
+        # ท่อนที่ต่อหรือเกยกันในแนวเดียวรวมเป็นช่วงเดียวก่อน (แบบจริงวาดเป็นท่อนระหว่างคานขวาง)
+        runs: list = []
+        for a in sorted((s for s in role("rib") if not s.get("piece")), key=lambda s: s["x"][0]):
+            r = next((r for r in runs if abs(r["y"] - yc(a)) <= 25 and a["x"][0] <= r["x1"] + 30), None)
+            if r is None:
+                runs.append({"y": yc(a), "x0": a["x"][0], "x1": a["x"][1], "secs": {a["sec"]}, "of": [a]})
+            else:
+                r["x1"] = max(r["x1"], a["x"][1])
+                r["secs"].add(a["sec"])
+                r["of"].append(a)
+        ribs_out, used_r, lone_r = [], set(), []
+        weak = lambda secs: min(secs, key=lambda v: sx.parse(v).Zy)
+        # ปลายกระดูกพื้นที่ชนหน้าคานขวาง/ปลายพื้น: เลื่อนไปที่แนวกลางคานขวาง (ในแบบปลายอยู่ที่ผิวคาน ห่างแนวกลางราวครึ่งปีก)
+        snaps = [0.0, float(L)] + [float(v) for v in (spec["cross"].get("x") or [])] \
+            + [float(q["x"]) for q in (spec["cross"].get("more") or []) if q["span"] != "out"]
+        def snap(v):
+            n_ = min(snaps, key=lambda c: abs(c - v))
+            return n_ if abs(n_ - v) <= 45 else v
+        for a in sorted(runs, key=lambda r: -(r["x1"] - r["x0"])):
+            if id(a) in used_r:
+                continue
+            used_r.add(id(a))
+            x0a, x1a = max(0.0, a["x0"]), min(L, a["x1"])
+            if abs(a["y"]) <= 20:
+                cand = {"sec": weak(a["secs"]), "y": 0, "x0": ri(x0a), "x1": ri(x1a), "mat": mat}
+            else:
+                b = next((q for q in runs if id(q) not in used_r and q["y"] * a["y"] < 0 and abs(q["y"] + a["y"]) <= 40
+                          and min(q["x1"], a["x1"]) - max(q["x0"], a["x0"]) >= 0.8 * (a["x1"] - a["x0"])), None)
+                if b is None:
+                    lone_r.append(a)
+                    continue
+                used_r.add(id(b))
+                cand = {"sec": weak(a["secs"] | b["secs"]), "y": ri((abs(a["y"]) + abs(b["y"])) / 2),
+                        "x0": ri(max(x0a, b["x0"])), "x1": ri(min(x1a, b["x1"])), "mat": mat}
+            for q in ribs_out:                               # แนวที่ชนปลายกัน: ตัดส่วนที่เกยออก
+                if abs(cand["y"] - q["y"]) < 30 and cand["x0"] < q["x1"] and q["x0"] < cand["x1"]:
+                    if cand["x0"] >= q["x0"]:
+                        cand["x0"] = q["x1"]
+                    else:
+                        cand["x1"] = q["x0"]
+            cand["x0"], cand["x1"] = ri(snap(cand["x0"])), ri(snap(cand["x1"]))
+            if abs(cand["y"] - ry0) < 30 or cand["y"] > W / 2 - 30 or cand["x1"] - cand["x0"] < 100:
+                lone_r.append(a)
+                continue
+            ribs_out.append(cand)
+        for r in lone_r:
+            for s in r["of"]:
+                for q in [s] + list(s.get("chain") or []):
+                    q.update({"role": "other", "sec": None, "note": ""})
+        if ribs_out:
+            spec["ribs"] = sorted(ribs_out, key=lambda q: (q["y"], q["x0"]))
+            warnings.append("กระดูกพื้นตามยาวในแบบ: " + " · ".join(
+                "{} {} ช่วง {:,}–{:,} มม.".format(q["sec"], "กลางพื้น" if q["y"] == 0 else "คู่ ±{:,} มม.".format(q["y"]), q["x0"], q["x1"])
+                for q in spec["ribs"]) + " — โมเดลใส่ตามแบบ")
+        if lone_r:
+            warnings.append(f"กระดูกพื้นตามยาว {len(lone_r)} แนวไม่มีคู่สมมาตรหรือซ้อนกับแนวอื่น — คิดเป็นน้ำหนักอย่างเดียว")
     for s in ({s_["name"]: s_ for s_ in solid_bars if s_["role"] not in ("long", "mount") and (s_["sec"] or "").startswith("flat")}).values():
         key = {"rail": "rails.sec", "cross": "cross.sec", "edge_front": "edge.front", "edge_rear": "edge.rear"}.get(s["role"], s["role"] + ".sec")
         assume(f'{ROLE_LABEL[s["role"]]} "{s["name"] or "ไม่มีชื่อ"}" ในแบบวาดเป็นแท่งตัน — คำนวณเป็นเหล็กตัน {s["sec"]} '
@@ -1196,12 +1506,23 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     elif kind != "dump":
         spec["front"] = None
     if kind == "dump":
+        drop = False
         if role("side"):
             spec["sides"] = {**spec["sides"], **panel(role("side"), 2 * L)}
+            if max(s["x"][1] - s["x"][0] for s in role("side")) < 0.95 * L:
+                # ฝาข้างสั้นกว่าพื้น = ฝาเปิดได้ที่แขวนระหว่างเสา: ไม่ช่วยรับแรง คิดเป็นน้ำหนักจากแบบวางที่ขอบพื้น (รุ่น 2.36)
+                drop = True
+                spec["sides"].update({"structural": False, "kg": round(sum(_mass(s) for s in role("side")), 1)})
+                warnings.append(f'ฝาข้างในแบบสั้นกว่าพื้น (ฝาเปิดได้ระหว่างเสา) — ไม่คิดให้ช่วยรับแรง คิดเป็นน้ำหนัก {spec["sides"]["kg"]:,.0f} กก. ที่ขอบพื้นซ้าย-ขวา')
         if role("tail"):
-            spec["tail"] = {**spec["tail"], **panel(role("tail"), W)}
+            spec["tail"] = {**spec["tail"], **panel(role("tail"), W), "kg": round(sum(_mass(s) for s in role("tail")), 1)}
+        if not role("front"):
+            spec["front"] = None                             # ไม่ลบทิ้งตอนท้าย: None บอกโมเดลว่าไม่มีหน้าโปร (ไม่งั้นค่าตั้งต้นกลับมา)
+            warnings.append("ไม่พบแผ่นหน้าโปรที่ยืนบนพื้นในแบบ — โมเดลไม่ใส่หน้าโปรเป็นโครงสร้าง (ชิ้นหน้ากระบะคิดเป็นน้ำหนัก) ถ้าของจริงมีแผ่นหน้าเชื่อมกับพื้น ใส่ความสูงและความหนาในฟอร์ม")
         sd = spec["sides"]
-        if not role("side"):
+        if drop:
+            pass
+        elif not role("side"):
             warnings.append("ไม่พบฝาข้างในแบบ — ใส่ค่าตั้งต้นไว้ ตรวจความสูง ความหนา และเสาในฟอร์ม")
             assume(f'ฝาข้าง: ไม่พบในแบบ — สูง {sd["h"]:g} หนา {sd["t"]:g} มม. ขอบบน {sd.get("top")} เสา {sd.get("post")} เป็นค่าตั้งต้น',
                    "sides.h", "sides.t", "sides.top", "sides.post", "sides.post_pitch")
@@ -1227,12 +1548,86 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             warnings.append("ไม่พบฐานรองบนแชสซีในแบบ — ใส่จุดยึดไว้ 4 จุดกระจายตามคานยาว แก้ให้ตรงตำแหน่งจริง")
             assume("จุดยึดกับแชสซี: ไม่พบฐานรองในแบบ — ตำแหน่ง 4 จุดเป็นค่าประมาณ", "mounts.x")
     elif kind == "dump":
-        spec["lift"] = {**spec["lift"], "hinge_x": ri(L * 0.94), "cyl_x": ri(L * 0.375)}
-        warnings.append("ตำแหน่งบานพับท้ายและหัวกระบอกอ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
-        lf = spec["lift"]
-        assume(f'ชุดยกดั้มพ์: บานพับที่ {lf["hinge_x"]:,} หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
-               f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',
-               "lift.hinge_x", "lift.cyl_x", "lift.cyl_y", "lift.cyl_sec", "lift.cyl_angle", "lift.cyl_cap_kg")
+        spec["lift"] = lf = {**spec["lift"], "hinge_x": ri(L * 0.94), "cyl_x": ri(L * 0.375)}
+        rx0, rx1 = (spec.get("rails") or {}).get("x0", 0), (spec.get("rails") or {}).get("x1", L)
+        xm_of = lambda c: x_of({"lo": c, "hi": c})[0]
+        # บานพับท้าย (รุ่น 2.36): รูสลักในแผ่นหูบานพับข้างคานยาว — ใช้รูใหญ่สุดของแต่ละแผ่น ต้องตรงกันอย่างน้อย 2 แผ่น
+        hx = []
+        for s in role("hinge"):
+            hs = [h for h in _holes(s["raw"], ax_y) if h[1] >= 20]
+            if hs:
+                c, dia = max(hs, key=lambda h: h[1])
+                hx.append((xm_of(c), dia))
+        hx = [v for v in hx if sum(1 for q in hx if abs(q[0] - v[0]) <= 5) >= 2]
+        got_h = got_p = False
+        if hx:
+            xh = float(np.median([v[0] for v in hx]))
+            if rx0 + 0.5 * (rx1 - rx0) < xh <= rx1:
+                lf["hinge_x"], got_h = ri(xh), True
+                warnings.append(f"บานพับท้ายอ่านจากรูสลักในแผ่นหูบานพับ {len(hx)} แผ่น: รู Ø{np.median([v[1] for v in hx]):.0f} มม. "
+                                f"ที่ {lf['hinge_x']:,} มม. จากหน้ากระบะ (ห่างท้ายพื้น {L - xh:,.0f} มม.)")
+        # จุดยก: เพลากลมวางขวางที่ระดับคานยาวของกระบะ (เพลาตัวบนของชุดยกใต้พื้น) — แรงยกเข้าโครงที่แนวกระดูกพื้นซึ่งหูเพลายึดอยู่
+        pins = []
+        for s in solids if dumpy else ():
+            fc = s["raw"].get("faces")
+            if s["role"] in ("floor", "skip") or not s["raw"].get("ncurved") or fc is None or not len(fc["pts"]):
+                continue
+            bx_ = {"lo": fc["pts"].min(axis=0), "hi": fc["pts"].max(axis=0)}
+            (x0_, x1_), (z0_, z1_) = x_of(bx_), z_of(bx_)
+            y0_, y1_ = float(bx_["lo"][ax_y] - y_mid), float(bx_["hi"][ax_y] - y_mid)
+            dia = x1_ - x0_
+            if (16 <= dia <= 90 and abs(dia - (z1_ - z0_)) <= 0.08 * dia + 1 and y1_ - y0_ >= 3 * dia and abs(y0_ + y1_) <= 120
+                    and max(abs(y0_), abs(y1_)) < ry0 and z0_ >= rbot - 5 and z1_ <= 0 and rx0 < (x0_ + x1_) / 2 < lf["hinge_x"] - 200):
+                pins.append(((z0_ + z1_) / 2, (x0_ + x1_) / 2, y0_, y1_, dia, s))
+        if pins:
+            # หลายเพลา: ตัวที่ปลายเพลาไปถึงแนวกระดูกพื้น (หูเพลายึดกับกระดูกพื้น) คือจุดที่แรงยกเข้ากระบะ · ไม่มีกระดูกพื้น: ตัวที่ยาวที่สุด
+            def reach_(v):
+                ys = [q["y"] for q in spec.get("ribs") or [] if q["y"] > 0 and q["x0"] - 1 <= v[1] <= q["x1"] + 1]
+                far = max(abs(v[2]), abs(v[3]))
+                return (min((abs(y - far) for y in ys), default=1e9), -(v[3] - v[2]), -v[0])
+            for v in pins:
+                v[5]["role"] = "sub"                         # เพลาเป็นของชุดยก ไม่นับเป็นน้ำหนักกระบะ
+            _, xp, y0_, y1_, dia, ps = min(pins, key=reach_)
+            ys_ = sorted({q["y"] for q in spec.get("ribs") or [] if q["y"] > 0 and q["x0"] - 1 <= xp <= q["x1"] + 1
+                          and q["y"] <= max(abs(y0_), abs(y1_)) + 80})
+            yl = ys_[0] if ys_ else ri(min(max(abs(y0_), abs(y1_)), ry0 - 40))
+            lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None})
+            got_p = True
+            if len(pins) > 1:
+                warnings.append(f"พบเพลาวางขวางที่ระดับคานยาวของกระบะ {len(pins)} ตัว (ที่ "
+                                + " · ".join("{:,}".format(ri(v[1])) for v in sorted(pins, key=lambda v: v[1]))
+                                + " มม.) — เลือกตัวที่ปลายเพลาไปถึงแนวกระดูกพื้นเป็นจุดยก ตรวจว่าตรงกับของจริง")
+            warnings.append(f"จุดยกอ่านจากเพลาตัวบนของชุดยกใต้พื้น: เพลา Ø{dia:.0f} มม. ที่ {lf['cyl_x']:,} มม. จากหน้ากระบะ "
+                            + (f"แรงยกเข้าโครงที่แนวกระดูกพื้น ±{yl:,} มม." if ys_ else f"แรงยกเข้าโครงที่ ±{yl:,} มม. (ปลายเพลา)")
+                            + " — โมเดลคิดเป็นชุดยกแบบกรรไกร/คานงัด: แรงยกแนวดิ่งที่จุดยกตอนเริ่มยก")
+        if not (got_h and got_p):
+            miss = " และ".join(n for n, g in (("บานพับท้าย", got_h), ("จุดยก", got_p)) if not g)
+            warnings.append(f"ตำแหน่ง{miss}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
+        if got_p:
+            assume(f'ชุดยกดั้มพ์: จุดยกที่ {lf["cyl_x"]:,} มม. อ่านจากตำแหน่งเพลาในแบบตอนกระบะวางราบ (แบบชุดยกมักวางคร่าว ๆ) '
+                   f'และพิกัดยกของชุดยก {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น — ตรวจกับของจริงและข้อมูลผู้ผลิตชุดยก',
+                   "lift.cyl_x", "lift.cyl_y", "lift.cyl_cap_kg", *(() if got_h else ("lift.hinge_x",)))
+        else:
+            assume(f'ชุดยกดั้มพ์: {"" if got_h else f"""บานพับที่ {lf["hinge_x"]:,} """}หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
+                   f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',
+                   *(() if got_h else ("lift.hinge_x",)), "lift.cyl_x", "lift.cyl_y", "lift.cyl_sec", "lift.cyl_angle", "lift.cyl_cap_kg")
+        # เฟรมล่าง: คานยาวคู่ที่อยู่ใต้คานยาวของกระบะ = ช่วงที่กระบะนั่งตอนวิ่ง
+        subs = role("sub")
+        if dumpy and subs:
+            under = [s for s in subs if s["x"][1] - s["x"][0] >= 0.4 * L and abs(abs(yc(s)) - ry0) <= hw + 60
+                     and s["y"][1] - s["y"][0] <= 320 and s["z"][1] >= rbot - 40]
+            if len(under) >= 2:
+                sx0, sx1 = max(rx0, min(s["x"][0] for s in under)), min(rx1, max(s["x"][1] for s in under))
+                sx0, sx1 = (rx0 if sx0 - rx0 <= 10 else sx0), (rx1 if rx1 - sx1 <= 10 else sx1)
+                if sx1 - sx0 >= 0.3 * L:
+                    spec["sub"] = {"x0": ri(sx0), "x1": ri(sx1)}
+            sub_kg = ri(sum(_mass(s) for s in subs))
+            warnings.append(f"เฟรมล่าง ชุดยก และชิ้นใต้กระบะ {len(subs):,} ชิ้น หนัก {sub_kg:,} กก. ไม่ยกไปกับกระบะ — ไม่นับเป็นน้ำหนักกระบะ "
+                            + (f"กระบะนั่งบนเฟรมล่างช่วง {spec['sub']['x0']:,}–{spec['sub']['x1']:,} มม. ตอนวิ่ง " if spec.get("sub") else "")
+                            + "· รุ่นนี้ยังไม่ตรวจกำลังของเฟรมล่าง กลไกชุดยก และสลักบานพับ")
+            if sub_kg > 0 and not (spec.get("vehicle") or {}).get("kit_kg"):
+                spec["vehicle"] = {**(spec.get("vehicle") or {}), "kit_kg": sub_kg}
+                warnings.append(f"ใส่น้ำหนักเฟรมล่างและชุดยก {sub_kg:,} กก. ไว้ในข้อมูลรถ ช่อง \"เฟรมล่าง+ชุดไฮดรอลิก\" (ใช้ตอนตรวจน้ำหนักลงเพลา)")
     elif kind == "trailer":
         spec["tow"] = {**spec["tow"], "axle_x": ri(L * 0.52), "attach_x": ri(min(700, L * 0.15))}
         half = spec["payload_kg"] / 2
@@ -1377,6 +1772,26 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     # = ชิ้นที่ไม่ได้เป็นโครงสร้าง + ส่วนต่างของแต่ละกลุ่ม (ชิ้นในแบบหนักกว่าคานในโมเดล เช่น ชิ้นขนาดอื่นในกลุ่ม ลายพื้น) ไม่ติดลบ
     extra, mass_info = _reconcile(spec, solids, kind, warnings)
     spec["extra_kg"] = ri(extra)
+    zn = mass_info.get("zones") or {}
+    if kind == "dump" and any(k != "mid" for k in zn):
+        # ดั้มพ์ (2.36): ชิ้นประกอบหน้า ท้าย และข้างกระบะ (แผงหน้า โครงตาข่าย เสา กล่องไฟ) วางเป็นน้ำหนักตรงขอบที่ยึดจริง
+        # ไม่แผ่ทั่วพื้น — ตำแหน่งน้ำหนักเปลี่ยนแรงที่บานพับและจุดยกตอนยก
+        items = []
+        for k, lab in (("front", "ชิ้นประกอบหน้ากระบะในแบบ (แผงหน้า แผงกันห้องโดยสาร)"),
+                       ("sides", "ชิ้นประกอบข้างกระบะในแบบ (เสา โครงเหนือฝา กันชนข้าง)"),
+                       ("rear", "ชิ้นประกอบท้ายกระบะในแบบ (เสาท้าย กล่องไฟ)")):
+            if zn.get(k) and zn[k][0] >= 0.5:
+                it = {"kg": ri(zn[k][0]), "x0": 0, "x1": ri(L), "at": k, "label": lab, "src": "cad"}
+                if k == "sides" and zn[k][2] - zn[k][1] >= 100:
+                    it.update({"x0": ri(zn[k][1]), "x1": ri(zn[k][2])})
+                items.append(it)
+        if items:
+            spec["extra_items"] = items
+            spec["extra_kg"] = max(0, ri(extra - sum(it["kg"] for it in items)))
+            spec["extra_at"] = "rails" if dumpy else spec.get("extra_at")
+            warnings.append("น้ำหนักชิ้นประกอบในแบบวางตามตำแหน่งที่ยึดจริง: " + " · ".join(
+                "{} {:,} กก.".format({"front": "ขอบหน้า", "sides": "ขอบซ้าย-ขวา", "rear": "ขอบท้าย"}[it["at"]], it["kg"]) for it in items)
+                + f" · ที่เหลือ {spec['extra_kg']:,} กก. " + ("ตามแนวคานยาว" if dumpy else "แผ่ทั่วพื้น"))
     if box:
         # ตู้จากแบบ (2.13): น้ำหนักทั้งตู้เป็นรายการแยก วางรอบขอบพื้น (ผนังยืนบนขอบพื้น หลังคาถ่ายลงผนัง) — ไม่นับซ้ำกับ extra_kg
         # ขั้นนี้ตู้ยังไม่ช่วยรับแรง: โครงล่างรับน้ำหนักตู้ทั้งหมด ผลของโครงล่างจึงเป็นขอบบน (ของจริงผนังตู้ช่วยให้แข็งขึ้น)
@@ -1420,7 +1835,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
     warnings.append("วัสดุไม่ได้ระบุในไฟล์แบบ จึงตั้งเป็น SS400 ทุกชิ้น")
     assume(f'น้ำหนักบรรทุกพิกัด {spec["payload_kg"]:,.0f} กก. เป็นค่าตั้งต้นของชนิดงาน — ใส่น้ำหนักที่จะใช้จริง', "payload_kg")
     spec["assumed"] = assumed
-    for k in [k for k, v in spec.items() if v is None]:
+    for k in [k for k, v in spec.items() if v is None and not (kind == "dump" and k == "front")]:
         spec.pop(k)
 
     # ---- 6. ตารางสรุปให้ผู้ใช้ตรวจ

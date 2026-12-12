@@ -3181,6 +3181,209 @@ ok("รายงาน: ที่มาของเกณฑ์ และสิ�
    _rh20.index("ผลรวม:") < _rh20.index("ตัดสินด้วย: เกณฑ์ตั้งต้นของโปรแกรม") < _rh20.index("โปรแกรมไม่ได้ตรวจ: รอยเชื่อม") < _rh20.index("1. ข้อมูลแบบ")
    and "เกณฑ์ที่ใช้ตัดสิน" in _rh20 and "ร่าง รอวิศวกรรับรอง" in _rh20 and "คันที่ผลิตแล้ว" in _rh20 and "พร้อมผลิต" not in _rh20)
 
+# ------------------------------------------------------------------ 2.36 นำเข้าแบบกระบะดั้มพ์จริง
+print("\n[2.36] กระบะดั้มพ์จากแบบ: พื้นพับขอบ คานขวางเฉพาะตัว กระดูกพื้นตามยาว เฟรมล่าง บานพับ ชุดยกใต้พื้น")
+from rrs_cae import fea_docs as _fd36, service as _sv36     # noqa: E402
+from rrs_cae.fea import assist as _as36, report as _rp36   # noqa: E402
+_D = stepgen.DUMP
+_dm = step.read(stepgen.dump_body({"dup": True}), faces=True)
+ok("ไฟล์ดั้มพ์สมมุติ: เดาชนิดงานจากชื่อชิ้นได้ว่าเป็นกระบะดั้มพ์", recognize.guess_kind(_dm) == "dump", str(recognize.guess_kind(_dm)))
+_dr = recognize.recognize(_dm, "dump")
+_dn = recognize.recognize(step.read(stepgen.dump_body({"dup": True}, names=False), faces=True), "dump")
+_ds, _dw = _dr["spec"], " | ".join(_dr["warnings"])
+_cl = lambda a, b, tol=3.0: abs(float(a) - float(b)) <= tol
+ok("ดั้มพ์จากแบบ: ขนาดพื้นและความหนา (แผ่นพับขอบสองซีกรวมเป็นพื้นเดียว)",
+   _cl(_ds["L"], _D["L"]) and _cl(_ds["W"], _D["W"]) and _cl(_ds["floor"]["t"], _D["floor_t"], 0.05), f'{_ds["L"]} x {_ds["W"]} t {_ds["floor"]["t"]}')
+ok("ดั้มพ์จากแบบ: คานยาวแนบใต้พื้น (ไม่ได้ซ้อนใต้คานขวาง) ระยะห่างตามแบบ",
+   _ds["rails"].get("stacked") is False and _cl(_ds["rails"]["spacing"], _D["rail_spacing"]) and _ds["rails"]["sec"].startswith("channel 100x50x4"),
+   str(_ds["rails"]))
+_dc = _ds["cross"]
+ok("ดั้มพ์จากแบบ: คานขวางชุดหลักอยู่ระหว่างคานยาว ที่ตำแหน่งตามแบบ",
+   _dc.get("between_rails") is True and len(_dc["x"]) == len(_D["cross_x"]) and all(_cl(a, b) for a, b in zip(_dc["x"], _D["cross_x"])), str(_dc.get("x")))
+_dmore = _dc.get("more") or []
+ok("ดั้มพ์จากแบบ: คานยื่นรับขอบพื้นเป็นคานขวางเฉพาะตัว ช่วงนอกคานยาว ครบทุกตำแหน่ง",
+   len(_dmore) == len(_D["out_x"]) and all(m_["span"] == "out" and _cl(m_["x"], x_) and m_["sec"].startswith("channel 80x35x2.5")
+                                           for m_, x_ in zip(_dmore, _D["out_x"])), str(_dmore))
+ok("ดั้มพ์จากแบบ: ขอบแผ่นพื้นที่พับลงเป็นคานขอบข้างในตัว และบอกผู้ใช้",
+   str(_ds["edge"].get("sec", "")).startswith("angle") and "พับขอบลง" in _dw, str(_ds["edge"]))
+_drb = sorted(_ds.get("ribs") or [], key=lambda q: (q["y"], q["x0"]))
+ok("ดั้มพ์จากแบบ: กระดูกพื้นตามยาว 3 แนว (กลาง · คานรับชุดยกช่วงหน้า · กระดูกเล็กช่วงท้าย) ต่อชิ้นและจับคู่ซ้าย-ขวาแล้ว",
+   len(_drb) == 3 and [round(q["y"]) for q in _drb] == [0, round(_D["hoist_y"]), round(_D["rib_y"])]
+   and _cl(_drb[0]["x0"], 1000) and _cl(_drb[0]["x1"], _D["L"]) and _cl(_drb[1]["x0"], 0) and _cl(_drb[1]["x1"], 1000)
+   and _cl(_drb[2]["x0"], 1000) and _cl(_drb[2]["x1"], _D["L"]), str(_drb))
+_side_kg = 2 * (_D["side_x"][1] - _D["side_x"][0]) * _D["side_h"] * _D["side_t"] * 7850e-9
+ok("ดั้มพ์จากแบบ: ฝาข้างที่สั้นกว่าพื้น = ฝาเปิดได้ คิดแต่น้ำหนักจากแบบ",
+   _ds["sides"].get("structural") is False and abs(_ds["sides"]["kg"] - _side_kg) < 1.0 and (_ds.get("tail") or {}).get("kg", 0) > 5,
+   f'{_ds["sides"]} tail {_ds.get("tail")}')
+ok("ดั้มพ์จากแบบ: ไม่มีแผ่นหน้าโปรยืนบนพื้น → โมเดลไม่ใส่หน้าโปร และบอกผู้ใช้",
+   "front" in _ds and _ds["front"] is None and "front" not in body.normalize(_ds) and "ไม่พบแผ่นหน้าโปร" in _dw, str(_ds.get("front")))
+ok("ดั้มพ์จากแบบ: เฟรมล่างรองรับถึงปลายเฟรม ไม่ใช่ตลอดพื้น · น้ำหนักเฟรมล่างไปอยู่ที่ชุดอุปกรณ์ของรถ ไม่ใช่น้ำหนักกระบะ",
+   _cl(_ds["sub"]["x0"], 0) and _cl(_ds["sub"]["x1"], _D["sub_x1"]) and _ds["vehicle"]["kit_kg"] > 20 and "เฟรมล่าง" in _dw
+   and "ยังไม่ตรวจกำลังของเฟรมล่าง" in _dw, f'{_ds.get("sub")} {_ds.get("vehicle")}')
+_dl = _ds["lift"]
+ok("ดั้มพ์จากแบบ: แนวบานพับจากรูสลักในแผ่นหูบานพับ (ไม่ใช่ค่าตั้งต้น)",
+   _cl(_dl["hinge_x"], _D["hinge_x"], 2.0) and not any("lift.hinge_x" in a_["p"] for a_ in _ds["assumed"]), str(_dl))
+ok("ดั้มพ์จากแบบ: จุดยกจากสลักใต้พื้นที่ไปถึงคานรับชุดยก (ไม่เลือกสลักตัวอื่นที่ใหญ่กว่า) · ชุดยกแบบกรรไกร ไม่มีคานรับหัวกระบอกสมมุติ",
+   _dl.get("type") == "scissor" and _cl(_dl["cyl_x"], _D["pin_x"], 2.0) and [round(abs(v)) for v in _dl["cyl_y"]] == [round(_D["hoist_y"])] * 2
+   and not _dl.get("cyl_sec") and "lift" in body.normalize(_ds) and "cyl_sec" not in body.normalize(_ds)["lift"], str(_dl))
+ok("ดั้มพ์จากแบบ: พิกัดยกของชุดยกอ่านจากแบบไม่ได้ ต้องอยู่ในรายการที่ต้องยืนยัน",
+   any("lift.cyl_cap_kg" in a_["p"] for a_ in _ds["assumed"]) and any("payload_kg" in a_["p"] for a_ in _ds["assumed"]),
+   str(sorted(p_ for a_ in _ds["assumed"] for p_ in a_["p"])))
+ok("ดั้มพ์จากแบบ: ชิ้นคัดลอกซ้อนทับในแบบถูกนับครั้งเดียว และบอกผู้ใช้",
+   "ซ้อนทับ" in _dw and abs(_dr["info"]["mass"]["cad_kg"]
+                            - recognize.recognize(step.read(stepgen.dump_body(), faces=True), "dump")["info"]["mass"]["cad_kg"]) < 0.5,
+   str(_dr["info"]["mass"]["cad_kg"]))
+_key36 = lambda s_: (s_["L"], s_["W"], s_["cross"], s_["rails"], s_["edge"], s_.get("ribs"), s_.get("sub"), s_["lift"], s_["sides"], s_.get("front"))
+ok("ดั้มพ์จากแบบ: ผลไม่ขึ้นกับชื่อชิ้น (ไฟล์เดียวกันที่ไม่มีชื่อ อ่านได้โครงเดียวกัน)", _key36(_ds) == _key36(_dn["spec"]))
+_roles = {g_["role"] for g_ in _dr["groups"]}
+ok("ดั้มพ์จากแบบ: หน้าตรวจรับแยกบทบาท เฟรมล่าง บานพับ คานยื่น กระดูกพื้นตามยาว", {"sub", "hinge", "out", "rib", "cross", "rail"} <= _roles, str(sorted(_roles)))
+ok("ดั้มพ์จากแบบ: ชิ้นประกอบที่ไม่อยู่ในโมเดลวางน้ำหนักตามตำแหน่งที่ยึดจริง (หน้า · ข้าง · ท้าย)",
+   {e_["at"] for e_ in _ds.get("extra_items") or []} >= {"front", "rear"} and all(e_.get("src") == "cad" and "x0" in e_ and "x1" in e_ for e_ in _ds["extra_items"]),
+   str(_ds.get("extra_items")))
+_da = body.analyze({**_ds, "mesh": 120}, detail=False)
+_dg = {g_["group"]: g_["kg"] for g_ in _da["mass"]["groups"]}
+near("ดั้มพ์จากแบบ: น้ำหนักกระบะในโมเดล = น้ำหนักชิ้นในแบบ (ไม่รวมเฟรมล่าง ซึ่งแยกไปเป็นน้ำหนักชุดอุปกรณ์ของรถ)", _da["mass"]["body_kg"],
+     _dr["info"]["mass"]["cad_kg"], 1.0)
+near("ดั้มพ์จากแบบ: น้ำหนักเฟรมล่างที่แยกออก = ค่าที่ใส่ให้ชุดอุปกรณ์ของรถ", _ds["vehicle"]["kit_kg"], _dr["info"]["mass"]["sub_kg"], 1.0)
+ok("ดั้มพ์จากแบบ: ข้อความสรุปน้ำหนักบอกว่าไม่รวมเฟรมล่าง", "และเฟรมล่าง)" in _dw)
+ok("ดั้มพ์จากแบบ: โมเดลมีกระดูกพื้นตามยาว ไม่มีหน้าโปร ขอบบนหน้าโปร และคานรับหัวกระบอกสมมุติ",
+   _dg.get("rib", 0) > 5 and not ({"front", "cyl"} & set(_dg)), str({k_: round(v_, 1) for k_, v_ in _dg.items()}))
+ok("ดั้มพ์จากแบบ: วิเคราะห์ได้ครบทุกกรณี และแบบสมมุติผ่านเกณฑ์", _da["status"] == "pass"
+   and {c_["key"] for c_ in _da["cases"]} >= {"road", "static", "lift", "lift_rear"}, f'{_da["status"]} {_da["worst"].get("label")}')
+_lc = next(c_ for c_ in _da["cases"] if c_["key"] == "lift")
+_lr = {r_["label"]: r_["kg"] for r_ in _lc["reactions"]}
+near("ดั้มพ์จากแบบ: ตอนเริ่มยก บานพับกับจุดยกรับน้ำหนักทั้งคัน (สมดุลแรงดิ่ง)", sum(_lr.values()), _lc["total_kg"], 0.5)
+_hx, _cx = float(_dl["hinge_x"]), float(_dl["cyl_x"])
+_xcg = _hx - _lr["หัวกระบอก"] * (_hx - _cx) / _lc["total_kg"]
+ok("ดั้มพ์จากแบบ: แรงที่จุดยกสอดคล้องกับสมดุลโมเมนต์รอบบานพับ (ศูนย์ถ่วงรวมอยู่ในช่วงพื้น ใกล้กลางกระบะ)",
+   0.35 * _ds["L"] < _xcg < 0.65 * _ds["L"], f"{_xcg:.0f}")
+_rr = [k_ for k_ in _da["rules"] if str(k_.get("key", "")).startswith("cyl_")]
+ok("ชุดยกแบบกรรไกร: ข้อกำหนดเทียบแรงยกแนวดิ่งที่จุดยกกับพิกัดยก (ไม่หารด้วยมุมกระบอก) ทั้งสองกรณียก",
+   len(_rr) == 2 and all("แรงยกที่จุดยกของชุดยก" in k_["what"] for k_ in _rr), str([k_["what"] for k_ in _rr]))
+near("ชุดยกแบบกรรไกร: ค่าที่เทียบ = แรงที่จุดยก × ตัวคูณของกรณี", next(k_["value"] for k_ in _rr if k_["key"] == "cyl_lift"),
+     _lr["หัวกระบอก"] * _lc["factor"], 0.01)
+_dcy = body.analyze({**_ds, "mesh": 120, "lift": {**_dl, "type": "cyl", "cyl_angle": 50}}, detail=False)
+_rc = next(k_ for k_ in _dcy["rules"] if k_.get("key") == "cyl_lift")
+near("ชุดยกแบบกระบอกดันตรงที่จุดเดียวกัน: แรงกระบอก = แรงดิ่ง ÷ sin(มุมกระบอก)", _rc["value"],
+     next(k_["value"] for k_ in _rr if k_["key"] == "cyl_lift") / math.sin(math.radians(50)), 0.05)
+ok("ชุดยกแบบกระบอกดันตรง: ข้อความข้อกำหนดเป็นแรงกระบอก", "แรงกระบอกที่ต้องใช้" in _rc["what"])
+_rh36 = _rp36.html({**_da, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-36", "date": "2026-12-12"})
+ok("รายงาน: บอกคานขวางเฉพาะตัว กระดูกพื้นตามยาว เฟรมล่าง ชุดยกแบบกรรไกร และสิ่งที่ยังไม่ได้ตรวจของชุดยก",
+   all(w_ in _rh36 for w_ in ("คานขวางเฉพาะตัว", "กระดูกพื้นตามยาว", "เฟรมล่าง", "กรรไกร", "ไม่ได้ตรวจกลไกชุดยก")),
+   str([w_ for w_ in ("คานขวางเฉพาะตัว", "กระดูกพื้นตามยาว", "เฟรมล่าง", "กรรไกร", "ไม่ได้ตรวจกลไกชุดยก") if w_ not in _rh36]))
+ok("ลายเซ็นแบบจากไฟล์: ผ่านฟอร์มแล้วไม่ถือว่าแก้แบบ · แก้กระดูกพื้นหรือเฟรมล่างถือว่าแก้",
+   _sv36.cad_sig(_ds) and _sv36.cad_sig(_ds) == _sv36.cad_sig({**_ds, "sides": {**_ds["sides"], "structural": False}})
+   and _sv36.cad_sig(_ds) != _sv36.cad_sig({**_ds, "ribs": _ds["ribs"][:-1]})
+   and _sv36.cad_sig(_ds) != _sv36.cad_sig({**_ds, "sub": {"x0": 0, "x1": 2000}}))
+
+# ---- องค์ประกอบใหม่ของโมเดลเมื่อกรอกเอง (ไม่ผ่านไฟล์แบบ)
+_b36 = {**body.defaults("dump"), "mesh": 150}
+_n36 = body.normalize(_b36)
+ok("แบบดั้มพ์ตั้งต้น: ชนิดชุดยกเป็นกระบอกดันตรง ไม่มีองค์ประกอบใหม่ติดมา", _n36["lift"]["type"] == "cyl"
+   and not _n36.get("ribs") and not _n36.get("sub") and not _n36["cross"].get("more") and not _n36["cross"].get("between_rails"))
+_r0 = body.analyze(_b36, detail=False)
+_m0 = {g_["group"]: g_["kg"] for g_ in _r0["mass"]["groups"]}
+_hr = float(_n36["rails"]["spacing"]) / 2
+_rib_sec = "box 50x25x2.3"
+_ribs36 = [{"sec": _rib_sec, "y": 0, "x0": 0, "x1": _n36["L"]}, {"sec": _rib_sec, "y": round(_hr / 2), "x0": 500, "x1": 1500}]
+_r1 = body.analyze({**_b36, "ribs": _ribs36}, detail=False)
+_m1 = {g_["group"]: g_["kg"] for g_ in _r1["mass"]["groups"]}
+near("กระดูกพื้นตามยาว: น้ำหนักกลุ่ม = กก./ม. × ความยาวรวม (แนวกลาง 1 เส้น + แนวคู่ 2 เส้น)", _m1.get("rib", 0),
+     sx.parse(_rib_sec).mass_per_m() * (_n36["L"] + 2 * 1000) / 1000, 0.5)
+ok("กระดูกพื้นตามยาว: มีชื่อกลุ่มในผล และน้ำหนักกลุ่มอื่นไม่เปลี่ยน",
+   next(g_["label"] for g_ in _r1["mass"]["groups"] if g_["group"] == "rib") == "กระดูกพื้นตามยาว"
+   and all(abs(_m1[k_] - _m0[k_]) < 0.01 for k_ in _m0 if k_ not in ("rib",)), str({k_: round(_m1[k_] - _m0.get(k_, 0), 2) for k_ in _m1}))
+_st = lambda r_, k_: next(c_ for c_ in r_["cases"] if c_["key"] == k_)
+_sag = lambda r_: next(k_["value"] for k_ in _st(r_, "static")["checks"] if k_["what"].startswith("คานขวางแอ่นระหว่างคานยาว"))
+ok("กระดูกพื้นตามยาว: ช่วยรับพื้นระหว่างคานยาว (คานขวางแอ่นน้อยลง) และมีผลตรวจของกระดูกพื้นเองในทุกกรณีที่ตัดสิน",
+   _sag(_r1) < _sag(_r0) * 0.95
+   and all(any(k_["part"] == "rib" for k_ in _st(_r1, c_)["checks"]) for c_ in ("road", "static", "lift", "lift_rear")),
+   f"{_sag(_r0):.4f} -> {_sag(_r1):.4f}")
+_xs36 = body._cross_positions(_n36)
+_xm = round((_xs36[1] + _xs36[2]) / 2)
+_more36 = [{"x": _xm, "sec": "channel 80x35x2.5", "span": "out"}, {"x": _xm, "sec": "box 50x25x2.3", "span": "in"}]
+_r2 = body.analyze({**_b36, "cross": {**_b36["cross"], "more": _more36}}, detail=False)
+_m2 = {g_["group"]: g_["kg"] for g_ in _r2["mass"]["groups"]}
+near("คานขวางเฉพาะตัว: ช่วงนอกคานยาวสองข้าง + ช่วงในคานยาว ที่ตำแหน่งเดียวกัน — น้ำหนักเพิ่มตามความยาวจริงของแต่ละช่วง",
+     _m2["cross"] - _m0["cross"], (sx.parse("channel 80x35x2.5").mass_per_m() * 2 * (_n36["W"] / 2 - _hr)
+                                  + sx.parse("box 50x25x2.3").mass_per_m() * 2 * _hr) / 1000, 1.0)
+_r3 = body.analyze({**_b36, "rails": {**_b36["rails"], "stacked": False}, "cross": {**_b36["cross"], "between_rails": True}}, detail=False)
+_r3f = body.analyze({**_b36, "rails": {**_b36["rails"], "stacked": False}}, detail=False)
+_m3 = {g_["group"]: g_["kg"] for g_ in _r3["mass"]["groups"]}
+_m3f = {g_["group"]: g_["kg"] for g_ in _r3f["mass"]["groups"]}
+near("คานขวางชุดหลักเฉพาะระหว่างคานยาว: น้ำหนักคานขวางลดตามสัดส่วนความยาว", _m3["cross"] / _m3f["cross"], 2 * _hr / _n36["W"], 3.0)
+for _bad, _word in (({"cross": {**_b36["cross"], "more": [{"x": _xm, "sec": "box 50x25x2.3", "span": "diag"}]}}, "ไม่รู้จัก"),
+                    ({"cross": {**_b36["cross"], "more": [{"x": _n36["L"] + 500, "sec": "box 50x25x2.3"}]}}, "ตำแหน่ง"),
+                    ({"cross": {**_b36["cross"], "more": [{"x": _xs36[1], "sec": "box 50x25x2.3", "span": "full"}]}}, "ซ้ำกับคานขวางชุดหลัก"),
+                    ({"cross": {**_b36["cross"], "more": [{"x": _xm, "span": "in"}]}}, "ยังไม่ได้ใส่หน้าตัด"),
+                    ({"ribs": [{"sec": _rib_sec, "y": 100, "x0": 1500, "x1": 1500}]}, "จุดเริ่มต้องอยู่ก่อนจุดสิ้นสุด"),
+                    ({"ribs": [{"sec": _rib_sec, "y": 100}, {"sec": _rib_sec, "y": 100, "x0": 200, "x1": 900}]}, "ซ้อนกับกระดูกพื้น"),
+                    ({"ribs": [{"sec": _rib_sec, "y": _n36["W"]}]}, "ระยะจากกึ่งกลางพื้น"),
+                    ({"sub": {"x0": 2000, "x1": 1000}}, "เฟรมล่างต้องรองรับ")):
+    try:
+        body.normalize({**_b36, **_bad})
+        ok(f"ค่าที่กรอกผิดต้องถูกแจ้ง: {_word}", False)
+    except ValueError as _e36:
+        ok(f"ค่าที่กรอกผิดต้องถูกแจ้ง: {_word}", _word in str(_e36), str(_e36))
+_s4 = {**_b36, "sides": {**_b36["sides"], "structural": False, "kg": 40}}
+_r4a = body.analyze(_s4, detail=False)
+_r4b = body.analyze({**_s4, "sides": {**_s4["sides"], "kg": 90}, "tail": {**(_b36.get("tail") or {}), "kg": 30}}, detail=False)
+_tail0 = _n36["W"] * _n36["tail"]["h"] * _n36["tail"]["t"] * 7850e-9 * 1.3      # ค่าประมาณเดิมเมื่อไม่กรอกน้ำหนัก
+ok("ฝาข้างเปิดได้และฝาท้ายที่กรอกน้ำหนักเอง: น้ำหนักกระบะเปลี่ยนตามค่าที่กรอก",
+   abs((_r4b["mass"]["body_kg"] - _r4a["mass"]["body_kg"]) - (50 + 30 - _tail0)) < 0.5,
+   f'{_r4b["mass"]["body_kg"] - _r4a["mass"]["body_kg"]:.2f} tail0 {_tail0:.2f}')
+_r5a = body.analyze({**_b36, "sub": {"x0": 0, "x1": 1300}}, detail=False)
+ok("เฟรมล่างรองรับไม่ตลอดคานยาว: ท้ายกระบะยื่นลอย ความเค้นกรณีวิ่งบนถนนสูงขึ้น · กรณียกไม่เปลี่ยน (ตอนยกกระบะลอยจากเฟรมล่างอยู่แล้ว)",
+   _st(_r5a, "road")["worst"]["util"] > _st(_r0, "road")["worst"]["util"] * 1.05
+   and abs(_st(_r5a, "lift")["worst"]["util"] / _st(_r0, "lift")["worst"]["util"] - 1) < 0.005,
+   f'{_st(_r0, "road")["worst"]["util"]:.3f} -> {_st(_r5a, "road")["worst"]["util"]:.3f}')
+ok("ผู้ช่วยไม่แก้หน้าตัดของคานขวางเฉพาะตัวและกระดูกพื้นตามยาว (ยังปรับเป็นรายตัวไม่ได้) แต่ยังแก้คานขวางชุดหลักได้",
+   _as36._beam_path({**_n36, "cross": {**_n36["cross"], "more": _more36}}, "cross", f"x={_xm} y=700") is None
+   and _as36._beam_path({**_n36, "cross": {**_n36["cross"], "more": _more36}}, "cross", f"x={_xs36[1]:.0f} y=0") == ("cross", "sec")
+   and _as36._beam_path({**_n36, "ribs": _ribs36}, "rib", "x=900 y=0") is None)
+_df36 = _fd36.spec_diff(_b36, {**_b36, "ribs": _ribs36, "sub": {"x0": 0, "x1": 2000}, "lift": {**_b36["lift"], "type": "scissor"},
+                               "cross": {**_b36["cross"], "more": _more36, "between_rails": True}})
+_dl36 = " | ".join(str(d_["label"]) for d_ in _df36)
+ok("หน้าเทียบสองฉบับ: องค์ประกอบใหม่มีชื่อเป็นภาษาคน ไม่ใช่ชื่อคีย์", all(w_ in _dl36 for w_ in ("กระดูกพื้นตามยาว", "เฟรมล่าง"))
+   and not any(k_ in _dl36 for k_ in ("ribs", "sub.", "between_rails", "more", "lift.type")), _dl36)
+
+# ---- ส่วนที่ตัดออกจากค่าตั้งต้นต้องไม่กลับมาเองเมื่อตรวจค่าแบบซ้ำ (วิเคราะห์รอบสอง · ผู้ช่วย · ลายเซ็นแบบจากไฟล์)
+ok("แบบตั้งต้นทุกชนิด: ตรวจค่าแบบซ้ำได้แบบเดิม และไม่มีรายการส่วนที่ตัดออก",
+   all(body.normalize(body.normalize(body.defaults(k_))) == body.normalize(body.defaults(k_))
+       and "off" not in body.normalize(body.defaults(k_)) for k_ in ("dump", "flat", "trailer")))
+_o1 = body.normalize({"kind": "dump", "front": None, "lift": {"cyl_sec": None}, "edge": {"sec": None}})
+ok("ตัดหน้าโปร คานรับหัวกระบอก คานขอบข้างออก: แบบจดไว้ และตรวจค่าแบบซ้ำแล้วไม่กลับมาเป็นค่าตั้งต้น",
+   _o1.get("off") == ["edge.sec", "front", "lift.cyl_sec"] and body.normalize(_o1) == _o1
+   and "front" not in body.normalize(_o1) and "cyl_sec" not in body.normalize(_o1)["lift"], str(_o1.get("off")))
+_o2 = body.normalize({**_o1, "front": {"h": 300}})
+ok("ใส่ส่วนที่เคยตัดกลับเข้ามา: ค่าที่ใส่ใหม่ชนะรายการที่จดไว้ ส่วนอื่นยังตัดอยู่",
+   _o2["front"]["h"] == 300 and _o2["front"]["t"] == body.defaults("dump")["front"]["t"] and _o2.get("off") == ["edge.sec", "lift.cyl_sec"], str(_o2.get("off")))
+_o3 = body.normalize({"kind": "trailer", "rules": {"tare_max": None}})
+ok("ข้อกำหนดที่เว้นว่าง (ไม่ตรวจ): ตรวจค่าแบบซ้ำแล้วยังเว้นว่าง ไม่กลับเป็นเกณฑ์ตั้งต้นเอง",
+   "tare_max" not in body.normalize(_o3)["rules"] and _o3.get("off") == ["rules.tare_max"], str(_o3.get("off")))
+ok("รายการส่วนที่ตัดออก: ชื่อที่ไม่ใช่ส่วนของค่าตั้งต้นถูกข้าม ไม่ทำให้ค่าอื่นเสีย",
+   body.normalize({"kind": "dump", "off": ["nosuch.key", 5, "L.x", "lift.zzz", "front.h.q", ""]}) == body.normalize({"kind": "dump"}))
+_da2 = body.analyze(_da["spec"], detail=False)
+ok("ดั้มพ์จากแบบ: วิเคราะห์ซ้ำจากค่าแบบในผล (รอบสองของหน้าจอ ผู้ช่วย) — หน้าโปรและคานรับหัวกระบอกสมมุติไม่กลับมา น้ำหนักเท่าเดิม",
+   {g_["group"] for g_ in _da2["mass"]["groups"]} == set(_dg) and abs(_da2["mass"]["body_kg"] - _da["mass"]["body_kg"]) < 1e-6
+   and _da["spec"].get("off") == ["front", "lift.cyl_sec"], str(_da["spec"].get("off")))
+ok("ดั้มพ์จากแบบ: ลายเซ็นแบบจากไฟล์ของค่าแบบในผลวิเคราะห์ = ของค่าที่นำเข้า (ไม่ขึ้นว่าแก้แบบหลังนำเข้าทั้งที่ยังไม่ได้แก้)",
+   _sv36.cad_sig(_da["spec"]) == _sv36.cad_sig(_ds) and not _sv36.cad_changed(_da["spec"], _sv36.cad_sig(_ds)))
+ok("หน้าเทียบสองฉบับ: ส่วนที่ตัดออกแสดงเป็นค่าของหมวดนั้น ไม่มีแถวรายการภายใน",
+   _fd36.spec_diff(_o1, body.normalize(_o1)) == [] and not any(d_["path"].startswith("off") for d_ in _fd36.spec_diff(body.defaults("dump"), _o1))
+   and any(d_["path"].startswith("front") for d_ in _fd36.spec_diff(body.defaults("dump"), _o1)))
+
+# ---- ตัวอ่าน STEP: ผิวทรงกระบอกและขอบวงกลม (รูสลัก · สลักกลม)
+_zc = stepgen.Writer()
+_zm = step.read(stepgen._assembly(_zc, [("แผ่นมีรู", stepgen.rect(120, 90) + [stepgen.circle(26, 60, 45)], 8, (0, 0, 0), (0, 0, 1), (1, 0, 0)),
+                                        ("สลัก", stepgen.pin(40), 300, (0, 200, 0), (0, 0, 1), (1, 0, 0))], "ทดสอบรูกลม", True), faces=True)
+_zh = [recognize._holes(s_, 2) for s_ in _zm["solids"]]
+_zi = next((i_ for i_, h_ in enumerate(_zh) if h_), 0)
+ok("STEP: อ่านชิ้นที่มีรูกลมและสลักกลมได้ (ผิวทรงกระบอก + ขอบวงกลมเต็มวง)", len(_zm["solids"]) == 2, str(len(_zm["solids"])))
+ok("STEP: รูกลมในแผ่นหูบานพับ — ได้ศูนย์กลาง (60, 45) และเส้นผ่านศูนย์กลาง Ø52 · สลักตันไม่ถูกนับเป็นรู",
+   len(_zh[_zi]) == 1 and abs(_zh[_zi][0][1] - 52) < 1.5 and _zh[1 - _zi] == []
+   and abs(float(_zh[_zi][0][0][0]) - 60) < 1.0 and abs(float(_zh[_zi][0][0][1]) - 45) < 1.0, str(_zh))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

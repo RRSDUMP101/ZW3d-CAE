@@ -44,12 +44,18 @@ BALL_MIN, BALL_MAX = 10.0, 15.0
 GROUP_LABEL = {
     "floor": "แผ่นพื้น", "cross": "คานขวาง/กระดูกรองพื้น", "rail": "คานยาว", "edge": "คานขอบพื้น",
     "spine": "คานกลางใต้พื้น", "inner": "คานยาวคู่ในใต้พื้น", "lower": "คานขวางล่าง (ระดับคานยาว)",
+    "rib": "กระดูกพื้นตามยาว",
     "side": "ฝาข้าง", "front": "หน้าโปร", "top": "ขอบบนฝา", "post": "เสาฝา",
     "cyl": "คานรับหัวกระบอก", "drawbar": "คันลาก", "link": "ตัวต่อ",
     "chassis": "แชสซีรถ (ไม่ตัดสิน)", "mount": "จุดยึด",
     "box_skin": "แผ่นผนังตู้", "box_post": "เสาผนังตู้", "box_top": "ขอบบนผนังตู้",
 }
 LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่มน้ำหนักที่กรอกเพิ่ม (ไม่ได้คิดกำลัง) ใน Model.mass_by_group
+
+# คานขวางเพิ่มเฉพาะตัว (cross.more — รุ่น 2.36): แต่ละตัวมีตำแหน่ง หน้าตัด และช่วงของตัวเอง (โครงพื้นกระบะดั้มพ์จริง:
+# คานขวางระหว่างคานยาวไม่กี่ตัว + คานยื่นจากคานยาวออกไปรับขอบพื้น) · คานขวางชุดหลัก (cross.x / ระยะห่างเท่ากัน) ยังเป็นขนาดเดียวทุกตัว
+CROSS_SPAN = {"full": "เต็มความกว้างพื้น", "in": "ระหว่างคานยาว", "out": "คานยื่นจากคานยาวถึงขอบพื้น (ซ้ายและขวา)"}
+LIFT_TYPE = {"cyl": "กระบอกดันตรง", "scissor": "ชุดยกแบบกรรไกร/คานงัดใต้พื้น"}
 
 # ตำแหน่งที่วางน้ำหนักส่วนที่ไม่อยู่ในโมเดล (extra_kg · extra_items) — 2.12
 EXTRA_AT = {"ring": "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", "sides": "ขอบพื้นซ้าย-ขวา",
@@ -224,6 +230,47 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+def _off_apply(spec: dict, base: dict) -> dict:
+    """ใส่ None ให้ส่วนที่แบบจดไว้ว่าตัดออก (spec["off"]) และผู้ส่งไม่ได้ใส่ค่ามาใหม่ — ค่าที่ใส่มาใหม่ชนะรายการที่จดไว้
+
+    รับเฉพาะชื่อที่มีอยู่ในค่าตั้งต้นของชนิดงาน (รายการนี้สร้างจากค่าตั้งต้นเท่านั้น) ชื่ออื่นถูกข้าม
+    """
+    off = spec.get("off")
+    if not isinstance(off, (list, tuple)) or not off:
+        return spec
+    out = copy.deepcopy(spec)
+    for path in off:
+        if not isinstance(path, str) or not path:
+            continue
+        d, b, keys = out, base, path.split(".")
+        for k in keys[:-1]:
+            b = b.get(k) if isinstance(b, dict) else None
+            if not isinstance(b, dict):
+                break
+            if k not in d:
+                d[k] = {}
+            d = d[k]
+            if not isinstance(d, dict):
+                break
+        else:
+            if isinstance(b, dict) and b.get(keys[-1]) is not None:
+                d.setdefault(keys[-1], None)
+    return out
+
+
+def _off_list(base: dict, s: dict, prefix: str = "") -> list:
+    """ส่วนของค่าตั้งต้นที่ไม่อยู่ในแบบแล้ว (ชื่อแบบมีจุดคั่น เช่น front · lift.cyl_sec) — ส่วนที่ตัดทั้งหมวดไม่ไล่ลงข้างใน"""
+    out: list = []
+    for k, v in base.items():
+        if v is None:
+            continue
+        if s.get(k) is None:
+            out.append(prefix + k)
+        elif isinstance(v, dict) and isinstance(s[k], dict):
+            out += _off_list(v, s[k], f"{prefix}{k}.")
+    return out
+
+
 def _get(s: dict, path: str):
     v = s
     for k in path.split("."):
@@ -357,7 +404,8 @@ def normalize(spec: dict) -> dict:
     """
     kind = (spec or {}).get("kind", "dump")
     base = defaults(kind)
-    s = _merge(base, spec or {})
+    spec = _off_apply(spec or {}, base)
+    s = _merge(base, spec)
     s.setdefault("v", SPEC_VERSION)
     for k, lab in (("L", "ความยาวพื้น"), ("W", "ความกว้างพื้น"), ("mesh", "ขนาด Mesh"),
                    ("payload_kg", "น้ำหนักบรรทุกพิกัด"), ("df", "ตัวคูณแรงกระแทก")):
@@ -449,6 +497,7 @@ def normalize(spec: dict) -> dict:
     if rx1 - rx0 < 1:
         raise ValueError(f"คานยาวต้องเริ่มก่อนจุดสิ้นสุด (กรอกไว้ {rx0:,.0f}–{rx1:,.0f} มม.)")
     _mount_check(s, kind)
+    _frame_check(s, rx0, rx1)
     # ฝา: ความสูงติดลบเคยทำให้ฝาหายไปเงียบ ๆ
     for g, lab in (("sides", "ฝาข้าง"), ("front", "หน้าโปร"), ("tail", "ฝาท้าย")):
         if not isinstance(s.get(g), dict):
@@ -476,6 +525,10 @@ def normalize(spec: dict) -> dict:
         _num(s, "lift.cyl_angle", "มุมกระบอกตอนเริ่มยก", lo=5, hi=85, unit="°", need=True,
              hint="วัดจากแนวนอน ตอนกระบะยังนั่งบนเฟรม")
         _num(s, "lift.cyl_cap_kg", "แรงยกของกระบอก", lo=0, unit="กก.")
+        if s["lift"].get("type") in (None, ""):
+            s["lift"]["type"] = "cyl"
+        if s["lift"]["type"] not in LIFT_TYPE:
+            raise ValueError(f"ชนิดชุดยก '{s['lift']['type']}' ไม่รู้จัก — ใช้ " + " · ".join(f"{k} = {v}" for k, v in LIFT_TYPE.items()))
         lim_y = ry if s["lift"].get("cyl_sec") else W / 2
         try:
             cys = [float(v) for v in s["lift"].get("cyl_y", [0])]
@@ -516,7 +569,136 @@ def normalize(spec: dict) -> dict:
             if x - a / 2 < -0.5 or x + a / 2 > L + 0.5 or abs(y) + b / 2 > W / 2 + 0.5:
                 raise ValueError(f"{tag}วางเกินพื้น (ช่วง x {x - a / 2:,.0f}–{x + a / 2:,.0f} มม. บนพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม.)"
                                  f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง ย้ายพาเลทให้อยู่บนพื้นทั้งใบ")
+    # ส่วนของค่าตั้งต้นที่ผู้ใช้ตัดออก (เช่น ไม่มีหน้าโปร ไม่มีคานรับหัวกระบอก): จดไว้ในแบบ เพื่อให้ตรวจค่าแบบซ้ำ
+    # (วิเคราะห์รอบถัดไป ผู้ช่วย ลายเซ็นแบบ) แล้วส่วนนั้นไม่กลับมาเป็นค่าตั้งต้นเอง (รุ่น 2.36)
+    gone = _off_list(base, s)
+    if gone:
+        s["off"] = gone
+    else:
+        s.pop("off", None)
     return s
+
+
+def cross_more(s: dict) -> list:
+    """คานขวางเพิ่มเฉพาะตัว [{x, sec, span, mat?}] (cross.more)"""
+    return [it for it in ((s.get("cross") or {}).get("more") or []) if isinstance(it, dict)]
+
+
+def floor_ribs(s: dict) -> list:
+    """กระดูกพื้นตามยาว [{sec, y, x0, x1, mat?}] (ribs) — y = 0 แนวเดียวกลางพื้น · y > 0 คู่ซ้าย-ขวา"""
+    return [it for it in (s.get("ribs") or []) if isinstance(it, dict)]
+
+
+def _frame_check(s: dict, rx0: float, rx1: float) -> None:
+    """ตรวจคานขวางเพิ่มเฉพาะตัว กระดูกพื้นตามยาว และช่วงที่เฟรมล่างรองรับ (รุ่น 2.36)"""
+    L, W = float(s["L"]), float(s["W"])
+    ry = rail_y(s)
+    stacked = bool((s.get("rails") or {}).get("stacked", True))
+    cr = s.get("cross") or {}
+    more = cr.get("more")
+    if more in (None, "", []):
+        cr.pop("more", None)
+    elif not isinstance(more, list):
+        raise ValueError("รายการคานขวางเพิ่มเฉพาะตัวต้องเป็นรายการ ตำแหน่ง · หน้าตัด · ช่วง")
+    else:
+        main = "in" if cr.get("between_rails") else "full"
+        main_x = _cross_positions(s)
+        seen: list = []
+        for i, it in enumerate(more):
+            tag = f"คานขวางเพิ่มตัวที่ {i + 1}: "
+            if not isinstance(it, dict):
+                raise ValueError(tag + "ต้องมีตำแหน่ง หน้าตัด และช่วง")
+            x = _num(it, "x", tag + "ตำแหน่ง", lo=0, hi=L, need=True)
+            it["span"] = it.get("span") or "full"
+            if it["span"] not in CROSS_SPAN:
+                raise ValueError(f"{tag}ช่วง '{it['span']}' ไม่รู้จัก — ใช้ " + " · ".join(f"{k} = {v}" for k, v in CROSS_SPAN.items()))
+            if not it.get("sec"):
+                raise ValueError(tag + "ยังไม่ได้ใส่หน้าตัด")
+            sx.parse(it["sec"])
+            if it.get("mat") is not None and it["mat"] not in set(MATERIALS) | set(s.get("materials") or {}):
+                raise ValueError(f"{tag}ไม่รู้จักวัสดุ '{it['mat']}'")
+            if it["span"] != "full" and ry >= W / 2 - 1.0:
+                raise ValueError(tag + "คานยาวอยู่ที่ขอบพื้น จึงไม่มีช่วงนอกคานยาว — ใช้ช่วงเต็มความกว้าง (full)")
+            clash = lambda a, b: not ({a, b} == {"in", "out"})
+            if any(abs(x - v) < 1.0 for v in main_x) and clash(main, it["span"]):
+                raise ValueError(f"{tag}ที่ {x:,.0f} มม. ซ้ำกับคานขวางชุดหลักในช่วงเดียวกัน — ย้ายตำแหน่งหรือลบตัวใดตัวหนึ่ง")
+            if any(abs(x - v) < 1.0 and clash(sp, it["span"]) for v, sp in seen):
+                raise ValueError(f"{tag}ที่ {x:,.0f} มม. ซ้ำกับคานขวางเพิ่มอีกตัวในช่วงเดียวกัน")
+            seen.append((x, it["span"]))
+    rb = s.get("ribs")
+    if rb in (None, "", []):
+        s.pop("ribs", None)
+    elif not isinstance(rb, list):
+        raise ValueError("รายการกระดูกพื้นตามยาวต้องเป็นรายการ หน้าตัด · ระยะจากกึ่งกลาง · ช่วง x")
+    else:
+        yi = float((s.get("inner") or {}).get("spacing") or 0) / 2 if (s.get("inner") or {}).get("sec") else None
+        used: list = []
+        for i, it in enumerate(rb):
+            tag = f"กระดูกพื้นตามยาวแนวที่ {i + 1}: "
+            if not isinstance(it, dict):
+                raise ValueError(tag + "ต้องมีหน้าตัด ระยะจากกึ่งกลาง และช่วง x")
+            y = _num(it, "y", tag + "ระยะจากกึ่งกลางพื้น", lo=0, hi=W / 2, need=True)
+            x0 = _num(it, "x0", tag + "จุดเริ่ม", lo=0, hi=L)
+            x1 = _num(it, "x1", tag + "จุดสิ้นสุด", lo=0, hi=L)
+            it["x0"], it["x1"] = (0.0 if x0 is None else x0), (L if x1 is None else x1)
+            if it["x1"] - it["x0"] < 1:
+                raise ValueError(f"{tag}จุดเริ่มต้องอยู่ก่อนจุดสิ้นสุด (กรอกไว้ {it['x0']:,.0f}–{it['x1']:,.0f} มม.)")
+            if not it.get("sec"):
+                raise ValueError(tag + "ยังไม่ได้ใส่หน้าตัด")
+            sx.parse(it["sec"])
+            if it.get("mat") is not None and it["mat"] not in set(MATERIALS) | set(s.get("materials") or {}):
+                raise ValueError(f"{tag}ไม่รู้จักวัสดุ '{it['mat']}'")
+            same = ("คานยาว" if abs(y - ry) < 1.0 and not stacked else "คานกลาง" if y < 1.0 and (s.get("spine") or {}).get("sec")
+                    else "คานยาวคู่ใน" if yi is not None and abs(y - yi) < 1.0 else "ขอบพื้น" if y > W / 2 - 1.0 else "")
+            if same:
+                raise ValueError(f"{tag}อยู่แนวเดียวกับ{same} (ห่างกึ่งกลาง {y:,.0f} มม.) — ย้ายแนวหรือลบออก")
+            if any(abs(y - v) < 1.0 and it["x0"] < b - 0.5 and a < it["x1"] - 0.5 for v, a, b in used):
+                raise ValueError(f"{tag}ซ้อนกับกระดูกพื้นอีกแนวที่ระยะเดียวกัน")
+            used.append((y, it["x0"], it["x1"]))
+    sub = s.get("sub")
+    if s.get("kind") != "dump" or not isinstance(sub, dict):
+        s.pop("sub", None)
+    else:
+        a = _num(s, "sub.x0", "จุดเริ่มเฟรมล่าง", lo=0, hi=L)
+        b = _num(s, "sub.x1", "จุดสิ้นสุดเฟรมล่าง", lo=0, hi=L)
+        sub["x0"], sub["x1"] = max(rx0, 0.0 if a is None else a), min(rx1, L if b is None else b)
+        if sub["x1"] - sub["x0"] < 1:
+            raise ValueError(f"เฟรมล่างต้องรองรับคานยาวอย่างน้อยช่วงหนึ่ง (กรอกไว้ {sub['x0']:,.0f}–{sub['x1']:,.0f} มม. "
+                             f"คานยาวอยู่ช่วง {rx0:,.0f}–{rx1:,.0f} มม.)")
+
+
+def _bay_cells(xs, ys, xsup: list, ysup: list) -> list:
+    """ช่องแผ่นพื้นเมื่อโครงพื้นไม่เป็นตารางเต็ม (คานขวางเฉพาะช่วง · กระดูกพื้นตามยาวไม่ตลอดความยาว) — คืน [(a, b, j0, j1)]
+
+    xsup = [(i, [(y0, y1), ...])] แนวรองรับตามขวาง กับช่วง y ที่มีคานจริง · ysup = [(j, x0, x1)] แนวรองรับตามยาว กับช่วง x ที่มีคานจริง
+    ช่องหนึ่ง = ระหว่างแนวตามยาวสองแนวที่ติดกัน × ระหว่างคานขวางสองตัวที่ติดกันซึ่งพาดช่วงนั้นจริง (ครอบคลุม ≥ 90 %)
+    แนวตามยาวที่ไม่มีคานจริงตลอดช่อง (กระดูกพื้นไม่ถึง) ไม่นับเป็นขอบช่อง — รวมสองช่องเป็นช่องเดียว (ช่องใหญ่ขึ้น = ปลอดภัยไว้ก่อน)
+    """
+    def cover(segs, lo, hi):
+        return sum(max(0.0, min(hi, b) - max(lo, a)) for a, b in segs) / max(hi - lo, 1e-9)
+    ymap: dict = {}
+    for j, x0, x1 in ysup:
+        ymap.setdefault(int(j), []).append((float(x0), float(x1)))
+    xmap: dict = {}
+    for i, segs in xsup:
+        xmap.setdefault(int(i), []).extend(segs)
+    js = sorted(ymap)
+    cells = []
+    for j0, j1 in zip(js, js[1:]):
+        sup = sorted(i for i, segs in xmap.items() if cover(segs, ys[j0], ys[j1]) >= 0.9)
+        cells += [[a, b, j0, j1] for a, b in zip(sup, sup[1:])]
+    merged = True
+    while merged:
+        merged = False
+        for c in cells:
+            d = next((d for d in cells if d is not c and d[0] == c[0] and d[1] == c[1] and d[2] == c[3]
+                      and cover(ymap[c[3]], xs[c[0]], xs[c[1]]) < 0.9), None)
+            if d is not None:
+                c[3] = d[3]
+                cells.remove(d)
+                merged = True
+                break
+    return [tuple(c) for c in cells if c[1] - c[0] >= 2]
 
 
 def _box_check(s: dict) -> None:
@@ -903,6 +1085,13 @@ def _weld_nodes(s: dict, g: dict) -> set:
     j0, j1 = (J(-ry), J(ry)) if s["cross"].get("between_rails") else (0, ny - 1)
     for i in cm_i:
         lines.append([(i, j) for j in range(j0, j1 + 1)])
+    for it in g.get("more") or []:                                   # คานขวางเพิ่มเฉพาะตัว (รุ่น 2.36)
+        i = I(it["x"])
+        for a_, b_ in {"full": [(0, ny - 1)], "in": [(J(-ry), J(ry))], "out": [(0, J(-ry)), (J(ry), ny - 1)]}[it["span"]]:
+            lines.append([(i, j) for j in range(a_, b_ + 1)])
+    for it in g.get("ribs") or []:                                   # กระดูกพื้นตามยาว (รุ่น 2.36)
+        for y in ([0.0] if float(it["y"]) < 0.5 else [-float(it["y"]), float(it["y"])]):
+            lines.append([(i, J(y)) for i in range(I(it["x0"]), I(it["x1"]) + 1)])
     edge = s.get("edge")
     if edge and (edge.get("sec") or edge.get("front") or edge.get("rear")):
         if edge.get("sec"):
@@ -1184,6 +1373,15 @@ def build(spec: dict):
             low.setdefault(min(max(float(v), rx0), rx1), (secs[k] if secs else None) or lower["sec"])
     xpts += list(low)
     ypts = [-W / 2, W / 2, 0, -ry, ry]
+    more = cross_more(s)                                     # คานขวางเพิ่มเฉพาะตัว (รุ่น 2.36)
+    xpts += [float(it["x"]) for it in more]
+    ribs = floor_ribs(s)                                     # กระดูกพื้นตามยาว (รุ่น 2.36)
+    for it in ribs:
+        xpts += [float(it["x0"]), float(it["x1"])]
+        ypts += [0.0] if float(it["y"]) < 0.5 else [-float(it["y"]), float(it["y"])]
+    sub = s.get("sub") if kind == "dump" and isinstance(s.get("sub"), dict) else None
+    if sub:                                                  # ช่วงที่เฟรมล่างรองรับคานยาว (ดั้มพ์ — รุ่น 2.36)
+        xpts += [float(sub["x0"]), float(sub["x1"])]
     inner = s.get("inner") if (s.get("inner") or {}).get("sec") else None
     if inner:
         yi = float(inner["spacing"]) / 2
@@ -1283,7 +1481,7 @@ def build(spec: dict):
     welded = None if weld == "continuous" else _weld_nodes(s, {
         "xs": xs, "ys": ys, "I": I, "J": J, "cm_i": cm_i, "jr": jr, "ir": (ir0, ir1), "ry": ry, "stacked": stacked,
         "inner_y": (float(inner["spacing"]) / 2 if inner else None), "low": list(low), "lift": lift,
-        "tow": s.get("tow") if kind == "trailer" else None})
+        "tow": s.get("tow") if kind == "trailer" else None, "more": more, "ribs": ribs})
     shadow: dict = {}
 
     def B(i, j) -> int:
@@ -1303,6 +1501,23 @@ def build(spec: dict):
     for i in cm_i:
         for j in range(j0, j1):
             m.beam(B(i, j), B(i, j + 1), cm_sec, cmat, "cross", off=cm_off)
+    # แนวรองรับแผ่นพื้นตามขวาง: (เส้นกริด i, ช่วง y ที่มีคานจริง) — ใช้หาช่องแผ่นพื้นเมื่อโครงไม่เป็นตารางเต็ม
+    y_in, y_out, y_full = [(-ry, ry)], [(-W / 2, -ry), (ry, W / 2)], [(-W / 2, W / 2)]
+    xsup = [(i, y_in if s["cross"].get("between_rails") else y_full) for i in cm_i]
+    cm_mid = list(cm_i)                                      # คานขวางที่พาดระหว่างคานยาว (ตรวจแอ่นกลางช่วง)
+    cm_tip = [] if s["cross"].get("between_rails") else list(cm_i)      # คานขวางที่ยื่นเลยคานยาว (ตรวจปลายตก)
+    for it in more:
+        ms_, mm_ = sx.parse(it["sec"]), mats[it.get("mat") or s["cross"].get("mat", "SS400")]
+        i = I(it["x"])
+        segs = {"full": [(0, ny - 1)], "in": [(J(-ry), J(ry))], "out": [(0, J(-ry)), (J(ry), ny - 1)]}[it["span"]]
+        for a_, b_ in segs:
+            for j in range(a_, b_):
+                m.beam(B(i, j), B(i, j + 1), ms_, mm_, "cross", off=(0.0, 0.0, -(tf / 2 + ms_.z_top)))
+        xsup.append((i, {"full": y_full, "in": y_in, "out": y_out}[it["span"]]))
+        if it["span"] != "out" and i not in cm_mid:
+            cm_mid.append(i)
+        if it["span"] != "in" and i not in cm_tip:
+            cm_tip.append(i)
 
     # คานขอบพื้น
     edge = s.get("edge")
@@ -1336,6 +1551,17 @@ def build(spec: dict):
             jc = J(y)
             for i in range(nx - 1):
                 m.beam(B(i, jc), B(i + 1, jc), ns, nm, "inner", off=(0.0, 0.0, -(tf / 2 + ns.z_top)))
+
+    # กระดูกพื้นตามยาว (รุ่น 2.36): แนวเดียวกลางพื้นหรือคู่ซ้าย-ขวา ยาวเฉพาะช่วง x0–x1 เชื่อมติดพื้นเหมือนคานกลาง
+    rib_lines: list = []                                     # (เส้นกริด j, i เริ่ม, i สิ้นสุด)
+    for it in ribs:
+        rs_, rm_ = sx.parse(it["sec"]), mats[it.get("mat", "SS400")]
+        i0_, i1_ = I(it["x0"]), I(it["x1"])
+        for y in ([0.0] if float(it["y"]) < 0.5 else [-float(it["y"]), float(it["y"])]):
+            jc = J(y)
+            for i in range(i0_, i1_):
+                m.beam(B(i, jc), B(i + 1, jc), rs_, rm_, "rib", off=(0.0, 0.0, -(tf / 2 + rs_.z_top)))
+            rib_lines.append((jc, i0_, i1_))
 
     # คานยาว
     rmat = mats[rl.get("mat", "SS400")]
@@ -1408,7 +1634,9 @@ def build(spec: dict):
                             m.beam(col[k], col[k + 1], ps, smat, "post", up=(1.0, 0.0, 0.0),
                                    off=(0.0, sgn * ps.b / 2, 0.0))
         else:
-            kg = 2 * L * float(sides["h"]) * float(sides["t"]) * smat["rho"] * 1000 * 1.25
+            # ฝาเปิดได้: น้ำหนักจากแบบ/ที่ชั่ง (sides.kg) ถ้ามี ไม่งั้นประมาณจากแผ่นฝา + โครงฝา 25 %
+            kg = (float(sides["kg"]) if sides.get("kg") not in (None, "")
+                  else 2 * L * float(sides["h"]) * float(sides["t"]) * smat["rho"] * 1000 * 1.25)
             for j in (0, ny - 1):
                 for i in range(nx):
                     m.extra_mass.append((int(N[i, j]), kg / 1000 / (2 * nx)))
@@ -1419,7 +1647,8 @@ def build(spec: dict):
                           fmat, "front", front.get("top"), -1)
     tail = s.get("tail")
     if tail and float(tail.get("h", 0)) > 0:
-        tail_mass = float(tail.get("kg", W * float(tail["h"]) * float(tail["t"]) * 7850e-9 * 1.3))
+        tail_mass = (float(tail["kg"]) if tail.get("kg") not in (None, "")
+                     else W * float(tail["h"]) * float(tail["t"]) * 7850e-9 * 1.3)
         for j in range(ny):
             m.extra_mass.append((int(N[nx - 1, j]), tail_mass / 1000 / ny))
 
@@ -1598,7 +1827,9 @@ def build(spec: dict):
             labels = {RN[j][I(x)]: f"{word} x={float(x):.0f}" for x in mounts["x"] for j in jr}
             mount_k = float(mounts["k"]) if mounts.get("k") else None
         else:
-            nodes = [RN[j][i] for j in jr for i in range(ir0, ir1 + 1)]
+            # เฟรมล่างสั้นกว่าคานยาวของกระบะ (sub.x0–x1): รองรับเฉพาะช่วงที่เฟรมล่างมีจริง ส่วนที่เลยไปเป็นปลายยื่น
+            is0, is1 = (I(sub["x0"]), I(sub["x1"])) if sub else (ir0, ir1)
+            nodes = [RN[j][i] for j in jr for i in range(max(ir0, is0), min(ir1, is1) + 1)]
             labels = {n: "นั่งบนเฟรมล่าง" for n in nodes}
         if chassis:
             # วางบนแชสซีรถ (2.12 A12): รางแชสซีใต้คานยาว รับที่เพลาหน้า-หลัง · จุดยึดต่อคานยาวกับรางแชสซีด้วยสปริงแนวดิ่ง
@@ -1638,7 +1869,9 @@ def build(spec: dict):
                     m.beam(B(ic, j), B(ic, j + 1), cs, rmat, "cyl", off=(0.0, 0.0, -(tf / 2 + cs.z_top)))
                 cyl_nodes = [B(ic, J(y)) for y in cyl_y]
         else:
-            cyl_nodes = [RN[J(y)][ic] if J(y) in jr else int(N[ic, J(y)]) for y in cyl_y]
+            # ไม่มีคานรับหัวกระบอก: ยกที่คานยาว หรือที่กระดูกพื้นตามยาว/คานขวางที่ผ่านจุดนั้น (ชุดยกแบบกรรไกรยึดกับคานรับชุดยก)
+            on_beam = lambda j_: ic in cm_i or any(i_ == ic for i_, _ in xsup) or any(jl == j_ and a_ <= ic <= b_ for jl, a_, b_ in rib_lines)
+            cyl_nodes = [RN[J(y)][ic] if J(y) in jr else (B(ic, J(y)) if on_beam(J(y)) else int(N[ic, J(y)])) for y in cyl_y]
         for n in cyl_nodes:
             m.fix(n, "z", "lift")
             labels[n] = "หัวกระบอก"
@@ -1707,11 +1940,30 @@ def build(spec: dict):
         ylines |= {J(-yi), J(yi)}
     if not stacked:
         ylines |= set(jr)
+    cells = None
+    if more or ribs:
+        # โครงพื้นไม่เป็นตารางเต็ม: ช่องแผ่นพื้นหาจากคานที่มีจริงรอบช่อง (รวมคานปิดหัว-ท้ายและหน้าโปร)
+        ysup = [(0, 0.0, L), (ny - 1, 0.0, L)]
+        if spine and spine.get("sec"):
+            ysup.append((J(0), 0.0, L))
+        if inner:
+            ysup += [(J(-yi), 0.0, L), (J(yi), 0.0, L)]
+        if not stacked:
+            ysup += [(j, rx0, rx1) for j in jr]
+        ysup += [(j, float(xs[a_]), float(xs[b_])) for j, a_, b_ in rib_lines]
+        ends = list(xsup)
+        ed = edge or {}
+        if 0 not in cm_i and (ed.get("front") or ed.get("sec") or (front and float(front.get("h", 0)) > 0)):
+            ends.append((0, y_full))
+        if nx - 1 not in cm_i and (ed.get("rear") or ed.get("sec")):
+            ends.append((nx - 1, y_full))
+        cells = _bay_cells(xs, ys, ends, ysup)
     meta = {"tow_ties": (tie_links if tow else []), "spec": s, "spec_nominal": s_nom, "test": test, "xs": xs, "ys": ys, "N": N, "floor_ids": floor_ids, "cm_i": cm_i,
             "jr": jr, "ir": (ir0, ir1), "RN": RN, "stacked": stacked, "patches": patches,
             "sup": sup_info, "side_ids": side_ids, "side_rows": side_rows, "zs": zs,
             "coupling": coupling, "hang_x": hang_x, "rail_beams": rail_beams,
             "hot": hot_nodes, "link_nodes": link_nodes, "weld_nodes": weld_nodes, "ylines": sorted(ylines), "tf": tf,
+            "cells": cells, "cm_mid": sorted(cm_mid), "cm_tip": sorted(cm_tip), "rib_lines": rib_lines,
             "floor_structural": floor_structural, "weld": weld, "shadow": len(shadow),
             "mount_k": mount_k, "chassis": chassis, "pallets_default": bool(pals) and not s.get("pallets"),
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
@@ -1818,7 +2070,8 @@ def _cases(m: Model, meta: dict):
     if kind == "dump":
         dl = float(s.get("df_lift", 1.2))
         lc = case("lift", "lift", f"เริ่มยกดั้มพ์ บรรทุกเต็มพิกัด (× {dl:g})", dl,
-                  "กระบะลอยจากเฟรมล่าง รับที่บานพับท้ายกับหัวกระบอก")
+                  "กระบะลอยจากเฟรมล่าง รับที่บานพับท้ายกับจุดยกของชุดยก (ชุดยกแบบกรรไกร/คานงัด: แรงยกแนวดิ่งที่จุดยก)"
+                  if (s.get("lift") or {}).get("type") == "scissor" else "กระบะลอยจากเฟรมล่าง รับที่บานพับท้ายกับหัวกระบอก")
         uniform(lc, pay, dl)
         lc = case("lift_rear", "lift", f"เริ่มยก ของกองค่อนท้าย (× {dl:g})", dl,
                   "น้ำหนักบรรทุกทั้งหมดอยู่บนครึ่งท้ายของพื้น")
@@ -1912,6 +2165,11 @@ def _link_zone(meta: dict, X: np.ndarray) -> np.ndarray:
     return zone
 
 
+def has_bays(meta: dict) -> bool:
+    """มีช่องแผ่นพื้นให้ตรวจ (ระหว่างคานขวางอย่างน้อยสองตัว หรือช่องที่หาจากคานจริงรอบช่อง)"""
+    return bool(meta["cells"]) if meta.get("cells") is not None else len(meta["cm_i"]) > 1
+
+
 def _floor_bays(meta: dict, wz: np.ndarray) -> list:
     """ช่องแผ่นพื้น = ระหว่างคานขวางคู่ถัดกัน × ระหว่างแนวรองรับตามยาว (ขอบพื้น คานกลาง คานยาวคู่ใน)
 
@@ -1919,12 +2177,14 @@ def _floor_bays(meta: dict, wz: np.ndarray) -> list:
     pl = rel − base = ส่วนที่แผ่นยุบเอง (ส่วนนี้เท่านั้นที่แรงดึงในระนาบแผ่นช่วยลด) · x = ยอดของ pl ÷ ความหนา"""
     xs, ys, cm_i, yl, t = meta["xs"], meta["ys"], meta["cm_i"], meta["ylines"], meta["tf"]
     out = []
-    for a, b in zip(cm_i, cm_i[1:]):
-        if b - a < 2:
-            continue
+    # โครงพื้นไม่เป็นตารางเต็ม (รุ่น 2.36): ช่องแผ่นหาไว้แล้วตอนสร้างโมเดลจากคานที่มีจริงรอบช่อง (meta["cells"])
+    cells = meta.get("cells")
+    if cells is None:
+        cells = [(a, b, j0, j1) for a, b in zip(cm_i, cm_i[1:]) if b - a >= 2 for j0, j1 in zip(yl, yl[1:])]
+    for a, b, j0, j1 in cells:
         f = ((xs[a:b + 1] - xs[a]) / (xs[b] - xs[a]))[:, None]
         rel = wz[a:b + 1] - (wz[a] * (1 - f) + wz[b] * f)
-        for j0, j1 in zip(yl, yl[1:]):
+        if True:
             r = rel[:, j0:j1 + 1]
             g = (ys[j0:j1 + 1] - ys[j0]) / (ys[j1] - ys[j0])
             base = r[:, [0]] * (1 - g) + r[:, [-1]] * g
@@ -2046,7 +2306,7 @@ def _point_allow(meta: dict, m: Model, r: dict, r0: dict, hot, lim: dict, gf: fl
     dw = (w1 - w0) / kg
     out = {"kg": kg, "a": p[3] - p[2], "b": p[5] - p[4]}
     allow, dead = {}, {}
-    if len(cm_i) > 1:
+    if has_bays(meta):
         # แผ่นยุบมาก: ระยะยุบไม่เป็นเส้นตรงกับน้ำหนัก — ซ้อนผลเชิงเส้นก่อน แล้วปรับด้วย plate_nl ทุกครั้งที่ลองน้ำหนัก
         def sag(w):
             b_ = _floor_nl(meta, w, mode=mode, stress=False)["sag"]
@@ -2066,7 +2326,7 @@ def _point_allow(meta: dict, m: Model, r: dict, r0: dict, hot, lim: dict, gf: fl
         def util(x, vb, wb, f):
             """เทียบเกณฑ์ที่น้ำหนัก × f (f = gf ขณะวิ่ง · 1 จอดนิ่ง) — แผ่นยุบมาก: คูณสัดส่วนความเค้นของช่องแผ่น"""
             v = (vb + x * dv) * f
-            if len(cm_i) > 1:
+            if has_bays(meta):
                 v = v * _floor_nl(meta, wb + x * dw, f, mode, nn=len(v))["S"]["judged"]
             return float(v.max()) / a
         dead["stress"] = util(0.0, v0, w0, 1.0)                 # จอดนิ่ง
@@ -2386,7 +2646,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     zone = _link_zone(meta, X)                       # รอบจุดต่อแข็งเกร็งบนแผ่นพื้น (A5)
     meta["link_zone"] = zone
     mode = plate_nl.judged_mode(s)
-    nl_on = len(cm_i) > 1 and meta["floor_structural"]
+    nl_on = has_bays(meta) and meta["floor_structural"]
     dead_nl: dict = {}
 
     def _dead(sup):
@@ -2524,19 +2784,21 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
                               f" ({plate_nl.MODE_LABEL['held']}–{plate_nl.MODE_LABEL['free']}"
                               f" · {f'ปรับเทียบแล้ว ตัดสินที่{plate_nl.MODE_LABEL[mode]} {bs[mode]:.1f} มม.' if mode in ('held', 'free') else 'ตัดสินที่ค่าบน'})"
                               f" · ค่าเชิงเส้น (ปลอดภัยไว้ก่อน) {bs['lin']:.1f} มม.")
-        if cm_i:                                       # คานขวาง: ปลายยื่น และกลางช่วงระหว่างคานยาว
-            a, b = jr
-            mid_rel = wz[cm_i][:, a:b + 1] - ((wz[cm_i][:, [a]] + wz[cm_i][:, [b]]) / 2)
+        # คานขวาง: กลางช่วงระหว่างคานยาว (ตัวที่พาดระหว่างคานยาว) และปลายตก (ตัวที่ยื่นเลยคานยาว — รวมคานยื่น รุ่น 2.36)
+        cmid, ctip = meta.get("cm_mid", cm_i), meta.get("cm_tip", cm_i)
+        a, b = jr
+        if cmid:
+            mid_rel = wz[cmid][:, a:b + 1] - ((wz[cmid][:, [a]] + wz[cmid][:, [b]]) / 2)
             k = np.unravel_index(np.abs(mid_rel).argmax(), mid_rel.shape)
             span = ys[b] - ys[a]
             add("cross", f"คานขวางแอ่นระหว่างคานยาว (ช่วง {span:.0f} มม.)", abs(mid_rel[k]),
-                span / lim["beam_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl", "cross_mid")
-            over = ys[a] - ys[0]
-            if over > 50:
-                tip = np.abs(np.c_[wz[cm_i][:, 0] - wz[cm_i][:, a], wz[cm_i][:, -1] - wz[cm_i][:, b]])
-                k = np.unravel_index(tip.argmax(), tip.shape)
-                add("cross", f"ปลายคานขวางตก (ยื่น {over:.0f} มม.)", tip[k],
-                    over / lim["cantilever_ratio"], "มม.", f"x={xs[cm_i[k[0]]]:.0f}", "defl", "cross_tip")
+                span / lim["beam_ratio"], "มม.", f"x={xs[cmid[k[0]]]:.0f}", "defl", "cross_mid")
+        over = ys[a] - ys[0]
+        if ctip and over > 50:
+            tip = np.abs(np.c_[wz[ctip][:, 0] - wz[ctip][:, a], wz[ctip][:, -1] - wz[ctip][:, b]])
+            k = np.unravel_index(tip.argmax(), tip.shape)
+            add("cross", f"ปลายคานขวางตก (ยื่น {over:.0f} มม.)", tip[k],
+                over / lim["cantilever_ratio"], "มม.", f"x={xs[ctip[k[0]]]:.0f}", "defl", "cross_tip")
         # คานยาว: เทียบเส้นตรงระหว่างจุดรองรับ
         ref_x = sorted({round(X[n, 0], 1) for n in sup["labels"]}) if sup["discrete"] else []
         tail_drop = tail_live = level_x = None
@@ -3122,10 +3384,15 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
     lift = s.get("lift") or {}
     if s["kind"] == "dump" and lift.get("cyl_cap_kg") and "lift" in by:
         ang = math.radians(float(lift.get("cyl_angle", 90)))
+        scissor = lift.get("type") == "scissor"
         for key in ("lift", "lift_rear"):
             c = by.get(key)
             rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก") if c else 0.0
-            if rz > 0:
+            if rz > 0 and scissor:
+                # ชุดยกแบบกรรไกร/คานงัด: เทียบแรงยกแนวดิ่งที่จุดยกกับพิกัดยกของชุดยก (ค่าจากผู้ผลิตชุดยก) — ไม่แปลงเป็นแรงกระบอก
+                _rule_row(rows, f"แรงยกที่จุดยกของชุดยก — {c['title']}", rz * c["factor"], float(lift["cyl_cap_kg"]), "กก.",
+                          note="เทียบกับพิกัดยกของชุดยกที่กรอกไว้ (แรงแนวดิ่งที่จุดยกตอนเริ่มยก)", key=f"cyl_{key}")
+            elif rz > 0:
                 _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang),
                           float(lift["cyl_cap_kg"]), "กก.",
                           note=f"กระบอกเอียง {float(lift.get('cyl_angle', 90)):g}° จากแนวนอนตอนเริ่มยก", key=f"cyl_{key}")

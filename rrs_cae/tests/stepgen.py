@@ -30,6 +30,15 @@ def hat(h, b, t, fl):
              (fl + b - t, t), (fl + t, t), (fl + t, h), (0, h), (0, h - t), (fl, h - t)]]
 
 
+def circle(r, cx=0.0, cy=0.0):
+    """วงกลมในหน้าตัด: ใช้เป็นขอบนอก (เพลากลม) หรือเป็นรูเจาะ (ใส่ต่อจากขอบนอก) — เขียนเป็นผิวทรงกระบอกจริงในไฟล์"""
+    return {"c": (float(cx), float(cy)), "r": float(r)}
+
+
+def pin(d):
+    return [circle(d / 2)]
+
+
 def flip(loops, h):
     """กลับรูปหน้าตัดบนลง (ตัวยูคว่ำ) — สะท้อนแล้วเรียงจุดย้อนกลับให้ขอบนอกยังเวียนทวนเข็ม"""
     return [[(x, h - y) for x, y in lp][::-1] for lp in loops]
@@ -107,11 +116,39 @@ class Writer:
             plane = self.add(f"PLANE('',#{self.axis(origin, normal, xdir)})")
             return self.add(f"ADVANCED_FACE('',({b}),#{plane},.T.)")
 
+        def cbound(c, z, outer):
+            """ขอบวงกลมเต็มวง: จุดยอดเดียว (เริ่ม = จบ) แบบที่โปรแกรม CAD ส่งออก"""
+            key = ("c", c["c"], c["r"], z)
+            if key not in edge:
+                p = (c["c"][0] + c["r"], c["c"][1], z)
+                ci = self.add(f"CIRCLE('',#{self.axis((c['c'][0], c['c'][1], z))},{c['r']:.6f})")
+                edge[key] = self.add(f"EDGE_CURVE('',#{v(p)},#{v(p)},#{ci},.T.)")
+            oe_ = self.add(f"ORIENTED_EDGE('',*,*,#{edge[key]},.T.)")
+            loop = self.add(f"EDGE_LOOP('',(#{oe_}))")
+            return self.add(f"{'FACE_OUTER_BOUND' if outer else 'FACE_BOUND'}('',#{loop},.T.)")
+
         faces = []
+        rounds = [(k, lp) for k, lp in enumerate(loops) if isinstance(lp, dict)]
+        loops = [lp for lp in loops if not isinstance(lp, dict)]
+        if rounds:
+            # ผิวปลายสองด้าน: ขอบหลายเหลี่ยม + วงกลม · ผิวทรงกระบอก: ขอบนอก = ผิวเพลา (ชี้ออก) รูเจาะ = ผิวกลับด้าน (.F.)
+            for z, nz in ((0.0, -1), (float(length), 1)):
+                bs = [bound(([(x, y, z) for x, y in lp][::-1] if nz < 0 else [(x, y, z) for x, y in lp]), i == 0)
+                      for i, lp in enumerate(loops)]
+                bs += [cbound(c, z, not loops and i == 0) for i, (_, c) in enumerate(rounds)]
+                o = (loops[0][0][0], loops[0][0][1], z) if loops else (rounds[0][1]["c"][0], rounds[0][1]["c"][1], z)
+                plane = self.add(f"PLANE('',#{self.axis(o, (0, 0, nz), (1, 0, 0))})")
+                faces.append(self.add(f"ADVANCED_FACE('',({','.join(f'#{b}' for b in bs)}),#{plane},.T.)"))
+            for i, (k, c) in enumerate(rounds):
+                solid_round = not loops and i == 0
+                cyl = self.add(f"CYLINDRICAL_SURFACE('',#{self.axis((c['c'][0], c['c'][1], 0.0))},{c['r']:.6f})")
+                bs = f"#{cbound(c, 0.0, True)},#{cbound(c, float(length), False)}"
+                faces.append(self.add(f"ADVANCED_FACE('',({bs}),#{cyl},.{'T' if solid_round else 'F'}.)"))
         lo = [[(x, y, 0.0) for x, y in lp] for lp in loops]
         hi = [[(x, y, float(length)) for x, y in lp] for lp in loops]
-        faces.append(face([r[::-1] for r in lo], lo[0][0], (0, 0, -1), (1, 0, 0)))
-        faces.append(face(hi, hi[0][0], (0, 0, 1), (1, 0, 0)))
+        if not rounds:
+            faces.append(face([r[::-1] for r in lo], lo[0][0], (0, 0, -1), (1, 0, 0)))
+            faces.append(face(hi, hi[0][0], (0, 0, 1), (1, 0, 0)))
         for k, lp in enumerate(loops):
             n = len(lp)
             for i in range(n):
@@ -189,7 +226,11 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
         yaw, tilt = s["turn"]
         parts = [(nm, lp, ln, _turn(o, yaw, tilt), _turn(zd, yaw, tilt), _turn(xd, yaw, tilt))
                  for nm, lp, ln, o, zd, xd in parts]
+    return _assembly(w, parts, "กระบะพื้นเรียบทดสอบ", names)
 
+
+def _assembly(w: Writer, parts: list, root: str, names: bool = True) -> bytes:
+    """เขียนชุดประกอบหนึ่งชั้นจากรายการชิ้น (ชื่อ, หน้าตัด, ยาว, จุดวาง, แกน z ของชิ้น, แกน x ของชิ้น)"""
     root_axes, kids = [w.axis()], []
     for i, (name, loops, length, origin, zdir, xdir) in enumerate(parts):
         nm = name if names else f"Part{i + 1}"
@@ -198,7 +239,7 @@ def flat_tray(spec: dict | None = None, names: bool = True) -> bytes:
         placed = w.axis(origin, zdir, xdir)
         root_axes.append(placed)
         kids.append((nm, pd, rep, local, placed))
-    root_pd, root_rep = w.product("กระบะพื้นเรียบทดสอบ" if names else "ASM1", root_axes, brep=False)
+    root_pd, root_rep = w.product(root if names else "ASM1", root_axes, brep=False)
     for nm, pd, rep, local, placed in kids:
         idt = w.add(f"ITEM_DEFINED_TRANSFORMATION('','',#{local},#{placed})")
         rr = w.add(f"(REPRESENTATION_RELATIONSHIP('','',#{rep},#{root_rep})"
@@ -240,6 +281,90 @@ def box_trailer(spec: dict | None = None, cab: dict | None = None) -> bytes:
     s["extra"] = list(s.get("extra", [])) + box_parts(spec, cab)
     s.setdefault("front_h", 0)
     return flat_tray(s)
+
+
+DUMP = {"L": 2600.0, "W": 1800.0, "floor_t": 3.0, "fold": 80.0, "lip": 30.0,
+        "rail": (100.0, 50.0, 4.0), "rail_spacing": 1000.0, "cross_x": [1000, 1700], "out_x": [450, 950, 1450, 2000],
+        "out": (80.0, 35.0, 2.5), "hoist_y": 220.0, "rib_y": 260.0, "rib": (35.0, 45.0, 2.5, 15.0),
+        "sub_x1": 2300.0, "hinge_x": 2250.0, "hinge_d": 52.0, "pin_x": 800.0, "pin_d": 44.0,
+        "side_h": 400.0, "side_t": 2.5, "side_x": (200.0, 2400.0)}
+
+
+def dump_body(spec: dict | None = None, names: bool = True) -> bytes:
+    """ไฟล์ STEP ของกระบะดั้มพ์สมมุติ (รุ่น 2.36) — เลียนโครงสร้างที่พบในแบบจริง โดยไม่ใช้ขนาดหรือชื่อชิ้นของลูกค้า
+
+    พื้น = แผ่นพับขอบสองซีก (ขอบนอกพับลงเป็นคานขอบในตัว) · คานยาวแนบใต้พื้น · คานขวางระหว่างคานยาว · คานยื่นรับขอบพื้น
+    กระดูกพื้นตามยาว (คานรับชุดยกช่วงหน้า + กระดูกเล็กช่วงท้าย) · เฟรมล่างใต้คานยาว · แผ่นหูบานพับมีรูสลัก · เพลาชุดยก
+    ฝาข้างเปิดได้ระหว่างเสา · ฝาท้าย · โครงหน้ากระบะกับแผงกันห้องโดยสารที่ยื่นเลยหน้าพื้น (ไม่มีแผ่นหน้าโปร)
+    แกนของแบบ: Y ชี้ขึ้น X ตามยาว หน้ากระบะอยู่ทาง +X · ผิวบนพื้นอยู่ที่ y = 0
+    """
+    s = {**DUMP, **(spec or {})}
+    L, W, tf, fd, lip = s["L"], s["W"], s["floor_t"], s["fold"], s["lip"]
+    rh, rb, rt = s["rail"]
+    ry = s["rail_spacing"] / 2
+    w = Writer()
+    ACROSS, ALONG, UP = ((0, 0, 1), (1, 0, 0)), ((1, 0, 0), (0, 0, -1)), ((0, 1, 0), (1, 0, 0))
+    ALONG_R = ((-1, 0, 0), (0, 0, 1))            # ตามยาว กลับด้าน (ซีกขวา): ยืดไปทาง −X เริ่มที่ X = L
+    xf = lambda x: L - x                         # ระยะจากหน้ากระบะ → พิกัด X ของแบบ
+    parts = []
+    hw_ = W / 2
+    pan = [[(0, -tf), (hw_ - tf, -tf), (hw_ - tf, -fd + tf), (hw_ - lip, -fd + tf), (hw_ - lip, -fd), (hw_, -fd), (hw_, 0), (0, 0)]]
+    parts.append(("แผ่นพื้นพับขอบ ซ้าย", pan, L, (0, 0, 0), *ALONG))          # ซีกนี้กินด้าน −Z
+    parts.append(("แผ่นพื้นพับขอบ ขวา", pan, L, (L, 0, 0), *ALONG_R))
+    if s.get("dup"):                             # ชิ้นคัดลอกซ้อนทับสนิท (พบในแบบจริง)
+        parts.append(("แผ่นพื้นพับขอบ ขวา", pan, L, (L, 0, 0), *ALONG_R))
+    yb = -tf                                     # ท้องแผ่นพื้น
+    for sg in (-1, 1):                           # คานยาวของกระบะ แนบใต้พื้น
+        parts.append(("คานยาวกระบะ", channel(rh, rb, rt), L, (0, yb - rh, sg * ry + rb / 2), *ALONG))
+        # เฟรมล่าง: ใต้คานยาว ห่างลงมา 10 มม. — ไม่ยกไปกับกระบะ
+        parts.append(("เฟรมล่าง คานยาว", channel(rh, rb, rt), s["sub_x1"], (xf(s["sub_x1"]), yb - rh - 10 - rh, sg * ry + rb / 2), *ALONG))
+    for x in (300, 1300, 2100):
+        parts.append(("เฟรมล่าง คานขวาง", box(80, 40, 3), 2 * ry - rb, (xf(x) - 20, yb - rh - 10 - 90, -ry + rb / 2), *ACROSS))
+    parts.append(("คานขวางหน้า", channel(rh, rb, rt), W - 8, (L - rb, yb - rh, -W / 2 + 4), *ACROSS))
+    parts.append(("คานขวางท้าย", channel(75, 40, 4), W - 8, (0, yb - 75, -W / 2 + 4), *ACROSS))
+    for x in s["cross_x"]:                       # คานขวางระหว่างคานยาว
+        parts.append(("คานขวางกลาง", channel(rh, rb, rt), 2 * ry - rb, (xf(x) - rb / 2, yb - rh, -ry + rb / 2), *ACROSS))
+    oh, ob, ot = s["out"]
+    for x in s["out_x"]:                         # คานยื่นจากคานยาวถึงขอบพับ
+        ln = hw_ - tf - (ry + rb / 2)
+        parts.append(("คานยื่น", channel(oh, ob, ot), ln, (xf(x) - ob / 2, yb - oh, ry + rb / 2), *ACROSS))
+        parts.append(("คานยื่น", channel(oh, ob, ot), ln, (xf(x) - ob / 2, yb - oh, -hw_ + tf), *ACROSS))
+    x1c, x2c = s["cross_x"][0], s["cross_x"][-1]
+    for sg in (-1, 1):                           # คานรับชุดยก: ช่วงหน้า ชนหน้าคานขวางตัวแรก
+        parts.append(("คานรับชุดยก", channel(rh, rb, rt), x1c - rb / 2, (xf(x1c - rb / 2), yb - rh, sg * s["hoist_y"] + rb / 2), *ALONG))
+    bh, bb, bt, bf = s["rib"]
+    for yv in (-s["rib_y"], 0.0, s["rib_y"]):    # กระดูกพื้นเล็ก: สองท่อนระหว่างคานขวาง
+        zc = yv + (bb + 2 * bf) / 2
+        for a, b in ((x1c + rb / 2, x2c - rb / 2), (x2c + rb / 2, L)):
+            parts.append(("กระดูกพื้น", hat(bh, bb, bt, bf), b - a, (xf(b), yb - bh, zc), *ALONG))
+    # หูบานพับ: แผ่น 9 มม. ประกบสองข้างของคานยาวแต่ละเส้น รูสลักอยู่ใต้ท้องคานยาว
+    hp = [[(0, 0), (150, 0), (150, 200), (0, 200)], circle(s["hinge_d"] / 2, 75, 50)]
+    for sg in (-1, 1):
+        for zz in (sg * ry + rb / 2, sg * ry - rb / 2 - 9):
+            parts.append(("หูบานพับ", hp, 9, (xf(s["hinge_x"]) - 75, yb - rh - 100, zz), *ACROSS))
+    # ชุดยก: เพลาตัวบน (ระดับคานยาว ปลายถึงคานรับชุดยก) · เพลาอีกตัวที่สั้นกว่า · เพลาฐานที่เฟรมล่าง
+    reach = s["hoist_y"] - rb / 2
+    parts.append(("เพลาชุดยก บน", pin(s["pin_d"]), 2 * reach, (xf(s["pin_x"]), yb - 40, -reach), *ACROSS))
+    parts.append(("เพลาชุดยก หน้า", pin(50), 280, (xf(380), yb - 42, -140), *ACROSS))
+    parts.append(("เพลาชุดยก ฐาน", pin(40), 360, (xf(980), yb - rh - 60, -180), *ACROSS))
+    parts.append(("แขนชุดยก", rect(500, 60), 12, (xf(900), yb - rh - 70, -6), *ACROSS))
+    # ฝาข้างเปิดได้ (สั้นกว่าพื้น อยู่ระหว่างเสา) · เสา · ฝาท้าย
+    sx0, sx1 = s["side_x"]
+    for zz in (W / 2 - s["side_t"], -W / 2):
+        parts.append(("ฝาข้าง", rect(sx1 - sx0, s["side_h"]), s["side_t"], (xf(sx1), 0, zz), *ACROSS))
+    for x in (sx0 - 60, sx1 + 10):
+        for zz in (W / 2 - 50, -W / 2):
+            parts.append(("เสาฝา", box(50, 50, 2.3), s["side_h"] + 50, (xf(x) - 50, 0, zz + 50), *UP))
+    parts.append(("ฝาท้าย", rect(s["side_t"], s["side_h"]), W - 120, (0, 0, -W / 2 + 60), *ACROSS))
+    # หน้ากระบะ: โครงเหล็กกล่อง (ไม่มีแผ่นหน้าโปร) + แผงกันห้องโดยสารยื่นเลยหน้าพื้น 300 มม.
+    for zz in (W / 2 - 50, -W / 2):
+        parts.append(("เสาหน้า", box(50, 50, 2.3), 900, (L - 50, 0, zz + 50), *UP))
+        parts.append(("แผงกันห้องโดยสาร", box(40, 40, 2), 350, (L - 50, 860, zz + 45), *ALONG))
+    parts.append(("คานบนหน้า", box(50, 50, 2.3), W, (L - 50, 850, -W / 2), *ACROSS))
+    parts.append(("แผงกันห้องโดยสาร", box(40, 40, 2), W, (L + 260, 860, -W / 2), *ACROSS))
+    parts.append(("กล่องไฟท้าย", box(120, 200, 1.5), 300, (10, yb - 80 - 120, W / 2 - 320), *ACROSS))
+    parts.extend(s.get("extra", []))
+    return _assembly(w, parts, "กระบะดั้มพ์ทดสอบ", names)
 
 
 if __name__ == "__main__":
