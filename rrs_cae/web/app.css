@@ -378,13 +378,18 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .fea-bar input[type=range]{width:80px;padding:0;vertical-align:middle}
 .chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer}
 .chk input{width:auto}
-.fea-legend{position:absolute;left:10px;bottom:28px;background:color-mix(in srgb,var(--surface) 88%,transparent);
-  border:1px solid var(--line-2);border-radius:3px;padding:5px 8px;font-size:11px;min-width:150px}
+/* แผงใต้ภาพ: แถบสี (แคบ ไม่บังโมเดล) อยู่เหนือบรรทัดหมายเหตุ/วิธีใช้เมาส์ */
+.fea-under{position:absolute;left:10px;right:8px;bottom:5px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;pointer-events:none}
+.fea-legend{background:color-mix(in srgb,var(--surface) 88%,transparent);pointer-events:auto;
+  border:1px solid var(--line-2);border-radius:3px;padding:5px 8px;font-size:11px;min-width:150px;max-width:min(280px,100%)}
+.fea-legend:empty{display:none}
 .fea-legend .bar{height:10px;margin:4px 0 2px;border-radius:2px;
   background:linear-gradient(90deg,rgb(43,95,217),rgb(25,182,201),rgb(95,208,104),rgb(242,212,61),rgb(226,59,46))}
 .fea-legend .sc{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10.5px}
 .fea-legend small{color:var(--ink-2)}
-.fea-hint{position:absolute;right:8px;bottom:6px;font-size:10.5px;color:var(--vp-ink);opacity:.7;pointer-events:none}
+.fea-foot{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;width:100%;font-size:10.5px;color:var(--vp-ink)}
+.fea-note{flex:1 1 0;min-width:0;opacity:.8}
+.fea-hint{flex:0 1 auto;max-width:60%;margin-left:auto;text-align:right;opacity:.7}
 .fea-side h3{font-size:13px;margin:0 0 4px}
 .fea-tbl td,.fea-tbl th{padding:3px 8px;border-bottom:1px solid var(--line-2);text-align:left;vertical-align:top}
 .fea-tbl th{background:var(--surface-2);font-weight:600;font-size:12px;white-space:nowrap}
@@ -474,15 +479,22 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .fea-ans > :first-child{margin-top:0}
 .fea-ans .qa{margin-bottom:0}
 @container page (min-width:860px){
-  .fea-top{grid-template-columns:minmax(290px,36%) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:12px;align-items:start}
+  .fea-top{grid-template-columns:minmax(300px,28%) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:12px;align-items:start}
   .fea-top .fea-ans{grid-column:1;grid-row:1}
   .fea-top .fea-side{grid-column:1;grid-row:2}
   .fea-top .fea-view{grid-column:2;grid-row:1 / span 2;position:sticky;top:0;
-    min-height:0;height:var(--view-h,clamp(420px,calc(100cqh - 40px),820px))}
+    min-height:0;height:var(--view-h,clamp(420px,calc(100cqh - 40px),1200px))}
   .fea-top .fea-view canvas{min-height:150px;height:0}
   .fea-top .qa{grid-template-columns:1fr}
   .fea-top .fea-bar select{flex-basis:100%}
 }
+/* ขยายภาพเต็มจอ: ซ่อนส่วนอื่นของหน้าไว้ชั่วคราว ภาพเต็มพื้นที่เอกสาร (และเต็มจอเมื่อเบราว์เซอร์ยอม) */
+.doc-page:has(.fea-view.max){padding:0;overflow:hidden}
+.doc-page:has(.fea-view.max) > :not(.fea-top){display:none}
+.doc-page:has(.fea-view.max) .fea-top{display:block;margin:0}
+.doc-page:has(.fea-view.max) .fea-top > :not(.fea-view){display:none}
+.fea-top .fea-view.max{position:static;height:100cqh;min-height:0;border:0;border-radius:0}
+.fea-top .fea-view.max canvas{min-height:150px;height:0}
 
 /* ---- RRS FEA: คำตอบภาษาคน ผู้ช่วย และตัวเลือกภาพ ---- */
 .qa{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;margin:8px 0 4px}

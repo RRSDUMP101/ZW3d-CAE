@@ -3020,11 +3020,14 @@ const FEA = (() => {
     const lg = $("#feaLegend");
     if (lg) {
       const note = CM ? `ภาพจากไฟล์ ${esc(CM.file)}${F ? " · ชิ้นสีเทา = ไม่อยู่ในโมเดลคำนวณ (คิดเป็นน้ำหนัก)" : ""}${M.decor && M.decor.length && !v.hide.decor ? ` · เพลา แหนบ หูแหนบ โตงเตง${cadTyre ? "" : " ล้อ"} วาดตามตำแหน่งในฟอร์ม (ภาพประกอบ)` : ""}` : isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : mode === "none" && !playing ? `รูปจริงก่อนรับน้ำหนัก${M.decor && M.decor.length ? " · ล้อ เพลา แหนบ เป็นภาพประกอบ" : ""}` : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
-      lg.innerHTML = !F ? `<small>${CM ? "รูปทรงและสีตามแบบ" : "สีเหล็กตามชิ้นส่วน"} · ${note}</small>` : F.util
+      // แผงสีแคบ (ไม่บังโมเดล): หัวข้อ แถบสี สเกล และคำอธิบายสั้น · หมายเหตุยาวอยู่บรรทัดล่างสุดของภาพ
+      lg.innerHTML = !F ? `<small>${CM ? "รูปทรงและสีตามแบบ" : "สีเหล็กตามชิ้นส่วน"}</small>` : F.util
         ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>90</span><span>100 %+</span></div>
-           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ (ก้ำกึ่ง) · แดง = เกินเกณฑ์ออกแบบ (ยังไม่ถึงจุดคราก)<br>${note}</small>`
+           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ (ก้ำกึ่ง) · แดง = เกินเกณฑ์ออกแบบ (ยังไม่ถึงจุดคราก)</small>`
         : `<b>${F.title} (${F.unit})</b><div class="bar"></div>
-           <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 || F.disp ? 2 : 0)}</span><span>${f(F.max, F.max < 10 || F.disp ? 2 : 0)}</span></div><small>${F.disp ? "ยุบลงเทียบจุดรองรับ ไม่คูณตัวคูณแรงกระแทก · " : ""}${note}</small>`;
+           <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 || F.disp ? 2 : 0)}</span><span>${f(F.max, F.max < 10 || F.disp ? 2 : 0)}</span></div>${F.disp ? "<small>ยุบลงเทียบจุดรองรับ ไม่คูณตัวคูณแรงกระแทก</small>" : ""}`;
+      const nt = $("#feaNote");
+      if (nt) nt.innerHTML = note;
     }
     if (playing) redraw();
     else if (!balLg) { if ((draw.retry = (draw.retry || 0) + 1) <= 2) redraw(); }   // วาดครั้งแรกแผงคำอธิบายสียังว่าง: วาดอีกรอบให้ป้ายหลบแผง (ไม่เกิน 2 รอบ)
@@ -3377,7 +3380,7 @@ const FEA = (() => {
             — ใช้ตรวจสลักและแผ่นประกบเอง โปรแกรมไม่ตรวจให้</div>`; })() : ""}
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
-    const view = `<div class="fea-view">
+    const view = `<div class="fea-view${v.max ? " max" : ""}">
         <div class="fea-bar">
           <select data-fea-case title="กรณีโหลด"><option value="${ENV}" ${isEnv ? "selected" : ""}>ภาพรวมทุกกรณี — จุดที่ใกล้เกณฑ์มากสุด</option>
             ${r.cases.map(x => `<option value="${x.key}" ${!isEnv && x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
@@ -3387,6 +3390,7 @@ const FEA = (() => {
           ${cadHas() ? `<span class="seg" title="ภาพจากไฟล์ ZW3D = รูปทรงจริงทุกชิ้นในแบบ · โมเดลคำนวณ = โครงที่โปรแกรมใช้คำนวณ">${[[1, "แบบจาก ZW3D"], [0, "โมเดลคำนวณ"]].map(([k, l]) => `<button data-fea-cad="${k}" class="${cadOn() === !!k ? "on" : ""}">${l}</button>`).join("")}</span>` : ""}
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
+          <span class="seg" style="margin-left:auto"><button data-fea-max class="${v.max ? "on" : ""}" title="${v.max ? "กลับไปดูคำตอบคู่กับภาพ (กด Esc ก็ได้)" : "ขยายภาพให้เต็มจอ ซ่อนส่วนอื่นไว้ชั่วคราว · กด Esc เพื่อย่อกลับ"}">${v.max ? "ย่อกลับ" : "ขยายเต็มจอ"}</button></span>
         </div>
         <div class="fea-bar chips"><span>แสดงชิ้นส่วน:</span>${parts.map(pn => `<button class="chip ${v.hide[pn] ? "off" : ""}" data-fea-part="${pn}">${esc(GL[pn] || pn)}</button>`).join("")}${r.mesh && r.mesh.decor && r.mesh.decor.length ? `<button class="chip ${v.hide.decor ? "off" : ""}" data-fea-part="decor" title="ภาพประกอบ ไม่อยู่ในการคำนวณ">ล้อ/เพลา</button>` : ""}${cadOn() && st.cad.grp.includes("box") ? `<button class="chip ${v.hide.box ? "off" : ""}" data-fea-part="box" title="ตู้ในแบบ (ผนัง หลังคา ประตู เสา) แสดงแบบโปร่งให้เห็นโครงล่าง — ผนังข้างที่ติ๊กคิดเป็นโครงสร้างอยู่ในการคำนวณ ส่วนอื่นคิดเป็นน้ำหนักรอบขอบพื้น">ตู้</button>` : ""}${cadOn() ? `<button class="chip ${v.hide.cadother ? "off" : ""}" data-fea-part="cadother" title="ชิ้นในแบบที่ไม่ได้เป็นโครงสร้างในโมเดลคำนวณ คิดเป็นน้ำหนักอย่างเดียว">ชิ้นอื่นในแบบ</button>` : ""}
           ${r.balance ? `<button class="chip ${v.hide.bal ? "off" : ""}" data-fea-part="bal" title="ลูกศรและป้ายบนภาพ: จุดศูนย์ถ่วง แรงกดลูกบอล น้ำหนักลงชุดเพลา และตำแหน่งเพลาที่แนะนำ">น้ำหนัก / แรงกดลูกบอล</button>` : ""}
@@ -3394,8 +3398,9 @@ const FEA = (() => {
           <label class="chk" style="margin-left:auto"><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label></div>
         ${s.cad && r.cad_changed ? `<div class="warnbar cadnote">แก้แบบหลังนำเข้าแล้ว — ภาพจาก ZW3D ยังเป็นรูปเดิมในไฟล์ ${cadOn() ? "<b>ไม่รวมส่วนที่แก้ในโปรแกรม</b> · กด \"โมเดลคำนวณ\" เพื่อดูแบบที่ใช้ตัดสินผล" : "จึงแสดง <b>โมเดลคำนวณ</b> ซึ่งเป็นแบบที่ใช้ตัดสินผล"} · แก้ใน ZW3D แล้วนำเข้าไฟล์ใหม่เพื่อดูรูปทรงจริงของแบบที่แก้</div>`
           : s.cad && st.cadMiss === s.cad.id ? `<div class="warnbar cadnote">ไม่พบภาพแบบจาก ZW3D ในเครื่องนี้ จึงแสดงโมเดลคำนวณ — นำไฟล์ .stp เข้ามาใหม่ถ้าต้องการดูรูปทรงจริง</div>` : ""}
-        <canvas id="feaCanvas"></canvas><div class="fea-legend" id="feaLegend"></div><div class="probe" id="feaProbe" hidden></div>
-        <div class="fea-hint">ลากเพื่อหมุน · Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม · ชี้เพื่อดูค่า · สามเหลี่ยมเขียว = จุดรองรับ</div>
+        <canvas id="feaCanvas"></canvas><div class="probe" id="feaProbe" hidden></div>
+        <div class="fea-under"><div class="fea-legend" id="feaLegend"></div>
+          <div class="fea-foot"><span class="fea-note" id="feaNote"></span><span class="fea-hint">ลากเพื่อหมุน · Shift+ลากเพื่อเลื่อน · ล้อเมาส์ซูม · ชี้เพื่อดูค่า · สามเหลี่ยมเขียว = จุดรองรับ</span></div></div>
       </div>`;
     const over = `${c ? `<div class="pg-sec"><h3>ผลตรวจกรณี: ${esc(c.title)}</h3>${checksTable(c.checks)}</div>` : ""}
       ${r.rules.length ? `<div class="pg-sec"><h3>ข้อกำหนดน้ำหนัก</h3>${checksTable(r.rules)}</div>` : ""}
@@ -3688,9 +3693,29 @@ const FEA = (() => {
     if (ml) ml.onchange = () => { st.view.mesh = ml.checked; redraw(); };
     const am = $("[data-fea-amp]", pg);
     if (am) am.oninput = () => { st.view.amp = +am.value; redraw(); };
+    const mx = $("[data-fea-max]", pg);
+    if (mx) mx.onclick = () => viewMax(!st.view.max);
     const cv = $("#feaCanvas", pg);
     if (cv) { fitView(); wireCanvas(cv); redraw(); }
   }
+  // ขยายภาพเต็มจอ: ซ่อนส่วนอื่นของหน้าไว้ชั่วคราว และขอให้เบราว์เซอร์แสดงเต็มจอ — ถ้าเบราว์เซอร์ไม่ยอม ภาพยังเต็มพื้นที่เอกสาร
+  function viewMax(on) {
+    const pg = $("#docPage");
+    st.view.max = !!on;
+    try {
+      const q = on ? (pg && pg.requestFullscreen && !document.fullscreenElement ? pg.requestFullscreen() : null)
+        : (document.fullscreenElement && document.exitFullscreen ? document.exitFullscreen() : null);
+      if (q && q.catch) q.catch(() => { });
+    } catch (e) { /* ไม่มีโหมดเต็มจอ: ใช้พื้นที่เอกสาร */ }
+    renderDocs();
+  }
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && st.view.max) { st.view.max = false; renderDocs(); }   // กด Esc ออกจากเต็มจอ
+    else { fitView(); redraw(); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && st.view.max && !document.querySelector("dialog[open]")) viewMax(false);
+  });
   // ความสูงภาพ 3 มิติ = ที่ว่างใต้หัวหน้าเอกสารพอดี ให้เห็นทั้งภาพโดยไม่ต้องเลื่อน (จอกว้าง: ภาพอยู่ข้างคำตอบ)
   function fitView() {
     const pg = $("#docPage"), ft = pg && $(".fea-top", pg);
@@ -3698,7 +3723,7 @@ const FEA = (() => {
     // รุ่น 2.21: การ์ดสถานะงานอยู่เหนือภาพ ที่ว่างใต้การ์ดจึงเหลือน้อยจนภาพเตี้ยมาก — ถ้าเหลือไม่ถึง 480 px
     // ให้ภาพสูงเกือบเต็มหน้าต่างแทน (ภาพค้างอยู่บนจอขณะเลื่อน จึงเห็นเต็มเมื่อเลื่อนลงเล็กน้อย)
     const full = pg.clientHeight - 14, under = full - ft.offsetTop;
-    ft.style.setProperty("--view-h", Math.max(420, Math.min(820, under >= 480 ? under : full)) + "px");
+    ft.style.setProperty("--view-h", Math.max(420, Math.min(1200, under >= 480 ? under : full)) + "px");
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 

@@ -27,6 +27,16 @@ const [url, out, channel] = process.argv.slice(2);
   const r0 = await p.evaluate(() => ({ status: FEA.st.res.status, cases: FEA.st.res.cases.length, ball: FEA.st.res.rules.filter(q => String(q.key).startsWith('ball_')).map(q => q.label) }));
   ok('วิเคราะห์หางลากได้ผลในหน้าจอ · แถวแรงกดลูกบอลใช้ป้าย "ข้อกำหนดการลาก"', r0.cases > 0 && r0.ball.length === 3 && r0.ball.every(x => x === 'ข้อกำหนดการลาก'), r0);
   ok('ภาพโมเดล 3 มิติวาดขึ้น (ผืนภาพไม่ว่าง)', await p.evaluate(() => { const c = [...document.querySelectorAll('canvas')].find(x => x.width > 300 && x.offsetParent); if (!c) return false; const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const s = new Set(); for (let i = 0; i < g.length; i += 4 * 97) s.add(`${g[i]},${g[i + 1]},${g[i + 2]}`); return s.size > 8; }));
+  // รุ่น 2.33: ปุ่มขยายภาพเต็มจอ (ซ่อนส่วนอื่นของหน้า) และแถบสีแคบที่มุมล่างซ้าย
+  const vw = () => p.evaluate(() => { const q = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().width) : 0; };
+    return { max: !!document.querySelector('.fea-view.max'), view: q('.fea-view'), page: q('#docPage'), legend: q('#feaLegend'), ans: q('.fea-ans') }; });
+  const v0 = await vw();
+  await p.click('[data-fea-max]'); await p.waitForTimeout(1500);
+  const v1 = await vw();
+  await p.click('[data-fea-max]'); await p.waitForFunction(() => !document.fullscreenElement, null, { timeout: 15000 }).catch(() => { }); await p.waitForTimeout(1500);
+  const v2 = await vw();
+  ok('ปุ่ม "ขยายเต็มจอ" ขยายภาพ 3 มิติเต็มพื้นที่แล้วย่อกลับได้ · แถบสีกว้างไม่เกิน 300 px', !v0.max && v1.max && v1.view > v0.view + 100 && v1.view >= v1.page - 2 && v1.ans === 0
+    && !v2.max && Math.abs(v2.view - v0.view) <= 2 && v2.ans > 0 && v0.legend > 0 && v0.legend <= 300, JSON.stringify([v0, v1, v2]));
   await p.screenshot({ path: `${out}/2_trailer.png` });
   const b1 = await p.locator('.assist [data-fea="advs"]').innerText(), b2 = await p.locator('.assist [data-fea="advsb"]').innerText();
   ok('หางลาก: ผู้ช่วยความแข็งแรงมีสองปุ่ม "ย้ายชุดเพลาได้" และ "คงชุดเพลา"', b1.includes('ย้ายชุดเพลาได้') && b2.includes('คงชุดเพลา'), [b1, b2]);
