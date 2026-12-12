@@ -58,6 +58,11 @@ POLISH_RUNS = 12       # จำนวนรอบคำนวณสูงสุ�
 POLISH_TOL = 0.005     # ขั้นถอยให้พอดียอมให้รายการที่ไม่เกี่ยวข้องขยับได้ไม่เกินเท่านี้ (0.5 % ของเกณฑ์)
 TARGET = 0.90          # แก้ให้เหลือการใช้กำลังไม่เกินค่านี้ (ต่ำกว่า 0.90 = "ผ่าน" ไม่ใช่ "ก้ำกึ่ง")
 RHO = 7.85e-6          # กก./มม.³
+JOINT = ("tow", "joint")        # ทางแก้ "ยืดช่วงยึดคันลาก / เพิ่มแถวแผ่นประกบ" (รุ่น 2.32)
+JOINT_LABEL = "รอยต่อคันลากกับโครงบน"
+CLAMP_HALF = 75.0      # ครึ่งความยาวแผ่นประกบ: ปลายคันลากต้องเลยศูนย์แผ่นประกบอย่างน้อยเท่านี้
+CLAMP_SET_KG = 3.0     # น้ำหนักโดยประมาณของแผ่นประกบหนึ่งจุดยึด (แผ่นบน-ล่าง สองข้าง พร้อมสลักเกลียว)
+JOINT_MAX = 2          # ผู้ช่วยยืดช่วงยึดได้ไม่เกินกี่ครั้งต่อการแก้หนึ่งรอบ
 
 
 def stock_of(stock=None) -> dict:
@@ -1306,6 +1311,27 @@ def worklist(before: dict, after: dict) -> dict:
             add(label, "เปลี่ยนแผ่นเป็น", f"เหล็กแผ่นหนา {float(t1):g} มม. ขนาด {a:,.0f} × {b:,.0f} มม.", qty, a, where,
                 kg=qty * a * b * float(t1) * RHO, note=f"ของเดิมหนา {float(t0):g} มม.")
     moves = []
+    if after.get("tow") and before.get("tow") and after["tow"].get("lap_x") is not None:
+        j0, j1 = joint_state(before["tow"]), joint_state(after["tow"])
+        dl = j1["xa"] - j0["xa"]
+        tw = after["tow"]
+        if dl > 1:                                # โครงคันลากยาวขึ้น: แขนสองข้าง คานกลางคันลาก คานกลางโครงบน
+            span = f'ต่อจาก {j0["xa"]:,.0f} ถึง {j1["xa"]:,.0f} มม. จากหน้าตู้'
+            add(f"{JOINT_LABEL}: แขนคันลาก", "ยืดให้ยาวขึ้น (แนบใต้คานยาว)", tw["drawbar"], 2, dl, f"ซ้ายและขวา · {span}")
+            if tw.get("tongue"):
+                add(f"{JOINT_LABEL}: คานกลางคันลาก", "ยืดให้ยาวขึ้น", tw.get("tongue_sec") or tw["drawbar"], 1, dl, f"แนวกึ่งกลาง · {span}")
+                if tw.get("center"):
+                    add(f"{JOINT_LABEL}: คานกลางโครงบน", "ยืดให้ยาวขึ้น (ทับคานกลางคันลาก)", tw["center"], 1, dl, f"แนวกึ่งกลาง · {span}")
+            if tw.get("cross"):
+                moves.append(f'ย้ายคานขวางท้ายโครงคันลาก (คานรับปลายคันลาก) จาก {j0["xa"]:,.0f} ไปที่ {j1["xa"]:,.0f} มม. จากหน้าตู้')
+        new_cl = [v for v in j1["clamps"] if not any(abs(v - w) < 0.5 for w in j0["clamps"])]
+        spare = [float(v) for v in (before["tow"].get("clamp_spare") or [])]
+        for v in new_cl:
+            have = any(abs(v - w) < 0.5 for w in spare)
+            add(f"{JOINT_LABEL}: แผ่นประกบ", "ใช้แผ่นประกบที่มีในแบบอยู่แล้วเป็นจุดยึด" if have else "เพิ่มแผ่นประกบหนึ่งแถว",
+                "แผ่นประกบพร้อมสลักเกลียว ขนาดเท่าชุดเดิม", j1["per_row"], 0.0, f"ศูนย์แผ่นที่ {v:,.0f} มม. จากหน้าตู้ · บนแขนซ้าย-ขวา"
+                + (" และคานกลาง" if j1["per_row"] > 2 else ""), kg=0.0 if have else CLAMP_SET_KG * j1["per_row"],
+                note="ขนาดแผ่นและสลักเกลียวผู้ออกแบบกำหนดจากแรงที่จุดยึด โปรแกรมไม่ได้ตรวจ" + ("" if have else " · น้ำหนักเป็นค่าประมาณ"))
     if after.get("tow") and before.get("tow") and abs(float(after["tow"]["axle_x"]) - float(before["tow"]["axle_x"])) > 1:
         a, b = float(before["tow"]["axle_x"]), float(after["tow"]["axle_x"])
         moves.append(f'ย้ายศูนย์ชุดเพลาจาก {a:,.0f} เป็น {b:,.0f} มม. จากหน้าตู้ ({"ไปทางท้าย" if b > a else "ไปทางหน้า"} {abs(b - a):,.0f} มม.)')
@@ -1396,6 +1422,27 @@ def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None,
                  f'ตอนหางเปล่าและตอนบรรทุก ต้องได้ {float(ru.get("ball_min", body.BALL_MIN)):g}–{float(ru.get("ball_max", body.BALL_MAX)):g} % '
                  f'ของน้ำหนักรวม · วัดเส้นทแยงจากลูกบอลถึงปลายเพลาซ้ายและขวาให้เท่ากัน (เพลาตั้งฉากแนวลาก)'
                  + (" · ตรวจรอยเชื่อมหูแหนบใหม่ให้เต็มตลอดแนว" if retro else ""))
+    elif key == JOINT:
+        j0, j1 = joint_state(start["tow"]), joint_state(cur["tow"])
+        new_cl = [v for v in j1["clamps"] if not any(abs(v - w) < 0.5 for w in j0["clamps"])]
+        spare = [float(v) for v in (start["tow"].get("clamp_spare") or [])]
+        parts = []
+        if j1["xa"] - j0["xa"] > 1:
+            parts.append(f'ยืดโครงคันลากส่วนที่แนบใต้คานยาวจาก {j0["xa"]:,.0f} เป็น {j1["xa"]:,.0f} มม. จากหน้าตู้ (ยาวขึ้น {j1["xa"] - j0["xa"]:,.0f} มม.)')
+        if new_cl:
+            parts.append(("ใช้แผ่นประกบที่มีในแบบอยู่แล้ว" if all(any(abs(v - w) < 0.5 for w in spare) for v in new_cl) else "เพิ่มแผ่นประกบ")
+                         + f' ที่ {" · ".join(f"{v:,.0f}" for v in new_cl)} มม. เป็นจุดยึดคันลากกับโครงบน')
+        what = " แล้ว".join(parts) or f'{change.get("how", "")} {change.get("to", "")}'.strip()
+        where = [f'เดิม: {joint_text(start["tow"])}', f'ใหม่: {joint_text(cur["tow"])}']
+        if j1["xa"] - j0["xa"] > 1:
+            where.append("ชิ้นที่ยาวขึ้น: แขนคันลากซ้าย-ขวา" + (" · คานกลางคันลาก" if cur["tow"].get("tongue") else "")
+                         + (" · คานกลางโครงบน" if cur["tow"].get("center") else "")
+                         + (" · คานขวางท้ายโครงคันลากย้ายไปอยู่ที่ปลายใหม่" if cur["tow"].get("cross") else ""))
+            ax, dx = float(cur["tow"].get("axle_x", 0)), float(cur["tow"].get("hanger_dx", 0))
+            where.append(f'ปลายใหม่ห่างหูแหนบหน้า {ax - dx - j1["xa"]:,.0f} มม. — ตรวจว่าไม่ชนหูแหนบ บังโคลน และอุปกรณ์ใต้พื้น')
+        where.append("ช่วงยึดยาวขึ้น = คานงัดของแรงที่หัวลากยาวขึ้น แรงที่แต่ละจุดยึดและโมเมนต์ที่คานยาวรับตรงปลายรอยต่อจึงลดลง")
+        check = ("วัดจากขอบหน้าพื้นถึงศูนย์แผ่นประกบแต่ละแถวและถึงปลายคันลาก · ขันสลักเกลียวให้ผิวคันลากแนบท้องคานยาวตลอดช่วง "
+                 "· ขนาดแผ่นประกบและสลักเกลียวให้ผู้ออกแบบตรวจจากแรงที่จุดยึดในผลวิเคราะห์ (โปรแกรมไม่ได้ตรวจ)")
     elif key in PATH_LABEL:
         old, new = start[key[0]][key[1]], cur[key[0]][key[1]]
         qty, length, loc = _members(cur, key)
@@ -1476,10 +1523,25 @@ def explain(key, change: dict, start: dict, cur: dict, rows: list | None = None,
     return {"what": what, "where": where, "why": why, "check": check, "rows": rows or [], "kg": kg, "draw": draw}
 
 
+def joint_state(tow: dict) -> dict:
+    """รอยต่อคันลากกับโครงบนของแบบ: ปลายช่วงยึด ตำแหน่งแผ่นประกบ และจำนวนจุดยึดต่อแถว"""
+    cl = sorted(float(v) for v in (tow.get("clamp_x") or []))
+    return {"xa": float(tow.get("attach_x", 0)), "clamps": cl, "x0": max(float(tow.get("lap_x") or 0.0), 0.0),
+            "per_row": 2 + (1 if tow.get("tongue") and tow.get("center") else 0)}
+
+
+def joint_text(tow: dict) -> str:
+    j = joint_state(tow)
+    return (f'ยึดถึง {j["xa"]:,.0f} มม. จากหน้าตู้'
+            + (f' · แผ่นประกบที่ {" · ".join(f"{v:,.0f}" for v in j["clamps"])} มม.' if j["clamps"] else " (เชื่อมตลอดแนวที่แนบ)"))
+
+
 def _rows_for(key, work: dict | None) -> list:
     """แถวในรายการตัดเหล็กที่เป็นของทางแก้ข้อนี้"""
     if not work:
         return []
+    if key == JOINT:
+        return [r for r in work["rows"] if r["part"].startswith(JOINT_LABEL)]
     if key == ("cross", "x"):
         return [r for r in work["rows"] if r["part"] == "คานขวาง/กระดูกรองพื้น" and "คานขวาง" in r["action"]]
     if key in PATH_LABEL:
@@ -1875,6 +1937,65 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                  "why": f'แรงกดลูกบอล {k["value"]:.1f} % ให้อยู่ในช่วง {rng["pmin"]:g}–{rng["pmax"]:g} %', "apply": apply, "kg": 0.0,
                  "id": (("tow", "axle_x"), a)}]
 
+    def joint_moves(k, why):
+        """หางลากที่แขนคันลากแนบใต้คานยาว: จุดวิกฤตอยู่ตรงรอยต่อคันลากกับโครงบน → ยืดช่วงยึด / เพิ่มแถวแผ่นประกบ (รุ่น 2.32)
+        ใช้แผ่นประกบที่อ่านเจอในแบบแต่ยังไม่นับก่อน · ทุกทางต้องผ่านการคำนวณยืนยันเหมือนทางแก้อื่น"""
+        tw = cur.get("tow") or {}
+        if cur["kind"] != "trailer" or tw.get("lap_x") is None or k["part"] not in ("rail", "drawbar") or state["weight"]:
+            return []
+        j, j_start = joint_state(tw), joint_state(start["tow"])
+        xa, cl, x0 = j["xa"], j["clamps"], j["x0"]
+        x_at = _xy(k.get("where", ""))[0]
+        if xa <= 1 or not (x0 - 1 <= x_at <= xa + 400):
+            return []
+        done_n = len([v for v in cl if v not in j_start["clamps"]]) if cl else round((xa - j_start["xa"]) / 300)
+        if done_n >= JOINT_MAX:
+            return []
+        dx = float(tw.get("hanger_dx", 0))
+        x_max = min(float(cur["L"]), float(tw["axle_x"]) - dx - 150.0)       # ไม่ยืดเข้าไปชนหูแหนบหน้า
+        up5 = lambda v: math.ceil(v / 5 - 1e-9) * 5.0
+        kg_m = _sec(tw["drawbar"]).A * RHO * 2
+        if tw.get("tongue"):
+            kg_m += _sec(tw.get("tongue_sec") or tw["drawbar"]).A * RHO + (_sec(tw["center"]).A * RHO if tw.get("center") else 0.0)
+        opts = []                                                             # (ปลายใหม่, แผ่นประกบใหม่, ใช้แผ่นที่มีอยู่, วิธี)
+        if cl:
+            spare = sorted(v for v in (tw.get("clamp_spare") or []) if v > cl[-1] + 100)
+            if spare:
+                opts.append((max(xa, up5(spare[0] + CLAMP_HALF)), spare[0], True))
+            else:
+                s_end = math.floor((xa - CLAMP_HALF) / 5) * 5.0
+                if s_end >= cl[-1] + 200:                                     # แขนเดิมยาวพอ: เพิ่มแถวที่ปลายแขน ไม่ต้องยืด
+                    opts.append((xa, s_end, False))
+                pitch = min(600.0, max(250.0, cl[-1] - (cl[-2] if len(cl) > 1 else x0)))
+                s_new = round((cl[-1] + pitch) / 5) * 5.0
+                if s_new > s_end + 100:
+                    opts.append((max(xa, up5(s_new + CLAMP_HALF)), s_new, False))
+        else:
+            opts += [(up5(xa + 300.0), None, False), (up5(xa + 600.0), None, False)]
+        out = []
+        for xa2, c_new, have in opts:
+            if xa2 > x_max + 0.5:
+                continue
+            cl2 = cl + [c_new] if c_new is not None else cl
+            add_kg = (xa2 - xa) * kg_m + (0.0 if have or c_new is None else CLAMP_SET_KG * j["per_row"])
+
+            def apply(s, xa2=xa2, cl2=cl2, c_new=c_new, have=have, add_kg=add_kg):
+                s["tow"]["attach_x"] = xa2
+                if cl2:
+                    s["tow"]["clamp_x"] = list(cl2)
+                if have:
+                    s["tow"]["clamp_spare"] = [v for v in s["tow"].get("clamp_spare", []) if abs(v - c_new) > 0.5]
+                    if not s["tow"]["clamp_spare"]:
+                        s["tow"].pop("clamp_spare")
+                elif c_new is not None:                                       # แผ่นประกบชุดใหม่ไม่อยู่ในโมเดล: นับเป็นน้ำหนัก
+                    s["extra_kg"] = round(float(s.get("extra_kg") or 0) + CLAMP_SET_KG * j["per_row"], 1)
+            trial_tow = {**tw, "attach_x": xa2, "clamp_x": cl2}
+            how = ("ยืดโครงคันลาก" if xa2 > xa + 1 else "") + ("และ" if xa2 > xa + 1 and c_new is not None else "") \
+                + (("ใช้แผ่นประกบที่มีในแบบเป็นจุดยึด" if have else "เพิ่มแผ่นประกบหนึ่งแถว") if c_new is not None else "")
+            out.append({"key": JOINT, "label": JOINT_LABEL, "from": joint_text(start["tow"]), "to": joint_text(trial_tow),
+                        "how": how, "why": why, "apply": apply, "kg": add_kg, "id": (JOINT, xa2, tuple(cl2))})
+        return out
+
     def moves_for(k):
         part = k["part"]
         why = f'{k["label"]}: {k["what"]} {k["util"] * 100:.0f} %'
@@ -1890,7 +2011,7 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             path = _beam_path(cur, part, k.get("where", ""))
             if path:
                 out += beam_moves(path, max(us, 1e-3) / tgt(), max(ud, 1e-3) / tgt(), why)
-        out = out[:3]
+        out = joint_moves(k, why) + out[:3]          # จุดวิกฤตอยู่ที่รอยต่อคันลาก: แก้ที่รอยต่อก่อนเพิ่มขนาดเหล็ก
         # ชิ้นข้างเคียงที่ช่วยรับแทน (ใช้เมื่อแก้ที่ชิ้นนั้นเองแล้วยังไม่พอ)
         need = k["util"] / tgt()
         for helper in HELPERS.get(part, []):

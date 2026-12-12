@@ -34,13 +34,15 @@ def _lines(ids, per=12):
 
 
 def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = True,
-           shell_print: tuple = (), shell_ids: dict | None = None) -> str:
+           shell_print: tuple = (), shell_ids: dict | None = None, open_springs: set | None = None) -> str:
     """ข้อความไฟล์ .inp ของกรณีโหลดหนึ่งกรณี (จุดรองรับและแรงของกรณีนั้น)
 
     quadratic=True ใช้เอลิเมนต์กำลังสอง S8R / B32R (เพิ่มจุดกึ่งกลางขอบ) ซึ่งเป็นชนิดที่ CalculiX แนะนำ
     เอลิเมนต์เชิงเส้น S4 ของ CalculiX แข็งเกินจริงมากเมื่อ Mesh หยาบ
     shell_print = กลุ่มแผ่น (เช่น ("floor",)) ที่ให้ ccx พิมพ์ความเค้นที่จุดอินทิเกรตลงไฟล์ .dat (ใช้เทียบความเค้น)
     shell_ids = dict ที่จะเติม {เลขเอลิเมนต์ ccx: ลำดับแผ่นในโมเดล}
+    open_springs = ลำดับสปริงของผิวสัมผัสที่แยกออกในกรณีนี้ (รุ่น 2.32) — ไม่เขียนลงไฟล์ เพราะไม่ส่งแรง
+    ไม่ส่งมา = หาเองด้วยการแก้โมเดลกรณีนี้ (โมเดลที่ส่งให้ CalculiX เป็นเชิงเส้น ใช้สถานะผิวสัมผัสที่ RRS FEA หาได้)
     """
     lc = next((c for c in m.cases if c.name == case_name), None)
     if lc is None:
@@ -155,7 +157,11 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
 
     # สปริงที่ทำงานในชุดจุดรองรับของกรณีนี้ (2.12): แยกชุดตามชนิด องศาอิสระ และค่า k
     spr: dict[tuple, list] = {}
-    for node, dof, k, _sup, other in m.springs_for(lc.support):
+    if open_springs is None and m.contacts:
+        open_springs = solver.contact_open(m, case_name)
+    for i_sp, (node, dof, k, _sup, other) in enumerate(m.springs):
+        if (_sup is not None and _sup != lc.support) or (open_springs and i_sp in open_springs):
+            continue
         spr.setdefault((other is None, dof, k), []).append((node, other))
     for (ground, dof, k), items in spr.items():
         count += 1

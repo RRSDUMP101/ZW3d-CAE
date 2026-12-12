@@ -62,6 +62,9 @@ class Model:
         # สปริงแกนเดียว (node, dof, k, support, other): other=None ต่อพื้นดิน · other=จุดต่อ = ต่อระหว่างสองจุด
         # support=None ทำงานทุกชุดจุดรองรับ · ชื่อชุด = ทำงานเฉพาะกรณีโหลดที่ใช้ชุดนั้น (เช่น จุดยึดตอนวิ่ง ไม่ใช่ตอนยกดั้มพ์)
         self.springs: list[tuple] = []
+        # ผิวสัมผัสแยกได้ (รุ่น 2.32): ลำดับของสปริงสองจุดใน springs ที่รับแรงกดอย่างเดียว —
+        # ทำงานเมื่อ u ของ node − u ของ other ≥ 0 (สองผิวดันเข้าหากัน) · ถูกดึงแยก = ไม่ส่งแรง
+        self.contacts: set[int] = set()
         self.cases: list[LoadCase] = []
         self.extra_mass: list[tuple] = []         # (node, ตัน) มวลที่ไม่ใช่โครงสร้าง
 
@@ -122,6 +125,11 @@ class Model:
         if not k > 0:
             raise ValueError("ค่าความแข็งสปริงต้องมากกว่า 0")
         self.springs.append((int(node), DOF[dof], float(k), support, None if other is None else int(other)))
+
+    def contact(self, node: int, dof: str, k: float, other: int):
+        """ผิวสัมผัสแยกได้ระหว่างสองจุด: สปริง k ที่ทำงานเฉพาะตอนสองผิวดันเข้าหากัน (u ของ node − u ของ other ≥ 0 ตามแกน dof)"""
+        self.spring(node, dof, k, None, other)
+        self.contacts.add(len(self.springs) - 1)
 
     def springs_for(self, support: str) -> list[tuple]:
         """สปริงที่ทำงานในชุดจุดรองรับนี้"""

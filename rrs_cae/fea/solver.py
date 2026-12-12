@@ -367,6 +367,90 @@ def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     return U
 
 
+CONTACT_MAX_ITER = 60
+
+
+def _solve_contact(m: Model, asm_s: dict, X, fixed: np.ndarray, F: np.ndarray, cont: list) -> tuple:
+    """แก้ K u = F เมื่อมีผิวสัมผัสแยกได้ (สปริงรับแรงกดอย่างเดียว) — วนหาสถานะเปิด/ปิดของแต่ละผิวต่อกรณีโหลด (รุ่น 2.32)
+
+    แยกตัวประกอบครั้งเดียวที่สถานะ "ปิดทุกจุด" แล้วแก้เพิ่มหนึ่งคอลัมน์ต่อผิวสัมผัส (แรงคู่หนึ่งหน่วยที่ผิวนั้น)
+    การเปิดผิวชุด O = หักความแข็งของสปริงชุดนั้นออก ซึ่งได้คำตอบจากสมการขนาด |O| (สูตรของ Woodbury) ไม่ต้องแยกตัวประกอบใหม่:
+        u = u0 + V_O·y   โดย (1/k_O − G_OO)·y = d0_O ,  G = Bᵀ K⁻¹ B ,  d = Bᵀu = ระยะที่สองผิวเคลื่อนเข้าหากัน
+    เงื่อนไข: ผิวที่ปิดต้อง d ≥ 0 (กดกัน) · ผิวที่เปิดต้อง d ≤ 0 (แยกจากกัน ไม่ทะลุ)
+    คืน (U, แรงของสปริงที่เปิดซึ่งต้องหักออกจาก K·u, [สถานะต่อกรณี {ลำดับสปริง: ระยะแยก}])"""
+    ndof, ncase, nc = F.shape[0], F.shape[1], len(cont)
+    B = np.zeros((ndof, nc))
+    kk = np.zeros(nc)
+    for j, i in enumerate(cont):
+        node, dof, k, _sup, other = m.springs[i]
+        B[6 * node + dof, j], B[6 * other + dof, j], kk[j] = 1.0, -1.0, k
+    B[fixed] = 0.0
+    sol = _solve_block(asm_s, X, fixed, np.hstack([F, B]))
+    U0, V = sol[:, :ncase], sol[:, ncase:]
+    G = B.T @ V
+    G = 0.5 * (G + G.T)
+    D0 = B.T @ U0
+    U = U0.copy()
+    Rf_open = np.zeros_like(U0)
+    states = []
+    for c in range(ncase):
+        d0 = D0[:, c]
+        ftol = 1e-9 * max(float(np.abs(kk * d0).max()), float(np.abs(F[:, c]).max()), 1e-9)   # นิวตัน
+        open_ = np.zeros(nc, bool)
+        seen = set()
+        one_by_one = False
+        y = np.zeros(0)
+        for _it in range(CONTACT_MAX_ITER):
+            o = np.flatnonzero(open_)
+            if len(o):
+                A = np.diag(1.0 / kk[o]) - G[np.ix_(o, o)]
+                ev = np.linalg.eigvalsh(0.5 * (A + A.T))
+                if ev[0] <= 1e-10 * ev[-1]:                     # เปิดชุดนี้แล้วชิ้นส่วนลอย (ไม่มีอะไรยึดพอ)
+                    raise Unstable("โมเดลไม่มั่นคง: ผิวสัมผัสของรอยต่อคันลากแยกออกจนโครงคันลากไม่มีอะไรยึดพอ — เพิ่มแผ่นประกบ")
+                y = np.linalg.solve(A, d0[o])
+                d = d0 + G[:, o] @ y
+            else:
+                y, d = np.zeros(0), d0
+            bad_closed = (~open_) & (kk * d < -ftol)            # ปิดอยู่แต่ถูกดึง → ต้องเปิด
+            bad_open = open_ & (kk * d > ftol)                  # เปิดอยู่แต่ทะลุกัน → ต้องปิด
+            if not (bad_closed.any() or bad_open.any()):
+                break
+            key = open_.tobytes()
+            if key in seen:
+                one_by_one = True                               # วนกลับสถานะเดิม: เปลี่ยนทีละจุดที่ผิดมากที่สุด
+            seen.add(key)
+            if one_by_one:
+                viol = np.where(bad_closed | bad_open, np.abs(kk * d), 0.0)
+                j = int(viol.argmax())
+                open_[j] = not open_[j]
+            else:
+                open_ = (open_ | bad_closed) & ~bad_open
+        else:
+            raise Unstable("หาสถานะผิวสัมผัสของรอยต่อคันลากไม่ลงตัว — ตรวจตำแหน่งแผ่นประกบ")
+        o = np.flatnonzero(open_)
+        if len(o):
+            U[:, c] = U0[:, c] + V[:, o] @ y
+            Rf_open[:, c] = B[:, o] @ (kk[o] * d[o])
+        states.append({cont[j]: float(-d[j]) for j in o})
+    return U, Rf_open, states
+
+
+def _mark_contact(m: Model, lc, res: dict, cont: list, opened: dict) -> None:
+    """ผลของกรณีโหลด: ผิวสัมผัสที่แยกออกไม่ส่งแรง (แรงสปริง = 0) และบันทึกสถานะไว้ใช้รายงาน"""
+    pos = {}
+    k = 0
+    for i, sp in enumerate(m.springs):
+        if sp[3] is None or sp[3] == lc.support:
+            pos[i] = k
+            k += 1
+    for i in cont:
+        q = res["springs"][pos[i]]
+        q["contact"] = True
+        if i in opened:
+            q["force"], q["open"], q["gap"] = 0.0, True, opened[i]
+    res["contact"] = {"n": len(cont), "open": sorted(opened)}
+
+
 def solve(m: Model, progress=None) -> dict:
     """แก้ทุกกรณีโหลดของโมเดล คืน {ชื่อกรณี: ผล}
 
@@ -390,16 +474,35 @@ def solve(m: Model, progress=None) -> dict:
         loads = [_load_vector(m, asm, lc) for lc in cases]
         F = np.column_stack([f for f, _ in loads])
         asm_s = _with_springs(asm, m.springs_for(sup))
-        U = _solve_block(asm_s, X, fixed, F)
+        cont = [i for i in sorted(m.contacts) if m.springs[i][3] is None or m.springs[i][3] == sup]
+        opened: list[dict] = [{} for _ in cases]
+        if cont:
+            U, Rf_open, opened = _solve_contact(m, asm_s, X, fixed, F, cont)
+        else:
+            U = _solve_block(asm_s, X, fixed, F)
         Rf = np.zeros_like(U)                      # K·u ทั้งระบบ ใช้หาแรงปฏิกิริยา
         for k in range(U.shape[1]):
             Rf[:, k] = np.bincount(asm_s["rows"], weights=asm_s["vals"] * U[asm_s["cols"], k],
                                    minlength=ndof)
+        if cont:
+            Rf -= Rf_open                          # ผิวสัมผัสที่แยกออกไม่ส่งแรง
         for k, lc in enumerate(cases):
             out[lc.name] = _post(m, asm, lc, U[:, k], Rf[:, k] - F[:, k], fixed, F[:, k], loads[k][1])
+            if cont:
+                _mark_contact(m, lc, out[lc.name], cont, opened[k])
         if progress:
             progress(0.06 + 0.94 * (i_sup + 1) / len(by_support), 0.06 + 0.94 * min(1.0, (i_sup + 2) / len(by_support)))
     return out
+
+
+def contact_open(m: Model, case_name: str) -> set:
+    """ลำดับสปริงของผิวสัมผัสที่แยกออกในกรณีโหลดนี้ (ใช้ตอนส่งโมเดลให้ตัวแก้อื่นที่เป็นเชิงเส้น)"""
+    if not m.contacts:
+        return set()
+    import copy
+    one = copy.copy(m)
+    one.cases = [lc for lc in m.cases if lc.name == case_name]
+    return set(solve(one)[case_name]["contact"]["open"]) if one.cases else set()
 
 
 # ------------------------------------------------------------------ ถอดผล

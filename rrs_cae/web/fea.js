@@ -2493,7 +2493,7 @@ const FEA = (() => {
     } catch (e) { log(`เก็บภาพสำหรับรายงานไม่สำเร็จ (${e.message}) — รายงานฉบับนี้จะไม่มีภาพ`, "w"); }
   }
 
-  const PATH_GRP = { "floor.t": "floor", "floor.mat": "floor", "cross.sec": "cross", "cross.n": "cross", "cross.x": "cross",
+  const PATH_GRP = { "tow.joint": "drawbar", "floor.t": "floor", "floor.mat": "floor", "cross.sec": "cross", "cross.n": "cross", "cross.x": "cross",
     "rails.sec": "rail", "rails.spacing": "rail", "spine.sec": "spine", "edge.sec": "edge", "edge.front": "edge", "edge.rear": "edge",
     "inner.sec": "inner", "lower.sec": "lower", "lower.x": "lower", "sides.top": "top", "sides.post": "post", "sides.t": "side",
     "front.top": "top", "front.t": "front", "lift.cyl_sec": "cyl", "tow.drawbar": "drawbar", "tow.cross": "drawbar", "tow.cross_front": "drawbar", "tow.center": "drawbar", "tow.brace_sec": "drawbar", "tow.brace_x": "drawbar",
@@ -3367,7 +3367,14 @@ const FEA = (() => {
             เกจอ่านเฉพาะส่วนที่ของทำให้ยุบเพิ่ม ไม่รวมที่ยุบจากน้ำหนักตัวรถเอง · ตรงกับค่าโปรแกรมในตารางเทียบผลวัด ("เทียบพื้น/โครงวัดที่ไม่ขยับ")</small></td>
             <td class="num" data-fea-maxdz-live>${dzTxt(c.max_dz_live_range, c.max_dz_live, c.max_dz_mode, false)}</td></tr>` : ""}</tbody></table>
         ${c.trailer ? `<div class="${r.balance && c.factor === 1 && (c.trailer.ball_pct < r.balance.pmin || c.trailer.ball_pct > r.balance.pmax) ? "failbar" : "infobar"}">น้ำหนักรวม ${n0(c.trailer.gross_kg)} กก. · แรงกดลูกบอล <b>${n0(c.trailer.ball_kg)} กก. (${f(c.trailer.ball_pct, 1)} %)</b>${c.trailer.ball_kg < 0 ? " — หัวลากถูกยก" : ""} · ลงชุดเพลา ${n0(c.trailer.axle_kg)} กก.${r.balance ? ` <button class="btn sm ghost" data-bal-go>ดูรูปและวิธีแก้</button>` : ""}</div>` : ""}
-        ${c.trailer && c.trailer.joint && c.trailer.joint.bolted ? `<div class="cmd-note" data-tow-joint>แรงที่จุดยึดคันลากกับโครงบน (กก. · บวก = ถูกดึงแยก · ลบ = กดเข้าหากัน · รวมตัวคูณของกรณีนี้แล้ว): ${c.trailer.joint.rows.map(j => `x ${n0(j.x)} / y ${n0(j.y)}: <b>${j.kg > 0 ? "+" : ""}${n0(j.kg)}</b>`).join(" · ")} — ใช้ตรวจสลักและแผ่นประกบเอง โปรแกรมไม่ตรวจให้</div>` : ""}
+        ${c.trailer && c.trailer.joint && c.trailer.joint.bolted ? (() => {
+          const J = c.trailer.joint.rows, at = j => `x ${n0(j.x)} / y ${n0(j.y)}: <b>${j.kg > 0 ? "+" : ""}${n0(j.kg)}</b>`;
+          const cl = J.filter(j => j.kind !== "seat"), se = J.filter(j => j.kind === "seat"), op = se.filter(j => j.open).length;
+          const push = se.filter(j => !j.open && j.kg < -0.5).sort((a, b) => a.kg - b.kg);
+          return `<div class="cmd-note" data-tow-joint>แรงที่รอยต่อคันลากกับโครงบน (กก. · บวก = ถูกดึงแยก · ลบ = กดเข้าหากัน · รวมตัวคูณของกรณีนี้แล้ว)<br>
+            <b>แผ่นประกบ:</b> ${cl.map(at).join(" · ")}<br>
+            <b>ผิวสัมผัส</b> (รับแรงกดอย่างเดียว): ${push.length ? push.slice(0, 6).map(at).join(" · ") + (push.length > 6 ? ` · และอีก ${push.length - 6} จุด` : "") : "ไม่มีจุดที่กดกัน"}${se.length ? ` · แยกออก ${op} จาก ${se.length} จุด` : ""}
+            — ใช้ตรวจสลักและแผ่นประกบเอง โปรแกรมไม่ตรวจให้</div>`; })() : ""}
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     const view = `<div class="fea-view">

@@ -266,9 +266,17 @@ def _tow_extras(s: dict, xa: float) -> None:
     for k in ("cross_front", "center", "brace_sec"):
         if tw.get(k) in (None, ""):
             tw.pop(k, None)
-    for k in ("brace_x", "clamp_x", "brace_secs"):
+    for k in ("brace_x", "clamp_x", "brace_secs", "clamp_spare"):
         if not tw.get(k):
             tw.pop(k, None)
+    if "clamp_spare" in tw:
+        # แผ่นประกบที่อ่านเจอในแบบแต่ไม่ติดกับชิ้นของโครงคันลาก (รุ่น 2.32): ไม่อยู่ในโมเดล — ผู้ช่วยใช้เสนอ "ยืดคันลากให้ถึงแผ่นชุดนี้"
+        try:
+            tw["clamp_spare"] = sorted({float(v) for v in tw["clamp_spare"]} - {float(v) for v in (tw.get("clamp_x") or [])})
+        except (TypeError, ValueError):
+            tw["clamp_spare"] = []
+        if not tw["clamp_spare"]:
+            tw.pop("clamp_spare")
     end = float(lap) if lap is not None else xa                     # ปลายช่วงแขนเฉียง
     for key, label, lo, hi, hint in (
             ("brace_x", "ตำแหน่งค้ำระหว่างแขนคันลาก", xc + 10.0, end - 10.0, "ต้องอยู่ระหว่างหัวลากกับปลายช่วงแขนเฉียง"),
@@ -932,8 +940,7 @@ def _weld_nodes(s: dict, g: dict) -> set:
         if xa > 1:
             if tow.get("lap_x") is not None:
                 x0_ = max(float(tow["lap_x"]), 0.0)
-                cl_ = [float(v) for v in (tow.get("clamp_x") or []) if float(v) <= xa + 0.5]
-                pts += [(x, y) for x in (([x0_] + cl_) if cl_ else [x for x in xs if x0_ - 0.5 <= x <= xa + 0.5]) for y in (-ry, ry)]
+                pts += [(x, y) for x in xs if x0_ - 0.5 <= x <= xa + 0.5 for y in (-ry, ry)]      # แผ่นประกบและผิวสัมผัสตลอดช่วงที่แนบ
             else:
                 pts += [(0.0, ry * (0 - xc) / (xa - xc)), (0.0, -ry * (0 - xc) / (xa - xc))]
             if tow.get("tongue"):
@@ -1440,15 +1447,17 @@ def build(spec: dict):
         # มีแผ่นประกบ = ยึดด้วยสลักเกลียว: รับแรงที่ผิวสัมผัสจุดเริ่มแนบและที่แผ่นประกบแต่ละชุด ส่งแรงสามทิศ ไม่ส่งโมเมนต์
         clamps = sorted({float(v) for v in (tow.get("clamp_x") or []) if float(v) <= xa + 0.5}) if lap is not None else []
         bolted = bool(clamps)
-        tie_x = ([x0] + [v for v in clamps if v > x0 + 1]) if bolted else None
+        is_clamp = lambda x: any(abs(x - v) < 0.5 for v in clamps)
 
         def seat(x, y):
             """จุดที่คันลากยึดกับโครง: คานยาววางใต้คานขวาง (stacked) = ยึดที่ระดับคานยาว (ใต้ท้องคานยาว/คานขวางล่าง) ไม่ใช่ที่แผ่นพื้น"""
             n_ = m.find(x, y, zr) if stacked else None
             return n_ if n_ is not None else m.find(x, y, 0.0)
 
-        def tie(x, y):
-            top = seat(x, y)
+        def tie(x, y, top=None):
+            """ยึดคันลากกับโครงบนที่ (x, y) — ไม่มีแผ่นประกบ: ยึดแข็ง · มีแผ่นประกบ: ตรงแผ่นประกบยึดสามทิศ (ไม่ส่งโมเมนต์)
+            จุดอื่นของช่วงที่แนบเป็นผิวสัมผัส รับแรงกดแนวดิ่งอย่างเดียว แยกออกได้ ไม่คิดแรงเสียดทาน (รุ่น 2.32)"""
+            top = seat(x, y) if top is None else top
             if top is None:
                 return
             hot_nodes.append(top)
@@ -1459,9 +1468,13 @@ def build(spec: dict):
             na, nb = m.node_new(x, y, zi), m.node_new(x, y, zi)
             m.link(m.node(x, y, zd), na, dm)
             m.link(top, nb, dm)
-            for dof in ("x", "y", "z"):
-                m.spring(na, dof, TIE_K, None, nb)
-            tie_links.append(("bolt", na, float(x), float(y)))
+            if is_clamp(x):
+                for dof in ("x", "y", "z"):
+                    m.spring(na, dof, TIE_K, None, nb)
+                tie_links.append(("bolt", na, float(x), float(y)))
+            else:
+                m.contact(na, "z", TIE_K, nb)
+                tie_links.append(("seat", na, float(x), float(y)))
 
         def path(corners):
             """จุดต่อตามแนวชิ้น: ผ่านทุกมุม แบ่งช่วงยาวไม่เกิน 2 เท่าของ Mesh"""
@@ -1479,7 +1492,7 @@ def build(spec: dict):
                 # แขนหักมุม: วิ่งแนบใต้คานยาวถึงจุดยึดปลาย — ยึดกับคานยาวที่จุดตารางตั้งแต่จุดเริ่มแนบถึงแผ่นประกบตัวท้าย
                 run = sorted({x0, xa} | {float(x) for x in xs if x0 < x < xa})
                 st += [(x, sgn * ry) for x in run if x > lap + 1e-6]
-                ties = [(x, sgn * ry) for x in (tie_x if bolted else run) if x <= tie_end + 0.5]
+                ties = [(x, sgn * ry) for x in run if bolted or x <= tie_end + 0.5]
             else:
                 ties = ([(0.0, sgn * arm_y(0.0))] if xa > 1 else []) + [(xa, sgn * ry)]
             ids = [m.node(x, y, zd) for x, y in path(st)]
@@ -1512,18 +1525,21 @@ def build(spec: dict):
             # หน้าตัดคานกลางแยกจากแขนได้ (tongue_sec เช่น เหล็กกล่องวางนอน) · ผิวบนเสมอผิวบนแขนคันลาก (2.12)
             ts = sx.parse(tow.get("tongue_sec") or tow["drawbar"])
             t_off = (0.0, 0.0, ds.z_top - ts.z_top)
-            stations = sorted({xc, 0.0, xa, x0} | {bx for bx, _ in braces if bx < xa - 1}
+            # คานขวางล่างที่พาดทับคานกลางคันลาก (ไม่มีคานกลางโครงบน): เป็นผิวสัมผัสเมื่อยึดด้วยแผ่นประกบ
+            over = [float(lx) for lx in low if 0.5 < lx < xa - 0.5 and m.find(lx, 0.0, zr) is not None] if bolted and stacked and not center else []
+            stations = sorted({xc, 0.0, xa, x0} | {bx for bx, _ in braces if bx < xa - 1} | set(over)
                               | ({float(x) for x in xs if 0.0 < x < xa} if center else set()))
             ids = [m.node(x, 0.0, zd) for x, _ in path([(x, 0.0) for x in stations])]
             for a, b in zip(ids, ids[1:]):
                 if a != b:
                     m.beam(a, b, ts, dm, "drawbar", off=t_off)
             if center:                       # คานกลางคันลากแนบใต้คานกลางโครงบน: ยึดถึงแผ่นประกบตัวท้ายเหมือนแขน
-                for x in (tie_x if bolted else stations):
-                    if -0.5 <= x <= tie_end + 0.5:
+                for x in stations:
+                    if -0.5 <= x <= (xa if bolted else tie_end) + 0.5:
                         tie(x, 0.0)
             elif lap is not None:
-                tie(0.0, 0.0)
+                for x in [0.0] + over:
+                    tie(x, 0.0)
             else:
                 top = m.find(0.0, 0.0, 0.0)
                 if top is not None:
@@ -2733,58 +2749,71 @@ TIE_K = 1.0e6     # ความแข็งของจุดยึดด้ว
 def _tow_joint(meta: dict, r: dict) -> dict:
     """แรงแนวดิ่งที่จุดยึดโครงคันลากกับโครงบนในกรณีโหลดหนึ่ง (กก. รวมตัวคูณของกรณี) · บวก = ดึงแยก (สลักเกลียวรับ) ลบ = กดแนบ (ผิวสัมผัสรับ)
 
-    ยึดด้วยแผ่นประกบ ("bolt"): แรงจริงที่จุดนั้น · ยึดแข็งตลอดแนว ("link"): ตัวต่อส่งโมเมนต์ด้วย ค่าแรงดิ่งจึงไม่ใช่แรงที่สลักเกลียว — ไม่รายงาน
+    ยึดด้วยแผ่นประกบ: แถว kind "clamp" = แผ่นประกบ (รับได้ทั้งดึงและกด) · "seat" = ผิวสัมผัส (รับแรงกดอย่างเดียว open = แยกออก ไม่ส่งแรง)
+    ยึดแข็งตลอดแนว ("link"): ตัวต่อส่งโมเมนต์ด้วย ค่าแรงดิ่งจึงไม่ใช่แรงที่สลักเกลียว — ไม่รายงาน
     """
-    spz = {sp["node"]: sp["force"] for sp in r.get("springs") or [] if sp["other"] is not None and sp["dof"] == 2}
+    spz = {sp["node"]: sp for sp in r.get("springs") or [] if sp["other"] is not None and sp["dof"] == 2}
     bolted = any(k == "bolt" for k, *_ in meta["tow_ties"])
-    rows = [{"x": round(x), "y": round(y), "kg": float(spz.get(ref, 0.0)) / G * 1000}
-            for k, ref, x, y in meta["tow_ties"] if k == "bolt"]
+    rows = []
+    for k, ref, x, y in meta["tow_ties"]:
+        if k == "link":
+            continue
+        sp = spz.get(ref) or {}
+        rows.append({"x": round(x), "y": round(y), "kind": "clamp" if k == "bolt" else "seat",
+                     "kg": float(sp.get("force", 0.0)) / G * 1000, "open": bool(sp.get("open"))})
     return {"n": len(meta["tow_ties"]), "bolted": bolted, "rows": rows}
 
 
 def _tow_joint_summary(s: dict, cases: list) -> dict | None:
-    """สรุปรอยต่อโครงคันลากกับโครงบน: วิธียึด และแรงที่แผ่นประกบ/ผิวสัมผัสสูงสุดในกรณีที่ใช้ตัดสิน — ข้อมูลให้ผู้ออกแบบตรวจจุดยึดเอง"""
+    """สรุปรอยต่อโครงคันลากกับโครงบน: วิธียึด และแรงที่แผ่นประกบ/ผิวสัมผัสสูงสุดในกรณีที่ใช้ตัดสิน — ข้อมูลให้ผู้ออกแบบตรวจสลักเกลียวเอง"""
     rows = [(c, c["trailer"]["joint"]) for c in cases if (c.get("trailer") or {}).get("joint") and not c.get("advisory")]
     if not rows:
         return None
     tw = s["tow"]
-    x0, x1 = max(float(tw.get("lap_x") or 0.0), 0.0), tow_tie_end(tw)
+    x0, xa = max(float(tw.get("lap_x") or 0.0), 0.0), float(tw.get("attach_x", 0))
     n = rows[0][1]["n"]
     if not rows[0][1]["bolted"]:
-        text = (f"รอยต่อคันลากกับโครงบน: ยึดแข็งที่จุดตารางตั้งแต่ {x0:,.0f} ถึง {x1:,.0f} มม. จากหน้าตู้ ({n} จุด) "
+        text = (f"รอยต่อคันลากกับโครงบน: ยึดแข็งที่จุดตารางตั้งแต่ {x0:,.0f} ถึง {xa:,.0f} มม. จากหน้าตู้ ({n} จุด) "
                 f"ตลอดช่วงที่แขนแนบใต้คานยาว (เหมือนเชื่อมตลอดแนว) — โปรแกรมไม่ได้ตรวจรอยเชื่อม ผู้ออกแบบต้องตรวจเอง "
                 f"· ถ้าของจริงยึดด้วยแผ่นประกบ ให้กรอกตำแหน่งแผ่นประกบในฟอร์ม")
-        return {"x0": x0, "x1": x1, "clamp_x": [], "ties": n, "bolted": False, "text": text}
-    clamps = [float(v) for v in (tw.get("clamp_x") or []) if float(v) <= float(tw.get("attach_x", 0)) + 0.5]
-    at_clamp = lambda q: q["x"] > x0 + 1
-    best = {"clamp_pull": (0.0, None, None), "bear_push": (0.0, None, None), "bear_pull": (0.0, None, None), "clamp_sum": (0.0, None, None)}
+        return {"x0": x0, "x1": xa, "clamp_x": [], "ties": n, "bolted": False, "text": text}
+    clamps = [float(v) for v in (tw.get("clamp_x") or []) if float(v) <= xa + 0.5]
+    best = {"clamp_pull": (0.0, None, None), "clamp_push": (0.0, None, None), "bear_push": (0.0, None, None), "clamp_sum": (0.0, None, None)}
+    opened = (0, None)
 
     def keep(key, kg, q, c):
         if kg > best[key][0]:
             best[key] = (kg, q, c)
     for c, j in rows:
-        keep("clamp_sum", sum(max(q["kg"], 0.0) for q in j["rows"] if at_clamp(q)), None, c)
+        keep("clamp_sum", sum(max(q["kg"], 0.0) for q in j["rows"] if q["kind"] == "clamp"), None, c)
+        n_open = sum(1 for q in j["rows"] if q["open"])
+        if n_open > opened[0]:
+            opened = (n_open, c)
         for q in j["rows"]:
-            keep("clamp_pull" if at_clamp(q) else "bear_pull", q["kg"], q, c)
-            if not at_clamp(q):
+            if q["kind"] == "clamp":
+                keep("clamp_pull", q["kg"], q, c)
+                keep("clamp_push", -q["kg"], q, c)
+            else:
                 keep("bear_push", -q["kg"], q, c)
+    n_seat = sum(1 for q in rows[0][1]["rows"] if q["kind"] == "seat")
     where = lambda q: f"x={q['x']:,} y={q['y']:,}"
-    cp, bp, bl, cs = best["clamp_pull"], best["bear_push"], best["bear_pull"], best["clamp_sum"]
+    cp, cq, bp, cs = best["clamp_pull"], best["clamp_push"], best["bear_push"], best["clamp_sum"]
     text = (f"รอยต่อคันลากกับโครงบน: ยึดด้วยแผ่นประกบที่ {' · '.join(f'{v:,.0f}' for v in clamps)} มม. จากหน้าตู้ "
-            f"และรับแรงกดที่ผิวสัมผัสตรงจุดเริ่มแนบ ({x0:,.0f} มม.) — ส่งแรงที่จุดยึด ไม่ส่งโมเมนต์ ส่วนของคันลากที่เลยแผ่นประกบตัวท้ายไม่ยึด")
+            f"(ส่งแรงสามทิศ ไม่ส่งโมเมนต์) · ผิวที่แนบกันตั้งแต่ {x0:,.0f} ถึง {xa:,.0f} มม. ({n_seat} จุด) รับแรงกดอย่างเดียว "
+            f"ถูกดึงแล้วแยกออกไม่ส่งแรง และไม่คิดแรงเสียดทาน")
     if cp[1]:
         text += (f" · แรงดึงที่แผ่นประกบ: จุดที่มากที่สุด {cp[0]:,.0f} กก. ที่ {where(cp[1])} รวมทุกจุด {cs[0]:,.0f} กก. (กรณี {cp[2]['title']})")
     else:
         text += " · แผ่นประกบไม่ถูกดึงในกรณีที่ใช้ตัดสิน"
     if bp[1]:
         text += f" · แรงกดที่ผิวสัมผัส: จุดที่มากที่สุด {bp[0]:,.0f} กก. ที่ {where(bp[1])} (กรณี {bp[2]['title']})"
-    if bl[1] and bl[0] >= 1.0:
-        text += (f" · ที่จุดเริ่มแนบเกิดแรงดึง {bl[0]:,.0f} กก. ที่ {where(bl[1])} (กรณี {bl[2]['title']}) ซึ่งไม่มีแผ่นประกบรับ "
-                 f"— เกิดเมื่อหัวลากถูกกดลง (แรงกดลูกบอลติดลบ) ของจริงผิวสัมผัสจะแยกออกและแรงไปลงที่แผ่นประกบกับปลายคันลากแทน")
+    if opened[0]:
+        text += f" · ผิวสัมผัสแยกออกมากที่สุด {opened[0]} จาก {n_seat} จุด (กรณี {opened[1]['title']})"
     text += " — โปรแกรมไม่ได้ตรวจสลักเกลียว แผ่นประกบ และรอยเชื่อม ผู้ออกแบบต้องตรวจเอง"
     pick = lambda v: None if v[1] is None else {"kg": v[0], "x": v[1]["x"], "y": v[1]["y"], "case": v[2]["key"]}
-    return {"x0": x0, "x1": x1, "clamp_x": clamps, "ties": n, "bolted": True, "clamp_pull": pick(cp), "clamp_pull_sum_kg": cs[0],
-            "bear_push": pick(bp), "bear_pull": pick(bl) if bl[0] >= 1.0 else None, "text": text}
+    return {"x0": x0, "x1": xa, "clamp_x": clamps, "ties": n, "seats": n_seat, "bolted": True, "clamp_pull": pick(cp),
+            "clamp_pull_sum_kg": cs[0], "clamp_push": pick(cq), "bear_push": pick(bp), "bear_pull": None,
+            "seat_open": {"n": opened[0], "case": opened[1]["key"]} if opened[0] else None, "text": text}
 
 
 def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:

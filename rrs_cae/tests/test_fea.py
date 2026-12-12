@@ -2890,19 +2890,25 @@ for c_ in _r31e["cases"]:
 ok("แผ่นประกบ: แรงดิ่งที่จุดยึดทุกจุดรวมกัน = น้ำหนักโครงคันลาก − แรงที่ลูกบอลรับ ทุกกรณีโหลด (สมดุลของโครงคันลากทั้งชิ้น)",
    len(_e31) >= 5 and max(_e31) < 3.0, str([round(v_, 2) for v_ in _e31]))
 _c31 = next(c_ for c_ in _r31e["cases"] if c_["key"] == "uniform")
-_cl31 = sum(q_["kg"] for q_ in _c31["trailer"]["joint"]["rows"] if q_["x"] > 1)
+_q31 = _c31["trailer"]["joint"]["rows"]
+_cl31 = sum(q_["kg"] for q_ in _q31 if q_["kind"] == "clamp")
 _lev31 = _c31["trailer"]["ball_kg"] * 1556 / 300
-ok("แผ่นประกบ: หัวลากกดลูกบอล → แผ่นประกบถูกดึง ผิวสัมผัสจุดเริ่มแนบถูกกด และแรงดึงรวมใกล้ค่าคานงัด (แรงลูกบอล × ระยะหัวลาก ÷ ระยะแผ่นประกบ)",
-   _c31["trailer"]["ball_kg"] > 50 and all((q_["kg"] > 0) == (q_["x"] > 1) for q_ in _c31["trailer"]["joint"]["rows"])
-   and 0.75 * _lev31 < _cl31 < 1.05 * _lev31 and _j31["bolted"] and _j31["clamp_pull"]["x"] == 300 and _j31["bear_pull"] is None
+ok("แผ่นประกบ: หัวลากกดลูกบอล → แผ่นประกบถูกดึง ผิวสัมผัสหน้าแผ่นประกบถูกกด และแรงดึงรวมอยู่ในระดับค่าคานงัด (แรงลูกบอล × ระยะหัวลาก ÷ ระยะแผ่นประกบ)",
+   _c31["trailer"]["ball_kg"] > 50 and all(q_["kg"] > 0 for q_ in _q31 if q_["kind"] == "clamp")
+   and all(q_["kg"] <= 1e-6 for q_ in _q31 if q_["kind"] == "seat") and all(q_["kg"] < -1 for q_ in _q31 if q_["x"] == 0)
+   and 0.75 * _lev31 < _cl31 < 1.6 * _lev31 and _j31["bolted"] and _j31["clamp_pull"]["x"] == 300 and _j31["bear_pull"] is None
    and "ไม่ได้ตรวจสลักเกลียว" in _j31["text"], f"{_cl31:.0f} {_lev31:.0f}")
 _r31f = body.analyze(_tr31(**_BR31, cross_front="box 100x50x2.3", clamp_x=[300, 650]), detail=False, bounds=False)
 ok("แผ่นประกบสองชุด: แรงดึงที่แผ่นประกบจุดที่มากที่สุดลดลงจากชุดเดียว (คานงัดยาวขึ้น)",
-   _r31f["tow_joint"]["clamp_pull"]["kg"] < 0.7 * _j31["clamp_pull"]["kg"],
+   _r31f["tow_joint"]["clamp_pull"]["kg"] < 0.8 * _j31["clamp_pull"]["kg"],
    f'{_r31f["tow_joint"]["clamp_pull"]["kg"]:.0f} {_j31["clamp_pull"]["kg"]:.0f}')
 _r31g = body.analyze(_tr31(clamp_x=[300], axle_x=2540), detail=False, bounds=False)
-ok("แผ่นประกบ: แรงกดลูกบอลติดลบ → จุดเริ่มแนบถูกดึงทั้งที่ไม่มีแผ่นประกบ โปรแกรมบอกไว้ในสมมติฐาน",
-   _r31g["tow_joint"]["bear_pull"] is not None and "ไม่มีแผ่นประกบรับ" in _r31g["tow_joint"]["text"], _r31g["tow_joint"]["text"][-120:])
+_g31u = next(c_ for c_ in _r31g["cases"] if c_["key"] == "uniform")["trailer"]
+ok("แผ่นประกบ: แรงกดลูกบอลติดลบ → ผิวสัมผัสหน้าแผ่นประกบแยกออก (ไม่ส่งแรง) แรงดึงไปลงที่แผ่นประกบ ผิวหลังแผ่นประกบรับแรงกดแทน",
+   _g31u["ball_kg"] < 0 and all(q_["open"] and q_["kg"] == 0 for q_ in _g31u["joint"]["rows"] if q_["kind"] == "seat" and q_["x"] < 300)
+   and all(q_["kg"] > 50 for q_ in _g31u["joint"]["rows"] if q_["kind"] == "clamp")
+   and any(q_["kg"] < -50 for q_ in _g31u["joint"]["rows"] if q_["kind"] == "seat" and q_["x"] > 300)
+   and _r31g["tow_joint"]["bear_pull"] is None and "แยกออก" in _r31g["tow_joint"]["text"], _r31g["tow_joint"]["text"][-150:])
 _n31 = body.normalize(_tr31(brace_x=[-300, -1000], brace_secs=["box 50x50x2.3", "box 100x50x2.3"], cross_front="", center="", clamp_x=[]))["tow"]
 ok("ค่าที่กรอก: ตำแหน่งค้ำเรียงจากหัวลาก (ขนาดรายตัวเรียงตาม) · ไม่กรอกหน้าตัดค้ำ = ใช้หน้าตัดคันลาก · ช่องว่างไม่ถูกเก็บ",
    _n31["brace_x"] == [-1000.0, -300.0] and _n31["brace_secs"] == ["box 100x50x2.3", "box 50x50x2.3"] and _n31["brace_sec"] == _n31["drawbar"]
@@ -2952,7 +2958,8 @@ ok("นำเข้าแบบ: แผ่นประกบชุดที่�
    _w31.get("clamp_x") == [295] and any("แผ่นประกบที่ 900" in w_ and "ไม่นับเป็นจุดยึด" in w_ for w_ in _i31["warnings"]), str(_w31.get("clamp_x")))
 _a31 = body.analyze({**_i31["spec"], "mesh": 150}, detail=False, bounds=False)
 ok("นำเข้าแบบแล้ววิเคราะห์ได้ทันที: รอยต่อคันลากเป็นแบบแผ่นประกบตามที่อ่านจากแบบ",
-   _a31["tow_joint"]["bolted"] and _a31["tow_joint"]["clamp_x"] == [295.0] and _a31["tow_joint"]["ties"] == 6, str(_a31["tow_joint"]["ties"]))
+   _a31["tow_joint"]["bolted"] and _a31["tow_joint"]["clamp_x"] == [295.0] and _a31["tow_joint"]["seats"] >= 3
+   and sum(1 for q_ in _a31["cases"][0]["trailer"]["joint"]["rows"] if q_["kind"] == "clamp") == 3, str(_a31["tow_joint"]["ties"]))
 _k31 = recognize.recognize(step.read(stepgen.flat_tray({"extra": [q_ for q_ in _x31 if q_[0] not in ("ค้ำ", "คานกลางโครงบน")],
                                                         "front_h": 200, "mount_x": [0, 700, 1500, 2700]})))
 _g31 = lambda r_: next(g_["cad_kg"] for g_ in r_["info"]["mass"]["groups"] if g_["group"] == "drawbar")
@@ -2960,6 +2967,112 @@ ok("นำเข้าแบบ: ค้ำและคานกลางโค�
    abs(_i31["info"]["mass"]["loose_kg"] - _k31["info"]["mass"]["loose_kg"]) < 0.3 and 4.5 < _g31(_i31) - _g31(_k31) < 6.5
    and "brace_x" not in _k31["spec"]["tow"] and "center" not in _k31["spec"]["tow"],
    f'{_i31["info"]["mass"]["loose_kg"]} {_k31["info"]["mass"]["loose_kg"]} {_g31(_i31) - _g31(_k31):.2f}')
+
+print("\n[2.32] รอยต่อคันลาก: ผิวสัมผัสแยกได้ และผู้ช่วยยืดช่วงยึด/เพิ่มแถวแผ่นประกบ")
+import copy as _cp32                                   # noqa: E402
+# --- ตัวแก้: คานต่อเนื่องวางบนฐานสามจุด (ผิวสัมผัส) กดกลางช่วงแรก — ฐานที่สามจะถูกดึงถ้ายึดไว้ ของจริงคานลอยขึ้น
+#     เหลือคานช่วงเดียว: แรงที่ฐานสองจุดแรก = P/2 เท่ากัน ฐานที่สาม = 0
+_sb32 = sx.box(50, 50, 3)
+_m32 = Model()
+_n32 = [_m32.node(x_, 0, 0) for x_ in (0, 500, 1000, 1500, 2000)]
+for a_, b_ in zip(_n32, _n32[1:]):
+    _m32.beam(a_, b_, _sb32, ST, "g")
+_g32 = [_m32.node_new(x_, 0, 0) for x_ in (0, 1000, 2000)]
+for g_, b_ in zip(_g32, (_n32[0], _n32[2], _n32[4])):
+    _m32.fix(g_, "x y z rx ry rz", "s")
+    _m32.contact(g_, "z", 1.0e6, b_)                   # ฐานดันคานขึ้นได้อย่างเดียว
+_m32.fix(_n32[0], "x y rx", "s")
+_m32.fix(_n32[4], "y", "s")
+_lc32 = _m32.case("c", "s")
+_lc32.force(_n32[1], fz=-1000.0)
+_r32 = solver.solve(_m32)["c"]
+_f32 = [q_["force"] for q_ in _r32["springs"]]
+ok("ตัวแก้: ผิวสัมผัสที่ถูกดึงแยกออกไม่ส่งแรง — คานต่อเนื่องสามฐานกดกลางช่วงแรก เหลือรับสองฐานฐานละ P/2 ฐานที่สามลอย",
+   abs(_f32[0] + 500.0) < 0.5 and abs(_f32[1] + 500.0) < 0.5 and _f32[2] == 0.0 and _r32["springs"][2].get("open")
+   and _r32["springs"][2]["gap"] > 0 and _r32["contact"] == {"n": 3, "open": [2]}, str([round(v_, 2) for v_ in _f32]))
+_m32b = Model()
+_nb32 = [_m32b.node(x_, 0, 0) for x_ in (0, 500, 1000, 1500, 2000)]
+for a_, b_ in zip(_nb32, _nb32[1:]):
+    _m32b.beam(a_, b_, _sb32, ST, "g")
+_m32b.fix(_nb32[0], "x y z rx", "s")
+_m32b.fix(_nb32[2], "z", "s")
+_m32b.fix(_nb32[4], "y", "s")
+_lb32 = _m32b.case("c", "s")
+_lb32.force(_nb32[1], fz=-1000.0)
+_rb32 = solver.solve(_m32b)["c"]
+ok("ตัวแก้: ระยะเคลื่อนตรงกับคานช่วงเดียวที่ไม่มีฐานที่สาม (คลาดไม่เกิน 0.1 %)",
+   abs(_r32["u"][_n32[4], 2] - _rb32["u"][_nb32[4], 2]) < 1e-3 * abs(_rb32["u"][_nb32[4], 2])
+   and abs(_r32["u"][_n32[1], 2] - _rb32["u"][_nb32[1], 2]) < 2e-3 * abs(_rb32["u"][_nb32[1], 2]),
+   f'{_r32["u"][_n32[4], 2]:.4f} {_rb32["u"][_nb32[4], 2]:.4f}')
+_m32c = _cp32.deepcopy(_m32)
+_m32c.cases[0].force(_n32[3], fz=-3000.0)             # กดช่วงที่สองด้วย: ทุกฐานรับแรงกด = คำตอบเชิงเส้นเดิม
+_r32c = solver.solve(_m32c)["c"]
+ok("ตัวแก้: เมื่อทุกผิวถูกกด ผลเท่ากับการคำนวณเชิงเส้น (ไม่มีจุดใดแยก) และแรงรวมที่ฐาน = แรงที่กด",
+   _r32c["contact"]["open"] == [] and all(q_["force"] < 0 for q_ in _r32c["springs"])
+   and abs(sum(q_["force"] for q_ in _r32c["springs"]) + 4000.0) < 0.5, str([round(q_["force"], 1) for q_ in _r32c["springs"]]))
+# --- โมเดลหางลาก: สถานะผิวสัมผัสที่หาได้ต้องตรงกับการแก้สมการตรง ๆ หลังถอดสปริงของผิวที่แยก
+_s32 = _tr31(**_BR31, cross_front="box 100x50x2.3", clamp_x=[300])
+_mm32, _me32 = body.build(body.normalize(_cp32.deepcopy(_s32)))
+_rs32 = solver.solve(_mm32)
+_d32, _cv32 = 0.0, True
+for lc_ in _mm32.cases:
+    r_ = _rs32[lc_.name]
+    m2_ = _cp32.copy(_mm32)
+    m2_.springs = [sp_ for i_, sp_ in enumerate(_mm32.springs) if i_ not in r_["contact"]["open"]]
+    m2_.contacts, m2_.cases = set(), [lc_]
+    u2_ = solver.solve(m2_)[lc_.name]["u"]
+    _d32 = max(_d32, float(np.abs(r_["u"] - u2_).max() / np.abs(u2_).max()))
+    _cv32 = _cv32 and all(q_["force"] <= 1e-6 for q_ in r_["springs"] if q_.get("contact")) and all(q_["gap"] >= 0 for q_ in r_["springs"] if q_.get("open"))
+ok("หางลากยึดด้วยแผ่นประกบ: คำตอบของการวนหาผิวสัมผัสตรงกับการแก้สมการตรง ๆ ที่ถอดผิวที่แยกออก ทุกกรณีโหลด · ผิวที่ปิดรับแรงกด ผิวที่เปิดมีระยะแยก",
+   len(_mm32.contacts) >= 6 and _d32 < 1e-6 and _cv32 and any(_rs32[lc_.name]["contact"]["open"] for lc_ in _mm32.cases), f"{_d32:.1e} {len(_mm32.contacts)}")
+_r32e = body.analyze(_s32, detail=False, bounds=False)
+ok("หางลากยึดด้วยแผ่นประกบ: ผิวสัมผัสมีตลอดช่วงที่แนบ (ไม่ใช่เฉพาะจุดเริ่มแนบ) · สมมติฐานบอกว่ารับแรงกดอย่างเดียวและไม่คิดแรงเสียดทาน · โมเดลยังสมดุล",
+   _r32e["tow_joint"]["seats"] >= 6 and "รับแรงกดอย่างเดียว" in _r32e["tow_joint"]["text"] and "ไม่คิดแรงเสียดทาน" in _r32e["tow_joint"]["text"]
+   and max(c_["unbalance"] for c_ in _r32e["cases"]) < 0.02, str(_r32e["tow_joint"]["seats"]))
+def _nspr32(txt):
+    n_, on_ = 0, False
+    for ln_ in txt.split("\n"):
+        if ln_.startswith("*"):
+            on_ = ln_.startswith("*ELEMENT, TYPE=SPRING")
+        elif on_ and ln_.strip():
+            n_ += 1
+    return n_
+
+
+_all32 = sum(1 for sp_ in _mm32.springs if sp_[3] in (None, "tow"))
+_op32 = len(_rs32["uniform"]["contact"]["open"])
+ok("ส่งออก CalculiX: ผิวสัมผัสที่แยกออกในกรณีนั้นไม่ถูกเขียนเป็นสปริง (โมเดลที่ส่งออกเป็นเชิงเส้น ใช้สถานะที่ RRS FEA หาได้)",
+   _op32 > 0 and _nspr32(calculix.to_inp(_mm32, "uniform", "ct")) == _all32 - _op32
+   and _nspr32(calculix.to_inp(_mm32, "uniform", "ct", open_springs=set())) == _all32, f"{_all32} {_op32}")
+# --- ผู้ช่วย: จุดวิกฤตอยู่ที่รอยต่อ → ยืดช่วงยึด/เพิ่มแถวแผ่นประกบ ก่อนเพิ่มขนาดเหล็ก
+_sj32 = _tr31(**_BR31, cross_front="box 100x50x2.3", clamp_x=[300], attach_x=500)
+_aj32 = assist.advise(_sj32, focus="strength", ball="info")
+_cj32 = next((c_ for c_ in _aj32["changes"] if c_.get("path") == "tow.joint"), None)
+_tj32 = _aj32["spec"]["tow"]
+ok("ผู้ช่วย: คานยาวเกินตรงปลายรอยต่อคันลาก → เสนอยืดโครงคันลากและเพิ่มแผ่นประกบหนึ่งแถว พร้อมรายการเหล็กที่ต้องต่อและน้ำหนักแผ่นประกบ",
+   _cj32 is not None and float(_tj32["attach_x"]) > 500 and len(_tj32["clamp_x"]) == 2 and _tj32["clamp_x"][1] + 75 <= float(_tj32["attach_x"]) + 0.5
+   and any("แขนคันลาก" in r_["part"] and r_["qty"] == 2 and r_["len"] > 0 for r_ in _cj32["detail"]["rows"])
+   and any("แผ่นประกบ" in r_["part"] and r_["kg"] > 0 for r_ in _cj32["detail"]["rows"])
+   and float(_aj32["spec"]["extra_kg"]) > float(body.normalize(_cp32.deepcopy(_sj32))["extra_kg"])
+   and "ยืดโครงคันลาก" in _cj32["detail"]["what"] and "ไม่ได้ตรวจ" in _cj32["detail"]["check"], str(_cj32 and (_cj32["from"], _cj32["to"])))
+_u32 = lambda r_: _u30(r_, "rail")
+_rj0, _rj1 = body.analyze(_sj32, detail=False, bounds=False), body.analyze({**_cp32.deepcopy(_sj32), "tow": {**_sj32["tow"], "attach_x": _tj32["attach_x"], "clamp_x": _tj32["clamp_x"]}}, detail=False, bounds=False)
+ok("ยืดช่วงยึดและเพิ่มแถวแผ่นประกบอย่างเดียว (ไม่เปลี่ยนเหล็ก): ความเค้นคานยาวและแรงดึงสูงสุดที่แผ่นประกบลดลง",
+   _u32(_rj1) < 0.9 * _u32(_rj0) and _rj1["tow_joint"]["clamp_pull"]["kg"] < 0.9 * _rj0["tow_joint"]["clamp_pull"]["kg"],
+   f'{_u32(_rj0):.2f} {_u32(_rj1):.2f} {_rj0["tow_joint"]["clamp_pull"]["kg"]:.0f} {_rj1["tow_joint"]["clamp_pull"]["kg"]:.0f}')
+_sp32 = _cp32.deepcopy(_sj32)
+_sp32["tow"]["clamp_spare"] = [650]
+_ap32 = assist.advise(_sp32, focus="strength", ball="info")
+_cp32j = next((c_ for c_ in _ap32["changes"] if c_.get("path") == "tow.joint"), None)
+ok("ผู้ช่วย: มีแผ่นประกบในแบบที่ยังไม่นับเป็นจุดยึด → ยืดคันลากให้ถึงแผ่นชุดนั้นก่อน (ไม่เพิ่มน้ำหนักแผ่นประกบซ้ำ และไม่เหลือค้างในรายการที่ยังไม่นับ)",
+   _cp32j is not None and _ap32["spec"]["tow"]["clamp_x"] == [300.0, 650.0] and float(_ap32["spec"]["tow"]["attach_x"]) >= 725
+   and not _ap32["spec"]["tow"].get("clamp_spare") and float(_ap32["spec"]["extra_kg"]) == float(body.normalize(_cp32.deepcopy(_sp32))["extra_kg"])
+   and "ใช้แผ่นประกบที่มีในแบบอยู่แล้ว" in _cp32j["detail"]["what"], str(_ap32["spec"]["tow"].get("clamp_x")))
+ok("นำเข้าแบบ: แผ่นประกบชุดที่ไม่ติดกับโครงคันลากถูกเก็บไว้ให้ผู้ช่วยใช้ (ไม่นับเป็นจุดยึดในโมเดล)",
+   _i31["spec"]["tow"].get("clamp_spare") == [900] and body.normalize(_cp32.deepcopy(_i31["spec"]))["tow"].get("clamp_spare") == [900.0],
+   str(_i31["spec"]["tow"].get("clamp_spare")))
+_ak32 = assist.advise(_tr30(), focus="strength", ball="info")
+ok("ผู้ช่วย: หางลากแขนตรงแบบเดิม (ไม่ได้กรอกจุดเริ่มแนบ) ไม่มีทางแก้เรื่องรอยต่อ", not any(c_.get("path") == "tow.joint" for c_ in _ak32["changes"]))
 
 print("\n[2.20-3] การ์ดสถานะงาน: คำตอบเดียว ปุ่มไปต่อ ที่มาของเกณฑ์ และสิ่งที่โปรแกรมไม่ได้ตรวจ")
 import copy as _cp20                                  # noqa: E402

@@ -602,7 +602,8 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     for ext in ("inp", "dat", "frd", "sta", "cvg", "12d"):
         (work / f"{job}.{ext}").unlink(missing_ok=True)
     sids: dict = {}
-    (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job, shell_print=("floor",), shell_ids=sids),
+    (work / f"{job}.inp").write_text(calculix.to_inp(m, case, job, shell_print=("floor",), shell_ids=sids,
+                                                     open_springs=set((r.get("contact") or {}).get("open") or ())),
                                      encoding="ascii")
     t0 = time.time()
     say(50.0, f"CalculiX กำลังแก้โมเดลเดียวกัน ({len(m.xyz):,} จุด) — โปรแกรมภายนอก ไม่รายงานความคืบหน้าระหว่างทาง", 90.0)
