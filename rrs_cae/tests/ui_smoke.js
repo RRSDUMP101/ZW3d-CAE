@@ -37,6 +37,19 @@ const [url, out, channel] = process.argv.slice(2);
   const v2 = await vw();
   ok('ปุ่ม "ขยายเต็มจอ" ขยายภาพ 3 มิติเต็มพื้นที่แล้วย่อกลับได้ · แถบสีกว้างไม่เกิน 300 px', !v0.max && v1.max && v1.view > v0.view + 100 && v1.view >= v1.page - 2 && v1.ans === 0
     && !v2.max && Math.abs(v2.view - v0.view) <= 2 && v2.ans > 0 && v0.legend > 0 && v0.legend <= 300, JSON.stringify([v0, v1, v2]));
+  // รุ่น 2.34: จอเตี้ย (โน้ตบุ๊ก 1366×768) ภาพ 3 มิติอยู่ชิดขอบบนของหน้า เห็นทั้งภาพโดยไม่ต้องเลื่อน · จอสูงใช้การจัดหน้าเดิม
+  const lay = () => p.evaluate(() => { const pg = document.querySelector('#docPage').getBoundingClientRect(), vw = document.querySelector('.fea-view').getBoundingClientRect(), cv = document.querySelector('#feaCanvas').getBoundingClientRect();
+    return { side: !!document.querySelector('.fea-top.side'), inPage: vw.top >= pg.top - 1 && vw.bottom <= pg.bottom + 1, canvasH: Math.round(cv.height), chips: !!document.querySelector('.fea-bar.chips'), tog: !!document.querySelector('[data-fea-chips]') }; });
+  await p.setViewportSize({ width: 1366, height: 768 }); await p.waitForTimeout(1500);
+  const l1 = await lay();
+  if (l1.tog) { await p.click('[data-fea-chips]'); await p.waitForTimeout(800); }
+  const l2 = await lay();
+  if (l2.tog) { await p.click('[data-fea-chips]'); await p.waitForTimeout(800); }
+  await p.setViewportSize({ width: 1920, height: 1080 }); await p.waitForTimeout(1500);
+  const l3 = await lay();
+  await p.setViewportSize({ width: 1440, height: 1000 }); await p.waitForTimeout(1500);
+  ok('จอ 1366×768: ภาพ 3 มิติอยู่ในจอทั้งภาพ สูงอย่างน้อย 220 px รายการชิ้นส่วนพับไว้และกางได้ · จอ 1920×1080 ใช้การจัดหน้าเดิม',
+    l1.side && l1.inPage && l1.canvasH >= 220 && !l1.chips && l1.tog && l2.chips && !l3.side && l3.chips && !l3.tog, JSON.stringify([l1, l2, l3]));
   await p.screenshot({ path: `${out}/2_trailer.png` });
   const b1 = await p.locator('.assist [data-fea="advs"]').innerText(), b2 = await p.locator('.assist [data-fea="advsb"]').innerText();
   ok('หางลาก: ผู้ช่วยความแข็งแรงมีสองปุ่ม "ย้ายชุดเพลาได้" และ "คงชุดเพลา"', b1.includes('ย้ายชุดเพลาได้') && b2.includes('คงชุดเพลา'), [b1, b2]);
