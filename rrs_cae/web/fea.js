@@ -3381,9 +3381,9 @@ const FEA = (() => {
         ${c.point ? `<div class="${c.point.dead_over ? "warnbar" : "infobar"}">ของชิ้นเดียวบนพื้นที่ ${n0(c.point.a)} × ${n0(c.point.b)} มม. กลางช่องคาน: พื้นรับได้ไม่เกิน <b>${fl10(c.point.allow_static_kg)} กก.</b> ตอนจอดนิ่ง (${fl10(c.point.allow_kg)} กก. ขณะวิ่ง)${c.point.governs ? ` · ตัวจำกัด: จอดนิ่ง${govTxt(c.point.governs)} · ขณะวิ่ง${govTxt(c.point.governs_road || c.point.governs)}` : ""}${c.point.dead_over ? `<br><b>พื้นยุบหรือเค้นเกินเกณฑ์แม้ยังไม่มีของ</b> — ตัวเลขนี้คิดเฉพาะส่วนที่ของเพิ่มขึ้น ต้องแก้พื้นก่อน` : ""}</div>` : ""}
         ${c.advisory ? `<div class="warnbar">กรณีนี้แสดงเป็นข้อมูล ไม่ใช้ตัดสินแบบ</div>` : ""}`;
     // จอเตี้ย: ภาพ 3 มิติอยู่ชิดขอบบนของหน้า เคียงข้างหัวเรื่อง การ์ดสถานะ และคำตอบ (ดู sideLay) · แถวปุ่มชิ้นส่วนพับไว้ก่อน
-    const lay = v.side = sideLay(), fold = lay && !v.max && !v.chipsOpen, nHide = Object.keys(v.hide).filter(k => v.hide[k]).length;
+    const lay = v.side = sideLay(), lowH = lay === 2 && !v.max, fold = lowH && !v.chipsOpen, nHide = Object.keys(v.hide).filter(k => v.hide[k]).length;
     // จอเตี้ย: รายการชิ้นส่วนพับไว้ ปุ่มกาง ชิ้นที่เลือก และช่องเส้น Mesh ย้ายขึ้นไปอยู่แถวเครื่องมือ (ไม่เสียความสูงภาพอีกแถว)
-    const togBtn = lay && !v.max ? `<button class="chip tog" data-fea-chips title="${fold ? "กางรายการชิ้นส่วน เพื่อเลือกว่าจะแสดงหรือซ่อนชิ้นใดบนภาพ" : "พับรายการชิ้นส่วน ให้ภาพสูงขึ้น"}">${fold ? `เลือกชิ้นส่วนที่แสดง${nHide ? ` (ซ่อนอยู่ ${nHide})` : ""} ▸` : "▾ พับรายการ"}</button>` : "";
+    const togBtn = lowH ? `<button class="chip tog" data-fea-chips title="${fold ? "กางรายการชิ้นส่วน เพื่อเลือกว่าจะแสดงหรือซ่อนชิ้นใดบนภาพ" : "พับรายการชิ้นส่วน ให้ภาพสูงขึ้น"}">${fold ? `เลือกชิ้นส่วนที่แสดง${nHide ? ` (ซ่อนอยู่ ${nHide})` : ""} ▸` : "▾ พับรายการ"}</button>` : "";
     const pickBtn = v.pick && v.focus ? `<button class="chip pickon" data-fea-unpick title="เลิกเลือกชิ้น กลับไปดูทั้งคัน">✕ ${esc(v.pickLabel)} · แสดงทั้งหมด</button>` : "";
     const meshChk = right => `<label class="chk"${right ? ` style="margin-left:auto"` : ""}><input type="checkbox" data-fea-meshln ${v.mesh ? "checked" : ""}> เส้น Mesh</label>`;
     const view = `<div class="fea-view${v.max ? " max" : ""}">
@@ -3432,7 +3432,7 @@ const FEA = (() => {
         · แบบใหม่หรือผลก้ำกึ่งควรยืนยันด้วยการทดสอบบรรทุกจริง</p>`;
     // จอกว้างพอ: คำตอบ (ซ้าย) กับภาพ 3 มิติ (ขวา) อยู่บนจอพร้อมกัน ภาพค้างอยู่ขณะเลื่อนอ่านคำตอบ · จอแคบ: เรียงลงมาเป็นแถวเดียว
     const ans = `<div class="fea-ans">${pendHtml}${answersHtml(r)}</div>`, sideHtml = `<div class="fea-side">${side}</div>`;
-    return (lay ? `<div class="fea-top side"><div class="fea-left">${head}${impHtml()}${readyHtml(r)}${ans}${sideHtml}</div>${view}</div>`
+    return (lay ? `<div class="fea-top side" data-lay="${lay}"><div class="fea-left">${head}${impHtml()}${readyHtml(r)}${ans}${sideHtml}</div>${view}</div>`
       : head + impHtml() + readyHtml(r) + `<div class="fea-top">${ans}${view}${sideHtml}</div>`)
       + balHtml(r) + assistHtml(r) + stats + over;
   }
@@ -3728,24 +3728,31 @@ const FEA = (() => {
     if (e.key === "Escape" && st.view.max && !document.querySelector("dialog[open]")) viewMax(false);
   });
   // ความสูงภาพ 3 มิติ = ที่ว่างใต้หัวหน้าเอกสารพอดี ให้เห็นทั้งภาพโดยไม่ต้องเลื่อน (จอกว้าง: ภาพอยู่ข้างคำตอบ)
-  // จอเตี้ย (โน้ตบุ๊ก 1366×768 · 1600×900): ที่ว่างใต้หัวเรื่องและการ์ดสถานะเหลือน้อยจนเห็นภาพไม่ถึงครึ่ง —
-  // จัดหน้าเป็นสองคอลัมน์ตั้งแต่ขอบบน: ซ้าย = หัวเรื่อง การ์ดสถานะ คำตอบ · ขวา = ภาพ 3 มิติสูงเต็มหน้า เห็นทั้งภาพโดยไม่ต้องเลื่อน
-  // (ระหว่างตรวจค่าที่นำเข้าจากไฟล์ใช้การจัดหน้าปกติ เพราะตารางตรวจค่าต้องการความกว้างเต็มหน้า)
+  // หน้ากว้างพอ (รุ่น 2.35 ใช้กับทุกความสูงจอ · รุ่น 2.34 เริ่มที่จอเตี้ย): จัดหน้าเป็นสองคอลัมน์ตั้งแต่ขอบบน —
+  // ซ้าย = หัวเรื่อง การ์ดสถานะ คำตอบ · ขวา = ภาพ 3 มิติสูงเต็มหน้า เห็นทั้งภาพโดยไม่ต้องเลื่อนและค้างอยู่ขณะเลื่อนอ่าน
+  // (เดิมภาพเริ่มใต้หัวเรื่องและการ์ดสถานะ ความสูงที่เหลือจึงเป็นตัวจำกัดขนาดโมเดลบนทุกจอ)
+  // คืน 0 = จัดหน้าแบบเรียงลง (หน้าแคบ หรือระหว่างตรวจค่าที่นำเข้าจากไฟล์ ซึ่งตารางตรวจค่าต้องการความกว้างเต็มหน้า)
+  //     1 = สองคอลัมน์ · 2 = สองคอลัมน์บนจอเตี้ย (โน้ตบุ๊ก 1366×768 · 1600×900): พับรายการชิ้นส่วนไว้ด้วย
   function sideLay() {
-    if (st.view.max) return !!st.view.side;
+    if (st.view.max) return st.view.side || 0;
     const pg = $("#docPage");
-    return !!pg && !st.imp && pg.clientWidth - 28 >= 860 && pg.clientHeight > 0 && pg.clientHeight < 700;
+    if (!pg || st.imp || pg.clientWidth - 28 < 860 || pg.clientHeight <= 0) return 0;
+    return pg.clientHeight < 700 ? 2 : 1;
   }
   function fitView() {
     const pg = $("#docPage"), ft = pg && $(".fea-top", pg);
+    if (pg && !fitView.ro && window.ResizeObserver) {              // ช่องข้อความด้านล่างกาง/ย่อ หรือเข้า-ออกเต็มจอ: พื้นที่เอกสารเปลี่ยนโดยหน้าต่างไม่เปลี่ยนขนาด
+      fitView.ro = new ResizeObserver(() => { fitView(); redraw(); });
+      fitView.ro.observe(pg);
+    }
     if (!ft) return;
-    if (ft.classList.contains("side") !== sideLay()) {              // ขนาดหน้าต่างข้ามเกณฑ์: วาดหน้าใหม่ด้วยการจัดหน้าอีกแบบ
+    if (+(ft.dataset.lay || 0) !== sideLay()) {                    // ขนาดหน้าข้ามเกณฑ์: วาดหน้าใหม่ด้วยการจัดหน้าอีกแบบ
       if (!fitView.busy) { fitView.busy = true; try { renderDocs(); } finally { fitView.busy = false; } }
       return;
     }
-    if (ft.classList.contains("side")) { ft.style.setProperty("--view-h", Math.max(360, pg.clientHeight - 24) + "px"); return; }
-    // รุ่น 2.21: การ์ดสถานะงานอยู่เหนือภาพ ที่ว่างใต้การ์ดจึงเหลือน้อยจนภาพเตี้ยมาก — ถ้าเหลือไม่ถึง 480 px
-    // ให้ภาพสูงเกือบเต็มหน้าต่างแทน (ภาพค้างอยู่บนจอขณะเลื่อน จึงเห็นเต็มเมื่อเลื่อนลงเล็กน้อย)
+    if (ft.classList.contains("side")) { ft.style.setProperty("--view-h", Math.max(360, Math.min(1200, pg.clientHeight - 24)) + "px"); return; }
+    // หน้าแคบ/ระหว่างนำเข้า: ภาพอยู่ใต้หัวเรื่องและการ์ดสถานะ — ที่ว่างใต้การ์ดเหลือไม่ถึง 480 px ให้ภาพสูงเกือบเต็มหน้าต่างแทน
+    // (ภาพค้างอยู่บนจอขณะเลื่อน จึงเห็นเต็มเมื่อเลื่อนลงเล็กน้อย)
     const full = pg.clientHeight - 14, under = full - ft.offsetTop;
     ft.style.setProperty("--view-h", Math.max(420, Math.min(1200, under >= 480 ? under : full)) + "px");
   }

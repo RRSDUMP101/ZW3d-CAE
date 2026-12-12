@@ -488,8 +488,8 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
   .fea-top .qa{grid-template-columns:1fr}
   .fea-top .fea-bar select{flex-basis:100%}
 }
-/* จอเตี้ย (โน้ตบุ๊ก): ภาพ 3 มิติอยู่ชิดขอบบนของหน้า เคียงข้างหัวเรื่อง การ์ดสถานะ และคำตอบ — ภาพสูงเต็มหน้า ไม่ต้องเลื่อน */
-.fea-top.side{grid-template-columns:minmax(0,42%) minmax(0,1fr);grid-template-rows:auto;column-gap:12px;align-items:start;margin-top:0}
+/* หน้ากว้างพอ: ภาพ 3 มิติอยู่ชิดขอบบนของหน้า เคียงข้างหัวเรื่อง การ์ดสถานะ และคำตอบ — ภาพสูงเต็มหน้า ไม่ต้องเลื่อน */
+.fea-top.side{grid-template-columns:minmax(0,clamp(430px,36%,600px)) minmax(0,1fr);grid-template-rows:auto;column-gap:12px;align-items:start;margin-top:0}
 .fea-top.side > .fea-left{grid-column:1;grid-row:1;min-width:0}
 .fea-top.side > .fea-left > .fea-ans{margin-top:8px}
 .fea-top.side > .fea-left > .fea-side{margin-top:10px}
