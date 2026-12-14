@@ -597,6 +597,9 @@ def _model(ev: _Eval, p: dict, k: float) -> tuple[dict | None, str]:
         n_cyl = max(1, sum(1 for v in ev.labels.values() if v == CYL))
         # กระบอกหลายตัวต่อท่อน้ำมันเดียวกัน: แรงดันเท่ากัน แรงแต่ละตัว = แรงรวม ÷ จำนวนกระบอก (เกจวัดตัวเดียว)
         kgf = ev.reac_kg(CYL, k) / n_cyl / math.sin(ang)
+        hu = body.hoist_unit(s["lift"])
+        if hu:        # ชุดยกแบบกรรไกรที่กรอกตำแหน่งสลัก (2.38): แรงกระบอกจากกลไก ไม่ใช่แรงยกแนวดิ่ง ÷ sin มุม
+            kgf = ev.reac_kg(CYL, k) * hu["thrust"] / max(1, int(float(s["lift"].get("cyl_n") or 1)))
         v = kgf * G / 1000 / (math.pi / 4 * p["bore"] ** 2) * 10.0          # บาร์ (1 MPa = 10 บาร์)
     elif typ == "thickness":
         v = nominal_t(s, p["member"])

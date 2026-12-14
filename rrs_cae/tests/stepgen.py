@@ -287,7 +287,25 @@ DUMP = {"L": 2600.0, "W": 1800.0, "floor_t": 3.0, "fold": 80.0, "lip": 30.0,
         "rail": (100.0, 50.0, 4.0), "rail_spacing": 1000.0, "cross_x": [1000, 1700], "out_x": [450, 950, 1450, 2000],
         "out": (80.0, 35.0, 2.5), "hoist_y": 220.0, "rib_y": 260.0, "rib": (35.0, 45.0, 2.5, 15.0),
         "sub_x1": 2300.0, "hinge_x": 2250.0, "hinge_d": 52.0, "pin_x": 800.0, "pin_d": 44.0,
-        "side_h": 400.0, "side_t": 2.5, "side_x": (200.0, 2400.0)}
+        "side_h": 400.0, "side_t": 2.5, "side_x": (200.0, 2400.0),
+        # กลไกชุดยกแบบกรรไกร (ตัวเลือก scissor): (ระยะจากหน้า, ต่ำกว่าท้องพื้น) ของสลักหัวเข่า ปลายก้านกระบอก จุดหมุนบนเฟรมล่าง
+        "knee": (200.0, 150.0), "rod": (380.0, 42.0), "base": (980.0, 160.0), "top_d": 40.0}
+
+
+def _hull(pts):
+    """เปลือกนูนของจุด (เวียนทวนเข็ม) — ใช้ทำรูปแผ่นแขนชุดยกรอบรูสลัก"""
+    pts = sorted(set(pts))
+    cr = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in pts:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(pts):
+        while len(hi) >= 2 and cr(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return lo[:-1] + hi[:-1]
 
 
 def dump_body(spec: dict | None = None, names: bool = True) -> bytes:
@@ -348,7 +366,29 @@ def dump_body(spec: dict | None = None, names: bool = True) -> bytes:
         parts.append(("เพลาชุดยก บน", pin(s["pin_d"]), 2 * reach, (xf(s["pin_x"]), yb - 40, -reach), *ACROSS))
         parts.append(("เพลาชุดยก หน้า", pin(50), 280, (xf(380), yb - 42, -140), *ACROSS))
         parts.append(("เพลาชุดยก ฐาน", pin(40), 360, (xf(980), yb - rh - 60, -180), *ACROSS))
-        parts.append(("แขนชุดยก", rect(500, 60), 12, (xf(900), yb - rh - 70, -6), *ACROSS))
+        if not s.get("scissor"):
+            parts.append(("แขนชุดยก", rect(500, 60), 12, (xf(900), yb - rh - 70, -6), *ACROSS))
+    if s.get("scissor") and s.get("mech", True):
+        # กลไกชุดยกแบบกรรไกร (รุ่น 2.38): แขนบนแผ่นสามเหลี่ยม (รูหัวเข่า ปลายก้านกระบอก หูยก) สองแผ่น · หูจุดหมุนบนเฟรมล่าง
+        # · แขนล่าง (แผ่นยาว ไม่มีรูกลม) · กระบอกกลมวางเอียงจากจุดหมุนไปปลายก้าน · สลักหัวเข่า
+        pA = (xf(s["knee"][0]), yb - s["knee"][1])
+        pB = (xf(s["rod"][0]), yb - s["rod"][1])
+        pC = (xf(s["pin_x"]), yb - s["top_d"])
+        pD = (xf(s["base"][0]), yb - s["base"][1])
+        ox, oy = min(q[0] for q in (pA, pB, pC)) - 35, min(q[1] for q in (pA, pB, pC)) - 35
+        tri = [_hull([(q[0] - ox + dx, q[1] - oy + dy) for q in (pA, pB, pC) for dx in (-35, 35) for dy in (-35, 35)])]
+        tri += [circle(21, pA[0] - ox, pA[1] - oy), circle(26, pB[0] - ox, pB[1] - oy), circle(s["pin_d"] / 2 + 1, pC[0] - ox, pC[1] - oy)]
+        lug = [[(0, 0), (110, 0), (110, 90), (0, 90)], circle(21, 55, 45)]
+        for zz in (120, -130):
+            parts.append(("แขนบนชุดยก", tri, 10, (ox, oy, zz), *ACROSS))
+        for zz in (150, -162):
+            parts.append(("หูจุดหมุนชุดยก", lug, 12, (pD[0] - 55, pD[1] - 45, zz), *ACROSS))
+            parts.append(("แขนล่างชุดยก", rect(pA[0] - pD[0] - 90, 40), 10, (pD[0] + 45, pD[1] - 20, zz + (14 if zz > 0 else -12)), *ACROSS))
+        parts.append(("สลักหัวเข่า", pin(40), 300, (pA[0], pA[1], -150), *ACROSS))
+        ux, uy = pB[0] - pD[0], pB[1] - pD[1]
+        ul = (ux ** 2 + uy ** 2) ** 0.5
+        ux, uy = ux / ul, uy / ul
+        parts.append(("กระบอกชุดยก", pin(90), 0.72 * ul, (pD[0] + 0.14 * ul * ux, pD[1] + 0.14 * ul * uy, 0), (ux, uy, 0), (0, 0, 1)))
     if s.get("lugs"):
         # หูยกใต้พื้น (รุ่น 2.37): แผ่น 12 มม. เชื่อมแนบด้านในของคานรับชุดยกแต่ละเส้น รูร้อยเพลาจุดยก
         # + ปลอกเพลาบนแขนชุดยก (รูเท่ากัน แต่ไม่เกาะโครงกระบะ) ที่ตำแหน่งเพลาตัวหน้า — ต้องไม่ถูกอ่านเป็นหูยก

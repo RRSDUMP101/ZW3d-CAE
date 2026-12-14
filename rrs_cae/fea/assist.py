@@ -299,7 +299,7 @@ def answers(res: dict) -> list:
         "ไม่ยุบเกินเกณฑ์", "ยุบหรือโก่งเกินเกณฑ์ ต้องเพิ่มความแข็ง")
     if kind == "dump":
         lift = [k for k in judged if k["case"].startswith("lift") and k["kind"] == "stress"]
-        lift += [k for k in res["rules"] if "กระบอก" in k["what"]]
+        lift += [k for k in res["rules"] if "กระบอก" in k["what"] and k["status"] != "info"]
         add("lift", "ยกดั้มพ์ตอนบรรทุกเต็มได้ปลอดภัยไหม", lift,
             "ยกได้ โครงและกระบอกอยู่ในเกณฑ์", "ไม่ปลอดภัย โครงหรือกระบอกเกินกำลังตอนเริ่มยก")
     rules = [k for k in res["rules"] if k["status"] != "info" and "กระบอก" not in k["what"]]
@@ -315,7 +315,7 @@ def answers(res: dict) -> list:
         add("weight", "ติดตั้งบนรถแล้วน้ำหนักเกินพิกัดรถไหม", rules,
             "ไม่เกินพิกัดรถ", "เกินพิกัดรถ ต้องลดน้ำหนักบรรทุกหรือน้ำหนักกระบะ",
             none="ยังตอบไม่ได้ — กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่าในหัวข้อ \"รถที่ติดตั้ง\"")
-        info = next((k for k in res["rules"] if k["status"] == "info"), None)
+        info = next((k for k in res["rules"] if k["status"] == "info" and k.get("key") == "vehicle_payload"), None)
         if info and out[-1]["status"] != "info":
             out[-1]["detail"] += f' · รถรับน้ำหนักบรรทุกได้สูงสุด {info["value"]:,.0f} กก.'
     pt = by.get("point", {}).get("point")
@@ -599,10 +599,13 @@ def _asks(rules: list) -> list:
             cyl.append(a)
         else:
             out.append(a)
-    if cyl:
-        w = max(cyl, key=lambda a: a["value"])
-        out.append({**w, "key": "cyl", "case_key": w["key"], "what": "พิกัดแรงยกของกระบอก",
-                    "cases": [{"key": a["key"], "name": a["what"].split("—")[-1].strip(), "value": a["value"]} for a in cyl]})
+    # รุ่น 2.38: แรงกระบอกจากกลไกชุดยก (เทียบขนาดลูกสูบ × ความดัน) เป็นคนละพิกัดกับพิกัดยกของชุดยก — ไม่รวมเป็นข้อเดียวกัน
+    for name, what, grp in (("cyl", "พิกัดแรงยกของกระบอก", [a for a in cyl if not str(a["key"]).startswith("cyl_thrust_")]),
+                            ("cyl_thrust", "แรงที่กระบอกดันได้ (ขนาดลูกสูบ × ความดัน)", [a for a in cyl if str(a["key"]).startswith("cyl_thrust_")])):
+        if grp:
+            w = max(grp, key=lambda a: a["value"])
+            out.append({**w, "key": name, "case_key": w["key"], "what": what,
+                        "cases": [{"key": a["key"], "name": a["what"].split("—")[-1].strip(), "value": a["value"]} for a in grp]})
     for side in ("lower", "upper"):
         grp = ball.get(side)
         if not grp:
@@ -697,7 +700,8 @@ def _rule_devs(rules: list, models: dict, p: float) -> dict:
         if k["status"] == "info" or key not in models:
             continue
         v, lim, low = models[key](p), float(k["limit"]), k.get("lower")
-        ball, one = str(key).startswith("ball_"), ("cyl" if str(key).startswith("cyl_") else key)
+        ball = str(key).startswith("ball_")
+        one = "cyl_thrust" if str(key).startswith("cyl_thrust_") else ("cyl" if str(key).startswith("cyl_") else key)
         if low is not None and v < float(low) - 1e-9:
             name, d = ("ball_min" if ball else one), 100.0 * (float(low) - v) / max(abs(float(low)), 1e-9)
         elif lim and v > lim + (body.RULE_TOL_KG if k["unit"] != "%" else 1e-9):
@@ -2509,7 +2513,10 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
             seen.add((k["part"], k["what"]))
             note = None
             if k["part"] == "rule":
-                if "กระบอก" in k["what"]:
+                if str(k.get("key") or "").startswith("cyl_thrust_"):
+                    note = (f'{k["what"]}: เกินแรงที่กระบอกดันได้ {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกใหญ่ขึ้นหรือความดันสูงขึ้น '
+                            f'หรือปรับตำแหน่งสลักของกลไกชุดยกให้กระบอกตั้งชันขึ้นตอนเริ่มยก (เสริมเหล็กช่วยไม่ได้)')
+                elif "กระบอก" in k["what"]:
                     note = (f'{k["what"]}: เกินพิกัดกระบอก {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกที่พิกัดสูงขึ้น '
                             f'หรือเลื่อนหัวกระบอกไปทางหน้า (เสริมเหล็กช่วยไม่ได้)')
                 elif "ลูกบอล" in k["what"]:

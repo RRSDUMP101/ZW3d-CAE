@@ -214,7 +214,14 @@ def html(res: dict, meta: dict | None = None) -> str:
         if lf.get("type") == "scissor":
             rows.append(("ชุดยก", f'แบบกรรไกร/คานงัดใต้พื้น · บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · จุดยกที่ x = {_n(lf["cyl_x"])} มม. '
                                   f'· พิกัดยกของชุดยก {_n(lf.get("cyl_cap_kg"))} กก. (แรงแนวดิ่งที่จุดยก) '
-                                  f'· ไม่ได้ตรวจกลไกชุดยก กระบอก และสลักบานพับ'))
+                                  + ('· ไม่ได้ตรวจกลไกชุดยก กระบอก และสลักบานพับ' if not isinstance(lf.get("mech"), dict) else
+                                     f'· กลไก (x จากหน้า / ต่ำกว่าท้องพื้น มม.): จุดหมุนบนเฟรมล่าง {_n(lf["mech"].get("base_x"))}/{_n(lf["mech"].get("base_d"))} '
+                                     f'· หัวเข่า {_n(lf["mech"].get("knee_x"))}/{_n(lf["mech"].get("knee_d"))} '
+                                     f'· ปลายก้านกระบอก {_n(lf["mech"].get("rod_x"))}/{_n(lf["mech"].get("rod_d"))} '
+                                     f'· หูยก {_n(lf["cyl_x"])}/{_n(lf["mech"].get("top_d"))} · บานพับ {_n(lf["hinge_x"])}/{_n(lf["mech"].get("hinge_d"))} '
+                                     + (f'· กระบอก Ø{_n(lf.get("bore"))} มม. {int(float(lf.get("cyl_n") or 1))} ตัว ที่ {_n(lf.get("pressure"))} บาร์ '
+                                        if lf.get("bore") and lf.get("pressure") else '')
+                                     + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · ไม่ได้ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง และสลักบานพับ')))
         else:
             rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
                                   f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))

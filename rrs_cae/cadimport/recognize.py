@@ -1551,19 +1551,22 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
         spec["lift"] = lf = {**spec["lift"], "hinge_x": ri(L * 0.94), "cyl_x": ri(L * 0.375)}
         rx0, rx1 = (spec.get("rails") or {}).get("x0", 0), (spec.get("rails") or {}).get("x1", L)
         xm_of = lambda c: x_of({"lo": c, "hi": c})[0]
+        zm_of = lambda c: z_of({"lo": c, "hi": c})[0]
         # บานพับท้าย (รุ่น 2.36): รูสลักในแผ่นหูบานพับข้างคานยาว — ใช้รูใหญ่สุดของแต่ละแผ่น ต้องตรงกันอย่างน้อย 2 แผ่น
         hx = []
         for s in role("hinge"):
             hs = [h for h in _holes(s["raw"], ax_y) if h[1] >= 20]
             if hs:
                 c, dia = max(hs, key=lambda h: h[1])
-                hx.append((xm_of(c), dia))
+                hx.append((xm_of(c), dia, zm_of(c)))
         hx = [v for v in hx if sum(1 for q in hx if abs(q[0] - v[0]) <= 5) >= 2]
         got_h = got_p = False
+        top_z = hinge_z = None
         if hx:
             xh = float(np.median([v[0] for v in hx]))
             if rx0 + 0.5 * (rx1 - rx0) < xh <= rx1:
                 lf["hinge_x"], got_h = ri(xh), True
+                hinge_z = float(np.median([v[2] for v in hx]))
                 warnings.append(f"บานพับท้ายอ่านจากรูสลักในแผ่นหูบานพับ {len(hx)} แผ่น: รู Ø{np.median([v[1] for v in hx]):.0f} มม. "
                                 f"ที่ {lf['hinge_x']:,} มม. จากหน้ากระบะ (ห่างท้ายพื้น {L - xh:,.0f} มม.)")
         # จุดยก: เพลากลมวางขวางที่ระดับคานยาวของกระบะ (เพลาตัวบนของชุดยกใต้พื้น) — แรงยกเข้าโครงที่แนวกระดูกพื้นซึ่งหูเพลายึดอยู่
@@ -1595,7 +1598,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                 continue
             if any(q["x"][0] - 5 <= s["x"][1] and s["x"][0] <= q["x"][1] + 5 and q["y"][0] - 5 <= s["y"][1] and s["y"][0] <= q["y"][1] + 5
                    and q["z"][0] - 5 <= s["z"][1] and s["z"][0] <= q["z"][1] + 5 for q in frame_):
-                lugs.append((xl, yc(s), dia, s))
+                lugs.append((xl, yc(s), dia, s, zl))
         lug_x = []                                  # [(x, [ชิ้น]), ...] เฉพาะกลุ่มที่มีหูทั้งสองฝั่งของกึ่งกลาง (หรือคร่อมกึ่งกลาง)
         for v in sorted(lugs, key=lambda v: v[0]):
             if lug_x and abs(lug_x[-1][0] - v[0]) <= 6:
@@ -1630,8 +1633,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             if lg and lug_line(xp, lg)[1]:           # หูยกเกาะกระดูกพื้นเส้นไหน แรงยกเข้าโครงที่เส้นนั้น
                 yl = lug_line(xp, lg)[0]
                 ys_ = [yl]
-            lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None})
+            lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None,
+                       "cyl_cap_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
             got_p = True
+            top_z = float(np.median([v[4] for v in lg])) if lg else float(next(v[0] for v in pins if v[5] is ps))
             if len(pins) > 1:
                 warnings.append(f"พบเพลาวางขวางที่ระดับคานยาวของกระบะ {len(pins)} ตัว (ที่ "
                                 + " · ".join("{:,}".format(ri(v[1])) for v in sorted(pins, key=lambda v: v[1]))
@@ -1646,8 +1651,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             # แบบไม่มีชุดยก (ส่งมาเฉพาะตัวกระบะ): ใช้รูหูยกใต้พื้นเป็นจุดยก — กลุ่มที่มีชิ้นมากสุด เท่ากันเอาตัวที่ห่างบานพับกว่า
             xp, lg = max(lug_x, key=lambda v: (len(v[1]), -v[0]))
             yl, on_rib = lug_line(xp, lg)
-            lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None})
+            lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None,
+                       "cyl_cap_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
             got_p = True
+            top_z = float(np.median([v[4] for v in lg]))
             if len(lug_x) > 1:
                 warnings.append(f"พบหูยกใต้พื้น {len(lug_x)} ตำแหน่ง (ที่ " + " · ".join("{:,}".format(ri(v[0])) for v in lug_x)
                                 + " มม.) — เลือกตำแหน่งที่มีหูมากที่สุดเป็นจุดยก ตรวจว่าตรงกับหูที่ชุดยกดันจริง")
@@ -1656,6 +1663,79 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                                if yl > 20 else "แรงยกเข้าโครงที่กึ่งกลาง")
                             + " (ไม่พบเพลาชุดยกในแบบ) — โมเดลคิดเป็นแรงยกแนวดิ่งที่หูยกตอนเริ่มยก ถ้าเป็นกระบอกดันตรง"
                               "ให้เปลี่ยนชนิดชุดยกในฟอร์ม และใส่พิกัดยกจากผู้ผลิตชุดยก")
+        # กลไกชุดยกแบบกรรไกร (รุ่น 2.38): อ่านตำแหน่งสลักจากรูกลมขวางรถของชิ้นชุดยก ตอนกระบะวางราบ
+        #   แขนบน = ชิ้นที่มีรูตรงสลักหูยก และรูอื่นอีกสองตำแหน่ง (หัวเข่า กับปลายก้านกระบอก)
+        #   จุดหมุนบนเฟรมล่าง = รูในหูชิ้นเล็กใต้คานยาว ที่ไม่ใช่รูของแขนบน · กระบอก = ชิ้นกลมยาววางเอียงแนวกึ่งกลาง ชี้จากจุดหมุนไปปลายก้าน
+        mech_note = ""
+        if got_p and got_h and lf.get("type") == "scissor" and top_z is not None and hinge_z is not None:
+            xc_ = float(lf["cyl_x"])
+            near_ = lambda a, b: abs(a[0] - b[0]) <= 8 and abs(a[1] - b[1]) <= 8
+            hol = []                                 # (x, z, ชิ้น)
+            for s in solids:
+                if s["role"] not in ("sub", "other") or s["z"][1] > 60 or max(abs(s["y"][0]), abs(s["y"][1])) >= ry0:
+                    continue
+                for c, dia in _holes(s["raw"], ax_y):
+                    if 18 <= dia <= 90 and rx0 - 200 < xm_of(c) < lf["hinge_x"] - 200:
+                        hol.append((xm_of(c), zm_of(c), s))
+            arms = [s for s in solids if any(q[2] is s and near_(q, (xc_, top_z)) for q in hol) and s["x"][1] - s["x"][0] > 320]
+            cand = []                                # ตำแหน่งรูอื่นบนแขนบน ที่มีในแขนอย่างน้อยสองแผ่น
+            for q in hol:
+                if any(q[2] is s for s in arms) and not near_(q, (xc_, top_z)) and not any(near_(q, v) for v in cand):
+                    if sum(1 for s in arms if any(w[2] is s and near_(w, q) for w in hol)) >= min(2, len(arms)):
+                        cand.append((q[0], q[1]))
+            base = []                                # รูในหูชิ้นเล็ก (ไม่ใช่แขน) ทั้งสองฝั่งของกึ่งกลาง ต่ำกว่าท้องคานยาว
+            for q in hol:
+                s = q[2]
+                if s["x"][1] - s["x"][0] <= 320 and q[1] < rbot - 20 and not near_(q, (xc_, top_z)) and not any(near_(q, v) for v in cand + base):
+                    side = {(-1 if yc(w[2]) < 0 else 1) for w in hol if near_(w, q) and w[2]["x"][1] - w[2]["x"][0] <= 320}
+                    if len(side) == 2:
+                        base.append((q[0], q[1]))
+            cyl = None                               # กระบอก: ชิ้นกลม (กว้างตามขวาง ≈ เส้นผ่านศูนย์กลาง) ยาวตามรถ แนวกึ่งกลาง
+            for s in solids:
+                if s["role"] != "sub":
+                    continue
+                dy, dx_ = s["y"][1] - s["y"][0], s["x"][1] - s["x"][0]
+                if (s["raw"].get("ncurved") and abs(yc(s)) <= 60 and 50 <= dy <= 220 and dx_ >= 250
+                        and dx_ > 2.5 * dy and (cyl is None or dx_ > cyl["x"][1] - cyl["x"][0])):
+                    cyl = s
+            if len(cand) == 2 and base and cyl is not None:
+                dy, Lx, Lz = cyl["y"][1] - cyl["y"][0], cyl["x"][1] - cyl["x"][0], cyl["z"][1] - cyl["z"][0]
+                # มุมเอียงของแกนกระบอกจากกรอบของชิ้น: Lx = ℓ·cos + d·sin · Lz = ℓ·sin + d·cos
+                th = min((abs((Lx - dy * math.sin(a)) * math.tan(a) + dy * math.cos(a) - Lz), a)
+                         for a in (math.radians(v / 4) for v in range(0, 281)))[1]
+                cx_, cz_ = (cyl["x"][0] + cyl["x"][1]) / 2, (cyl["z"][0] + cyl["z"][1]) / 2
+                best = None
+                for D_ in base:
+                    for j, J in enumerate(cand):
+                        vx, vz = J[0] - D_[0], J[1] - D_[1]
+                        ln_ = math.hypot(vx, vz)
+                        if ln_ < 100:
+                            continue
+                        dist = abs((cx_ - D_[0]) * vz - (cz_ - D_[1]) * vx) / ln_
+                        ang = abs(math.degrees(math.atan2(abs(vz), abs(vx))) - math.degrees(th))
+                        if dist <= 60 and ang <= 8 and (best is None or dist + 10 * ang < best[0]):
+                            best = (dist + 10 * ang, D_, J, cand[1 - j])
+                if best:
+                    _, D_, B_, A_ = best
+                    dep = lambda z: ri(-z - tf / 2)
+                    mc = {"top_d": dep(top_z), "hinge_d": dep(hinge_z), "base_x": ri(D_[0]), "base_d": dep(D_[1]),
+                          "knee_x": ri(A_[0]), "knee_d": dep(A_[1]), "rod_x": ri(B_[0]), "rod_d": dep(B_[1])}
+                    try:
+                        from ..fea import body as _body
+                        hu = _body.hoist_unit({**lf, "mech": mc})
+                    except ValueError:
+                        hu = None
+                    if hu:
+                        lf["mech"] = mc
+                        mech_note = (f'กลไกชุดยกอ่านจากรูสลักในแบบ (ห่างจากหน้า / ต่ำกว่าท้องพื้น มม.): จุดหมุนบนเฟรมล่าง '
+                                     f'{mc["base_x"]:,}/{mc["base_d"]:g} (โคนกระบอกและโคนแขนล่าง) · หัวเข่า {mc["knee_x"]:,}/{mc["knee_d"]:g} '
+                                     f'· ปลายก้านกระบอก {mc["rod_x"]:,}/{mc["rod_d"]:g} · หูยก {lf["cyl_x"]:,}/{mc["top_d"]:g} '
+                                     f'· บานพับ {lf["hinge_x"]:,}/{mc["hinge_d"]:g}')
+                        warnings.append(mech_note + f' — กระบอกเอียง {hu["cyl_deg"]:.0f}° ตอนเริ่มยก แรงกระบอกที่ต้องใช้ = {hu["thrust"]:.2f} เท่าของ'
+                                        'แรงยกแนวดิ่งที่หูยก · ตรวจว่าแต่ละจุดตรงกับของจริง แล้วใส่ขนาดลูกสูบและความดันใช้งานในฟอร์ม')
+            if not mech_note:
+                warnings.append("อ่านกลไกชุดยก (จุดหมุนบนเฟรมล่าง หัวเข่า ปลายก้านกระบอก) จากแบบไม่ครบ — ถ้าต้องการคิดแรงกระบอกและแรงในแขน "
+                                "ให้กรอกตำแหน่งสลักในฟอร์ม หมวดกลไกชุดยก")
         if not (got_h and got_p):
             miss = " และ".join(n for n, g in (("บานพับท้าย", got_h), ("จุดยก", got_p)) if not g)
             warnings.append(f"ตำแหน่ง{miss}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
@@ -1663,6 +1743,9 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             assume(f'ชุดยกดั้มพ์: จุดยกที่ {lf["cyl_x"]:,} มม. อ่านจากตำแหน่งเพลา/หูยกในแบบตอนกระบะวางราบ (แบบชุดยกมักวางคร่าว ๆ) '
                    f'และพิกัดยกของชุดยก {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น — ตรวจกับของจริงและข้อมูลผู้ผลิตชุดยก',
                    "lift.cyl_x", "lift.cyl_y", "lift.cyl_cap_kg", *(() if got_h else ("lift.hinge_x",)))
+            if mech_note:
+                assume(mech_note + " — อ่านจากแบบตอนกระบะวางราบ ตรวจกับของจริง · ขนาดลูกสูบและความดันใช้งานยังไม่ได้กรอก",
+                       *(f"lift.mech.{k}" for k in lf["mech"]))
         else:
             assume(f'ชุดยกดั้มพ์: {"" if got_h else f"""บานพับที่ {lf["hinge_x"]:,} """}หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
                    f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',

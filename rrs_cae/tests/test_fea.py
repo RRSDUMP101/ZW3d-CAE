@@ -3472,6 +3472,158 @@ ok("ดั้มพ์จากแบบ ไม่มีทั้งชุดย
    "จุดยกอ่านจากแบบไม่ได้" in " | ".join(_lg3["warnings"]) and _lg3["spec"]["lift"].get("type") != "scissor"
    and any("lift.cyl_x" in a_["p"] for a_ in _lg3["spec"].get("assumed") or []), " | ".join(_lg3["warnings"])[:300])
 
+print("\n[2.38] ชุดยกแบบกรรไกร: แรงกระบอก แรงในแขน และแรงลงเฟรมล่างตอนเริ่มยก จากตำแหน่งสลัก")
+_km = {"top_d": 35, "hinge_d": 166, "base_x": 937, "base_d": 190, "knee_x": 188, "knee_d": 184, "rod_x": 350, "rod_d": 35}
+_kl = {"type": "scissor", "hinge_x": 2111, "cyl_x": 775, "mech": dict(_km)}
+_ku = body.hoist_unit(_kl)
+
+
+def _kin38(lf_, dl_=1e-3):
+    """ตรวจอิสระด้วยงานเสมือน: ยืดกระบอกเล็กน้อย แก้ตำแหน่งกลไก (แขนล่างหมุนรอบโคน · แขนบนแข็ง · หูยกอยู่บนวงรอบบานพับ)
+    แล้วดูว่ากระบะหมุนเท่าไร — แรงกระบอกต่อแรงยกแนวดิ่ง 1 หน่วย = ระยะหูยกถึงบานพับตามแนวนอน × dθ/dℓ"""
+    mc_ = lf_["mech"]
+    C0 = np.array([lf_["cyl_x"], -mc_["top_d"]], float); H_ = np.array([lf_["hinge_x"], -mc_["hinge_d"]], float)
+    D_ = np.array([mc_["base_x"], -mc_["base_d"]], float); A0 = np.array([mc_["knee_x"], -mc_["knee_d"]], float)
+    B0 = np.array([mc_["rod_x"], -mc_["rod_d"]], float)
+    rot = lambda a_: np.array([[math.cos(a_), -math.sin(a_)], [math.sin(a_), math.cos(a_)]])
+    RC = np.linalg.norm(C0 - H_)
+
+    def pose(phi):
+        A_ = D_ + rot(phi) @ (A0 - D_)
+        lo_, hi_ = -0.2, 0.2
+        g_ = lambda psi: np.linalg.norm(A_ + rot(psi) @ (C0 - A0) - H_) - RC
+        for _ in range(80):                      # แบ่งครึ่งหามุมแขนบนที่หูยกยังอยู่บนวงรอบบานพับ
+            mid_ = (lo_ + hi_) / 2
+            if (g_(lo_) > 0) == (g_(mid_) > 0):
+                lo_ = mid_
+            else:
+                hi_ = mid_
+        psi = (lo_ + hi_) / 2
+        C_ = A_ + rot(psi) @ (C0 - A0)
+        B_ = A_ + rot(psi) @ (B0 - A0)
+        th_ = math.atan2(C_[1] - H_[1], -(C_[0] - H_[0])) - math.atan2(C0[1] - H_[1], -(C0[0] - H_[0]))
+        return np.linalg.norm(B_ - D_), th_
+    l0_, _ = pose(0.0)
+    (la_, ta_), (lb_, tb_) = pose(-1e-4), pose(1e-4)
+    return abs(C0[0] - H_[0]) * abs((tb_ - ta_) / (lb_ - la_))
+
+
+near("กลไกชุดยก: แรงกระบอกต่อแรงยกแนวดิ่ง ตรงกับวิธีงานเสมือน (ยืดกระบอกเล็กน้อยแล้วดูมุมกระบะ)", _ku["thrust"], _kin38(_kl), 0.2)
+_kl2 = {"type": "scissor", "hinge_x": 2250, "cyl_x": 800, "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160,
+                                                                   "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42}}
+near("กลไกชุดยก (รูปทรงที่สอง): แรงกระบอกต่อแรงยกแนวดิ่ง ตรงกับวิธีงานเสมือน", body.hoist_unit(_kl2)["thrust"], _kin38(_kl2), 0.2)
+ok("กลไกชุดยก: กระบอกเอียงน้อยตอนเริ่มยก จึงต้องใช้แรงมากกว่าแรงยกหลายเท่า · แขนล่างรับแรงดึง · แรงที่หูยกมีแนวนอนไปทางหน้า",
+   4.0 < _ku["thrust"] < 5.0 and _ku["arm"] < 0 and _ku["top_x"] < 0 and _ku["top_z"] > 1.0 and 10 < _ku["cyl_deg"] < 20,
+   str({k_: round(v_, 3) for k_, v_ in _ku.items()}))
+near("กลไกชุดยก: แรงที่หูยก = ผลรวมเวกเตอร์ของแรงกระบอกกับแรงแขนล่าง (สมดุลของแขนบน)",
+     math.hypot(_ku["top_x"], _ku["top_z"]), _ku["top"], 1e-6)
+ok("กลไกชุดยก: ไม่ใช่แบบกรรไกร หรือยังไม่ได้กรอกตำแหน่งสลักครบ = ไม่คิด",
+   body.hoist_unit({**_kl, "type": "cyl"}) is None and body.hoist_unit({**_kl, "mech": {**_km, "rod_x": None}}) is None
+   and body.hoist_unit({"type": "scissor", "hinge_x": 2111, "cyl_x": 775}) is None)
+near("กลไกชุดยก: แรงที่กระบอกดันได้ Ø100 มม. ที่ 160 บาร์ = พื้นที่ลูกสูบ × ความดัน", body.hoist_cap({"bore": 100, "pressure": 160}),
+     math.pi / 4 * 100 ** 2 * 16.0 / 9.81, 0.01)
+ok("กลไกชุดยก: กระบอก 2 ตัวดันได้สองเท่า · ไม่กรอกขนาดหรือความดัน = ไม่มีค่าเทียบ",
+   abs(body.hoist_cap({"bore": 100, "pressure": 160, "cyl_n": 2}) / body.hoist_cap({"bore": 100, "pressure": 160}) - 2) < 1e-9
+   and body.hoist_cap({"bore": 100}) is None and body.hoist_cap({}) is None)
+_ks = {"kind": "dump", "lift": {"type": "scissor", "cyl_sec": None, "cyl_x": 800, "cyl_y": [-220, 220], "hinge_x": 2250, "cyl_cap_kg": 3000,
+                                "mech": dict(_kl2["mech"])}}
+_k1 = body.analyze(_ks)
+_kr = {k_["key"]: k_ for k_ in _k1["rules"]}
+_kc = {c_["key"]: c_ for c_ in _k1["cases"]}
+_ku2 = body.hoist_unit(_k1["spec"]["lift"])
+_krz = sum(r_["kg"] for r_ in _kc["lift"]["reactions"] if r_["label"] == "หัวกระบอก") * _kc["lift"]["factor"]
+ok("ดั้มพ์ มีกลไกชุดยก ยังไม่กรอกขนาดกระบอก: แรงกระบอกที่ต้องใช้แสดงเป็นข้อมูลทุกกรณีเริ่มยก (ไม่ตัดสิน)",
+   all(_kr.get(f"cyl_thrust_{k_}", {}).get("status") == "info" for k_ in ("lift", "lift_rear")) and "cyl_thrust_pallet_lift" not in _kr,
+   str(sorted(k_ for k_ in _kr if k_)))
+near("ดั้มพ์ มีกลไกชุดยก: แรงกระบอกที่ต้องใช้ = แรงยกแนวดิ่งที่หูยกของโมเดล × อัตราของกลไก", _kr["cyl_thrust_lift"]["value"], _krz * _ku2["thrust"], 0.01)
+ok("ดั้มพ์ มีกลไกชุดยก: มีแถวข้อมูลแรงในแขนล่าง แรงที่สลักหูยก และแรงลงจุดหมุนบนเฟรมล่าง",
+   all(_kr.get(k_, {}).get("status") == "info" for k_ in ("hoist_arm", "hoist_top", "hoist_base")) and "ดึง" in _kr["hoist_arm"]["what"]
+   and "ยังไม่ได้ตรวจกำลังของเฟรมล่าง" in _kr["hoist_base"]["where"])
+near("ดั้มพ์ มีกลไกชุดยก: แรงดึงในแขนล่างของกรณีที่แรงกระบอกมากที่สุด", _kr["hoist_arm"]["value"], abs(_ku2["arm"]) * _krz, 0.01)
+_k0 = body.analyze({**_ks, "lift": {k_: v_ for k_, v_ in _ks["lift"].items() if k_ != "mech"}})
+_kj = lambda r_: sorted((k_["key"], k_["status"]) for k_ in r_["rules"] if k_.get("status") != "info")
+ok("ดั้มพ์ มีกลไกชุดยก: แถวพิกัดชุดยกเดิม (แรงยกแนวดิ่งเทียบพิกัดที่กรอก) ยังอยู่ และผลรวมไม่เปลี่ยนเพราะแถวข้อมูล",
+   _kr["cyl_lift"]["limit"] == 3000 and abs(_kr["cyl_lift"]["value"] - _krz) < 0.5 and _k1["status"] == _k0["status"] and _kj(_k1) == _kj(_k0),
+   f'{_k1["status"]} / {_k0["status"]}')
+ok("ดั้มพ์ มีกลไกชุดยก: ข้อสมมุติบอกว่าคิดเฉพาะตอนเริ่มยก และยังไม่ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง",
+   any(a_.get("k") == "hoist" and "ตอนเริ่มยก" in a_["t"] and "เฟรมล่าง" in a_["t"] for a_ in _k1["assumptions"]))
+_kb = copy.deepcopy(_ks)
+_kb["lift"].update({"bore": 100, "pressure": 160})
+_k2 = body.analyze(_kb)
+_kr2 = {k_["key"]: k_ for k_ in _k2["rules"]}
+ok("ดั้มพ์ กรอกขนาดลูกสูบและความดัน: แรงกระบอกที่ต้องใช้เทียบกับแรงที่กระบอกดันได้ (ตัดสินผ่าน/ไม่ผ่าน) และบอกความดันที่ต้องใช้",
+   _kr2["cyl_thrust_lift"]["status"] in ("pass", "fail") and abs(_kr2["cyl_thrust_lift"]["limit"] - body.hoist_cap(_kb["lift"])) < 0.5
+   and "ต้องใช้ความดัน" in _kr2["cyl_thrust_lift"]["where"] and abs(_kr2["cyl_thrust_lift"]["value"] - _kr["cyl_thrust_lift"]["value"]) < 0.5,
+   _kr2["cyl_thrust_lift"]["where"])
+_kb["lift"].update({"bore": 50, "pressure": 100})
+_k3 = body.analyze(_kb)
+_kr3 = {k_["key"]: k_ for k_ in _k3["rules"]}
+ok("ดั้มพ์ กระบอกเล็กเกินไป: แรงกระบอกที่ต้องใช้เกินแรงที่กระบอกดันได้ = ไม่ผ่าน และผลรวมไม่ผ่าน",
+   _kr3["cyl_thrust_lift"]["status"] == "fail" and _kr3["cyl_thrust_lift"]["util"] > 1 and _k3["status"] == "fail",
+   f'{_kr3["cyl_thrust_lift"]["value"]:.0f} / {_kr3["cyl_thrust_lift"]["limit"]:.0f}')
+_ka1, _ka0, _ka3 = ({q_["key"]: q_ for q_ in _as36.answers(r_)} for r_ in (_k1, _k0, _k3))
+ok("สรุปภาษาคน: แถวข้อมูลของกลไกชุดยกไม่เปลี่ยนคำตอบ · กระบอกเล็กเกินไป = คำตอบเรื่องยกดั้มพ์ไม่ผ่าน และไม่ถูกอ่านเป็นน้ำหนักบรรทุกสูงสุดของรถ",
+   _ka1["lift"]["status"] == _ka0["lift"]["status"] and _ka1["lift"]["detail"] == _ka0["lift"]["detail"] and _ka3["lift"]["status"] == "fail"
+   and "กระบอก" in _ka3["lift"]["detail"] and "รถรับน้ำหนักบรรทุกได้สูงสุด" not in _ka1["weight"]["detail"], _ka3["lift"]["detail"])
+_kq3 = {a_["key"]: a_ for a_ in _as36._asks(_k3["rules"])}
+ok("ข้อเสนอ: แรงกระบอกจากกลไก (ขนาดลูกสูบ × ความดัน) เป็นข้อแยกจากพิกัดยกของชุดยก ไม่รวมเป็นข้อเดียวกัน",
+   "cyl_thrust" in _kq3 and _kq3["cyl_thrust"]["equip"] and "ขนาดลูกสูบ" in _kq3["cyl_thrust"]["what"]
+   and abs(_kq3["cyl_thrust"]["limit"] - body.hoist_cap(_kb["lift"])) < 0.5
+   and ("cyl" in _kq3) == any(q_["status"] == "fail" and str(q_["key"]).startswith("cyl_") and not str(q_["key"]).startswith("cyl_thrust_") for q_ in _k3["rules"]),
+   str(sorted(_kq3)))
+ok("ดั้มพ์ มีกลไกชุดยก: ตรวจค่าแบบซ้ำได้ค่าเดิม · ไม่ถือว่าแก้รูปทรงหลังนำเข้า · ป้ายช่องกลไกมีชื่อไทย",
+   body.normalize(copy.deepcopy(_k2["spec"])) == _k2["spec"]
+   and _sv36.cad_sig(_k2["spec"]) == _sv36.cad_sig({**_k2["spec"], "lift": {k_: v_ for k_, v_ in _k2["spec"]["lift"].items() if k_ not in ("mech", "bore", "pressure")}})
+   and any("กลไกชุดยก" in str(d_.get("label")) for d_ in _fd36.spec_diff(_k1["spec"], {**_k1["spec"], "lift": {**_k1["spec"]["lift"], "mech": {**_kl2["mech"], "knee_x": 210}}})))
+ok("ดั้มพ์ กลไกชุดยกเว้นว่างทุกช่อง = ไม่คิดกลไก (ไม่ถือว่ากรอกผิด) · ชุดยกแบบกระบอกดันตรงไม่ใช้ตำแหน่งสลัก",
+   "mech" not in body.normalize({"kind": "dump", "lift": {"type": "scissor", "cyl_sec": None, "mech": {k_: None for k_ in _km}}})["lift"]
+   and body.hoist_unit(body.normalize({"kind": "dump", "lift": {"mech": dict(_kl2["mech"])}})["lift"]) is None)
+for _nm, _bad, _want in (
+        ("กรอกไม่ครบ", {**_kl2["mech"], "rod_d": None}, "ยังไม่ได้กรอกกลไกชุดยก"),
+        ("สลักสองจุดอยู่ที่เดียวกัน", {**_kl2["mech"], "rod_x": 200, "rod_d": 150}, "อยู่ที่เดียวกัน"),
+        ("ปลายก้านกระบอกอยู่ผิดด้าน (ดันแล้วกระบะไม่ขึ้น)", {**_kl2["mech"], "rod_x": 500, "rod_d": 300}, "ไม่ยกขึ้น"),
+        ("ไม่ใช่ชุดค่า", [1, 2, 3], "กลไกชุดยกต้องเป็นชุดค่า")):
+    try:
+        body.normalize({"kind": "dump", "lift": {"type": "scissor", "cyl_sec": None, "cyl_x": 800, "hinge_x": 2250, "mech": _bad}})
+        ok(f"ดั้มพ์ กลไกชุดยก — {_nm}: ต้องแจ้งผิดพลาด", False, "ไม่แจ้ง")
+    except ValueError as e_:
+        ok(f"ดั้มพ์ กลไกชุดยก — {_nm}: แจ้งผิดพลาดเป็นภาษาไทย", _want in str(e_), str(e_))
+for _nm, _bad, _want in (("ขนาดลูกสูบติดลบ", {"bore": -5}, "ขนาดลูกสูบ"), ("ความดันเป็นศูนย์", {"pressure": 0}, "ความดัน"), ("จำนวนกระบอก 9", {"cyl_n": 9}, "จำนวนกระบอก")):
+    try:
+        body.normalize({"kind": "dump", "lift": _bad})
+        ok(f"ดั้มพ์ กระบอก — {_nm}: ต้องแจ้งผิดพลาด", False, "ไม่แจ้ง")
+    except ValueError as e_:
+        ok(f"ดั้มพ์ กระบอก — {_nm}: แจ้งผิดพลาด", _want in str(e_), str(e_))
+# แรงดันกระบอกที่วัดได้ตอนทดสอบยก: ชุดยกแบบกรรไกรที่กรอกกลไก ใช้แรงกระบอกจากกลไก
+_kp = {}
+for _tg, _lf in (("mech", _ks["lift"]), ("plain", {k_: v_ for k_, v_ in _ks["lift"].items() if k_ != "mech"})):
+    _sd = dict(body.defaults("dump"), mesh=50)
+    _sd["lift"] = dict(_sd["lift"], **_lf)
+    _kp[_tg] = ms.compare(_sd, _rec([{"name": "P", "type": "cyl_pressure", "bore": 100, "values": [100]}], support="lift",
+                                    loads=[{"kg": 1800, "x": 1200, "y": 0, "a": 2400, "b": 1750}], typ="cyl_pressure"))["rows"][0]["model"]
+# แบบไม่กรอกกลไก: แรงยกแนวดิ่งรวม ÷ จำนวนจุดยก (2) ÷ sin มุมกระบอก (50°) · แบบกรอกกลไก: แรงยกแนวดิ่งรวม × อัตราของกลไก ÷ จำนวนกระบอก (1)
+near("แรงดันกระบอกตอนทดสอบยก (มีกลไกชุดยก): ค่าตามโมเดล = แรงยกแนวดิ่งรวม × อัตราของกลไก ÷ พื้นที่ลูกสูบ",
+     _kp["mech"] / _kp["plain"], _ku2["thrust"] * math.sin(math.radians(50)) * 2, 0.5)
+_rh38 = _rp36.html({**_k2, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-38", "date": "2026-12-14"})
+ok("รายงาน: บอกตำแหน่งสลักของกลไกชุดยก ขนาดกระบอก และสิ่งที่ยังไม่ได้ตรวจ",
+   all(w_ in _rh38 for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจกำลังของแขน", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก")),
+   str([w_ for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจกำลังของแขน", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก") if w_ not in _rh38]))
+
+# ---- นำเข้าจากแบบ: อ่านตำแหน่งสลักของกลไกชุดยก
+_ki = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True}, names=False), faces=True), "dump")
+_kim, _kiw = _ki["spec"]["lift"].get("mech") or {}, " | ".join(_ki["warnings"])
+ok("ดั้มพ์จากแบบ มีกลไกชุดยก: อ่านจุดหมุนบนเฟรมล่าง หัวเข่า ปลายก้านกระบอก หูยก และบานพับ ได้ตามแบบ (ไม่ใช้ชื่อชิ้น)",
+   bool(_kim) and _cl(_kim["base_x"], _D["base"][0]) and _cl(_kim["base_d"], _D["base"][1]) and _cl(_kim["knee_x"], _D["knee"][0])
+   and _cl(_kim["knee_d"], _D["knee"][1]) and _cl(_kim["rod_x"], _D["rod"][0]) and _cl(_kim["rod_d"], _D["rod"][1])
+   and _cl(_kim["top_d"], _D["top_d"]) and _cl(_kim["hinge_d"], 150) and _cl(_ki["spec"]["lift"]["cyl_x"], _D["pin_x"]), str(_kim))
+ok("ดั้มพ์จากแบบ มีกลไกชุดยก: แจ้งตำแหน่งที่อ่านได้ ให้ตรวจกับของจริง และจดเป็นค่าที่ต้องยืนยัน · พิกัดชุดยกตั้งต้น 3 ตัน",
+   "กลไกชุดยกอ่านจากรูสลักในแบบ" in _kiw and "ตรวจว่าแต่ละจุดตรงกับของจริง" in _kiw
+   and any("lift.mech.base_x" in a_["p"] for a_ in _ki["spec"].get("assumed") or []) and _ki["spec"]["lift"]["cyl_cap_kg"] == 3000, _kiw[-400:])
+ok("ดั้มพ์จากแบบ มีกลไกชุดยก: ค่าที่อ่านได้ใช้คำนวณได้ทันที (ตรวจค่าแบบผ่าน และได้อัตราแรงกระบอก)",
+   body.hoist_unit(body.normalize({k_: v_ for k_, v_ in _ki["spec"].items()})["lift"])["thrust"] > 1.0)
+ok("ดั้มพ์จากแบบ ชุดยกไม่มีแขนและกระบอกในแบบ: ไม่เดากลไก แจ้งให้กรอกในฟอร์ม",
+   "mech" not in _lg1["spec"]["lift"] and "อ่านกลไกชุดยก" in _lw1 and "จากแบบไม่ครบ" in _lw1)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

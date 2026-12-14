@@ -56,6 +56,66 @@ LUMP = "อุปกรณ์/สี/อื่น ๆ"            # กลุ่
 # คานขวางระหว่างคานยาวไม่กี่ตัว + คานยื่นจากคานยาวออกไปรับขอบพื้น) · คานขวางชุดหลัก (cross.x / ระยะห่างเท่ากัน) ยังเป็นขนาดเดียวทุกตัว
 CROSS_SPAN = {"full": "เต็มความกว้างพื้น", "in": "ระหว่างคานยาว", "out": "คานยื่นจากคานยาวถึงขอบพื้น (ซ้ายและขวา)"}
 LIFT_TYPE = {"cyl": "กระบอกดันตรง", "scissor": "ชุดยกแบบกรรไกร/คานงัดใต้พื้น"}
+# กลไกชุดยกแบบกรรไกร (2.38) — ตำแหน่งสลักตอนกระบะวางราบ: x = มม. จากขอบหน้าพื้น · d = มม. ต่ำกว่าท้องแผ่นพื้น
+MECH_KEYS = (("top_d", "สลักหูยกของกระบะ: ระยะต่ำกว่าท้องพื้น"), ("hinge_d", "สลักบานพับท้าย: ระยะต่ำกว่าท้องพื้น"),
+             ("base_x", "จุดหมุนบนเฟรมล่าง (โคนกระบอกและโคนแขนล่าง): ระยะจากหน้า"),
+             ("base_d", "จุดหมุนบนเฟรมล่าง: ระยะต่ำกว่าท้องพื้น"),
+             ("knee_x", "สลักหัวเข่า (แขนล่างต่อแขนบน): ระยะจากหน้า"), ("knee_d", "สลักหัวเข่า: ระยะต่ำกว่าท้องพื้น"),
+             ("rod_x", "สลักปลายก้านกระบอกบนแขนบน: ระยะจากหน้า"), ("rod_d", "สลักปลายก้านกระบอก: ระยะต่ำกว่าท้องพื้น"))
+
+
+def hoist_unit(lift: dict) -> dict | None:
+    """กลไกชุดยกแบบกรรไกรตอนเริ่มยก (กระบะวางราบ) — แรงในชุดยกต่อแรงยกแนวดิ่ง 1 หน่วยที่โมเดลคำนวณได้ที่จุดยก
+
+    ชิ้นส่วน (มองด้านข้าง ระนาบ x–z): แขนล่าง = ชิ้นรับแรงสองจุด โคนหมุนที่เฟรมล่าง (base) ปลายต่อแขนบนที่หัวเข่า (knee)
+    แขนบน = แผ่นแข็ง มีสลักหัวเข่า สลักปลายก้านกระบอก (rod) และสลักหูยกของกระบะ (top) · กระบอก = ชิ้นรับแรงสองจุด
+    โคนหมุนที่ base ปลายก้านดันที่ rod · กระบะหมุนรอบบานพับท้าย (hinge)
+    สมดุลของแขนบน: F_top = N·u_arm + P·u_cyl และโมเมนต์รอบหัวเข่า → N = k·P · สมดุลโมเมนต์ของกระบะรอบบานพับ → P
+    (โมเดลโครงกระบะรับจุดยกแนวดิ่งอย่างเดียว: โมเมนต์รอบบานพับที่ต้องใช้ = แรงยกแนวดิ่งของโมเดล × ระยะจุดยกถึงบานพับ)
+    คืน None ถ้าไม่ใช่ชุดยกแบบกรรไกรหรือยังไม่ได้กรอกตำแหน่งสลัก · ตำแหน่งที่ยกไม่ขึ้น = ValueError
+    """
+    mc = lift.get("mech")
+    if lift.get("type") != "scissor" or not isinstance(mc, dict) or any(mc.get(k) in (None, "") for k, _ in MECH_KEYS):
+        return None
+    C = (float(lift["cyl_x"]), -float(mc["top_d"]))
+    H = (float(lift["hinge_x"]), -float(mc["hinge_d"]))
+    D = (float(mc["base_x"]), -float(mc["base_d"]))
+    A = (float(mc["knee_x"]), -float(mc["knee_d"]))
+    B = (float(mc["rod_x"]), -float(mc["rod_d"]))
+    sub = lambda a, b: (a[0] - b[0], a[1] - b[1])
+    cr = lambda a, b: a[0] * b[1] - a[1] * b[0]
+    ln = lambda a: math.hypot(a[0], a[1])
+    for nm, a, b in (("จุดหมุนบนเฟรมล่างกับสลักหัวเข่า", D, A), ("จุดหมุนบนเฟรมล่างกับสลักปลายก้านกระบอก", D, B),
+                     ("สลักหัวเข่ากับสลักหูยก", A, C), ("สลักหัวเข่ากับสลักปลายก้านกระบอก", A, B)):
+        if ln(sub(a, b)) < 20.0:
+            raise ValueError(f"กลไกชุดยก: {nm}อยู่ที่เดียวกัน (ห่างกัน {ln(sub(a, b)):,.0f} มม.) — ตรวจตำแหน่งสลักที่กรอก")
+    ua = tuple(v / ln(sub(A, D)) for v in sub(A, D))            # แนวแขนล่าง (จากโคนไปหัวเข่า)
+    ub = tuple(v / ln(sub(B, D)) for v in sub(B, D))            # แนวกระบอก (จากโคนไปปลายก้าน)
+    den = cr(sub(C, A), ua)
+    if abs(den) < 1e-3 * ln(sub(C, A)):
+        raise ValueError("กลไกชุดยก: แขนล่างกับแนวหัวเข่า–หูยกเหยียดเป็นเส้นตรงเดียวกัน คำนวณแรงไม่ได้ — ตรวจตำแหน่งสลักที่กรอก")
+    k = cr(sub(B, C), ub) / den                                  # แรงแขนล่างต่อแรงกระบอก (+ = อัด · − = ดึง)
+    f = (k * ua[0] + ub[0], k * ua[1] + ub[1])                   # แรงที่แขนบนดันกระบะ ต่อแรงกระบอก 1 หน่วย
+    r = sub(C, H)
+    tau = cr(r, f)                                               # โมเมนต์รอบบานพับ ต่อแรงกระบอก 1 หน่วย
+    if abs(tau) < 1e-9 or r[0] / tau <= 0:
+        raise ValueError("กลไกชุดยก: ตามตำแหน่งสลักที่กรอก กระบอกดันแล้วกระบะไม่ยกขึ้นตอนเริ่มยก — ตรวจว่าจุดไหนเป็นโคนกระบอก "
+                         "ปลายก้านกระบอก และหัวเข่า")
+    pt = r[0] / tau                                              # แรงกระบอก ต่อแรงยกแนวดิ่งของโมเดล 1 หน่วย
+    return {"thrust": pt, "arm": k * pt, "top_x": f[0] * pt, "top_z": f[1] * pt, "top": ln(f) * pt,
+            "cyl_len": ln(sub(B, D)), "cyl_deg": math.degrees(math.atan2(abs(ub[1]), abs(ub[0]))),
+            "arm_len": ln(sub(A, D)), "upper_len": ln(sub(C, A))}
+
+
+def hoist_cap(lift: dict) -> float | None:
+    """แรงดันของกระบอก (กก.) จากขนาดลูกสูบและความดันใช้งาน — ไม่ได้กรอกครบ = None"""
+    try:
+        bore, bar = float(lift.get("bore") or 0), float(lift.get("pressure") or 0)
+    except (TypeError, ValueError):
+        return None
+    if bore <= 0 or bar <= 0:
+        return None
+    return max(1, int(float(lift.get("cyl_n") or 1))) * math.pi / 4 * bore ** 2 * bar * 0.1 / (G / 1000.0)
 
 # ตำแหน่งที่วางน้ำหนักส่วนที่ไม่อยู่ในโมเดล (extra_kg · extra_items) — 2.12
 EXTRA_AT = {"ring": "รอบขอบพื้นทั้งสี่ด้าน (ผนัง/โครงตู้ ฝา บานพับ)", "sides": "ขอบพื้นซ้าย-ขวา",
@@ -529,6 +589,21 @@ def normalize(spec: dict) -> dict:
             s["lift"]["type"] = "cyl"
         if s["lift"]["type"] not in LIFT_TYPE:
             raise ValueError(f"ชนิดชุดยก '{s['lift']['type']}' ไม่รู้จัก — ใช้ " + " · ".join(f"{k} = {v}" for k, v in LIFT_TYPE.items()))
+        _num(s, "lift.bore", "ขนาดลูกสูบกระบอก (เส้นผ่านศูนย์กลางใน)", lo=0, lo_open=True)
+        _num(s, "lift.pressure", "ความดันใช้งานของชุดไฮดรอลิก", lo=0, lo_open=True, unit="บาร์")
+        _num(s, "lift.cyl_n", "จำนวนกระบอก", lo=1, hi=4, unit="ตัว")
+        mc = s["lift"].get("mech")
+        if mc is not None:
+            if not isinstance(mc, dict):
+                raise ValueError("กลไกชุดยกต้องเป็นชุดค่าตำแหน่งสลัก (top_d · hinge_d · base_x · base_d · knee_x · knee_d · rod_x · rod_d)")
+            if all(mc.get(k) in (None, "") for k, _ in MECH_KEYS):
+                s["lift"].pop("mech")                # ไม่ได้กรอกสักช่อง = ไม่คิดกลไก
+            elif s["lift"]["type"] == "scissor":
+                for k, nm in MECH_KEYS:
+                    _num(s, f"lift.mech.{k}", "กลไกชุดยก — " + nm, lo=(-300 if k.endswith("_d") else -500),
+                         hi=(1500 if k.endswith("_d") else L + 500), need=True,
+                         hint="กรอกตำแหน่งสลักให้ครบทุกจุด หรือเว้นว่างทั้งหมดถ้าไม่ต้องการคิดแรงในชุดยก")
+                hoist_unit(s["lift"])                # ตำแหน่งที่คำนวณไม่ได้/ยกไม่ขึ้น = แจ้งผิดพลาดตั้งแต่ตรวจค่าแบบ
         lim_y = ry if s["lift"].get("cyl_sec") else W / 2
         try:
             cys = [float(v) for v in s["lift"].get("cyl_y", [0])]
@@ -3128,6 +3203,10 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
         if ab.get("weld"):
             t += f" · การเชื่อมแผ่นพื้นที่ตรวจจริง: {weld_label(_weld({'L': s['L'], 'floor': {'weld': ab['weld']}}))}"
         out.append({"k": "asbuilt", "t": t})
+    if kind == "dump" and hoist_unit(s.get("lift") or {}):
+        out.append({"k": "hoist", "t": "แรงในชุดยกคิดตอนเริ่มยก (กระบะวางราบ) จากตำแหน่งสลักที่กรอก: แขนล่างและกระบอกเป็นชิ้นรับแรงสองจุด "
+                                       "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · ช่วงยกสูงขึ้นแรงกระบอกเปลี่ยนตามมุม "
+                                       "(รุ่นนี้คิดเฉพาะตอนเริ่มยก) · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง"})
     if kind == "dump" and s.get("pallets"):
         pal = [p for p in meta["patches"] if p[0].startswith("pallet")]
         tot, pay = sum(p[1] for p in pal), float(s.get("payload_kg", 0))
@@ -3406,20 +3485,55 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                               note=f"{by[key]['trailer']['ball_kg']:,.0f} กก.", key=f"ball_{key}", src=key, label=BALL_LABEL)
         return rows
     lift = s.get("lift") or {}
-    if s["kind"] == "dump" and lift.get("cyl_cap_kg") and "lift" in by:
+    hu = hoist_unit(lift) if s["kind"] == "dump" else None
+    if s["kind"] == "dump" and (lift.get("cyl_cap_kg") or hu) and "lift" in by:
         ang = math.radians(float(lift.get("cyl_angle", 90)))
         scissor = lift.get("type") == "scissor"
+        cap, top = hoist_cap(lift), None
         for key in ("lift", "lift_rear", "pallet_lift"):
             c = by.get(key)
             rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก") if c else 0.0
-            if rz > 0 and scissor:
+            if rz > 0 and hu:
+                # กลไกชุดยก (2.38): แรงกระบอกที่ต้องใช้ตอนเริ่มยก จากตำแหน่งสลัก — เทียบกับแรงดันของกระบอกถ้ากรอกขนาดและความดัน
+                th = rz * c["factor"] * hu["thrust"]
+                n_c = max(1, int(float(lift.get("cyl_n") or 1)))
+                geo = f"กระบอกเอียง {hu['cyl_deg']:.0f}° จากแนวนอน · แรงกระบอก = {hu['thrust']:.2f} × แรงยกแนวดิ่งที่หูยก"
+                if cap:
+                    bar = th * (G / 1000.0) / (n_c * math.pi / 4 * float(lift["bore"]) ** 2) * 10.0
+                    _rule_row(rows, f"แรงกระบอกที่ต้องใช้ตอนเริ่มยก — {c['title']}", th, cap, "กก.", key=f"cyl_thrust_{key}",
+                              note=f"{geo} · กระบอก Ø{float(lift['bore']):g} มม. {n_c} ตัว ที่ {float(lift['pressure']):g} บาร์ ดันได้ "
+                                   f"{cap:,.0f} กก. · ต้องใช้ความดัน {bar:,.0f} บาร์")
+                else:
+                    rows.append({"case": "rules", "part": "rule", "label": RULE_LABEL,
+                                 "what": f"แรงกระบอกที่ต้องใช้ตอนเริ่มยก — {c['title']}", "value": float(th), "limit": 0.0,
+                                 "unit": "กก.", "util": 0.0, "status": "info", "kind": "rule", "lower": None, "key": f"cyl_thrust_{key}",
+                                 "where": geo + " · ใส่ขนาดลูกสูบและความดันใช้งานของชุดไฮดรอลิกเพื่อเทียบกับแรงที่กระบอกดันได้"})
+                if top is None or th > top[0]:
+                    top = (th, c, rz * c["factor"])
+            if rz > 0 and scissor and lift.get("cyl_cap_kg"):
                 # ชุดยกแบบกรรไกร/คานงัด: เทียบแรงยกแนวดิ่งที่จุดยกกับพิกัดยกของชุดยก (ค่าจากผู้ผลิตชุดยก) — ไม่แปลงเป็นแรงกระบอก
                 _rule_row(rows, f"แรงยกที่จุดยกของชุดยก — {c['title']}", rz * c["factor"], float(lift["cyl_cap_kg"]), "กก.",
                           note="เทียบกับพิกัดยกของชุดยกที่กรอกไว้ (แรงแนวดิ่งที่จุดยกตอนเริ่มยก)", key=f"cyl_{key}")
-            elif rz > 0:
+            elif rz > 0 and not scissor and lift.get("cyl_cap_kg"):
                 _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang),
                           float(lift["cyl_cap_kg"]), "กก.",
                           note=f"กระบอกเอียง {float(lift.get('cyl_angle', 90)):g}° จากแนวนอนตอนเริ่มยก", key=f"cyl_{key}")
+        if top:
+            # แรงในชิ้นส่วนชุดยกและแรงที่ส่งลงเฟรมล่าง ของกรณีที่แรงกระบอกมากที่สุด — เป็นข้อมูล ไม่ตัดสิน (ยังไม่ตรวจกำลังของชิ้นส่วน)
+            th, c, rzf = top
+            info = lambda what, val, note, key: rows.append(
+                {"case": "rules", "part": "rule", "label": RULE_LABEL, "what": what, "value": float(val), "limit": 0.0, "unit": "กก.",
+                 "util": 0.0, "status": "info", "where": note, "kind": "rule", "lower": None, "key": key})
+            arm = hu["arm"] * rzf
+            fx, fz = hu["top_x"] * rzf, hu["top_z"] * rzf
+            tag = f"กรณี{c['title']} · รวมสองข้าง"
+            info(f"แรง{'ดึง' if arm < 0 else 'อัด'}ในแขนล่างของชุดยก", abs(arm), tag + f" · แขนล่างยาว {hu['arm_len']:,.0f} มม.", "hoist_arm")
+            info("แรงที่สลักหูยกของกระบะ", hu["top"] * rzf,
+                 tag + f" · แนวดิ่ง {fz:,.0f} กก. · แนวนอน {abs(fx):,.0f} กก. (ดัน{'ไปทางหน้า' if fx < 0 else 'ไปทางท้าย'}) "
+                       "— โมเดลโครงกระบะคิดเฉพาะแรงแนวดิ่ง", "hoist_top")
+            info("แรงลงจุดหมุนของชุดยกบนเฟรมล่าง", hu["top"] * rzf,
+                 tag + f" · กดลง {fz:,.0f} กก. · แนวนอน {abs(fx):,.0f} กก. · สลักโคนกระบอกรับ {th:,.0f} กก. สลักโคนแขนล่างรับ {abs(arm):,.0f} กก. "
+                       "— ยังไม่ได้ตรวจกำลังของเฟรมล่าง หู และสลัก", "hoist_base")
     v = s.get("vehicle")
     ax = axle_loads(v, body_kg, cg_x, s["payload_kg"], s["L"] / 2)
     if ax:

@@ -1947,9 +1947,25 @@ const FEA = (() => {
         + fld("ตำแหน่งกระบอกตามขวาง", Ls("lift.cyl_y"))
         + fld("คานรับหัวกระบอก", X("lift.cyl_sec"))
         + fld("มุมกระบอกตอนเริ่มยก", N("lift.cyl_angle", "° จากแนวนอน", 1))
-        + fld("กระบอกรับได้", N("lift.cyl_cap_kg", "kg", 100))
+        + fld("กระบอกรับได้ / พิกัดยกของชุดยก", N("lift.cyl_cap_kg", "kg", 100))
         + `<p class="cmd-note"><b>ชุดยกแบบกรรไกร/คานงัดใต้พื้น:</b> ช่อง "หัวกระบอก" = จุดที่ชุดยกดันกระบะ (เพลาตัวบนของชุดยก) · "ตำแหน่งกระบอกตามขวาง" = แนวที่แรงยกเข้าโครง (เช่น คานรับชุดยกซ้าย-ขวา)
           · "กระบอกรับได้" = พิกัดยกของชุดยก เทียบกับแรงยกแนวดิ่งที่จุดยกตอนเริ่มยก (ไม่ใช้มุมกระบอก) · เว้น "คานรับหัวกระบอก" ว่างเมื่อแรงยกเข้าที่กระดูกพื้นตามยาวหรือคานยาวโดยตรง</p>`);
+      // รุ่น 2.38: กลไกชุดยกแบบกรรไกร — ตำแหน่งสลักตอนกระบะวางราบ → แรงกระบอก แรงแขน แรงลงเฟรมล่างตอนเริ่มยก
+      const P2 = (a, b) => `<div class="unit">${N(a)}${N(b, "mm")}</div>`;
+      h += sec("กลไกชุดยกแบบกรรไกร: ตำแหน่งสลักและกระบอก (ไม่บังคับ)",
+        `<p class="cmd-note">กรอกตำแหน่งสลักตอนกระบะวางราบ มองจากด้านข้าง: ช่องแรก = ห่างจากขอบหน้าพื้น · ช่องหลัง = ต่ำกว่าท้องแผ่นพื้น (มม.)
+          · สลักหูยกใช้ระยะจากหน้าในช่อง "หัวกระบอก ห่างจากหน้า" และบานพับใช้ช่อง "บานพับท้าย ห่างจากหน้า" ด้านบน
+          · กรอกครบ = โปรแกรมคิดแรงกระบอกที่ต้องใช้ แรงในแขนล่าง แรงที่หูยก และแรงลงเฟรมล่าง ตอนเริ่มยก · เว้นว่างทั้งหมด = ไม่คิด</p>`
+        + fld("สลักหูยกของกระบะ ต่ำกว่าท้องพื้น", N("lift.mech.top_d", "mm"))
+        + fld("สลักบานพับท้าย ต่ำกว่าท้องพื้น", N("lift.mech.hinge_d", "mm"))
+        + fld("จุดหมุนบนเฟรมล่าง (โคนกระบอก + โคนแขนล่าง)", P2("lift.mech.base_x", "lift.mech.base_d"))
+        + fld("สลักหัวเข่า (แขนล่างต่อแขนบน)", P2("lift.mech.knee_x", "lift.mech.knee_d"))
+        + fld("สลักปลายก้านกระบอก (บนแขนบน)", P2("lift.mech.rod_x", "lift.mech.rod_d"))
+        + fld("ขนาดลูกสูบกระบอก (Ø ใน)", N("lift.bore", "mm"))
+        + fld("ความดันใช้งานของชุดไฮดรอลิก", N("lift.pressure", "bar"))
+        + fld("จำนวนกระบอก", N("lift.cyl_n", "ตัว"))
+        + `<p class="cmd-note">ใส่ขนาดลูกสูบและความดัน = เทียบแรงกระบอกที่ต้องใช้กับแรงที่กระบอกดันได้ (ผ่าน/ไม่ผ่าน) · ไม่ใส่ = แสดงแรงที่ต้องใช้เป็นข้อมูล
+          · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง</p>`, false);
       h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
         fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
         + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
@@ -2062,7 +2078,8 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
+          if (p.startsWith("lift.mech.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n") setp(s, p, null);
+          else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
           else if (p === "rules.ball_min" || p === "rules.ball_max") setp(s, p, null);   // ว่าง = มาตรฐาน 10 / 15 % (2.14)
@@ -2146,6 +2163,8 @@ const FEA = (() => {
       else s.ribs = rows.length ? rows : null;
     }
     if (s.sub && s.sub.x0 == null && s.sub.x1 == null) s.sub = null;
+    if (s.lift && s.lift.mech && Object.values(s.lift.mech).every(v => v == null || v === "")) delete s.lift.mech;      // ไม่ได้กรอกกลไกชุดยก
+    if (s.lift) ["bore", "pressure", "cyl_n"].forEach(k => { if (s.lift[k] == null) delete s.lift[k]; });
     if (s.cross && s.cross.between_rails === false) delete s.cross.between_rails;      // ไม่ติ๊ก = ค่าตั้งต้น ไม่ถือว่าแก้แบบหลังนำเข้า
     const pal = $("[data-pallets]", body);
     if (pal) {
