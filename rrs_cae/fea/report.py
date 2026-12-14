@@ -224,6 +224,10 @@ def html(res: dict, meta: dict | None = None) -> str:
                                         if lf.get("bore") and lf.get("pressure") else
                                         f'· กระบอก Ø{_n(lf.get("bore"))} มม. {int(float(lf.get("cyl_n") or 1))} ตัว (ยังไม่ได้กรอกความดันใช้งาน) '
                                         if lf.get("bore") else '')
+                                     + (f'· ความยาวกระบอกสลักถึงสลัก หดสุด {_n(lf.get("cyl_min")) if lf.get("cyl_min") else "—"} / '
+                                        f'ยืดสุด {_n(lf.get("cyl_max")) if lf.get("cyl_max") else "—"} มม. '
+                                        if lf.get("cyl_min") or lf.get("cyl_max") else '')
+                                     + (f'· ตัวหยุดมุมยกที่ {_n(lf.get("tilt_stop"))}° ' if lf.get("tilt_stop") else '')
                                      + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · ไม่ได้ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง และสลักบานพับ')))
         else:
             rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
@@ -261,6 +265,8 @@ def html(res: dict, meta: dict | None = None) -> str:
                   'ไม่ได้มาจากแบบที่จะผลิต ผลข้างล่างจึงใช้อ้างอิงการผลิตหรือรับประกันไม่ได้ — แก้ค่าตามแบบจริงแล้ววิเคราะห์ใหม่</div>')
     if res.get("mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
+    for w in res.get("hoist_warn") or []:
+        notes += f'<div class="verdict marginal">ชุดยก: {e(w.get("t") or "")}</div>'
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
     if res.get("weld_mesh_note"):

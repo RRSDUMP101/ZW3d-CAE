@@ -3730,6 +3730,97 @@ ok("ดั้มพ์จากแบบ: ชุดยกใต้พื้น�
    and any("lift.rated_kg" in a_["p"] and "พิกัดน้ำหนักบรรทุกของชุดยก 3,000 กก." in a_["t"] for a_ in _qi["spec"].get("assumed") or [])
    and not any("lift.cyl_cap_kg" in a_["p"] for a_ in _qi["spec"].get("assumed") or []), str(_qi["spec"]["lift"]))
 
+# ------------------------------------------------------------------ รุ่น 2.41: ช่วงยกของชุดยกแบบกรรไกร
+print("\n[2.41] ชุดยกแบบกรรไกร: มุมยกสุด ความยาวกระบอกหดสุด/ยืดสุด และขีดของชุดแขน")
+_ta = {"type": "scissor", "hinge_x": 2111, "cyl_x": 775,
+       "mech": {"top_d": 35, "hinge_d": 166, "base_x": 937, "base_d": 190, "knee_x": 188, "knee_d": 184, "rod_x": 350, "rod_d": 35}}
+_tb = {"type": "scissor", "hinge_x": 2250, "cyl_x": 800,
+       "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42}}
+_t0 = body.hoist_travel(_ta)
+ok("ช่วงยก: ไม่ได้กรอกความยาวกระบอก = บอกเฉพาะขีดของชุดแขน ไม่มีมุมยกสุดและไม่มีคำเตือน",
+   _t0["tilt"] is None and not _t0["warn"] and _t0["lim_by"] in ("dead", "straight") and 45 < _t0["lim_deg"] < 65
+   and abs(_t0["flat"] - body.hoist_unit(_ta)["cyl_len"]) < 1e-9, str({k_: v_ for k_, v_ in _t0.items() if k_ != "warn"}))
+for _nm, _g in (("รูปทรงแรก", _ta), ("รูปทรงที่สอง", _tb)):
+    # งานเสมือน: แรงกระบอก × ระยะยืด = แรงยกแนวดิ่งที่หูยก × ระยะจากบานพับ × มุมที่หมุน → ระยะยืดต่อมุม = ระยะจากบานพับ ÷ (แรงกระบอกต่อแรงยก)
+    _s = body.hoist_travel({**_g, "tilt_stop": 0.1})
+    near(f"ช่วงยก ({_nm}): ระยะยืดของกระบอกต่อมุมยกตอนเริ่มยก ตรงกับแรงกระบอกจากสมดุลแรง (งานเสมือน)",
+         (_s["tilt_len"] - _s["flat"]) / math.radians(0.1), (_g["hinge_x"] - _g["cyl_x"]) / body.hoist_unit(_g)["thrust"], 1.0)
+_t1 = body.hoist_travel({**_ta, "cyl_min": 602, "cyl_max": 900})
+ok("ช่วงยก: กระบอกสุดระยะชักก่อนชุดแขนถึงขีด = มุมยกสุดมาจากระยะชัก กระบอกใส่ได้ตอนวางราบ ไม่มีคำเตือน",
+   _t1["by"] == "stroke" and 35 < _t1["tilt"] < _t0["lim_deg"] - 5 and abs(_t1["tilt_len"] - 900) < 0.01 and 0 < _t1["spare"] < 20
+   and not _t1["warn"], str({k_: v_ for k_, v_ in _t1.items() if k_ != "warn"}))
+_t1b = body.hoist_travel({**_ta, "cyl_min": 602, "cyl_max": 850})
+ok("ช่วงยก: กระบอกยืดได้น้อยลง มุมยกสุดน้อยลง", _t1b["by"] == "stroke" and _t1b["tilt"] < _t1["tilt"] - 3, f'{_t1b["tilt"]:.1f} < {_t1["tilt"]:.1f}')
+_t2 = body.hoist_travel({**_ta, "cyl_min": 602, "cyl_max": _t0["lim_len"] + 12})
+ok("ช่วงยก: กระบอกยืดได้ยาวกว่าที่ชุดแขนไปถึง = ชุดแขนถึงขีดก่อน ได้คำเตือน (มุมยกสุด = มุมที่ชุดแขนถึงขีด)",
+   _t2["by"] == "linkage" and _t2["warn_k"] == ["linkage"] and abs(_t2["tilt"] - _t0["lim_deg"]) < 1e-9 and _t2["end_deg"] is None
+   and "ชุดแขนถึงขีด" in _t2["warn"][0] and "ของจริง" in _t2["warn"][0], str(_t2["warn_k"]))
+_t3 = body.hoist_travel({**_ta, "cyl_min": 602, "cyl_max": _t0["lim_len"] - 8})
+ok("ช่วงยก: กระบอกสุดระยะชักในช่วงสุดท้ายก่อนชุดแขนถึงขีด = เตือนว่าใกล้ขีด (ตำแหน่งสลักคลาดเล็กน้อยกลับผลได้)",
+   _t3["by"] == "stroke" and _t3["warn_k"] == ["near"] and _t3["tilt"] < _t0["lim_deg"], str(_t3["warn_k"]))
+_t4 = body.hoist_travel({**_ta, "cyl_min": _t0["flat"] + 6, "cyl_max": 900})
+ok("ช่วงยก: กระบอกหดสุดยาวกว่าระยะสลักตอนกระบะวางราบ = เตือนว่าใส่ไม่ได้ (กระบอกค้ำก่อนกระบะวางสนิท)",
+   _t4["warn_k"] == ["fit"] and _t4["spare"] < 0 and "วางลงสนิท" in _t4["warn"][0], str(_t4["warn_k"]))
+_t5, _t6 = body.hoist_travel({**_ta, "cyl_max": 1200, "tilt_stop": 40}), body.hoist_travel({**_ta, "cyl_max": 1200, "tilt_stop": _t0["lim_deg"] - 2})
+ok("ช่วงยก: มีตัวหยุดมุมยกก่อนชุดแขนถึงขีด = มุมยกสุดคือมุมที่หยุด ไม่เตือน · ตัวหยุดชิดขีด = เตือนว่าใกล้ขีด · ตัวหยุดเลยขีด = ยังเตือน",
+   _t5["by"] == "stop" and abs(_t5["tilt"] - 40) < 1e-9 and not _t5["warn"] and _t6["warn_k"] == ["near"]
+   and body.hoist_travel({**_ta, "tilt_stop": 80})["warn_k"] == ["linkage"], f'{_t5["by"]} {_t6["warn_k"]}')
+ok("ช่วงยก: ไม่ใช่แบบกรรไกร หรือยังไม่ได้กรอกตำแหน่งสลักครบ = ไม่คิด",
+   body.hoist_travel({**_ta, "type": "cyl", "cyl_max": 900}) is None and body.hoist_travel({"type": "scissor", "hinge_x": 2111, "cyl_x": 775}) is None)
+_tl = {"type": "scissor", "cyl_sec": None, "cyl_x": 800, "cyl_y": [-220, 220], "hinge_x": 2250, "cyl_cap_kg": None, "rated_kg": 3000,
+       "mech": dict(_tb["mech"])}
+_tlim = body.hoist_travel(_tb)
+_u0 = body.analyze({"kind": "dump", "mesh": 150, "payload_kg": 600, "lift": dict(_tl)}, detail=False)
+_u1 = body.analyze({"kind": "dump", "mesh": 150, "payload_kg": 600, "lift": {**_tl, "cyl_min": 602, "cyl_max": 900}}, detail=False)
+_u2 = body.analyze({"kind": "dump", "mesh": 150, "payload_kg": 600, "lift": {**_tl, "cyl_min": 602, "cyl_max": 1100}}, detail=False)
+_ur0, _ur1, _ur2 = ({k_["key"]: k_ for k_ in r_["rules"]} for r_ in (_u0, _u1, _u2))
+ok("ผลคำนวณ: กรอกความยาวกระบอก = มีแถวข้อมูลระยะสลักตอนวางราบและมุมยกสุด (หน่วย มม. และองศา) ไม่เป็นข้อตัดสิน",
+   _ur1["hoist_fit"]["status"] == "info" and _ur1["hoist_fit"]["unit"] == "มม." and "ใส่ได้" in _ur1["hoist_fit"]["where"]
+   and _ur1["hoist_tilt"]["status"] == "info" and _ur1["hoist_tilt"]["unit"] == "°" and "มุมยกสุด" in _ur1["hoist_tilt"]["what"]
+   and 35 < _ur1["hoist_tilt"]["value"] < _tlim["lim_deg"] and "กระบอกสุดระยะชัก" in _ur1["hoist_tilt"]["where"] and not _u1.get("hoist_warn"),
+   str(_ur1["hoist_tilt"]["where"])[:120])
+ok("ผลคำนวณ: ไม่ได้กรอกความยาวกระบอก = บอกมุมที่ชุดแขนถึงขีดเป็นข้อมูล ไม่มีคำเตือน และไม่มีแถวระยะสลักตอนวางราบ",
+   "hoist_fit" not in _ur0 and _ur0["hoist_tilt"]["status"] == "info" and "ชุดแขนถึงขีด" in _ur0["hoist_tilt"]["what"]
+   and abs(_ur0["hoist_tilt"]["value"] - _tlim["lim_deg"]) < 1e-6 and not _u0.get("hoist_warn"))
+ok("ผลคำนวณ: ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก = มีคำเตือนในผล แต่ผลตัดสินผ่าน/ไม่ผ่านของโครงไม่เปลี่ยน",
+   [w_["k"] for w_ in _u2.get("hoist_warn") or []] == ["linkage"] and _u2["status"] == _u1["status"] == _u0["status"]
+   and abs(_u2["worst"]["util"] - _u0["worst"]["util"]) < 1e-9 and "ดูคำเตือน" in _ur2["hoist_tilt"]["where"]
+   and not [k_ for k_ in _u2["rules"] if str(k_.get("key")).startswith("hoist_") and k_["status"] != "info"], str(_u2.get("hoist_warn"))[:160])
+_ua1, _ua2 = ({q_["key"]: q_ for q_ in _as36.answers(r_)} for r_ in (_u1, _u2))
+ok("สรุปภาษาคน: มีคำเตือนช่วงยก = คำตอบเรื่องยกดั้มพ์ไม่ตอบว่ายกได้เฉย ๆ (ก้ำกึ่ง พร้อมบอกคำเตือน) · ไม่มีคำเตือน = เหมือนเดิม",
+   _u1["status"] == "pass" and "คำเตือนช่วงยก" in _ua2["lift"]["detail"] and _ua2["lift"]["status"] == "marginal" and "คำเตือน" in _ua2["lift"]["a"]
+   and "คำเตือนช่วงยก" not in _ua1["lift"]["detail"] and _ua1["lift"]["status"] == "pass" and "คำเตือน" not in _ua1["lift"]["a"],
+   str(_ua2["lift"])[:200])
+_ui1, _ui2 = (_sv36.fea_ready({**r_, "pending": []})["items"] for r_ in (_u1, _u2))
+ok("การ์ดสถานะงาน: คำเตือนช่วงยกเป็นรายการค้าง (ตรวจกับของจริงก่อนส่งรับรอง) ชี้ไปที่ช่องความยาวกระบอก · ไม่มีคำเตือน = ไม่มีรายการนี้",
+   [i_["sev"] for i_ in _ui2 if i_["k"] == "hoist"] == ["open"] and [i_["p"] for i_ in _ui2 if i_["k"] == "hoist"] == [["lift.cyl_max"]]
+   and not [i_ for i_ in _ui1 if i_["k"] == "hoist"])
+_uh1, _uh2 = (_rp36.html({**r_, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-41", "date": "2026-12-14"}) for r_ in (_u1, _u2))
+ok("รายงาน: พิมพ์ความยาวกระบอกหดสุด/ยืดสุด แถวมุมยกสุด และคำเตือนช่วงยก (เฉพาะเมื่อมี)",
+   "หดสุด 602" in _uh1 and "ยืดสุด 900" in _uh1 and "มุมยกสุดของกระบะ" in _uh1 and "ชุดแขนถึงขีดที่มุมยก" not in _uh1
+   and "ชุดแขนถึงขีดที่มุมยก" in _uh2 and "ยืดสุด 1,100" in _uh2)
+ok("สมมติฐาน: บอกว่ามุมยกสุดคิดจากตำแหน่งสลักที่กรอก เป็นคำเตือน ไม่รวมในผลตัดสิน (เฉพาะเมื่อกรอกความยาวกระบอก)",
+   any(a_.get("k") == "hoist_travel" and "ไม่รวมในผลตัดสิน" in a_["t"] for a_ in _u1["assumptions"])
+   and not any(a_.get("k") == "hoist_travel" for a_ in _u0["assumptions"]))
+_ue = []
+for _bad in ({"cyl_min": 900, "cyl_max": 900}, {"cyl_min": -5}, {"cyl_max": 0}, {"tilt_stop": 95}):
+    try:
+        body.normalize({"kind": "dump", "lift": {**_tl, **_bad}})
+        _ue.append("")
+    except ValueError as e_:
+        _ue.append(str(e_))
+ok("ตรวจค่าแบบ: ยืดสุดไม่มากกว่าหดสุด ความยาวไม่เป็นบวก และมุมตัวหยุดนอกช่วง ถูกแจ้งเป็นภาษาไทย",
+   "ต้องมากกว่าความยาวหดสุด" in _ue[0] and "หดสุด" in _ue[1] and "ยืดสุด" in _ue[2] and "ตัวหยุด" in _ue[3], " | ".join(_ue)[:300])
+_uq = {"kind": "dump", "lift": {**_tl, "cyl_min": 602, "cyl_max": 900}}
+ok("ป้ายชื่อช่อง: มีชื่อช่องความยาวกระบอกหดสุด/ยืดสุด และมุมตัวหยุด",
+   any("ยืดสุด" in str(v_) for v_ in (_fd36.spec_diff(_uq, {**_uq, "lift": {**_uq["lift"], "cyl_max": 950}}) or []))
+   and any("ตัวหยุด" in str(v_) for v_ in (_fd36.spec_diff(_uq, {**_uq, "lift": {**_uq["lift"], "tilt_stop": 45}}) or [])))
+_un = body.normalize({"kind": "dump", "lift": {**_tl, "cyl_min": 602, "cyl_max": 900, "tilt_stop": 45}})
+_uc = body.normalize({**copy.deepcopy(_un), "lift": {**_un["lift"], "cyl_min": None, "cyl_max": None, "tilt_stop": None}})
+ok("ล้างช่องความยาวกระบอกและมุมตัวหยุดได้: ค่าไม่ถูกเติมกลับ และตรวจซ้ำแล้วค่าที่กรอกยังอยู่",
+   all(k_ not in _uc["lift"] for k_ in ("cyl_min", "cyl_max", "tilt_stop")) and body.normalize(copy.deepcopy(_un))["lift"]["cyl_max"] == 900
+   and float(_un["lift"]["tilt_stop"]) == 45)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

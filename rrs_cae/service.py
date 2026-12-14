@@ -337,6 +337,8 @@ def fea_ready(res: dict) -> dict:
         add(q.get("key") or "pending", "open", q.get("text") or "", "editat", p=q.get("p"))
     if res.get("mesh_note"):
         add("mesh", "open", res["mesh_note"], "editat", p=["mesh"])
+    for w in res.get("hoist_warn") or []:       # ช่วงยกของชุดยก (2.41): คำเตือน ไม่ใช่ผลตัดสิน — ค้างให้ตรวจกับของจริงก่อนส่งรับรอง
+        add("hoist", "open", "ชุดยก: " + str(w.get("t") or ""), "editat", p=["lift.cyl_min" if w.get("k") == "fit" else "lift.cyl_max"])
     off = res.get("offstock") or []
     if off:
         add("offstock", "open", f'คำนวณด้วยเหล็ก {", ".join(off)} ซึ่งไม่มีในสต็อก — เปลี่ยนเป็นเหล็กในสต็อก หรือสั่งเหล็กเกรดนี้มาผลิตจริง', "edit")

@@ -107,6 +107,128 @@ def hoist_unit(lift: dict) -> dict | None:
             "arm_len": ln(sub(A, D)), "upper_len": ln(sub(C, A))}
 
 
+HOIST_STEP = 0.05       # องศา: ความละเอียดของการไล่มุมยก (กลไกชุดยก)
+HOIST_SWEEP = 85.0      # องศา: ไล่มุมยกถึงเท่านี้ — ชุดแขนที่ยังไม่ถึงขีดก่อนมุมนี้ถือว่าไม่มีขีดในช่วงใช้งาน
+HOIST_NEAR = 0.10       # กระบอกสุดระยะชัก/ตัวหยุด ในช่วงสุดท้าย 10 % ของระยะยืดที่ชุดแขนรับได้ = ใกล้ขีด (ตำแหน่งสลักคลาดเล็กน้อยอาจกลับผล)
+HOIST_NEAR_DEG = 5.0    # องศา: ตัวหยุดมุมยกที่อยู่ห่างขีดของชุดแขนไม่ถึงเท่านี้ = ใกล้ขีด
+HOIST_FIT_TOL = 0.5     # มม.: กระบอกหดสุดยาวกว่าระยะสลักตอนวางราบไม่เกินเท่านี้ ถือว่าเท่ากัน
+
+
+def hoist_travel(lift: dict) -> dict | None:
+    """ช่วงยกของชุดยกแบบกรรไกร (รุ่น 2.41): ไล่มุมยกของกระบะจากวางราบ หาความยาวกระบอก (ระยะสลักโคน–สลักปลายก้าน) ที่แต่ละมุม
+
+    กระบะหมุนรอบบานพับท้าย → สลักหูยกเดินเป็นส่วนโค้ง · หัวเข่าอยู่บนวงกลมรัศมีแขนล่างรอบจุดหมุนบนเฟรมล่าง และห่างสลักหูยก
+    เท่าเดิม (แผ่นแขนบนเป็นชิ้นแข็ง) · สลักปลายก้านกระบอกหมุนตามแผ่นแขนบน
+    ขีดของชุดแขน = มุมแรกที่ (ก) แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง (ยกต่อไม่ได้) หรือ (ข) ความยาวกระบอกเริ่มสั้นลง
+    (กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก — แรงยกของกระบอกเป็นศูนย์)
+    กรอกความยาวกระบอกหดสุด/ยืดสุด (cyl_min · cyl_max ระยะสลักถึงสลัก) และมุมที่ตัวหยุดจำกัดไว้ (tilt_stop) ได้ — ไม่บังคับ
+    คืน None ถ้าไม่ใช่ชุดยกแบบกรรไกรหรือยังไม่ได้กรอกตำแหน่งสลัก · warn = คำเตือน (ข้อความ) ไม่ใช่ผลตัดสินผ่าน/ไม่ผ่าน
+    """
+    hu = hoist_unit(lift)
+    if not hu:
+        return None
+    mc = lift["mech"]
+    C0 = (float(lift["cyl_x"]), -float(mc["top_d"]))
+    H = (float(lift["hinge_x"]), -float(mc["hinge_d"]))
+    D = (float(mc["base_x"]), -float(mc["base_d"]))
+    A0 = (float(mc["knee_x"]), -float(mc["knee_d"]))
+    B0 = (float(mc["rod_x"]), -float(mc["rod_d"]))
+    la, ca = math.hypot(A0[0] - D[0], A0[1] - D[1]), math.hypot(A0[0] - C0[0], A0[1] - C0[1])
+    sgn = -1.0 if C0[0] < H[0] else 1.0                    # ทิศหมุนที่ทำให้หน้ากระบะยกขึ้น
+    a0 = math.atan2(A0[1] - C0[1], A0[0] - C0[0])
+    bx, bz = B0[0] - C0[0], B0[1] - C0[1]
+
+    def pose(deg, prev):
+        th = sgn * math.radians(deg)
+        cs, sn = math.cos(th), math.sin(th)
+        C = (H[0] + cs * (C0[0] - H[0]) - sn * (C0[1] - H[1]), H[1] + sn * (C0[0] - H[0]) + cs * (C0[1] - H[1]))
+        dx, dz = C[0] - D[0], C[1] - D[1]
+        d = math.hypot(dx, dz)
+        if d < 1e-6:
+            return None
+        a = (la * la - ca * ca + d * d) / (2 * d)
+        h2 = la * la - a * a
+        if h2 < 0:
+            return None                                    # แขนล่างกับแผ่นแขนบนเหยียดตรงแล้ว — ไปต่อไม่ได้
+        h = math.sqrt(h2)
+        px, pz = D[0] + a * dx / d, D[1] + a * dz / d
+        c1, c2 = (px - h * dz / d, pz + h * dx / d), (px + h * dz / d, pz - h * dx / d)
+        A = min((c1, c2), key=lambda q: math.hypot(q[0] - prev[0], q[1] - prev[1]))   # กิ่งที่ต่อเนื่องจากท่าก่อนหน้า
+        r = math.atan2(A[1] - C[1], A[0] - C[0]) - a0      # แผ่นแขนบนหมุนไปเท่านี้
+        B = (C[0] + math.cos(r) * bx - math.sin(r) * bz, C[1] + math.sin(r) * bx + math.cos(r) * bz)
+        return A, math.hypot(B[0] - D[0], B[1] - D[1])
+
+    degs, lens, prev, by = [0.0], [hu["cyl_len"]], A0, None
+    n = int(round(HOIST_SWEEP / HOIST_STEP))
+    for i in range(1, n + 1):
+        q = pose(i * HOIST_STEP, prev)
+        if q is None:
+            by = "straight"
+            break
+        if q[1] < lens[-1] - 1e-9:
+            by = "dead"
+            break
+        prev = q[0]
+        degs.append(i * HOIST_STEP)
+        lens.append(q[1])
+    flat, lim_deg, lim_len = lens[0], (degs[-1] if by else None), lens[-1]
+
+    def at_len(v):                                         # มุมที่กระบอกยาว v (ก่อนถึงขีดของชุดแขน) — None = ไปไม่ถึง
+        if v <= flat:
+            return 0.0
+        for j in range(1, len(lens)):
+            if lens[j] >= v:
+                return degs[j - 1] + (degs[j] - degs[j - 1]) * (v - lens[j - 1]) / max(lens[j] - lens[j - 1], 1e-12)
+        return None
+
+    def at_deg(v):                                         # ความยาวกระบอกที่มุม v
+        j = min(int(v / HOIST_STEP), len(lens) - 2)
+        return lens[j] + (lens[j + 1] - lens[j]) * (v - degs[j]) / HOIST_STEP if len(lens) > 1 else flat
+
+    num = lambda k: float(lift[k]) if lift.get(k) not in (None, "") else None
+    cmin, cmax, stop = num("cyl_min"), num("cyl_max"), num("tilt_stop")
+    out = {"flat": flat, "lim_deg": lim_deg, "lim_len": lim_len, "lim_by": by, "min": cmin, "max": cmax, "stop": stop,
+           "end_deg": None, "tilt": None, "tilt_len": None, "by": None, "warn": [], "warn_k": []}
+    warn, wk = out["warn"], out["warn_k"]
+    if cmin is not None:
+        out["spare"] = flat - cmin
+        if cmin > flat + HOIST_FIT_TOL:
+            wk.append("fit")
+            warn.append(f"กระบอกหดสุดยาว {cmin:,.0f} มม. แต่ระยะสลักโคนกระบอกถึงสลักปลายก้านตอนกระบะวางราบมีแค่ {flat:,.0f} มม. "
+                        f"(ขาด {cmin - flat:,.0f} มม.) — ตามตำแหน่งสลักที่กรอก กระบอกจะค้ำก่อนกระบะวางลงสนิท "
+                        "ตรวจตำแหน่งสลักกับของจริง หรือใช้กระบอกที่หดสุดสั้นกว่านี้")
+    if cmax is not None and cmax < flat - HOIST_FIT_TOL:
+        cmax = None                                        # กระบอกยืดสุดยังสั้นกว่าระยะสลักตอนวางราบ: ใส่ไม่ได้ จึงไม่คิดมุมยกสุดจากระยะชัก
+        wk.append("fit")
+        warn.append(f"กระบอกยืดสุดยาว {out['max']:,.0f} มม. สั้นกว่าระยะสลักโคนกระบอกถึงสลักปลายก้านตอนกระบะวางราบ ({flat:,.0f} มม.) "
+                    "— ตามตำแหน่งสลักที่กรอก กระบอกนี้ใส่ไม่ถึง ตรวจตำแหน่งสลักและความยาวกระบอกที่กรอก")
+    if cmax is not None:
+        out["end_deg"] = at_len(cmax)
+    ends = [(v, k) for v, k in ((out["end_deg"] if cmax is not None else None, "stroke"),
+                                (stop if stop is not None and (lim_deg is None or stop < lim_deg) else None, "stop")) if v is not None]
+    if ends:
+        out["tilt"], out["by"] = min(ends)
+    elif lim_deg is not None and (cmax is not None or stop is not None):
+        out["tilt"], out["by"] = lim_deg, "linkage"
+    if out["tilt"] is not None:
+        out["tilt_len"] = at_deg(out["tilt"]) if out["by"] != "linkage" else lim_len
+    lim_txt = ("แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง" if by == "straight" else "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก")
+    if out["by"] == "linkage":
+        wk.append("linkage")
+        warn.append(f"ชุดแขนถึงขีดที่มุมยก {lim_deg:.0f}° ({lim_txt} · กระบอกยาว {lim_len:,.0f} มม.) "
+                    + (f"ก่อนกระบอกสุดระยะชักที่ {cmax:,.0f} มม. " if cmax is not None else f"ก่อนถึงตัวหยุดที่ {stop:g}° ")
+                    + "— ตามตำแหน่งสลักที่กรอก ทุกครั้งที่ยกสุด กระบอกจะดันด้วยแรงเต็ม (ถึงความดันวาล์วระบาย) ลงที่แขน สลัก และหูยก "
+                      "ในท่าที่ชุดแขนเกือบสุดทาง โดยไม่ได้หยุดที่ปลายระยะชักของกระบอกเอง · วัดมุมยกสุดและระยะก้านที่โผล่ของของจริงมาเทียบ "
+                      "ถ้ามีตัวหยุดมุมยก (โซ่/สลิงจำกัดมุม หรือวาล์วตัดยก) ให้กรอกมุมที่หยุด · ตำแหน่งสลักคลาดราว 10 มม. เปลี่ยนผลข้อนี้ได้")
+    elif out["tilt"] is not None and lim_deg is not None and (
+            lim_len - out["tilt_len"] < HOIST_NEAR * (lim_len - flat) if out["by"] == "stroke" else lim_deg - out["tilt"] < HOIST_NEAR_DEG):
+        wk.append("near")
+        warn.append(f"{'กระบอกสุดระยะชัก' if out['by'] == 'stroke' else 'ตัวหยุดมุมยก'}ที่ {out['tilt']:.0f}° อยู่ใกล้ขีดของชุดแขน "
+                    f"({lim_deg:.0f}° · เหลือระยะยืดของกระบอกอีก {lim_len - out['tilt_len']:,.0f} มม. ก่อนถึงขีด) — ตำแหน่งสลักคลาดราว 10 มม. "
+                    "อาจทำให้ชุดแขนถึงขีดก่อน ตรวจมุมยกสุดและระยะก้านที่โผล่กับของจริง")
+    return out
+
+
 def hoist_cap(lift: dict) -> float | None:
     """แรงดันของกระบอก (กก.) จากขนาดลูกสูบและความดันใช้งาน — ไม่ได้กรอกครบ = None"""
     try:
@@ -593,6 +715,12 @@ def normalize(spec: dict) -> dict:
         _num(s, "lift.bore", "ขนาดลูกสูบกระบอก (เส้นผ่านศูนย์กลางใน)", lo=0, lo_open=True)
         _num(s, "lift.pressure", "ความดันใช้งานของชุดไฮดรอลิก", lo=0, lo_open=True, unit="บาร์")
         _num(s, "lift.cyl_n", "จำนวนกระบอก", lo=1, hi=4, unit="ตัว")
+        # รุ่น 2.41: ความยาวกระบอก (ระยะสลักถึงสลัก) หดสุด/ยืดสุด และมุมที่ตัวหยุดจำกัดไว้ — ใช้หามุมยกสุดของชุดยกแบบกรรไกร
+        c0 = _num(s, "lift.cyl_min", "ความยาวกระบอกหดสุด (สลักถึงสลัก)", lo=0, lo_open=True, unit="มม.")
+        c1 = _num(s, "lift.cyl_max", "ความยาวกระบอกยืดสุด (สลักถึงสลัก)", lo=0, lo_open=True, unit="มม.")
+        if c0 is not None and c1 is not None and c1 <= c0:
+            raise ValueError(f"ความยาวกระบอกยืดสุด ({c1:g} มม.) ต้องมากกว่าความยาวหดสุด ({c0:g} มม.) — ดูค่า Min/Max ในแบบของกระบอก")
+        _num(s, "lift.tilt_stop", "มุมยกที่ตัวหยุดจำกัดไว้", lo=1, hi=89, unit="°")
         mc = s["lift"].get("mech")
         if mc is not None:
             if not isinstance(mc, dict):
@@ -3068,6 +3196,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     if s["mesh"] > COARSE_MESH:
         out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
+    if s["kind"] == "dump":
+        ht = hoist_travel(s.get("lift") or {}) or {}
+        if ht.get("warn"):                       # คำเตือนของช่วงยก (2.41) — แสดงเป็นแถบเตือนและรายการค้างในการ์ดสถานะงาน
+            out["hoist_warn"] = [{"k": k, "t": t} for k, t in zip(ht["warn_k"], ht["warn"])]
     fu = max((k["util"] for c in cases_out for k in c["checks"]
               if k["part"] == "floor" and k.get("key") == "vm" and k["status"] != "info"), default=0.0)
     if s["kind"] == "dump" and s["mesh"] > DUMP_FLOOR_MESH and fu >= 0.5:
@@ -3208,6 +3340,10 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
         out.append({"k": "hoist", "t": "แรงในชุดยกคิดตอนเริ่มยก (กระบะวางราบ) จากตำแหน่งสลักที่กรอก: แขนล่างและกระบอกเป็นชิ้นรับแรงสองจุด "
                                        "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · ช่วงยกสูงขึ้นแรงกระบอกเปลี่ยนตามมุม "
                                        "(รุ่นนี้คิดเฉพาะตอนเริ่มยก) · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง"})
+        if any((s.get("lift") or {}).get(k) not in (None, "") for k in ("cyl_min", "cyl_max", "tilt_stop")):
+            out.append({"k": "hoist_travel", "t": "มุมยกสุดและขีดของชุดแขนคิดจากตำแหน่งสลักที่กรอกและความยาวกระบอกสลักถึงสลัก (หดสุด/ยืดสุด) "
+                                                  "ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลักและการแอ่นของแขน · ตำแหน่งสลักคลาดราว 10 มม. เปลี่ยนมุมยกสุดได้หลายองศา "
+                                                  "— เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน และไม่ได้ตรวจการชนกันของชิ้นส่วนระหว่างยก"})
     if kind == "dump" and s.get("pallets"):
         pal = [p for p in meta["patches"] if p[0].startswith("pallet")]
         tot, pay = sum(p[1] for p in pal), float(s.get("payload_kg", 0))
@@ -3550,6 +3686,29 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
             info("แรงลงจุดหมุนของชุดยกบนเฟรมล่าง", hu["top"] * rzf,
                  tag + f" · กดลง {fz:,.0f} กก. · แนวนอน {abs(fx):,.0f} กก. · สลักโคนกระบอกรับ {th:,.0f} กก. สลักโคนแขนล่างรับ {abs(arm):,.0f} กก. "
                        "— ยังไม่ได้ตรวจกำลังของเฟรมล่าง หู และสลัก", "hoist_base")
+    ht = hoist_travel(lift) if hu else None
+    if ht:
+        # รุ่น 2.41: ช่วงยกของชุดยก — เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน (ขึ้นกับตำแหน่งสลักที่กรอกและของจริง)
+        geo = lambda what, val, unit, note, key: rows.append(
+            {"case": "rules", "part": "rule", "label": RULE_LABEL, "what": what, "value": float(val), "limit": 0.0, "unit": unit,
+             "util": 0.0, "status": "info", "where": note, "kind": "rule", "lower": None, "key": key})
+        if ht["min"] is not None:
+            geo("ระยะสลักของกระบอกตอนกระบะวางราบ", ht["flat"], "มม.",
+                f"กระบอกหดสุด {ht['min']:,.0f} มม. — " + (f"ใส่ได้ เหลือระยะหดอีก {ht['spare']:,.0f} มม." if ht["min"] <= ht["flat"] + HOIST_FIT_TOL
+                                                         else f"ใส่ไม่ได้ ขาด {-ht['spare']:,.0f} มม. (ดูคำเตือน)"), "hoist_fit")
+        lim = (f"ชุดแขนถึงขีดที่ {ht['lim_deg']:.0f}° (กระบอกยาว {ht['lim_len']:,.0f} มม.)" if ht["lim_deg"] is not None
+               else f"ชุดแขนไม่ถึงขีดในช่วงยก {HOIST_SWEEP:.0f}°")
+        if ht["tilt"] is None:
+            if ht["lim_deg"] is not None:
+                geo("มุมยกที่ชุดแขนถึงขีด", ht["lim_deg"], "°",
+                    f"กระบอกยาว {ht['lim_len']:,.0f} มม. ที่มุมนี้ · ใส่ความยาวกระบอกหดสุด/ยืดสุดเพื่อหามุมยกสุดและตรวจว่ากระบอกสุดระยะชักก่อนชุดแขนถึงขีด",
+                    "hoist_tilt")
+        else:
+            why = {"stroke": f"กระบอกสุดระยะชักที่ {ht['max'] or 0:,.0f} มม.", "stop": "ตัวหยุดมุมยกที่กรอกไว้",
+                   "linkage": "ชุดแขนถึงขีดก่อน (ดูคำเตือน)"}[ht["by"]]
+            geo("มุมยกสุดของกระบะ", ht["tilt"], "°",
+                f"หยุดเพราะ{why} · กระบอกยาว {ht['tilt_len']:,.0f} มม. (ยืดจากตอนวางราบ {ht['tilt_len'] - ht['flat']:,.0f} มม.)"
+                + ("" if ht["by"] == "linkage" else " · " + lim) + " — คิดจากตำแหน่งสลักที่กรอก ไม่ได้คิดระยะคลอนของสลัก", "hoist_tilt")
     v = s.get("vehicle")
     ax = axle_loads(v, body_kg, cg_x, s["payload_kg"], s["L"] / 2)
     if ax:

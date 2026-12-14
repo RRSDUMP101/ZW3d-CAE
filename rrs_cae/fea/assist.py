@@ -304,6 +304,15 @@ def answers(res: dict) -> list:
         lift += [k for k in res["rules"] if hoist(k) and k["status"] != "info"]
         add("lift", "ยกดั้มพ์ตอนบรรทุกเต็มได้ปลอดภัยไหม", lift,
             "ยกได้ โครงและชุดยกอยู่ในเกณฑ์ที่ตรวจ", "ไม่ปลอดภัย โครง กระบอก หรือพิกัดของชุดยกเกินตอนเริ่มยก")
+        hw = res.get("hoist_warn") or []
+        if hw:
+            # รุ่น 2.41: คำเตือนของช่วงยก (กระบอกใส่ไม่ได้ตอนวางราบ · ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก) — ไม่ใช่ผลตัดสิน แต่ต้องไม่ตอบว่า "ยกได้" เฉย ๆ
+            if out[-1]["status"] in ("pass", "info"):
+                out[-1]["a"] = ("ยกได้ โครงและชุดยกอยู่ในเกณฑ์ที่ตรวจ แต่มีคำเตือนเรื่องช่วงยกของชุดยก" if out[-1]["status"] == "pass"
+                                else "มีคำเตือนเรื่องช่วงยกของชุดยก")
+                out[-1]["status"] = "marginal"
+            out[-1]["detail"] = (out[-1]["detail"] + " · " if out[-1]["detail"] else "") + "คำเตือนช่วงยก: " + " / ".join(
+                str(w.get("t") or "").split(" — ")[0] for w in hw)
     hoist = lambda k: "กระบอก" in k["what"] or str(k.get("key") or "").startswith("cyl_")
     rules = [k for k in res["rules"] if k["status"] != "info" and not hoist(k)]
     if kind == "trailer":

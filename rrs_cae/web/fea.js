@@ -1966,8 +1966,12 @@ const FEA = (() => {
         + fld("ขนาดลูกสูบกระบอก (Ø ใน)", N("lift.bore", "mm"))
         + fld("ความดันใช้งานของชุดไฮดรอลิก", N("lift.pressure", "bar"))
         + fld("จำนวนกระบอก", N("lift.cyl_n", "ตัว"))
+        + fld("ความยาวกระบอกหดสุด (สลักถึงสลัก · Min ในแบบกระบอก)", N("lift.cyl_min", "mm"))
+        + fld("ความยาวกระบอกยืดสุด (สลักถึงสลัก · Max ในแบบกระบอก)", N("lift.cyl_max", "mm"))
+        + fld("มุมยกที่ตัวหยุดจำกัดไว้ (ถ้ามีโซ่/สลิงจำกัดมุม หรือวาล์วตัดยก)", N("lift.tilt_stop", "°"))
         + `<p class="cmd-note">ใส่ขนาดลูกสูบและความดัน = เทียบแรงกระบอกที่ต้องใช้กับแรงที่กระบอกดันได้ (ผ่าน/ไม่ผ่าน) · ไม่ใส่ = แสดงแรงที่ต้องใช้เป็นข้อมูล
-          · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง</p>`, false);
+          · ใส่ความยาวกระบอกหดสุด/ยืดสุด = โปรแกรมบอกมุมยกสุด ตรวจว่ากระบอกใส่ได้ตอนกระบะวางราบ และเตือนถ้าชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก
+          (เป็นคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน) · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง</p>`, false);
       h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
         fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
         + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
@@ -2080,7 +2084,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (p.startsWith("lift.mech.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg") setp(s, p, null);
+          if (p.startsWith("lift.mech.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg") setp(s, p, null);
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
@@ -3443,6 +3447,7 @@ const FEA = (() => {
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
+      + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + (r.weld_mesh_note ? `<div class="warnbar">${esc(r.weld_mesh_note)}</div>` : "")
       + (r.chassis_note ? `<div class="warnbar"><b>${esc(r.chassis_note)}</b></div>` : "")
       + (r.box_note ? `<div class="${r.box && r.box.calibrated ? "infobar" : "warnbar"}" data-box-note><b>${esc(r.box_note)}</b></div>` : "")

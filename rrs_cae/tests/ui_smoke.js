@@ -115,7 +115,8 @@ const [url, out, channel] = process.argv.slice(2);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.mech.base_x"]').closest('details'); if (q) q.open = true; });
   const mech = { 'lift.mech.top_d': 40, 'lift.mech.hinge_d': 150, 'lift.mech.base_x': 1080, 'lift.mech.base_d': 160, 'lift.mech.knee_x': 300,
-    'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160 };
+    'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160,
+    'lift.cyl_min': 500, 'lift.cyl_max': 2000 };     // รุ่น 2.41: กระบอกยืดได้ยาวกว่าที่ชุดแขนไปถึง → ต้องได้คำเตือน
   for (const [k, v] of Object.entries(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
   // รุ่น 2.40: พิกัดน้ำหนักบรรทุกของชุดยก เทียบกับน้ำหนักบรรทุกตรง ๆ
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.rated_kg"]').closest('details'); if (q) q.open = true; });
@@ -129,6 +130,15 @@ const [url, out, channel] = process.argv.slice(2);
     && hm.arm === 'info' && hm.base === 'info' && hm.shown, hm);
   ok('ฟอร์มดั้มพ์: กรอกพิกัดน้ำหนักบรรทุกของชุดยก → มีแถวเทียบน้ำหนักบรรทุกกับพิกัดของชุดยก',
     hm.rated.limit === 3000 && Math.abs(hm.rated.value - hm.pay) < 0.5 && ['pass', 'fail'].includes(hm.rated.status), hm.rated);
+  // รุ่น 2.41: ความยาวกระบอกหดสุด/ยืดสุด → แถวข้อมูลมุมยกสุด และแถบเตือนเมื่อชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก
+  const ht = await p.evaluate(() => { const r = FEA.st.res.rules, g = k => r.find(q => q.key === k) || {};
+    return { tilt: g('hoist_tilt'), fit: g('hoist_fit'), warn: (FEA.st.res.hoist_warn || []).map(w => w.k), st: FEA.st.res.status,
+      bars: document.querySelectorAll('[data-hoist-warn]').length, lf: FEA.st.spec.lift }; });
+  ok('ฟอร์มดั้มพ์: กรอกความยาวกระบอกหดสุด/ยืดสุด → มีแถวข้อมูลมุมยกสุดและระยะสลักตอนวางราบ (ไม่เป็นข้อตัดสิน)',
+    ht.tilt.status === 'info' && ht.tilt.unit === '°' && ht.tilt.value > 20 && ht.tilt.value < 85 && ht.fit.status === 'info'
+    && ht.fit.value > 500 && ht.lf.cyl_min === 500 && ht.lf.cyl_max === 2000, { tilt: ht.tilt.value, fit: ht.fit.value });
+  ok('ฟอร์มดั้มพ์: ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก → มีแถบเตือนของชุดยกบนหน้าผล',
+    ht.warn.includes('linkage') && ht.bars >= 1, { warn: ht.warn, bars: ht.bars });
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
@@ -141,9 +151,10 @@ const [url, out, channel] = process.argv.slice(2);
   await p.click('#cmdOk'); await idle();
   const hz = await p.evaluate(() => ({ mech: (FEA.st.spec.lift || {}).mech, bore: (FEA.st.spec.lift || {}).bore, rated: (FEA.st.spec.lift || {}).rated_kg,
     ratedRows: FEA.st.res.rules.filter(q => String(q.key).startsWith('cyl_rated_')).length,
+    cmax: (FEA.st.spec.lift || {}).cyl_max, warn: (FEA.st.res.hoist_warn || []).length, bars: document.querySelectorAll('[data-hoist-warn]').length,
     rows: FEA.st.res.rules.filter(q => /^(cyl_thrust_|hoist_)/.test(String(q.key))).length }));
   ok('ฟอร์มดั้มพ์: เปิดฟอร์มอีกครั้งค่ากลไกยังอยู่ · ลบทุกช่องของกลไก = ไม่คิดกลไก (ไม่ถือว่ากรอกผิด)',
-    kept === '42' && hz.mech === undefined && hz.bore === undefined && hz.rows === 0, { kept, ...hz });
+    kept === '42' && hz.mech === undefined && hz.bore === undefined && hz.rows === 0 && hz.cmax == null && hz.warn === 0 && hz.bars === 0, { kept, ...hz });
   ok('ฟอร์มดั้มพ์: พิกัดน้ำหนักบรรทุกของชุดยกยังอยู่เมื่อเปิดฟอร์มอีกครั้ง · ลบช่อง = ไม่เทียบข้อนี้',
     keptRated === '3000' && hz.rated == null && hz.ratedRows === 0, { keptRated, rated: hz.rated, rows: hz.ratedRows });
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
