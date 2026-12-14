@@ -112,9 +112,11 @@ HOIST_SWEEP = 85.0      # องศา: ไล่มุมยกถึงเท�
 HOIST_NEAR = 0.10       # กระบอกสุดระยะชัก/ตัวหยุด ในช่วงสุดท้าย 10 % ของระยะยืดที่ชุดแขนรับได้ = ใกล้ขีด (ตำแหน่งสลักคลาดเล็กน้อยอาจกลับผล)
 HOIST_NEAR_DEG = 5.0    # องศา: ตัวหยุดมุมยกที่อยู่ห่างขีดของชุดแขนไม่ถึงเท่านี้ = ใกล้ขีด
 HOIST_FIT_TOL = 0.5     # มม.: กระบอกหดสุดยาวกว่าระยะสลักตอนวางราบไม่เกินเท่านี้ ถือว่าเท่ากัน
+HOIST_SIM_STEP = 0.5    # องศา: ระยะห่างของท่าในตารางภาพจำลองการยก (2.43)
+HOIST_SIM_DEF = 50.0    # องศา: ไม่รู้มุมยกสุด (ไม่ได้กรอกความยาวกระบอก/ตัวหยุด และชุดแขนไม่ถึงขีด) → ภาพจำลองยกถึงมุมนี้
 
 
-def hoist_travel(lift: dict) -> dict | None:
+def hoist_travel(lift: dict, table: bool = False) -> dict | None:
     """ช่วงยกของชุดยกแบบกรรไกร (รุ่น 2.41): ไล่มุมยกของกระบะจากวางราบ หาความยาวกระบอก (ระยะสลักโคน–สลักปลายก้าน) ที่แต่ละมุม
 
     กระบะหมุนรอบบานพับท้าย → สลักหูยกเดินเป็นส่วนโค้ง · หัวเข่าอยู่บนวงกลมรัศมีแขนล่างรอบจุดหมุนบนเฟรมล่าง และห่างสลักหูยก
@@ -156,9 +158,10 @@ def hoist_travel(lift: dict) -> dict | None:
         A = min((c1, c2), key=lambda q: math.hypot(q[0] - prev[0], q[1] - prev[1]))   # กิ่งที่ต่อเนื่องจากท่าก่อนหน้า
         r = math.atan2(A[1] - C[1], A[0] - C[0]) - a0      # แผ่นแขนบนหมุนไปเท่านี้
         B = (C[0] + math.cos(r) * bx - math.sin(r) * bz, C[1] + math.sin(r) * bx + math.cos(r) * bz)
-        return A, math.hypot(B[0] - D[0], B[1] - D[1])
+        return A, math.hypot(B[0] - D[0], B[1] - D[1]), B
 
     degs, lens, prev, by = [0.0], [hu["cyl_len"]], A0, None
+    tab = [(0.0, A0, B0, hu["cyl_len"])]                  # ท่าของกลไกทุกขั้นมุม (มุม · หัวเข่า · ปลายก้าน · ความยาวกระบอก)
     n = int(round(HOIST_SWEEP / HOIST_STEP))
     for i in range(1, n + 1):
         q = pose(i * HOIST_STEP, prev)
@@ -171,6 +174,7 @@ def hoist_travel(lift: dict) -> dict | None:
         prev = q[0]
         degs.append(i * HOIST_STEP)
         lens.append(q[1])
+        tab.append((i * HOIST_STEP, q[0], q[2], q[1]))
     flat, lim_deg, lim_len = lens[0], (degs[-1] if by else None), lens[-1]
 
     def at_len(v):                                         # มุมที่กระบอกยาว v (ก่อนถึงขีดของชุดแขน) — None = ไปไม่ถึง
@@ -189,6 +193,8 @@ def hoist_travel(lift: dict) -> dict | None:
     cmin, cmax, stop = num("cyl_min"), num("cyl_max"), num("tilt_stop")
     out = {"flat": flat, "lim_deg": lim_deg, "lim_len": lim_len, "lim_by": by, "min": cmin, "max": cmax, "stop": stop,
            "end_deg": None, "tilt": None, "tilt_len": None, "by": None, "warn": [], "warn_k": []}
+    if table:
+        out["tab"] = tab
     warn, wk = out["warn"], out["warn_k"]
     if cmin is not None:
         out["spare"] = flat - cmin
@@ -227,6 +233,70 @@ def hoist_travel(lift: dict) -> dict | None:
                     f"({lim_deg:.0f}° · เหลือระยะยืดของกระบอกอีก {lim_len - out['tilt_len']:,.0f} มม. ก่อนถึงขีด) — ตำแหน่งสลักคลาดราว 10 มม. "
                     "อาจทำให้ชุดแขนถึงขีดก่อน ตรวจมุมยกสุดและระยะก้านที่โผล่กับของจริง")
     return out
+
+
+def hoist_sim(s: dict) -> dict | None:
+    """ตารางท่าของชุดยกแบบกรรไกรสำหรับภาพจำลองการยก (รุ่น 2.43) — ใช้การไล่มุมชุดเดียวกับ hoist_travel
+
+    คืนตำแหน่งสลัก (ระนาบด้านข้าง: x = มม. จากหน้ากระบะ · z = มม. จากท้องพื้น ลงล่างเป็นลบ) ตอนวางราบ
+    และ poses = [มุมยก°, หัวเข่า x, z, ปลายก้านกระบอก x, z, ความยาวกระบอกสลักถึงสลัก] ทุก HOIST_SIM_STEP องศา
+    จากวางราบถึงมุมยกสุด (end_deg: กระบอกสุดระยะชัก/ตัวหยุด/ขีดของชุดแขน — ไม่รู้ = จำลองถึง HOIST_SIM_DEF องศา · by = None)
+    เป็นภาพแผนผังของการเคลื่อนที่เท่านั้น: ไม่ได้ตรวจการชนกันของชิ้นส่วน และไม่ได้คิดแรงระหว่างยก
+    คืน None ถ้าไม่ใช่ชุดยกแบบกรรไกร ยังไม่ได้กรอกตำแหน่งสลัก หรือยกได้ไม่ถึง 1 องศา
+    """
+    lift = s.get("lift") or {}
+    ht = hoist_travel(lift, table=True)
+    if not ht:
+        return None
+    tab = ht["tab"]
+    if ht["tilt"] is not None:
+        end, by = ht["tilt"], ht["by"]
+    elif ht["lim_deg"] is not None:
+        end, by = ht["lim_deg"], "linkage"
+    else:
+        end, by = HOIST_SIM_DEF, None
+    end = min(float(end), tab[-1][0])
+    if end < 1.0:
+        return None
+
+    def at(d):
+        j = min(int(d / HOIST_STEP + 1e-9), len(tab) - 1)
+        a = tab[j]
+        if j + 1 >= len(tab):
+            return [d, a[1][0], a[1][1], a[2][0], a[2][1], a[3]]
+        b, f = tab[j + 1], min(1.0, max(0.0, (d - a[0]) / HOIST_STEP))
+        m = lambda u, v: u + (v - u) * f
+        return [d, m(a[1][0], b[1][0]), m(a[1][1], b[1][1]), m(a[2][0], b[2][0]), m(a[2][1], b[2][1]), m(a[3], b[3])]
+
+    degs = [i * HOIST_SIM_STEP for i in range(int(end / HOIST_SIM_STEP + 1e-9) + 1)]
+    if end - degs[-1] > 1e-6:
+        degs.append(end)                                   # ท่าสุดท้ายตรงมุมยกสุดพอดี
+    mc = lift["mech"]
+    num = lambda v: float(v) if v not in (None, "") else None
+
+    def dim(part, key, attr):                              # ขนาดหน้าตัดที่ใช้วาด (อ่านไม่ได้ = ให้ภาพใช้ค่าทั่วไป)
+        try:
+            return round(float(getattr(sx.parse((s.get(part) or {}).get(key)), attr)), 1)
+        except Exception:
+            return None
+
+    try:
+        cross_x = [round(float(v), 1) for v in _cross_positions(s)]
+    except Exception:
+        cross_x = []
+    rl = s.get("rails") or {}
+    look = {"cross_x": cross_x, "cross_h": dim("cross", "sec", "h"), "rail_h": dim("rails", "sec", "h"), "rail_b": dim("rails", "sec", "b"),
+            "stacked": bool(rl.get("stacked", True)), "rail_x0": num(rl.get("x0")), "rail_x1": num(rl.get("x1")),
+            "front_h": num((s.get("front") or {}).get("h")), "tail_h": num((s.get("tail") or {}).get("h")),
+            "post_pitch": num((s.get("sides") or {}).get("post_pitch"))}
+    return {**look, "L": float(s["L"]), "W": float(s["W"]), "side_h": float((s.get("sides") or {}).get("h") or 0),
+            "rail_y": float(rl.get("spacing") or 0) / 2,
+            "hinge": [float(lift["hinge_x"]), -float(mc["hinge_d"])], "base": [float(mc["base_x"]), -float(mc["base_d"])],
+            "lug": [float(lift["cyl_x"]), -float(mc["top_d"])], "ys": [float(v) for v in lift.get("cyl_y", [0])],
+            "cyl_n": max(1, int(float(lift.get("cyl_n") or 1))), "bore": num(lift.get("bore")),
+            "cyl_min": ht["min"], "cyl_max": ht["max"], "stop": ht["stop"], "flat": round(ht["flat"], 2),
+            "lim_deg": ht["lim_deg"], "lim_by": ht["lim_by"], "step": HOIST_SIM_STEP, "end_deg": round(end, 3), "by": by,
+            "poses": [[round(v, 3) for v in at(d)] for d in degs]}
 
 
 def hoist_cap(lift: dict) -> float | None:
@@ -3200,6 +3270,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         ht = hoist_travel(s.get("lift") or {}) or {}
         if ht.get("warn"):                       # คำเตือนของช่วงยก (2.41) — แสดงเป็นแถบเตือนและรายการค้างในการ์ดสถานะงาน
             out["hoist_warn"] = [{"k": k, "t": t} for k, t in zip(ht["warn_k"], ht["warn"])]
+        hs = hoist_sim(s)                        # ตารางท่าของชุดยกสำหรับภาพจำลองการยก (2.43)
+        if hs:
+            out["hoist"] = hs
     fu = max((k["util"] for c in cases_out for k in c["checks"]
               if k["part"] == "floor" and k.get("key") == "vm" and k["status"] != "info"), default=0.0)
     if s["kind"] == "dump" and s["mesh"] > DUMP_FLOOR_MESH and fu >= 0.5:

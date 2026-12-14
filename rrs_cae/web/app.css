@@ -165,6 +165,27 @@ input[readonly]{background:var(--surface-2);color:var(--ink-2)}
 input[type=radio],input[type=checkbox]{width:auto}
 .ro{font-family:var(--mono);font-size:12px;padding:3px 0}
 .cmd-note{font-size:11.5px;color:var(--ink-2);margin:8px 0 0}
+/* ภาพจำลองการยกดั้มพ์ (2.43) */
+.hs-dlg{width:min(1120px,100%)}
+.hs-cv{display:block;width:100%;height:min(54vh,540px);min-height:260px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:4px;touch-action:none;cursor:grab}
+.hs-cv:active{cursor:grabbing}
+.hs-stage{position:relative}
+.hs-ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hs-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.hs-bar input[type=range]{flex:1;min-width:160px}
+.hs-bar .seg{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.hs-bar .seg button{background:var(--surface);color:var(--ink);border:0;border-right:1px solid var(--line);padding:3px 10px;cursor:pointer;font-size:12.5px}
+.hs-bar .seg button:last-child{border-right:0}
+.hs-bar .btn{min-width:84px}
+.hs-out{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.hs-out div{border:1px solid var(--line-2);border-radius:4px;padding:6px 10px;background:var(--surface-2);min-width:0}
+.hs-out small{display:block;color:var(--ink-2);font-size:11.5px}
+.hs-out b{font-size:17px;font-variant-numeric:tabular-nums}
+.hs-max{font-size:12.5px;margin:8px 0 0}
+.hs-end{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;background:var(--amber-soft);color:var(--amber);font-weight:600;font-size:11.5px}
+.hs-end[hidden]{display:none}
+.hs-note{font-size:11.5px;color:var(--ink-2);margin:8px 0 0;line-height:1.5}
+@media (max-width:640px){.hs-out{grid-template-columns:repeat(2,1fr)}}
 /* รุ่น 2.42: ตารางกรอกของหนัก/พาเลทตามตำแหน่ง + ภาพมองจากด้านบน */
 .pal-ed > small{display:block;font-size:11.5px;color:var(--ink-2);margin-top:6px;line-height:1.4}
 .fld.pal-row{display:block;border:1px solid var(--line);border-radius:3px;padding:6px 8px;margin-top:6px;background:var(--surface)}

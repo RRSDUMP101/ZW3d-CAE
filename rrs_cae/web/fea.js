@@ -409,6 +409,408 @@ const FEA = (() => {
     return `<span class="ubar ${tagc(k.status)}" title="ใช้กำลัง ${upct(u)} % ของเกณฑ์"><i style="width:${w.toFixed(1)}%"></i><em style="left:${(100 / 1.5).toFixed(1)}%"></em></span>
       <span class="upct">${k.lower != null ? "" : `${upct(u)} %`}</span> ${tag(k.status)}`;
   }
+  /* รุ่น 2.43: ภาพจำลอง 3 มิติของการยกดั้มพ์ (ชุดยกแบบกรรไกร) — วาดจากท่าของกลไกที่ตัวแก้คำนวณไว้ (res.hoist.poses · body.hoist_sim)
+   * ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา ตำแหน่งคานขวาง ขนาดคาน ขนาดลูกสูบ) ตรงตามค่าที่กรอก
+   * ส่วนที่ไม่ได้กรอก (รูปแผ่นแขน แขนล่าง หูยึด เฟรมล่าง ก้านกระบอก ฝาหัว-ท้ายกระบอก) วาดตามสัดส่วนทั่วไป — เป็นภาพแผนผัง ไม่ใช่รูปจริง
+   * วาดด้วย WebGL (แสงเงาและการบังกันถูกต้องทุกจุด) · เครื่องที่ไม่มี WebGL วาดด้วยผืนวาด 2 มิติแบบเรียงหน้า-หลังแทน
+   * hoistSim(host, H) → { set(deg), play(on), stop(), ink(), mode, state } · host = กล่องที่มี canvas[data-hs-cv] canvas[data-hs-ov] และตัวควบคุม data-hs-* */
+  function hoistSim(host, H) {
+    const cv = host.querySelector("[data-hs-cv]"), ov = host.querySelector("[data-hs-ov]");
+    const q = s => host.querySelector(s);
+    const P = H.poses, DMAX = H.end_deg, rad = d => d * Math.PI / 180, TAU = 2 * Math.PI;
+    const vs = { deg: 0, yaw: 0.62, el: 0.16, zoom: 1, px: 0, py: 0, play: false, dir: 1, t: 0, raf: 0, hold: 0, fit: null };   // px, py = เลื่อนภาพ (จุดบนจอ)
+    // ---- ขนาดที่ใช้วาด (มม.) · z = 0 ที่ท้องพื้นกระบะตอนวางราบ
+    const pos = (v, d) => (v > 0 ? v : d);
+    const CH = pos(H.cross_h, 60), RH = pos(H.rail_h, 100), RB = pos(H.rail_b, 50), FT = 8, stacked = H.stacked !== false;
+    const zr1 = stacked ? -CH : 0, zr0 = zr1 - RH, SH = 110, zs1 = zr0 - 8, zs0 = zs1 - SH;        // คานยาวใต้กระบะ · เฟรมล่าง
+    const ry = H.rail_y > 0 ? Math.min(H.rail_y, H.W / 2 - 40) : H.W * 0.25;
+    const sh = pos(H.side_h, 400), fh = pos(H.front_h, sh), th = pos(H.tail_h, sh);
+    const bore = pos(H.bore, 90), nC = Math.max(1, H.cyl_n | 0), Ro = bore * 0.58, Rr = bore * 0.3, eyeR = Math.max(26, bore * 0.4), eyeW = bore * 0.6;
+    const cylY = Array.from({ length: nC }, (_, i) => (i - (nC - 1) / 2) * Ro * 2.5);
+    const ys = H.ys && H.ys.length ? H.ys : [0], gap = Ro + (nC - 1) * Ro * 1.25 + 16;
+    const py = ys.length === 1 ? [ys[0] - gap, ys[0] + gap] : ys.slice().sort((a, b) => a - b);    // แผ่นแขนบน: คู่ประกบกระบอก หรือข้างละแผ่นตามหูยก
+    const yLo = py[0], yHi = py[py.length - 1], ym = (yLo + yHi) / 2;
+    const COL = { floor: [134, 142, 152], wall: [188, 194, 200], under: [106, 114, 124], sub: [58, 64, 72], arm: [224, 98, 40], link: [200, 78, 34],
+      barrel: [40, 44, 50], cap: [78, 84, 92], ram: [214, 220, 226], pin: [156, 162, 170], lug: [106, 114, 124] };
+    // ---- ท่าของกลไกที่มุม deg (สอดแทรกเชิงเส้นจากตาราง)
+    function pose(deg) {
+      const k = Math.min(P.length - 2, Math.max(0, Math.floor(deg / H.step))), a = P[k], b = P[k + 1] || a;
+      const f = b === a ? 0 : Math.min(1, Math.max(0, (deg - a[0]) / (b[0] - a[0]))), m = i => a[i] + (b[i] - a[i]) * f;
+      return { A: [m(1), m(2)], B: [m(3), m(4)], len: m(5) };
+    }
+    const sg = H.lug[0] < H.hinge[0] ? -1 : 1;
+    const rot = (p, deg) => {                   // จุดบนกระบะ (x, z) → หลังกระบะหมุนรอบบานพับ
+      const t = sg * rad(deg), c = Math.cos(t), s = Math.sin(t), dx = p[0] - H.hinge[0], dz = p[1] - H.hinge[1];
+      return [H.hinge[0] + c * dx - s * dz, H.hinge[1] + s * dx + c * dz];
+    };
+    // ---- WebGL (ถ้ามี)
+    let gl = null, prog = null, glBuf = null, arr = null, loc = null;
+    try { gl = cv.getContext("webgl", { antialias: true, alpha: false, preserveDrawingBuffer: true }); } catch (_) { gl = null; }
+    if (gl) {
+      const sh1 = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
+      const v = sh1(gl.VERTEX_SHADER, `attribute vec3 aP; attribute vec3 aN; attribute vec4 aC; attribute float aM;
+        uniform mat4 uM; uniform mat3 uR; varying vec3 vN; varying vec3 vW; varying vec4 vC; varying float vM;
+        void main() { gl_Position = uM * vec4(aP, 1.0); vN = uR * aN; vW = aN; vC = aC; vM = aM; }`);
+      const f = sh1(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vN; varying vec3 vW; varying vec4 vC; varying float vM;
+        void main() {
+          vec3 n = normalize(vN); float sgn = n.z > 0.0 ? -1.0 : 1.0; n *= sgn; vec3 w = normalize(vW) * sgn;
+          float key = max(dot(w, normalize(vec3(-0.35, -0.45, 0.82))), 0.0);
+          vec3 lv = normalize(vec3(-0.3, 0.5, -0.8));
+          float fill = max(dot(n, lv), 0.0), amb = 0.40 + 0.06 * w.z;
+          float bounce = 0.24 * max(dot(w, normalize(vec3(0.25, 0.3, -0.9))), 0.0);
+          vec3 h = normalize(lv + vec3(0.0, 0.0, -1.0));
+          float sp = pow(max(dot(n, h), 0.0), vM > 1.5 ? 60.0 : 22.0) * (vM > 1.5 ? 0.85 : vM > 0.5 ? 0.3 : 0.05);
+          vec3 c = vC.rgb * (amb + 0.48 * key + 0.26 * fill + bounce) + vec3(sp);
+          if (vM > 1.5) c += vC.rgb * 0.16 * sin(n.y * 7.0);
+          gl_FragColor = vec4(min(c, vec3(1.0)), vC.a);
+        }`);
+      prog = v && f ? gl.createProgram() : null;
+      if (prog) { gl.attachShader(prog, v); gl.attachShader(prog, f); gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) prog = null; }
+      if (prog) {
+        glBuf = gl.createBuffer();
+        loc = { P: gl.getAttribLocation(prog, "aP"), N: gl.getAttribLocation(prog, "aN"), C: gl.getAttribLocation(prog, "aC"), M: gl.getAttribLocation(prog, "aM"),
+          uM: gl.getUniformLocation(prog, "uM"), uR: gl.getUniformLocation(prog, "uR") };
+      } else gl = null;
+    }
+    const g2 = gl ? null : cv.getContext("2d");
+    // ---- ชิ้นส่วนเป็นรูปหลายเหลี่ยมนูนในพิกัดจริง [x, y, z] · n = ทิศผิวรายจุด (ผิวโค้ง) · m = ผิว: 0 ด้าน · 1 สีเงา · 2 โครเมียม
+    let F;
+    const face = (p, c, a, m, n, ns) => F.push({ p, c, a: a == null ? 1 : a, m: m || 0, n: n || null, ns: !!ns });
+    // ท่อกลมตามแนว p0→p1 ในระนาบ x–z ที่ระยะข้าง y (รัศมี r0 → r1) · caps: 1 = ปิดปลาย p0 · 2 = ปิดปลาย p1
+    function tube(p0, p1, y, r0, r1, c, m, n = 22, caps = 3) {
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1], l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, a = [], b = [], N = [];
+      for (let i = 0; i < n; i++) {
+        const t = TAU * i / n, ca = Math.cos(t), sa = Math.sin(t), d = [-uz * ca, sa, ux * ca];
+        N.push(d); a.push([p0[0] + r0 * d[0], y + r0 * d[1], p0[1] + r0 * d[2]]); b.push([p1[0] + r1 * d[0], y + r1 * d[1], p1[1] + r1 * d[2]]);
+      }
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([a[i], a[j], b[j], b[i]], c, 1, m, [N[i], N[j], N[j], N[i]]); }
+      if (caps & 1) face(a, c, 1, m, a.map(() => [-ux, 0, -uz]));
+      if (caps & 2) face(b, c, 1, m, b.map(() => [ux, 0, uz]));
+    }
+    // เพลา/ปลอกกลมตามแนวขวาง (แกน y) รอบจุด p จาก y0 ถึง y1
+    function shaft(p, y0, y1, r, c, m, n = 18) {
+      const a = [], b = [], N = [];
+      for (let i = 0; i < n; i++) { const t = TAU * i / n, d = [Math.cos(t), 0, Math.sin(t)]; N.push(d); a.push([p[0] + r * d[0], y0, p[1] + r * d[2]]); b.push([p[0] + r * d[0], y1, p[1] + r * d[2]]); }
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([a[i], a[j], b[j], b[i]], c, 1, m, [N[i], N[j], N[j], N[i]]); }
+      face(a, c, 1, m, a.map(() => [0, -1, 0])); face(b, c, 1, m, b.map(() => [0, 1, 0]));
+    }
+    // เปลือกนูนรอบวงกลมหลายวง [x, z, r] (r = 0 → จุด) → รูปแผ่นแขน แขนล่าง หูยึด
+    function blob(cs, k = 16) {
+      const pts = [];
+      cs.forEach(([x, z, r]) => { if (r > 0) for (let i = 0; i < k; i++) pts.push([x + r * Math.cos(TAU * i / k), z + r * Math.sin(TAU * i / k)]); else pts.push([x, z]); });
+      pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+      for (const v of pts) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], v) <= 0) lo.pop(); lo.push(v); }
+      for (let i = pts.length - 1; i >= 0; i--) { const v = pts[i]; while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], v) <= 0) up.pop(); up.push(v); }
+      lo.pop(); up.pop();
+      return lo.concat(up);
+    }
+    // แผ่นในระนาบ x–z (รูปหลายเหลี่ยมนูน) หนา t ที่ระยะข้าง y · T = แปลงจุด (หมุนตามกระบะ)
+    function plate(pts, y, t, c, m, T) {
+      const w = T ? pts.map(T) : pts, a = w.map(p => [p[0], y - t / 2, p[1]]), b = w.map(p => [p[0], y + t / 2, p[1]]), n = w.length;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([a[i], a[j], b[j], b[i]], c, 1, m); }
+      face(a, c, 1, m, a.map(() => [0, -1, 0])); face(b, c, 1, m, b.map(() => [0, 1, 0]));
+    }
+    // กล่อง x0..x1 · y0..y1 · z0..z1 (พิกัดตอนวางราบ) · T = หมุนตามกระบะ · ผืนวาด 2 มิติ: แบ่งชิ้นใหญ่เป็นช่อง ให้เรียงหน้า-หลังถูก
+    function box(x0, x1, y0, y1, z0, z1, c, a, T, m) {
+      const nx = gl ? 1 : Math.max(1, Math.ceil((x1 - x0) / 340)), ny = gl ? 1 : Math.max(1, Math.ceil((y1 - y0) / 340)), ns = nx * ny > 1;
+      const pt = (x, y, z) => { const r = T ? T([x, z]) : [x, z]; return [r[0], y, r[1]]; };
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+        const xa = x0 + (x1 - x0) * i / nx, xb = x0 + (x1 - x0) * (i + 1) / nx, ya = y0 + (y1 - y0) * j / ny, yb = y0 + (y1 - y0) * (j + 1) / ny;
+        const p = [pt(xa, ya, z0), pt(xb, ya, z0), pt(xb, yb, z0), pt(xa, yb, z0), pt(xa, ya, z1), pt(xb, ya, z1), pt(xb, yb, z1), pt(xa, yb, z1)];
+        face([p[0], p[3], p[2], p[1]], c, a, m, null, ns); face([p[4], p[5], p[6], p[7]], c, a, m, null, ns);
+        if (j === 0) face([p[0], p[1], p[5], p[4]], c, a, m, null, ns);
+        if (j === ny - 1) face([p[3], p[7], p[6], p[2]], c, a, m, null, ns);
+        if (i === 0) face([p[0], p[4], p[7], p[3]], c, a, m, null, ns);
+        if (i === nx - 1) face([p[1], p[2], p[6], p[5]], c, a, m, null, ns);
+      }
+    }
+    function build(deg) {
+      F = [];
+      const ps = pose(deg), T = p => rot(p, deg), C = T(H.lug), D = H.base, Hg = H.hinge, A = ps.A, B = ps.B;
+      const xl = q("[data-hs-xray]"), xa = xl && xl.checked ? 0.2 : 1;                       // กระบะโปร่ง: เห็นกลไกจากด้านบน
+      // ---- เฟรมล่าง (อยู่กับที่): คานยาวสองข้าง คานขวาง ฐานจุดหมุนของชุดยก และหูบานพับ
+      const x0 = Math.min(0, D[0] - 200), x1 = Hg[0] + 90;
+      [-ry, ry].forEach(y => {
+        box(x0, x1, y - 32, y + 32, zs0, zs1, COL.sub);
+        plate(blob([[Hg[0], Hg[1], 34], [Hg[0] - 90, zs1 - 4, 0], [Hg[0] + 70, zs1 - 4, 0], [Hg[0] - 90, zs1 - 30, 0], [Hg[0] + 70, zs1 - 30, 0]]), y + (y < 0 ? 38 : -38), 12, COL.sub);
+      });
+      [x0 + 35, (D[0] + Hg[0]) / 2, x1 - 45].filter(x => Math.abs(x - D[0]) > 150).forEach(x => box(x - 30, x + 30, -ry + 30, ry - 30, zs0 + 14, zs1 - 14, COL.sub));
+      box(D[0] - 45, D[0] + 45, -ry + 30, ry - 30, zs0 + 6, Math.max(zs0 + 40, Math.min(zs1 - 6, D[1] - 30)), COL.sub);            // คานขวางรับจุดหมุนของชุดยก
+      [yLo - 34, yHi + 34].forEach(y => plate(blob([[D[0], D[1], 36], [D[0] - 70, zs0 + 30, 0], [D[0] + 70, zs0 + 30, 0]]), y, 12, COL.sub));
+      shaft(Hg, -ry - 56, ry + 56, 17, COL.pin, 1);
+      [-ry - 60, ry + 56].forEach(y => shaft(Hg, y, y + 4, 26, COL.pin, 1));
+      shaft(D, yLo - 48, yHi + 48, 17, COL.pin, 1);
+      [yLo - 52, yHi + 48].forEach(y => shaft(D, y, y + 4, 26, COL.pin, 1));
+      // ---- กระบอก: หูโคนที่จุดหมุนบนเฟรมล่าง ฝาท้าย ตัวกระบอก ฝาหัว ก้านโครเมียม หูปลายก้านที่สลักบนแผ่นแขน
+      const cl = Math.hypot(B[0] - D[0], B[1] - D[1]) || 1, ux = (B[0] - D[0]) / cl, uz = (B[1] - D[1]) / cl, at = s => [D[0] + ux * s, D[1] + uz * s];
+      const closed = H.cyl_min > 0 ? Math.min(H.cyl_min, H.flat) : H.flat, bl = Math.max(eyeR + 70, Math.min(closed - eyeR - 48, cl - eyeR - 14));
+      const up = ux >= 0 ? 1 : -1, nx = -uz * up, nz = ux * up, off = (s, r) => [D[0] + ux * s + nx * r, D[1] + uz * s + nz * r];   // ด้านบนของกระบอก (ช่องน้ำมัน)
+      cylY.forEach(y => {
+        shaft(D, y - eyeW / 2, y + eyeW / 2, eyeR, COL.cap);
+        tube(at(eyeR * 0.5), at(eyeR + 4), y, Ro * 0.62, Ro * 0.9, COL.cap, 0, 22, 0);
+        tube(at(eyeR + 4), at(eyeR + 30), y, Ro * 1.07, Ro * 1.07, COL.cap, 1);
+        tube(at(eyeR + 30), at(bl - 36), y, Ro, Ro, COL.barrel, 1, 30, 0);
+        tube(at(bl - 36), at(bl), y, Ro * 1.08, Ro * 1.08, COL.cap, 1);
+        tube(at(bl), at(bl + 12), y, Rr * 1.55, Rr * 1.55, COL.cap, 0);
+        tube(at(bl + 12), at(cl - eyeR * 0.6), y, Rr, Rr, COL.ram, 2, 22, 0);
+        tube(at(cl - eyeR - 14), at(cl - eyeR * 0.6), y, Rr * 1.35, Rr * 1.35, COL.cap, 0);
+        shaft(B, y - eyeW * 0.42, y + eyeW * 0.42, eyeR * 0.88, COL.cap);
+        [eyeR + 56, bl - 62].forEach(s => { tube(off(s, Ro * 0.9), off(s, Ro + 16), y, 12, 12, COL.pin, 1, 10); tube(off(s, Ro + 16), off(s, Ro + 26), y, 8, 8, COL.cap, 0, 10); });
+      });
+      // ---- แผ่นแขนบน (หูยก–ปลายก้าน–หัวเข่า) และแขนล่าง/เหล็กดึง (จุดหมุนบนเฟรมล่าง–หัวเข่า)
+      const armShape = blob([[C[0], C[1], 38], [B[0], B[1], 36], [A[0], A[1], 38]]), linkShape = blob([[D[0], D[1], 28], [A[0], A[1], 28]]);
+      py.forEach(y => {
+        plate(armShape, y, 12, COL.arm, 1);
+        [C, B, A].forEach(p => shaft(p, y - 11, y + 11, 25, COL.link, 1, 16));
+        const o = y + (y < ym ? -18 : 18);
+        plate(linkShape, o, 12, COL.link, 1);
+        [D, A].forEach(p => shaft(p, o - 10, o + 10, 21, COL.arm, 1, 16));
+      });
+      shaft(A, yLo - 40, yHi + 40, 14, COL.pin, 1); [yLo - 44, yHi + 40].forEach(y => shaft(A, y, y + 4, 22, COL.pin, 1));
+      shaft(B, yLo - 20, yHi + 20, 16, COL.pin, 1); [yLo - 24, yHi + 20].forEach(y => shaft(B, y, y + 4, 24, COL.pin, 1));
+      // ---- กระบะ (หมุนรอบบานพับ): พื้น คานขวางใต้พื้น คานยาว คานรับหูยก หูยก หูบานพับ ฝาข้าง หน้าโปร ฝาท้าย
+      box(0, H.L, -H.W / 2, H.W / 2, 0, FT, COL.floor, xa, T);
+      (H.cross_x && H.cross_x.length ? H.cross_x : [H.L * 0.1, H.L * 0.5, H.L * 0.9]).forEach(x => box(x - 25, x + 25, -H.W / 2 + 12, H.W / 2 - 12, -CH, 2, COL.under, 1, T));
+      const rx0 = H.rail_x0 != null ? H.rail_x0 : 0, rx1 = H.rail_x1 != null ? H.rail_x1 : H.L;
+      [-ry, ry].forEach(y => {
+        box(rx0, rx1, y - RB / 2, y + RB / 2, zr0, zr1 + 2, COL.under, 1, T);
+        plate(blob([[Hg[0], Hg[1], 32], [Hg[0] - 80, zr0 + 4, 0], [Hg[0] + 60, zr0 + 4, 0], [Hg[0] - 80, zr0 + 30, 0], [Hg[0] + 60, zr0 + 30, 0]]), y + (y < 0 ? 24 : -24), 12, COL.lug, 0, T);
+      });
+      const lug = H.lug, lz = -Math.min(CH, 60);
+      box(lug[0] - 40, lug[0] + 40, -ry, ry, lz, 2, COL.under, 1, T);                         // คานรับหูยก
+      const lugShape = blob([[lug[0], lug[1], 34], [lug[0] - 85, 0, 0], [lug[0] + 85, 0, 0], [lug[0] - 85, -20, 0], [lug[0] + 85, -20, 0]]);
+      const lugY = py.map(y => y + (y < ym ? 16 : -16));                                  // หูยกของกระบะ: ประกบด้านในของแผ่นแขน
+      lugY.forEach(y => plate(lugShape, y, 12, COL.lug, 0, T));
+      const cLo = Math.min(yLo, ...lugY) - 26, cHi = Math.max(yHi, ...lugY) + 26;
+      if (ys.length === 1) { shaft(C, cLo, cHi, 16, COL.pin, 1); [cLo - 4, cHi].forEach(y => shaft(C, y, y + 4, 24, COL.pin, 1)); }
+      else py.forEach((y, i) => { const a = Math.min(y, lugY[i]) - 26, b = Math.max(y, lugY[i]) + 26; shaft(C, a, b, 16, COL.pin, 1); [a - 4, b].forEach(v => shaft(C, v, v + 4, 24, COL.pin, 1)); });
+      const pp = pos(H.post_pitch, 800), nP = Math.max(1, Math.round((H.L - 100) / pp));
+      [-1, 1].forEach(s => {
+        const yo = s * H.W / 2, yi = yo - s * 6;
+        box(0, H.L, Math.min(yo, yi), Math.max(yo, yi), FT - 2, FT + sh, COL.wall, xa, T);
+        box(0, H.L, Math.min(yo + s * 4, yo - s * 46), Math.max(yo + s * 4, yo - s * 46), FT + sh - 50, FT + sh, COL.wall, xa, T);                 // ขอบบนฝา
+        box(0, H.L, Math.min(yo, yo + s * 30), Math.max(yo, yo + s * 30), -30, FT + 20, COL.wall, xa, T);                                         // คานขอบข้าง
+        for (let i = 0; i <= nP; i++) { const x = 50 + (H.L - 100) * i / nP; box(x - 25, x + 25, Math.min(yo, yo + s * 25), Math.max(yo, yo + s * 25), FT + 20, FT + sh - 50, COL.wall, xa, T); }
+      });
+      box(0, 6, -H.W / 2 + 6, H.W / 2 - 6, FT - 2, FT + fh, COL.wall, xa, T);
+      box(-25, 25, -H.W / 2 - 4, H.W / 2 + 4, FT + fh - 50, FT + fh, COL.wall, xa, T);
+      [-H.W / 4, H.W / 4].forEach(y => box(-25, 0, y - 25, y + 25, FT, FT + fh - 50, COL.wall, xa, T));
+      box(H.L - 6, H.L, -H.W / 2 + 8, H.W / 2 - 8, FT - 2, FT + th, COL.wall, xa, T);
+      box(H.L - 4, H.L + 36, -H.W / 2 + 8, H.W / 2 - 8, FT + th - 40, FT + th, COL.wall, xa, T);
+      box(H.L - 4, H.L + 36, -H.W / 2 + 8, H.W / 2 - 8, FT - 2, FT + 38, COL.wall, xa, T);
+      ps.C = C;
+      return ps;
+    }
+    // ---- มุมมอง: ฉายขนาน · raw = [ขวา, ลง, ลึก (ไกลผู้ดู = มาก)] ในหน่วย มม.
+    function view(w, h) {
+      const cy = Math.cos(vs.yaw), sy = Math.sin(vs.yaw), ce = Math.cos(vs.el), se = Math.sin(vs.el);
+      const raw = p => { const xr = p[0] * cy - p[1] * sy, yr = p[0] * sy + p[1] * cy; return [xr, -(yr * se + p[2] * ce), yr * ce - p[2] * se]; };
+      if (!vs.fit || vs.fit.k !== w + "x" + h) {              // จัดภาพให้พอดี: กรอบของทั้งการเคลื่อนที่ (วางราบถึงยกสุด) ในมุมมองนี้
+        const top = FT + Math.max(sh, fh, th), pts = [];
+        [0, DMAX / 2, DMAX].forEach(d => [[0, zr0], [H.L, zr0], [0, top], [H.L, top]].forEach(c => { const r = rot(c, d); [-1, 1].forEach(sd => pts.push(raw([r[0], sd * H.W / 2, r[1]]))); }));
+        [Math.min(0, H.base[0] - 200), H.hinge[0] + 90].forEach(x => [-1, 1].forEach(sd => pts.push(raw([x, sd * H.W / 2, zs0]))));
+        const us = pts.map(v => v[0]), vv = pts.map(v => v[1]), u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vv), v1 = Math.max(...vv);
+        vs.fit = { k: w + "x" + h, u: (u0 + u1) / 2, v: (v0 + v1) / 2, sc: Math.min(w / ((u1 - u0) * 1.08 || 1), h / ((v1 - v0) * 1.1 || 1)) };
+      }
+      const sc = vs.fit.sc * vs.zoom;
+      return { cy, sy, ce, se, sc, raw, pr: p => { const r = raw(p); return [w / 2 + (r[0] - vs.fit.u) * sc + vs.px, h / 2 + (r[1] - vs.fit.v) * sc + vs.py, r[2]]; } };
+    }
+    const bgOf = () => (getComputedStyle(cv).backgroundColor.match(/[\d.]+/g) || [244, 246, 248]).slice(0, 3).map(Number);
+    function drawGL(V, w, h, bg) {
+      let nv = 0; for (const f of F) nv += (f.p.length - 2) * 3;
+      if (!arr || arr.length < nv * 11) arr = new Float32Array(Math.ceil(nv * 11 * 1.25));
+      let o = 0, nOp = 0;
+      for (let pass = 0; pass < 2; pass++) {
+        for (const f of F) {
+          if ((f.a < 1) !== (pass === 1)) continue;
+          const p = f.p, c = f.c; let fn = null;
+          if (!f.n) {
+            let ax = 0, ay = 0, az = 0;
+            for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; ax += (a[1] - b[1]) * (a[2] + b[2]); ay += (a[2] - b[2]) * (a[0] + b[0]); az += (a[0] - b[0]) * (a[1] + b[1]); }
+            const l = Math.hypot(ax, ay, az) || 1; fn = [ax / l, ay / l, az / l];
+          }
+          for (let i = 1; i < p.length - 1; i++) for (const k of [0, i, i + 1]) {
+            const v = p[k], n = f.n ? f.n[k] : fn;
+            arr[o++] = v[0]; arr[o++] = v[1]; arr[o++] = v[2]; arr[o++] = n[0]; arr[o++] = n[1]; arr[o++] = n[2];
+            arr[o++] = c[0] / 255; arr[o++] = c[1] / 255; arr[o++] = c[2] / 255; arr[o++] = f.a; arr[o++] = f.m;
+          }
+        }
+        if (pass === 0) nOp = o / 11;
+      }
+      const { cy, sy, ce, se, sc } = V, kx = sc * 2 / w, ky = sc * 2 / h, R = 4 * (H.L + H.W);
+      gl.viewport(0, 0, cv.width, cv.height);
+      gl.clearColor(bg[0] / 255, bg[1] / 255, bg[2] / 255, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, glBuf); gl.bufferData(gl.ARRAY_BUFFER, arr.subarray(0, o), gl.DYNAMIC_DRAW);
+      [[loc.P, 3, 0], [loc.N, 3, 12], [loc.C, 4, 24], [loc.M, 1, 40]].forEach(([l, n, off]) => { if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 44, off); } });
+      gl.uniformMatrix4fv(loc.uM, false, new Float32Array([cy * kx, sy * se * ky, sy * ce / R, 0, -sy * kx, cy * se * ky, cy * ce / R, 0, 0, ce * ky, -se / R, 0, -vs.fit.u * kx + vs.px * 2 / w, vs.fit.v * ky - vs.py * 2 / h, 0, 1]));
+      gl.uniformMatrix3fv(loc.uR, false, new Float32Array([cy, sy * se, sy * ce, -sy, cy * se, cy * ce, 0, ce, -se]));
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.depthMask(true);
+      gl.drawArrays(gl.TRIANGLES, 0, nOp);
+      if (o / 11 > nOp) {
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+        gl.drawArrays(gl.TRIANGLES, nOp, o / 11 - nOp);
+        gl.depthMask(true); gl.disable(gl.BLEND);
+      }
+    }
+    function draw2D(V, w, h, dpr, bg, dark) {              // ไม่มี WebGL: เรียงจากไกลไปใกล้ ลงเงาตามทิศผิว
+      const g = g2;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = `rgb(${bg.join(",")})`; g.fillRect(0, 0, w, h);
+      const out = F.map(f => {
+        const s = f.p.map(V.pr); let d = 0; s.forEach(v => { d += v[2]; });
+        const a = f.p[0], b = f.p[1], c = f.p[2], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+        return { s, d: d / s.length, f, lit: 0.6 + 0.4 * Math.abs(nx * 0.35 + ny * -0.45 + nz * 0.82) };
+      }).sort((p1, p2) => p2.d - p1.d);
+      g.lineJoin = "round";
+      for (const o of out) {
+        const c = o.f.c.map(v => Math.round(v * o.lit));
+        g.globalAlpha = o.f.a; g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+        g.strokeStyle = o.f.ns || o.f.n ? g.fillStyle : o.f.a < 1 ? (dark ? "rgba(200,215,230,.55)" : "rgba(60,80,100,.55)") : `rgb(${c.map(v => Math.round(v * 0.72)).join(",")})`;
+        g.lineWidth = o.f.a < 1 ? 0.9 : 0.6;
+        g.beginPath(); o.s.forEach((v, i) => (i ? g.lineTo(v[0], v[1]) : g.moveTo(v[0], v[1]))); g.closePath(); g.fill(); g.stroke();
+      }
+      g.globalAlpha = 1;
+    }
+    function draw() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+      if (!w || !h) return;
+      [cv, ov].forEach(c => { if (c && c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } });
+      const ps = build(vs.deg), V = view(w, h), bg = bgOf(), dark = bg[0] * 0.3 + bg[1] * 0.59 + bg[2] * 0.11 < 110;
+      if (gl) drawGL(V, w, h, bg); else draw2D(V, w, h, dpr, bg, dark);
+      const g = ov ? ov.getContext("2d") : g2, lb = q("[data-hs-lab]");
+      if (ov) { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); }
+      if (g && (!lb || lb.checked)) {                         // ชื่อสลัก: จุดกับป้าย ที่ตำแหน่งสลักบนระนาบกลางของชุดยก
+        g.font = "12px sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
+        [[ps.C, "หูยก", -1], [ps.A, "หัวเข่า", 1], [ps.B, "ปลายก้านกระบอก", -1], [H.base, "จุดหมุนบนเฟรมล่าง", 1], [H.hinge, "บานพับท้าย", 1]].forEach(([p, t, up]) => {
+          const v = V.pr([p[0], ym, p[1]]), tx = v[0] + 9, ty = v[1] + up * 15;
+          g.fillStyle = dark ? "#fff" : "#10161d"; g.beginPath(); g.arc(v[0], v[1], 3, 0, TAU); g.fill();
+          g.strokeStyle = dark ? "rgba(16,22,29,.85)" : "rgba(255,255,255,.88)"; g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
+        });
+      }
+      readout(ps);
+    }
+    function readout(ps) {
+      const n1 = v => (Math.round(v * 10) / 10).toLocaleString("en-US", { minimumFractionDigits: 1 }), n0 = v => Math.round(v).toLocaleString("en-US");
+      const set = (k, t) => { const el = q(`[data-hs-o="${k}"]`); if (el) el.textContent = t; };
+      set("deg", `${n1(vs.deg)}°`);
+      set("len", `${n0(ps.len)} มม.`);
+      set("ext", H.cyl_min > 0 ? `${n0(Math.max(0, ps.len - H.cyl_min))} มม.` : `${n0(ps.len - H.flat)} มม. (จากตอนวางราบ)`);
+      set("use", H.cyl_min > 0 && H.cyl_max > H.cyl_min ? `${Math.round(100 * Math.max(0, ps.len - H.cyl_min) / (H.cyl_max - H.cyl_min))} %` : "—");
+      const sl = q("[data-hs-deg]"); if (sl && document.activeElement !== sl) sl.value = vs.deg;
+      const end = q("[data-hs-end]"); if (end) end.hidden = vs.deg < DMAX - 0.05;
+    }
+    // จำนวนจุดบนผืนวาดที่มีภาพ (สีต่างจากพื้นหลัง) — ใช้ตรวจว่าภาพวาดขึ้นจริง
+    function ink() {
+      draw();
+      const w = cv.width, h = cv.height, bg = bgOf(); let px, n = 0;
+      if (gl) { px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); } else px = g2.getImageData(0, 0, w, h).data;
+      for (let i = 0; i < px.length; i += 16) if (Math.abs(px[i] - bg[0]) + Math.abs(px[i + 1] - bg[1]) + Math.abs(px[i + 2] - bg[2]) > 24) n++;
+      return n;
+    }
+    // ---- เล่นภาพ: ยกขึ้นจนสุด ค้างครู่หนึ่ง แล้ววางลง วนไป
+    function tick(now) {
+      if (!vs.play) return;
+      const dt = Math.min(0.05, (now - (vs.t || now)) / 1000); vs.t = now;
+      if (vs.hold > 0) vs.hold -= dt;
+      else {
+        vs.deg += vs.dir * dt * DMAX / 4.5;
+        if (vs.deg >= DMAX) { vs.deg = DMAX; vs.dir = -1; vs.hold = 0.9; }
+        if (vs.deg <= 0) { vs.deg = 0; vs.dir = 1; vs.hold = 0.6; }
+      }
+      draw(); vs.raf = requestAnimationFrame(tick);
+    }
+    function play(on) {
+      vs.play = on; vs.t = 0; cancelAnimationFrame(vs.raf);
+      const b = q("[data-hs-play]"); if (b) { b.textContent = on ? "■ หยุด" : "▶ เล่น"; b.classList.toggle("on", on); }
+      if (on) { if (vs.deg >= DMAX) vs.dir = -1; vs.raf = requestAnimationFrame(tick); }
+    }
+    const sl = q("[data-hs-deg]");
+    if (sl) { sl.min = 0; sl.max = DMAX; sl.step = 0.1; sl.value = 0; sl.oninput = () => { play(false); const v = Number(sl.value); vs.deg = v > DMAX - 0.1 ? DMAX : v; draw(); }; }   // ขั้นสุดท้ายของแถบ = มุมยกสุดพอดี
+    const pb = q("[data-hs-play]"); if (pb) pb.onclick = () => play(!vs.play);
+    ["[data-hs-lab]", "[data-hs-xray]"].forEach(s => { const el = q(s); if (el) el.onchange = () => { if (!vs.play) draw(); }; });
+    const VIEW = { side: [0, 0.02], iso: [0.62, 0.16], front: [1.22, 0.1], under: [0.5, -0.3] };   // หน้า = มองจากหัวรถ เห็นใต้ท้องกระบะตอนยก
+    host.querySelectorAll("[data-hs-view]").forEach(b => { b.onclick = () => { [vs.yaw, vs.el] = VIEW[b.dataset.hsView]; vs.zoom = 1; vs.px = vs.py = 0; vs.fit = null; draw(); }; });
+    // ลาก = หมุนมุมมอง · Shift+ลาก หรือปุ่มขวา/ปุ่มกลางลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี
+    let dragp = null;
+    cv.addEventListener("pointerdown", e => { dragp = { x: e.clientX, y: e.clientY, yaw: vs.yaw, el: vs.el, px: vs.px, py: vs.py, pan: e.shiftKey || e.button === 1 || e.button === 2 }; try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ไม่จำเป็น */ } });
+    cv.addEventListener("pointermove", e => {
+      if (!dragp) return;
+      const dx = e.clientX - dragp.x, dy = e.clientY - dragp.y;
+      if (dragp.pan) { vs.px = dragp.px + dx; vs.py = dragp.py + dy; } else { vs.yaw = dragp.yaw - dx * 0.008; vs.el = Math.max(-1.2, Math.min(1.45, dragp.el + dy * 0.008)); }
+      if (!vs.play) draw();
+    });
+    ["pointerup", "pointercancel"].forEach(ev => cv.addEventListener(ev, () => { dragp = null; }));
+    cv.addEventListener("contextmenu", e => e.preventDefault());
+    cv.addEventListener("dblclick", () => { vs.zoom = 1; vs.px = vs.py = 0; vs.fit = null; if (!vs.play) draw(); });
+    cv.addEventListener("wheel", e => {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2;
+      const z = Math.max(0.5, Math.min(12, vs.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12))), k = z / vs.zoom;
+      vs.px = mx - k * (mx - vs.px); vs.py = my - k * (my - vs.py); vs.zoom = z;
+      if (!vs.play) draw();
+    }, { passive: false });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => { if (!vs.play) draw(); }) : null;
+    if (ro) ro.observe(cv);
+    draw();
+    return { set(deg) { play(false); vs.deg = Math.max(0, Math.min(DMAX, deg)); draw(); }, play, stop() { play(false); if (ro) ro.disconnect(); }, ink, mode: gl ? "gl" : "2d", state: vs };
+  }
+  // กล่องภาพจำลองการยก (2.43): เปิดจากปุ่ม "▶ จำลองการยก" บนแถบเครื่องมือของภาพ 3 มิติ — ใช้ผลวิเคราะห์ล่าสุด (st.res.hoist)
+  let hsSim = null;
+  function hsClose() {
+    const d = $("#hsDlg");
+    if (hsSim) { hsSim.stop(); hsSim = null; }
+    if (d) { d.hidden = true; $(".dlg", d).innerHTML = ""; }
+  }
+  function hsOpen() {
+    const r = st.res, H = r && r.hoist;
+    if (!H) return;
+    let d = $("#hsDlg");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "hsDlg"; d.className = "dlg-back";
+      d.innerHTML = `<div class="dlg hs-dlg" role="dialog" aria-modal="true" aria-labelledby="hsDlgT" tabindex="-1"></div>`;
+      document.body.appendChild(d);
+      d.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); hsClose(); } }, true);
+      d.addEventListener("mousedown", e => { if (e.target === d) hsClose(); });
+    }
+    const n1 = v => (Math.round(v * 10) / 10).toLocaleString("en-US", { minimumFractionDigits: 1 }), n0 = v => Math.round(v).toLocaleString("en-US");
+    const end = H.by === "stroke" ? `กระบอกสุดระยะชัก (ยืดสุด ${n0(H.cyl_max)} มม.)`
+      : H.by === "stop" ? "ถึงตัวหยุดมุมยกที่กรอกไว้"
+        : H.by === "linkage" ? `ชุดแขนถึงขีด (${H.lim_by === "straight" ? "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง" : "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"})`
+          : "ยังไม่รู้มุมยกสุดจริง — ยังไม่ได้กรอกความยาวกระบอกยืดสุดหรือมุมของตัวหยุด ภาพจึงยกถึงมุมนี้เป็นตัวอย่าง";
+    const box = $(".dlg", d);
+    box.innerHTML = `<div class="dlg-head">${icon("body")}<div><h2 id="hsDlgT">ภาพจำลองการยกดั้มพ์ — ชุดยกแบบกรรไกร</h2>
+        <small>กระบะหมุนรอบบานพับท้าย แขนกาง กระบอกยืด ตามตำแหน่งสลักที่กรอก${r.spec && r.spec.name ? ` · ${esc(r.spec.name)}` : ""}</small></div>
+        <button class="okx x" data-hs-close title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
+      <div class="dlg-body hs-body">
+        <div class="hs-stage"><canvas class="hs-cv" data-hs-cv></canvas><canvas class="hs-ov" data-hs-ov></canvas></div>
+        <div class="hs-bar">
+          <button class="btn" data-hs-play>▶ เล่น</button>
+          <input type="range" data-hs-deg aria-label="มุมยก (องศา)">
+          <span class="seg">${[["side", "ข้าง"], ["iso", "เฉียง"], ["front", "หน้า"], ["under", "ใต้ท้อง"]].map(([k, l]) => `<button data-hs-view="${k}">${l}</button>`).join("")}</span>
+          <label class="chk"><input type="checkbox" data-hs-lab checked> ชื่อสลัก</label>
+          <label class="chk" title="ทำพื้นและฝากระบะให้โปร่ง เพื่อมองเห็นชุดยกจากด้านบน"><input type="checkbox" data-hs-xray> กระบะโปร่ง</label>
+        </div>
+        <div class="hs-out">
+          <div><small>มุมยกของกระบะ</small><b data-hs-o="deg">—</b></div>
+          <div><small>ความยาวกระบอก (สลักถึงสลัก)</small><b data-hs-o="len">—</b></div>
+          <div><small>ก้านกระบอกโผล่</small><b data-hs-o="ext">—</b></div>
+          <div><small>ใช้ระยะชักไปแล้ว</small><b data-hs-o="use">—</b></div>
+        </div>
+        <p class="hs-max"><b>มุมยกสุดในภาพ ${n1(H.end_deg)}°:</b> ${end} <span class="hs-end" data-hs-end hidden>ถึงมุมยกสุดแล้ว</span></p>
+        ${(r.hoist_warn || []).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
+        <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
+          ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา ตำแหน่งคานขวาง ขนาดคาน ขนาดลูกสูบ) ตรงตามค่าที่กรอก ส่วนที่ไม่ได้กรอก (รูปแผ่นแขน แขนล่าง หูยึด เฟรมล่าง ก้านและฝาของกระบอก) วาดตามสัดส่วนทั่วไป ไม่ใช่รูปจริง
+          · โปรแกรม<b>ไม่ได้ตรวจการชนกัน</b>ของชิ้นส่วนระหว่างยก และไม่ได้คิดแรงในชุดยกระหว่างยก (คิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
+      </div>`;
+    d.hidden = false;
+    $("[data-hs-close]", box).onclick = hsClose;
+    hsSim = hoistSim(box, H);
+    d._sim = hsSim;                                         // ให้ชุดทดสอบหน้าจอถามได้ว่าภาพวาดขึ้นจริง
+    box.focus();
+    hsSim.play(true);
+  }
   function dlgOpen() {
     let d = $("#advDlg");
     if (!d) {
@@ -3614,6 +4016,7 @@ const FEA = (() => {
           <span class="seg">${[["util", "เทียบเกณฑ์ %"], ["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
           <span class="seg">${[["iso", "เฉียง"], ["under", "ใต้ท้อง"], ["side", "ข้าง"], ["top", "บน"], ["back", "ท้าย"]].map(([k, l]) => `<button data-fea-view="${k}">${l}</button>`).join("")}</span>
           <span class="seg"><button data-fea-anim class="${v.anim ? "on" : ""}" ${isEnv ? "disabled" : ""} title="เล่นภาพการเสียรูป">${v.anim ? "■ หยุด" : "▶ เล่น"}</button></span>
+          ${r.spec && r.spec.kind === "dump" ? `<span class="seg"><button data-hoist-sim ${r.hoist ? "" : "disabled"} title="${r.hoist ? "ภาพจำลอง 3 มิติของการยกดั้มพ์: กระบะเอียง แขนกาง กระบอกยืด ตามตำแหน่งสลักที่กรอก" : "ต้องเป็นชุดยกแบบกรรไกรที่กรอกตำแหน่งสลักครบ (หัวข้อชุดยกในฟอร์ม) แล้วกดวิเคราะห์ใหม่ จึงจะดูภาพจำลองการยกได้"}">▶ จำลองการยก</button></span>` : ""}
           ${cadHas() ? `<span class="seg" title="ภาพจากไฟล์ ZW3D = รูปทรงจริงทุกชิ้นในแบบ · โมเดลคำนวณ = โครงที่โปรแกรมใช้คำนวณ">${[[1, "แบบจาก ZW3D"], [0, "โมเดลคำนวณ"]].map(([k, l]) => `<button data-fea-cad="${k}" class="${cadOn() === !!k ? "on" : ""}">${l}</button>`).join("")}</span>` : ""}
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
           <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
@@ -3914,6 +4317,8 @@ const FEA = (() => {
     $$("[data-fea-unpick]", pg).forEach(b => b.onclick = () => { unpick(); renderDocs(); });
     $$("[data-fea-view]", pg).forEach(b => b.onclick = () => { [st.view.yaw, st.view.el] = V[b.dataset.feaView]; st.view.pan = [0, 0]; st.view.zf = 1; redraw(); });
     $$("[data-fea-part]", pg).forEach(b => b.onclick = () => { const k = b.dataset.feaPart; st.view.hide[k] = !st.view.hide[k]; b.classList.toggle("off", !!st.view.hide[k]); redraw(); });
+    const hsb = $("[data-hoist-sim]", pg);
+    if (hsb) hsb.onclick = hsOpen;
     const an = $("[data-fea-anim]", pg);
     if (an) an.onclick = () => { st.view.anim = !st.view.anim; an.classList.toggle("on", st.view.anim); an.textContent = st.view.anim ? "■ หยุด" : "▶ เล่น"; redraw(); };
     $$("[data-fea-cad]", pg).forEach(b => b.onclick = () => { st.view.cad = b.dataset.feaCad === "1"; renderDocs(); });

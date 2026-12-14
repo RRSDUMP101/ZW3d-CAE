@@ -169,6 +169,25 @@ const [url, out, channel] = process.argv.slice(2);
   ok('ฟอร์มดั้มพ์: ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก → มีแถบเตือนของชุดยกบนหน้าผล',
     ht.warn.includes('linkage') && ht.bars >= 1, { warn: ht.warn, bars: ht.bars });
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
+  // รุ่น 2.43: ภาพจำลองการยกดั้มพ์ — เปิดจากแถบเครื่องมือของภาพ 3 มิติ เลื่อนแถบมุมยกแล้วค่าที่อ่านได้เปลี่ยนตาม
+  await p.click('[data-hoist-sim]');
+  await p.waitForSelector('#hsDlg:not([hidden]) [data-hs-cv]', { timeout: 15000 });
+  await p.waitForTimeout(700);
+  const hsAt = v => p.evaluate(v => { const d = document.querySelector('#hsDlg'), sl = d.querySelector('[data-hs-deg]');
+    sl.value = v === 'max' ? sl.max : v; sl.dispatchEvent(new Event('input', { bubbles: true }));
+    const n = d._sim.ink();
+    const num = k => parseFloat(d.querySelector(`[data-hs-o="${k}"]`).textContent.replace(/,/g, ''));
+    return { deg: num('deg'), len: num('len'), max: +sl.max, ink: n, mode: d._sim.mode, end: !d.querySelector('[data-hs-end]').hidden, play: d.querySelector('[data-hs-play]').textContent }; }, v);
+  const hs0 = await hsAt(0), hs1 = await hsAt('max');
+  await p.screenshot({ path: `${out}/8_dump_sim.png` });
+  const hsH = await p.evaluate(() => { const h = FEA.st.res.hoist; return { end: h.end_deg, by: h.by, n: h.poses.length, flat: h.flat, last: h.poses[h.poses.length - 1] }; });
+  ok('ภาพจำลองการยกดั้มพ์: เปิดได้ มีภาพบนผืนวาด และตารางท่าของชุดยกมาจากผลวิเคราะห์',
+    hs0.ink > 500 && hs1.ink > 500 && hsH.n > 10 && hsH.by === 'linkage' && Math.abs(hsH.last[0] - hsH.end) < 0.01 && Math.abs(hs0.max - hsH.end) < 0.01, { hs0, hsH: { end: hsH.end, by: hsH.by, n: hsH.n } });
+  ok('ภาพจำลองการยกดั้มพ์: เลื่อนแถบมุมยก → มุมและความยาวกระบอกที่อ่านได้เปลี่ยนตาม และบอกว่าถึงมุมยกสุด',
+    hs0.deg === 0 && Math.abs(hs0.len - hsH.flat) < 1.5 && !hs0.end && Math.abs(hs1.deg - hsH.end) < 0.11 && hs1.len > hs0.len + 100 && Math.abs(hs1.len - hsH.last[5]) < 1.5 && hs1.end
+    && hs1.play.includes('เล่น'), { hs0, hs1 });
+  await p.click('#hsDlg [data-hs-close]');
+  ok('ภาพจำลองการยกดั้มพ์: กดปิดแล้วกล่องหายไป', await p.evaluate(() => document.querySelector('#hsDlg').hidden === true));
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.mech.base_x"]').closest('details'); if (q) q.open = true; });
@@ -181,9 +200,11 @@ const [url, out, channel] = process.argv.slice(2);
   const hz = await p.evaluate(() => ({ mech: (FEA.st.spec.lift || {}).mech, bore: (FEA.st.spec.lift || {}).bore, rated: (FEA.st.spec.lift || {}).rated_kg,
     ratedRows: FEA.st.res.rules.filter(q => String(q.key).startsWith('cyl_rated_')).length,
     cmax: (FEA.st.spec.lift || {}).cyl_max, warn: (FEA.st.res.hoist_warn || []).length, bars: document.querySelectorAll('[data-hoist-warn]').length,
-    rows: FEA.st.res.rules.filter(q => /^(cyl_thrust_|hoist_)/.test(String(q.key))).length }));
+    rows: FEA.st.res.rules.filter(q => /^(cyl_thrust_|hoist_)/.test(String(q.key))).length,
+    sim: FEA.st.res.hoist == null, simBtn: (document.querySelector('[data-hoist-sim]') || {}).disabled }));
   ok('ฟอร์มดั้มพ์: เปิดฟอร์มอีกครั้งค่ากลไกยังอยู่ · ลบทุกช่องของกลไก = ไม่คิดกลไก (ไม่ถือว่ากรอกผิด)',
-    kept === '42' && hz.mech === undefined && hz.bore === undefined && hz.rows === 0 && hz.cmax == null && hz.warn === 0 && hz.bars === 0, { kept, ...hz });
+    kept === '42' && hz.mech === undefined && hz.bore === undefined && hz.rows === 0 && hz.cmax == null && hz.warn === 0 && hz.bars === 0
+    && hz.sim && hz.simBtn === true, { kept, ...hz });
   ok('ฟอร์มดั้มพ์: พิกัดน้ำหนักบรรทุกของชุดยกยังอยู่เมื่อเปิดฟอร์มอีกครั้ง · ลบช่อง = ไม่เทียบข้อนี้',
     keptRated === '3000' && hz.rated == null && hz.ratedRows === 0, { keptRated, rated: hz.rated, rows: hz.ratedRows });
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));

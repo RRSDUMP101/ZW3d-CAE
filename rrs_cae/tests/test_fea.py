@@ -3820,6 +3820,63 @@ _uc = body.normalize({**copy.deepcopy(_un), "lift": {**_un["lift"], "cyl_min": N
 ok("ล้างช่องความยาวกระบอกและมุมตัวหยุดได้: ค่าไม่ถูกเติมกลับ และตรวจซ้ำแล้วค่าที่กรอกยังอยู่",
    all(k_ not in _uc["lift"] for k_ in ("cyl_min", "cyl_max", "tilt_stop")) and body.normalize(copy.deepcopy(_un))["lift"]["cyl_max"] == 900
    and float(_un["lift"]["tilt_stop"]) == 45)
+# ------------------------------------------------------------------ รุ่น 2.43: ตารางท่าของชุดยกสำหรับภาพจำลองการยกดั้มพ์
+print("\n[2.43] ภาพจำลองการยกดั้มพ์: ตารางท่าของชุดยกแบบกรรไกร")
+_vs = {"L": 2400, "W": 1750, "sides": {"h": 400}, "rails": {"spacing": 850}}
+_vl = {**_tl, "cyl_min": 602, "cyl_max": 900, "bore": 100}
+_v1 = body.hoist_sim({**_vs, "lift": _vl})
+_vt = body.hoist_travel(_vl)
+_vm = _tl["mech"]
+_vp = _v1["poses"]
+ok("ตารางท่า: ท่าแรกคือตำแหน่งสลักที่กรอกตอนวางราบ และตำแหน่งสลักที่ส่งให้ภาพตรงกับค่าที่กรอก",
+   max(abs(a_ - b_) for a_, b_ in zip(_vp[0], [0, _vm["knee_x"], -_vm["knee_d"], _vm["rod_x"], -_vm["rod_d"], _vt["flat"]])) < 2e-3
+   and _v1["hinge"] == [2250.0, -150.0] and _v1["lug"] == [800.0, -40.0] and _v1["base"] == [980.0, -160.0]
+   and _v1["ys"] == [-220.0, 220.0] and _v1["L"] == 2400 and _v1["W"] == 1750 and _v1["side_h"] == 400 and _v1["rail_y"] == 425
+   and abs(_v1["flat"] - _vt["flat"]) < 0.01 and _v1["cyl_min"] == 602 and _v1["cyl_max"] == 900 and _v1["bore"] == 100, str(_vp[0]))
+ok("ตารางท่า: ท่าสุดท้ายอยู่ที่มุมยกสุดพอดี — กระบอกยาวเท่ายืดสุด และบอกว่าหยุดเพราะกระบอกสุดระยะชัก",
+   _v1["by"] == "stroke" and abs(_v1["end_deg"] - _vt["tilt"]) < 1e-3 and abs(_vp[-1][0] - _vt["tilt"]) < 1e-3
+   and abs(_vp[-1][5] - 900) < 0.05 and 20 < _v1["end_deg"] < 60, f"end {_v1['end_deg']} last {_vp[-1]}")
+ok("ตารางท่า: มุมเรียงขึ้นทีละครึ่งองศา (ท่าสุดท้ายอาจสั้นกว่า) และกระบอกยาวขึ้นทุกท่า",
+   all(abs(_vp[i_][0] - i_ * body.HOIST_SIM_STEP) < 1e-9 for i_ in range(len(_vp) - 1))
+   and 0 < _vp[-1][0] - _vp[-2][0] <= body.HOIST_SIM_STEP + 1e-9 and all(b_[5] > a_[5] for a_, b_ in zip(_vp, _vp[1:])), f"n {len(_vp)}")
+_vH, _vC0, _vD = (2250.0, -150.0), (800.0, -40.0), (980.0, -160.0)
+_vdist = lambda a_, b_: math.hypot(a_[0] - b_[0], a_[1] - b_[1])
+
+
+def _vrig(row_):
+    t_ = -math.radians(row_[0])                                   # หูยกอยู่หน้าบานพับ: หน้ากระบะยกขึ้น = หมุนทวนเข็มในระนาบ x–z
+    c_ = (_vH[0] + math.cos(t_) * (_vC0[0] - _vH[0]) - math.sin(t_) * (_vC0[1] - _vH[1]),
+          _vH[1] + math.sin(t_) * (_vC0[0] - _vH[0]) + math.cos(t_) * (_vC0[1] - _vH[1]))
+    a_, b_ = (row_[1], row_[2]), (row_[3], row_[4])
+    return [_vdist(a_, _vD), _vdist(a_, c_), _vdist(b_, c_), _vdist(a_, b_), _vdist(b_, _vD) - row_[5], c_[1]]
+
+
+_vr0 = _vrig(_vp[0])
+_vdev = max(max(abs(u_ - v_) for u_, v_ in zip(_vrig(r_)[:4], _vr0[:4])) for r_ in _vp)
+ok("ตารางท่า: ทุกท่า แขนล่างและแผ่นแขนบนยาวเท่าเดิม (ชิ้นแข็ง) และความยาวกระบอกในตาราง = ระยะจุดหมุนถึงปลายก้านจริง",
+   _vdev < 0.02 and max(abs(_vrig(r_)[4]) for r_ in _vp) < 0.02 and _vrig(_vp[-1])[5] > _vrig(_vp[0])[5] + 300, f"dev {_vdev:.4f}")
+_v2 = body.hoist_sim({**_vs, "lift": dict(_tl)})
+_v3 = body.hoist_sim({**_vs, "lift": {**_tl, "tilt_stop": 40}})
+ok("ตารางท่า: ไม่ได้กรอกความยาวกระบอก = จำลองถึงขีดของชุดแขน · มีตัวหยุดมุมยก = จำลองถึงมุมของตัวหยุดพอดี (ไม่มีท่าซ้ำ)",
+   _v2["by"] == "linkage" and abs(_v2["end_deg"] - _tlim["lim_deg"]) < 1e-6 and _v2["cyl_max"] is None
+   and _v3["by"] == "stop" and _v3["end_deg"] == 40 and len(_v3["poses"]) == 81 and _v3["poses"][-1][0] == 40,
+   f"{_v2['by']} {_v2['end_deg']} · {_v3['by']} {_v3['end_deg']} n {len(_v3['poses'])}")
+ok("ตารางท่า: ชุดยกที่ไม่ใช่แบบกรรไกร หรือยังไม่ได้กรอกตำแหน่งสลัก = ไม่มีภาพจำลอง",
+   body.hoist_sim({**_vs, "lift": {"type": "direct", "hinge_x": 2250, "cyl_x": 800}}) is None
+   and body.hoist_sim({**_vs, "lift": {**_tl, "mech": {**_vm, "rod_x": None}}}) is None and body.hoist_sim(_vs) is None)
+ok("ตารางท่า: กระบอกยืดสุดสั้นกว่าระยะสลักตอนวางราบ (ใส่ไม่ถึง) = ยังจำลองได้ถึงขีดของชุดแขน ไม่ล้ม",
+   (body.hoist_sim({**_vs, "lift": {**_tl, "cyl_min": 300, "cyl_max": 400}}) or {}).get("by") == "linkage")
+_vq = body.normalize({"kind": "dump", "lift": dict(_vl)})
+_vn = body.hoist_sim(_vq)
+ok("ตารางท่า: ขนาดที่ใช้วาดกระบะ (ตำแหน่งคานขวาง ความลึกคาน ความสูงฝา ระยะเสา) มาจากค่าแบบ · อ่านไม่ได้ = เว้นว่างให้ภาพใช้ค่าทั่วไป ไม่ล้ม",
+   len(_vn["cross_x"]) == len(body._cross_positions(_vq)) > 3 and abs(_vn["cross_x"][1] - body._cross_positions(_vq)[1]) < 0.06
+   and _vn["cross_h"] == 60 and _vn["rail_h"] == 100 and _vn["rail_b"] == 50 and _vn["stacked"] is True and _vn["front_h"] == 400
+   and _vn["tail_h"] == 400 and _vn["post_pitch"] == 800 and _v1["cross_x"] == [] and _v1["rail_h"] is None and _v1["cross_h"] is None,
+   str({k_: v_ for k_, v_ in _vn.items() if k_ != "poses"})[:300])
+ok("ผลวิเคราะห์: มีตารางท่า (hoist) เฉพาะเมื่อกรอกกลไกชุดยกครบ และส่งเป็น JSON ได้",
+   _u1.get("hoist", {}).get("by") == "stroke" and len(_u1["hoist"]["poses"]) > 20 and _u0.get("hoist", {}).get("by") == "linkage"
+   and "poses" in _json.loads(_json.dumps(_u1["hoist"]))
+   and "hoist" not in body.analyze({"kind": "dump", "mesh": 150, "payload_kg": 600}, detail=False))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
