@@ -299,6 +299,7 @@ const FEA = (() => {
       keep();
       const keys = r.cases.map(c => c.key);
       if (!keys.includes(st.view.case)) st.view.case = ENV;
+      if (st.palShow) { st.palShow = false; const pk = keys.find(q => q.startsWith("pallet")); if (pk) st.view.case = pk; }
       st.view.hide = {}; st.cap = st.ccx = null;
       if (r.spec.cad) st.view.cad = !r.cad_changed;        // แก้แบบหลังนำเข้า: ภาพจากไฟล์ไม่ตรงกับที่คำนวณแล้ว
       const w = r.worst;
@@ -890,8 +891,98 @@ const FEA = (() => {
     if (done && st.prop && st.prop.sig === propSig()) propShow();
     else if (done) toast("แบบบนจอเปลี่ยนระหว่างคำนวณ — กด \"ข้อเสนอทางเลือก\" อีกครั้งเพื่อคำนวณจากแบบล่าสุด", 6000);
   }
-  // รายการพาเลท/ของหนักตามตำแหน่ง → ข้อความในฟอร์ม (ค่าที่ 5 = เยื้องจากกึ่งกลางตามขวาง แสดงเมื่อไม่ใช่ 0)
-  const palText = s => (s.pallets || []).map(p => [p.kg, p.x, p.a, p.b].concat(Number(p.y) ? [p.y] : []).join("  ")).join("\n");
+  /* รุ่น 2.42: ของหนัก/พาเลทวางตามตำแหน่ง — กรอกทีละชิ้นเป็นช่องมีป้ายชื่อ (แทนข้อความบรรทัดละชิ้น) พร้อมภาพมองจากด้านบน
+   * ที่วาดตามค่าที่กรอกทันที และลากกรอบของแต่ละชิ้นเพื่อย้ายตำแหน่งได้ · ภาพหันเหมือนมุม "บน" ของภาพ 3 มิติ (หน้ารถอยู่ซ้าย) */
+  const PAL_F = [["kg", "น้ำหนัก", "kg"], ["x", "ศูนย์ห่างจากขอบหน้า", "mm"], ["a", "ยาวตามรถ", "mm"], ["b", "กว้างตามขวาง", "mm"], ["y", "เยื้องจากกึ่งกลาง (+/−)", "mm"]];
+  const PAL_NEED = { kg: "น้ำหนัก", x: "ระยะศูนย์ห่างจากขอบหน้า", a: "ความยาวตามรถ", b: "ความกว้างตามขวาง" };
+  const palRow = (p, i, word) => `<div class="fld full pal-row" data-pal-row>
+      <div class="pal-hd"><b data-pal-no>${esc(word)}ที่ ${i + 1}</b><button type="button" class="btn sm ghost" data-pal-del title="ลบรายการนี้">ลบ</button></div>
+      <div class="pal-grid">${PAL_F.map(([k, lb, u]) => `<label>${lb}<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-pal="${k}" value="${p[k] == null || (k === "y" && !Number(p[k])) ? (k === "y" ? "0" : "") : esc(String(p[k]))}"><span>${u}</span></div></label>`).join("")}</div>
+    </div>`;
+  const palEd = (s, word, note) => `<div class="pal-ed" data-pal-ed data-pal-word="${esc(word)}" data-pal-l="${Number(s.L) || 0}" data-pal-w="${Number(s.W) || 0}">
+      <div data-pal-rows>${(s.pallets || []).map((p, i) => palRow(p, i, word)).join("")}</div>
+      <button type="button" class="btn sm" data-pal-add>+ เพิ่ม${esc(word)}</button>
+      <div class="pal-top" data-pal-top><svg data-pal-svg xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <small>ภาพมองจากด้านบน (หน้ารถอยู่ซ้าย เหมือนมุม "บน" ของภาพ 3 มิติ) · ลากกรอบในภาพเพื่อย้ายตำแหน่งได้ · "ศูนย์ห่างจากขอบหน้า" = ระยะจากขอบหน้าพื้นถึงกึ่งกลางของชิ้น
+        · เยื้อง 0 = วางกลางความกว้าง${note ? " · " + note : ""}</small></div>`;
+  function palRead(ed) {          // ค่าที่กรอกของแต่ละแถว (ช่องที่อ่านไม่ได้/ว่าง = undefined)
+    return $$("[data-pal-row]", ed).map(row => { const o = {}; PAL_F.forEach(([k]) => { const r = pnum($(`[data-pal="${k}"]`, row).value); if (r.v != null) o[k] = r.v; }); return o; });
+  }
+  function palSize(ed, body) {    // ความยาว/กว้างพื้นจากช่องในฟอร์ม (แก้แล้วภาพเปลี่ยนตาม) — อ่านไม่ได้ = ค่าของแบบ
+    const g = (p, d) => { const el = $(`[data-p="${p}"]`, body), r = el ? pnum(el.value) : {}; return r.v > 0 ? r.v : Number(d) || 0; };
+    return [g("L", ed.dataset.palL), g("W", ed.dataset.palW)];
+  }
+  function palDraw(ed, body) {
+    const svg = $("[data-pal-svg]", ed), [L, W] = palSize(ed, body), rows = palRead(ed);
+    if (!svg) return;
+    if (!(L > 0 && W > 0)) { svg.innerHTML = ""; return; }
+    const u = L / 300, f = v => Math.round(v * 10) / 10;
+    svg.setAttribute("viewBox", `${f(-5 * u)} ${f(-18 * u)} ${f(L + 10 * u)} ${f(W + 23 * u)}`);
+    let h = `<text x="0" y="${f(-6 * u)}" font-size="${f(10 * u)}" class="pal-t">◀ หน้า</text>
+      <text x="${f(L)}" y="${f(-6 * u)}" font-size="${f(10 * u)}" text-anchor="end" class="pal-t">ท้าย ▶</text>
+      <text x="${f(L / 2)}" y="${f(-6 * u)}" font-size="${f(9.5 * u)}" text-anchor="middle" class="pal-t">พื้น ${n0(L)} × ${n0(W)} มม.</text>
+      <rect x="0" y="0" width="${f(L)}" height="${f(W)}" class="pal-floor" stroke-width="${f(1.3 * u)}"/>
+      <line x1="0" y1="${f(W / 2)}" x2="${f(L)}" y2="${f(W / 2)}" class="pal-mid" stroke-width="${f(0.7 * u)}" stroke-dasharray="${f(5 * u)} ${f(4 * u)}"/>`;
+    let shown = 0;
+    rows.forEach((p, i) => {
+      if (!(p.x != null && p.a > 0 && p.b > 0)) return;
+      const y = p.y || 0, x0 = p.x - p.a / 2, y0 = W / 2 - y - p.b / 2;
+      const out = x0 < -0.5 || p.x + p.a / 2 > L + 0.5 || Math.abs(y) + p.b / 2 > W / 2 + 0.5;
+      const txt = p.a > 62 * u && p.kg != null ? `${i + 1} · ${n0(p.kg)} กก.` : String(i + 1);
+      h += `<g data-i="${i}" class="pal-it${out ? " out" : ""}${Number(ed.dataset.palSel) === i ? " sel" : ""}"><rect x="${f(x0)}" y="${f(y0)}" width="${f(p.a)}" height="${f(p.b)}" stroke-width="${f(1.4 * u)}"/>
+        <text x="${f(p.x)}" y="${f(W / 2 - y + 3.5 * u)}" font-size="${f(10 * u)}" text-anchor="middle">${esc(txt)}</text></g>`;
+      shown++;
+    });
+    if (!shown) h += `<text x="${f(L / 2)}" y="${f(W / 2 + 4 * u)}" font-size="${f(10 * u)}" text-anchor="middle" class="pal-t">${rows.length ? "กรอกตำแหน่งและขนาดให้ครบ ภาพจะขึ้นตรงนี้" : `ยังไม่มีรายการ — กด "+ เพิ่ม${ed.dataset.palWord}"`}</text>`;
+    svg.innerHTML = h;
+  }
+  function palInit(ed, body) {
+    const rowsEl = $("[data-pal-rows]", ed), svg = $("[data-pal-svg]", ed), word = ed.dataset.palWord;
+    const draw = () => palDraw(ed, body);
+    const renum = () => $$("[data-pal-row]", ed).forEach((r, i) => { $("[data-pal-no]", r).textContent = `${word}ที่ ${i + 1}`; });
+    const pick = i => { ed.dataset.palSel = i; $$("[data-pal-row]", ed).forEach((r, k) => r.classList.toggle("sel", k === i)); };
+    rowsEl.addEventListener("input", e => { if (e.target.dataset.pal) { fldMsg(e.target, ""); draw(); } });
+    rowsEl.addEventListener("focusin", e => { const r = e.target.closest("[data-pal-row]"); if (r) { pick($$("[data-pal-row]", ed).indexOf(r)); draw(); } });
+    rowsEl.addEventListener("click", e => {
+      const b = e.target.closest("[data-pal-del]");
+      if (!b) return;
+      b.closest("[data-pal-row]").remove(); delete ed.dataset.palSel; renum(); draw();
+    });
+    $("[data-pal-add]", ed).onclick = () => {
+      const [L, W] = palSize(ed, body), n = $$("[data-pal-row]", ed).length;
+      // ค่าเริ่มของชิ้นใหม่: วางกลางพื้น รอยกด 1,000 × 1,000 มม. (ไม่เกินพื้น) — เหลือกรอกน้ำหนัก แล้วลากย้ายในภาพได้
+      rowsEl.insertAdjacentHTML("beforeend", palRow({ x: Math.round(L / 2) || "", a: Math.min(1000, L) || "", b: Math.min(1000, W) || "" }, n, word));
+      pick(n); draw();
+      const kg = $('[data-pal="kg"]', rowsEl.lastElementChild);
+      kg.scrollIntoView({ block: "nearest" }); kg.focus();
+    };
+    ["L", "W"].forEach(p => { const el = $(`[data-p="${p}"]`, body); if (el) el.addEventListener("input", draw); });
+    // ลากกรอบในภาพ = ย้ายศูนย์ของชิ้น (ปัดทีละ 10 มม. และไม่ให้เลยขอบพื้น)
+    let drag = null;
+    const at = e => { const m = svg.getScreenCTM(); return m ? new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()) : null; };
+    svg.addEventListener("pointerdown", e => {
+      const g = e.target.closest("[data-i]"), q = at(e);
+      if (!g || !q) return;
+      const i = Number(g.dataset.i), p = palRead(ed)[i];
+      drag = { i, px: q.x, py: q.y, x: p.x, y: p.y || 0, a: p.a, b: p.b };
+      pick(i); draw();
+      try { svg.setPointerCapture(e.pointerId); } catch (_) { /* เบราว์เซอร์เก่า: ลากได้เท่าที่เมาส์ยังอยู่บนภาพ */ }
+      e.preventDefault();
+    });
+    svg.addEventListener("pointermove", e => {
+      const q = drag && at(e);
+      if (!q) return;
+      const [L, W] = palSize(ed, body), row = $$("[data-pal-row]", ed)[drag.i], r10 = v => Math.round(v / 10) * 10;
+      const cl = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v)));
+      if (!row) return;
+      $('[data-pal="x"]', row).value = r10(cl(drag.x + q.x - drag.px, drag.a / 2, L - drag.a / 2));
+      $('[data-pal="y"]', row).value = r10(cl(drag.y - (q.y - drag.py), -(W - drag.b) / 2, (W - drag.b) / 2));
+      $$("[data-pal]", row).forEach(el => fldMsg(el, ""));
+      draw();
+    });
+    ["pointerup", "pointercancel"].forEach(ev => svg.addEventListener(ev, () => { drag = null; }));
+    draw();
+  }
   // ใช้ตัวเลือก: ตั้งน้ำหนักบรรทุกพิกัด (พาเลทปรับตามสัดส่วน) บนแบบที่ผู้ช่วยแก้ แล้ววิเคราะห์ใหม่ — ไม่แก้เกณฑ์ให้เอง
   function propUse(p) {
     const a = st.prop;
@@ -1980,9 +2071,11 @@ const FEA = (() => {
         fld("น้ำหนักของชิ้นเดียว", N("point.kg", "kg", 50))
         + fld("พื้นที่กด ยาว × กว้าง", `<div class="unit">${N("point.a")}${N("point.b", "mm")}</div>`)
         + fld("ความหนาแน่นวัสดุ", N("bulk.rho", "kg/m³", 50)) + fld("สัมประสิทธิ์ดันข้าง", N("bulk.k", "", 0.05))
-        + `<div class="fld full"><label>ของหนักตามตำแหน่งที่กำหนด (บรรทัดละชิ้น: กก., ศูนย์ห่างจากขอบหน้าพื้น มม., ยาวตามรถ, กว้างตามขวาง, เยื้องจากกึ่งกลาง — ไม่บังคับ)</label>
-        <textarea rows="3" data-pallets placeholder="เช่น  1500  900  1200  800   = ของ 1,500 กก. ศูนย์ห่างจากหน้า 900 มม. รอยกด 1200 × 800 มม. วางกลางความกว้าง">${palText(s)}</textarea>
-        <small>กรอกเหมือนรายการพาเลท · ค่าที่ 5 (ไม่บังคับ) = ศูนย์เยื้องจากกึ่งกลางความกว้าง มม. (+ ไปทาง y บวก) · มีรายการ = เพิ่มกรณีตัดสิน "วิ่งบนถนน" และ "เริ่มยก" ที่ของหนักกดตามตำแหน่งนี้ (ไม่รวมวัสดุแผ่เต็มพื้น) · เว้นว่าง = ไม่มีกรณีนี้ · ช่อง "น้ำหนักของชิ้นเดียว" ด้านบนใช้บอกว่าพื้นรับของชิ้นเดียวได้กี่กิโลที่จุดอ่อนสุด ไม่ใช้ตัดสินแบบ</small></div>`, false);
+        + `<p class="cmd-note">ช่อง "น้ำหนักของชิ้นเดียว" ใช้บอกว่าพื้นรับของชิ้นเดียวได้กี่กิโลที่จุดอ่อนสุด (กรณี "ของหนักกดเป็นจุด" — เป็นข้อมูล ไม่ใช้ตัดสินแบบ)
+          · ของที่รู้ตำแหน่งวางแน่นอน ให้กรอกในหัวข้อ "ของหนักวางตามตำแหน่ง" ด้านล่าง</p>`, false);
+      h += sec("ของหนักวางตามตำแหน่ง (เครื่องจักร ถัง พาเลท — ไม่บังคับ)",
+        palEd(s, "ของหนักชิ้น", `มีรายการ = เพิ่มกรณีตัดสิน "วิ่งบนถนน" และ "เริ่มยก" ที่ของหนักกดตามตำแหน่งนี้ (ไม่รวมวัสดุแผ่เต็มพื้น) และภาพ 3 มิติจะเปิดกรณีนี้ให้หลังวิเคราะห์ · ไม่มีรายการ = ไม่มีกรณีนี้`),
+        !!(s.pallets && s.pallets.length));
     }
     if (k === "flat") {
       h += sec("จุดยึดกับแชสซี",
@@ -1994,9 +2087,9 @@ const FEA = (() => {
         + fld("ฐานล้อ", N("chassis.wheelbase", "mm", 5))
         + fld("เพลาหลัง ห่างจากหน้ากระบะ", N("chassis.rear_axle_x", "mm", 5))
         + `<p class="cmd-note">ไม่มีข้อมูลแชสซี = ตัดสินที่จุดยึดแข็ง และแสดงความเค้นคานยาวเป็นช่วง ถึงค่าที่แชสซีรถอ่อนตัว (แชสซีสมมติ) ถ้าค่าบนเกินเกณฑ์ จะขึ้นว่า "ต้องมีข้อมูลแชสซี"</p>`);
-      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากขอบหน้าพื้น มม., ยาวตามรถ, กว้างตามขวาง — วางกลางความกว้างพื้น)",
-        `<div class="fld full"><textarea rows="3" data-pallets placeholder="เว้นว่าง = พาเลท 1.2 × 1.0 ม. วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน">${palText(s)}</textarea>
-        <small>เว้นว่าง = พาเลท 1.2 × 1.0 ม. จำนวน ${Math.max(0, Math.floor((s.L || 0) / 1200))} ใบ วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน — กรณี "พาเลท" ใช้ตัดสินแบบ</small></div>`, false);
+      h += sec("พาเลท/ของหนักวางตามตำแหน่ง",
+        palEd(s, "พาเลทใบ", `ไม่มีรายการ = พาเลท 1.2 × 1.0 ม. จำนวน ${Math.max(0, Math.floor((s.L || 0) / 1200))} ใบ วางเรียงกลางพื้น แบ่งน้ำหนักบรรทุกเท่ากัน — กรณี "พาเลท" ใช้ตัดสินแบบ`),
+        !!(s.pallets && s.pallets.length));
       h += sec("พาเลท/ของหนักชิ้นเดียว",
         fld("น้ำหนัก", N("point.kg", "kg", 50))
         + fld("ขนาดรอย ยาว × กว้าง", `<div class="unit">${N("point.a")}${N("point.b", "mm")}</div>`), false);
@@ -2033,8 +2126,7 @@ const FEA = (() => {
         + `<p class="cmd-note">ผนังข้างยืนบนขอบพื้นสองข้าง: เสาเป็นคานตั้ง ขอบบนเป็นคานตามยาว แผ่นผนังเป็นแผ่น — น้ำหนักของผนังส่วนนี้หักออกจากรายการน้ำหนักตู้/ส่วนที่ไม่อยู่ในโมเดลให้เอง ไม่นับซ้ำ
           · ยังไม่ได้ปรับเทียบ = ตัดสินที่เสา + ขอบบน (ปลอดภัยไว้ก่อน) และแสดง<b>ขอบเขต</b>เมื่อแผ่นผนังช่วยรับเต็มที่ (ตัวคูณ 1) — ช่วงนี้ไม่ใช่คำตัดสิน
           · ตัวคูณได้จากการปรับเทียบ "ผนังตู้" กับท้ายตกที่วัดจากหางจริง ไม่ต้องกรอกเอง${s.calib && s.calib.box ? " · <b>ปรับเทียบแล้ว</b>" : ""}</p>`, !!bxOn);
-      h += sec("พาเลท (บรรทัดละใบ: กก., ศูนย์ห่างจากขอบหน้าพื้น มม., ยาวตามหาง, กว้างตามขวาง — วางกลางความกว้างพื้น)",
-        `<div class="fld full"><textarea rows="3" data-pallets>${palText(s)}</textarea></div>`);
+      h += sec("พาเลท/ของหนักวางตามตำแหน่ง", palEd(s, "พาเลทใบ", ""));
       h += sec("ข้อกำหนดน้ำหนัก",
         fld("น้ำหนักรวมสูงสุด", N("rules.gross_max", "kg", 50)) + fld("น้ำหนักเปล่าสูงสุด", N("rules.tare_max", "kg", 50))
         + fld("แรงกดลูกบอล ต่ำสุด–สูงสุด (% ของน้ำหนักรวม · ไม่กรอก = มาตรฐาน 10–15)", `<div class="unit">${N("rules.ball_min")}${N("rules.ball_max", "%")}</div>`)
@@ -2172,18 +2264,30 @@ const FEA = (() => {
     if (s.lift && s.lift.mech && Object.values(s.lift.mech).every(v => v == null || v === "")) delete s.lift.mech;      // ไม่ได้กรอกกลไกชุดยก
     if (s.lift) ["bore", "pressure", "cyl_n"].forEach(k => { if (s.lift[k] == null) delete s.lift[k]; });
     if (s.cross && s.cross.between_rails === false) delete s.cross.between_rails;      // ไม่ติ๊ก = ค่าตั้งต้น ไม่ถือว่าแก้แบบหลังนำเข้า
-    const pal = $("[data-pallets]", body);
-    if (pal) {
-      const rows = [], bad = [];
-      pal.value.split("\n").forEach((line, i) => {
-        if (!line.trim()) return;
-        const r = plist(line);
-        if (r.err || r.v.length < 4 || r.v.length > 5) bad.push(`บรรทัด ${i + 1}: ${r.err || `อ่านได้ ${r.v.length} ค่า`}`);
-        else rows.push(Object.assign({ kg: r.v[0], x: r.v[1], a: r.v[2], b: r.v[3] }, r.v.length > 4 && r.v[4] ? { y: r.v[4] } : {}));
+    const ped = $("[data-pal-ed]", body);
+    if (ped) {
+      const rows = [], word = ped.dataset.palWord, [fl, fw] = palSize(ped, body);
+      let bad = false;
+      $$("[data-pal-row]", ped).forEach((row, i) => {
+        const el = k => $(`[data-pal="${k}"]`, row), v = {};
+        for (const [k] of PAL_F) {
+          const r = pnum(el(k).value);
+          if (r.err) { errs.push([el(k), `${word}ที่ ${i + 1}: ${r.err}`]); bad = true; return; }
+          if (!r.empty) v[k] = r.v;
+        }
+        const miss = Object.keys(PAL_NEED).find(k => v[k] == null);
+        if (miss) { errs.push([el(miss), `${word}ที่ ${i + 1}: ยังไม่ได้กรอก${PAL_NEED[miss]} — กรอกให้ครบ หรือกด "ลบ" ถ้าไม่ใช้รายการนี้`]); bad = true; return; }
+        if (!(v.a > 0 && v.b > 0)) { errs.push([el(v.a > 0 ? "b" : "a"), `${word}ที่ ${i + 1}: ขนาดรอยกดต้องมากกว่า 0 มม.`]); bad = true; return; }
+        const y = v.y || 0;
+        if (fl > 0 && fw > 0 && (v.x - v.a / 2 < -0.5 || v.x + v.a / 2 > fl + 0.5 || Math.abs(y) + v.b / 2 > fw / 2 + 0.5)) {
+          errs.push([el(Math.abs(y) + v.b / 2 > fw / 2 + 0.5 ? "y" : "x"), `${word}ที่ ${i + 1}: วางเกินพื้น (กรอบสีแดงในภาพ) — ย้ายให้อยู่บนพื้นยาว ${n0(fl)} กว้าง ${n0(fw)} มม. ทั้งชิ้น`]);
+          bad = true; return;
+        }
+        rows.push(Object.assign({ kg: v.kg, x: v.x, a: v.a, b: v.b }, y ? { y } : {}));
       });
-      if (bad.length) errs.push([pal, `${bad.join(" · ")} — บรรทัดละ 4 ค่า: กก. · ศูนย์ห่างจากหน้า · ยาว · กว้าง (คั่นด้วยเว้นวรรค) · ค่าที่ 5 ไม่บังคับ = เยื้องจากกึ่งกลางตามขวาง`]);
+      if (bad) { /* แจ้งที่ช่องแล้ว */ }
       else if (rows.length || s.kind !== "dump") s.pallets = rows;
-      else delete s.pallets;        // ดั้มพ์: ว่าง = ไม่มีกรณีของหนักตามตำแหน่ง (ไม่ถือว่าแก้แบบหลังนำเข้า)
+      else delete s.pallets;        // ดั้มพ์: ไม่มีรายการ = ไม่มีกรณีของหนักตามตำแหน่ง (ไม่ถือว่าแก้แบบหลังนำเข้า)
     }
     const wsel = $("[data-weld]", body);
     if (wsel) {
@@ -2230,6 +2334,8 @@ const FEA = (() => {
       first.scrollIntoView({ block: "center" }); first.focus();
       throw new Error(errs.length === 1 ? `ยังวิเคราะห์ไม่ได้: ${errs[0][1]}` : `ยังวิเคราะห์ไม่ได้ — มี ${errs.length} ช่องที่ต้องแก้ (ช่องขอบแดงในฟอร์ม)`);
     }
+    // รุ่น 2.42: แก้รายการของหนัก/พาเลทตามตำแหน่ง → หลังวิเคราะห์เปิดกรณีนั้นในภาพ 3 มิติ ให้เห็นว่าของวางตรงไหน
+    if ((s.pallets || []).length && JSON.stringify(s.pallets) !== JSON.stringify((st.spec && st.spec.pallets) || [])) st.palShow = true;
     if (specSig(s) !== specSig(st.spec)) { st.spec = s; st.dirty = true; st.touched = true; keep(); }
     return s;
   }
@@ -2343,8 +2449,8 @@ const FEA = (() => {
           if (out) out.textContent = r.err ? "" : r.echo;
         };
         $$("[data-t=list]", body).forEach(el => { echo(el); el.addEventListener("input", () => echo(el)); });
-        const pal = $("[data-pallets]", body);
-        if (pal) pal.addEventListener("input", () => fldMsg(pal, ""));
+        const ped = $("[data-pal-ed]", body);
+        if (ped) palInit(ped, body);
         const xi = $("[data-extras]", body);
         if (xi) xi.addEventListener("input", () => fldMsg(xi, ""));
         // แก้ระยะห่างเท่ากัน = ผู้ใช้ต้องการวางคานห่างเท่ากัน รายการตำแหน่งเดิมต้องไม่ทับค่านี้
@@ -2981,8 +3087,10 @@ const FEA = (() => {
 
     // ของบรรทุกที่วางเป็นจุด/พาเลทของกรณีนี้ — กรอบโปร่งบนพื้น
     const info = st.res.cases.find(c => c.key === v.case);
-    if (M.patches && !isEnv && !v.hide.load) for (const pt of M.patches) {
-      if (!(v.case === "point" ? pt.name === "point" : v.case.startsWith("pallet") && pt.name.startsWith("pallet"))) continue;
+    if (M.patches && !v.hide.load) for (const pt of M.patches) {
+      // ภาพรวมทุกกรณี (2.42): แสดงกรอบของหนัก/พาเลทที่กรอกตำแหน่งไว้ด้วย — เดิมต้องเลือกกรณีนั้นก่อนจึงเห็น
+      if (!(isEnv ? pt.name.startsWith("pallet") && !!(st.spec.pallets || []).length
+        : v.case === "point" ? pt.name === "point" : v.case.startsWith("pallet") && pt.name.startsWith("pallet"))) continue;
       const hgt = Math.min(900, 0.6 * Math.min(pt.x1 - pt.x0, pt.y1 - pt.y0));
       const cn = z => [[pt.x0, pt.y0], [pt.x1, pt.y0], [pt.x1, pt.y1], [pt.x0, pt.y1]].map(([x, y]) => SP(x, y, z));
       const lo = cn(2), hi = cn(camAbove ? hgt : 2);
@@ -3763,7 +3871,7 @@ const FEA = (() => {
     $$("[data-bal-case]", pg).forEach(b => b.onclick = () => { st.view.bal = { k: b.dataset.balCase, at: st.view.case }; renderDocs(); });
     $$("[data-bal-axle]", pg).forEach(b => b.onclick = () => balAxle(+b.dataset.balAxle));
     $$("[data-bal-go]", pg).forEach(b => b.onclick = () => showView("[data-bal]"));
-    $$("[data-bal-pal]", pg).forEach(b => b.onclick = () => { openCmd("feaspec"); const el = $("#cmdBody [data-pallets]"); if (el) { const d = el.closest("details"); if (d) d.open = true; el.scrollIntoView({ block: "center" }); el.focus(); } });
+    $$("[data-bal-pal]", pg).forEach(b => b.onclick = () => { openCmd("feaspec"); const el = $("#cmdBody [data-pal-ed]"); if (el) { const d = el.closest("details"); if (d) d.open = true; el.scrollIntoView({ block: "center" }); const q = $("[data-pal], [data-pal-add]", el); if (q) q.focus(); } });
     $$("[data-measrun]", pg).forEach(b => b.onclick = () => measRun(+b.dataset.measrun));
     $$("[data-measph]", pg).forEach(b => b.onclick = () => { const id = +b.dataset.measph; st.meas.ph = st.meas.ph === id ? null : id; renderDocs(); if (st.meas.ph) showView(".mph-panel"); });
     phWire(pg);

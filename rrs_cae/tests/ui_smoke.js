@@ -92,28 +92,57 @@ const [url, out, channel] = process.argv.slice(2);
   ok('ฟอร์มดั้มพ์: กระดูกพื้นตามยาวและคานยื่นเข้าโมเดล · ชุดยกแบบกรรไกรเทียบแรงยกที่จุดยก',
     dm.kind === 'dump' && dm.groups.includes('rib') && dm.ribs === 1 && dm.more.join() === 'out' && dm.rule.length === 2 && dm.rule.every(w => w.includes('จุดยก')), dm);
   await p.screenshot({ path: `${out}/6_dump.png` });
-  // รุ่น 2.37: ของหนักตามตำแหน่งที่กำหนดของกระบะดั้มพ์ (กรอกเหมือนพาเลท ค่าที่ 5 = เยื้องตามขวาง)
+  // รุ่น 2.37/2.42: ของหนักวางตามตำแหน่งของกระบะดั้มพ์ — กรอกทีละชิ้นเป็นช่องมีป้ายชื่อ + ภาพมองจากด้านบนที่ลากย้ายได้
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
-  await p.waitForSelector('#cmdBody [data-pallets]', { state: 'attached', timeout: 15000 });
-  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-pallets]').closest('details'); if (q) q.open = true; });
-  await p.fill('#cmdBody [data-pallets]', '600 900 1200\n300 2000 500 500 400');
+  await p.waitForSelector('#cmdBody [data-pal-ed]', { state: 'attached', timeout: 15000 });
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-pal-ed]').closest('details'); if (q) q.open = true; });
+  const palIn = (i, k) => p.locator('#cmdBody [data-pal-row]').nth(i).locator(`[data-pal="${k}"]`);
+  const palSet = async (i, vals) => { for (const [k, v] of Object.entries(vals)) await palIn(i, k).fill(String(v)); };
+  await p.click('#cmdBody [data-pal-add]');
+  const pa = await p.evaluate(() => { const ed = document.querySelector('#cmdBody [data-pal-ed]'), r = ed.querySelector('[data-pal-row]'), g = k => r.querySelector(`[data-pal="${k}"]`).value;
+    return { rows: ed.querySelectorAll('[data-pal-row]').length, kg: g('kg'), x: +g('x'), a: +g('a'), b: +g('b'), y: g('y'), L: FEA.st.spec.L,
+      drawn: ed.querySelectorAll('[data-pal-svg] [data-i]').length, focus: document.activeElement === r.querySelector('[data-pal="kg"]') }; });
+  ok('ฟอร์มดั้มพ์: กด "+ เพิ่ม" ได้ชิ้นใหม่วางกลางพื้นพร้อมขนาดตั้งต้น เหลือกรอกน้ำหนัก และขึ้นในภาพมองจากด้านบนทันที',
+    pa.rows === 1 && pa.kg === '' && Math.abs(pa.x - pa.L / 2) <= 1 && pa.a > 0 && pa.b > 0 && pa.y === '0' && pa.drawn === 1 && pa.focus, pa);
+  await p.click('#cmdBody [data-pal-add]');
+  await palSet(0, { kg: 600, x: 900, a: 1200, b: '' });
+  await palSet(1, { kg: 300, x: 2000, a: 500, b: 500, y: 400 });
   await p.click('#cmdOk'); await p.waitForTimeout(900);
-  ok('ฟอร์มดั้มพ์: รายการของหนักที่ใส่ค่าไม่ครบถูกแจ้งที่ช่อง ไม่ส่งไปคำนวณ',
-    (await p.locator('#cmdBody .fld-err').allInnerTexts()).join(' ').includes('บรรทัด 1'));
-  await p.fill('#cmdBody [data-pallets]', '600 900 1200 800\n300 2000 500 500 400');
+  const pe1 = (await p.locator('#cmdBody .fld-err').allInnerTexts()).join(' ');
+  ok('ฟอร์มดั้มพ์: รายการของหนักที่ใส่ค่าไม่ครบถูกแจ้งที่ช่องของชิ้นนั้น ไม่ส่งไปคำนวณ', pe1.includes('ชิ้นที่ 1') && pe1.includes('ความกว้าง'), pe1);
+  await palSet(0, { b: 800 });
+  // ลากกรอบของชิ้นที่ 2 ในภาพไปทางหน้า → ช่อง "ศูนย์ห่างจากขอบหน้า" เปลี่ยนตาม (ปัดทีละ 10 มม.)
+  await p.locator('#cmdBody [data-pal-svg]').scrollIntoViewIfNeeded(); await p.waitForTimeout(200);
+  const bx = await p.locator('#cmdBody [data-pal-svg] [data-i="1"] rect').boundingBox();
+  await p.mouse.move(bx.x + bx.width / 2, bx.y + bx.height / 2); await p.mouse.down();
+  await p.mouse.move(bx.x + bx.width / 2 - 25, bx.y + bx.height / 2, { steps: 4 }); await p.mouse.up();
+  const dragX = +(await palIn(1, 'x').inputValue()), dragY = +(await palIn(1, 'y').inputValue());
+  ok('ฟอร์มดั้มพ์: ลากกรอบในภาพมองจากด้านบน = ย้ายตำแหน่งของชิ้นนั้น ค่าในช่องเปลี่ยนตาม', dragX < 2000 && dragX > 500 && dragX % 10 === 0 && Math.abs(dragY - 400) <= 20, { dragX, dragY });
+  await palSet(1, { x: 2000, y: 2000 });
+  const outN = await p.locator('#cmdBody [data-pal-svg] .pal-it.out').count();
+  await p.click('#cmdOk'); await p.waitForTimeout(900);
+  const pe2 = (await p.locator('#cmdBody .fld-err').allInnerTexts()).join(' ');
+  ok('ฟอร์มดั้มพ์: ของหนักที่วางเกินพื้นเป็นกรอบแดงในภาพ และถูกแจ้งที่ช่อง ไม่ส่งไปคำนวณ', outN === 1 && pe2.includes('ชิ้นที่ 2') && pe2.includes('วางเกินพื้น'), { outN, pe2 });
+  await palSet(1, { y: 400 });
+  await p.screenshot({ path: `${out}/7_dump_heavy_form.png` });
   await p.click('#cmdOk'); await idle();
   const hv = await p.evaluate(() => ({ keys: FEA.st.res.cases.map(c => c.key), pal: FEA.st.spec.pallets,
     title: (FEA.st.res.cases.find(c => c.key === 'pallet_road') || {}).title || '', rule: FEA.st.res.rules.some(q => q.key === 'cyl_pallet_lift'),
-    patch: FEA.st.res.mesh.patches.filter(q => q.name.startsWith('pallet')).length }));
+    patch: FEA.st.res.mesh.patches.filter(q => q.name.startsWith('pallet')).length, view: FEA.st.view.case }));
   ok('ฟอร์มดั้มพ์: ของหนักตามตำแหน่ง 2 ชิ้น → มีกรณีวิ่งบนถนนและเริ่มยกของหนัก · ค่าเยื้องตามขวางเก็บในแบบ',
     hv.keys.includes('pallet_road') && hv.keys.includes('pallet_lift') && hv.title.includes('2 ชิ้น') && hv.rule && hv.patch === 2
     && hv.pal.length === 2 && hv.pal[1].y === 400 && hv.pal[0].y === undefined, hv);
+  ok('ฟอร์มดั้มพ์: แก้รายการของหนักแล้ววิเคราะห์ → ภาพ 3 มิติเปิดกรณีของหนักตามตำแหน่งให้เอง (เห็นว่าของวางตรงไหน)', String(hv.view).startsWith('pallet'), hv.view);
   if (await p.locator('[data-fea-case]').count()) { await p.selectOption('[data-fea-case]', 'pallet_road'); await p.waitForTimeout(1500); }
   await p.screenshot({ path: `${out}/7_dump_heavy.png` });
   // รุ่น 2.38: กลไกชุดยกแบบกรรไกร — กรอกตำแหน่งสลักและขนาดกระบอก → แถวแรงกระบอกที่ต้องใช้ตอนเริ่มยก
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.mech.base_x"]').closest('details'); if (q) q.open = true; });
+  const pk = await p.evaluate(() => { const r = [...document.querySelectorAll('#cmdBody [data-pal-row]')], g = (i, k) => r[i] && r[i].querySelector(`[data-pal="${k}"]`).value;
+    return { n: r.length, kg0: g(0, 'kg'), b0: g(0, 'b'), y0: g(0, 'y'), x1: g(1, 'x'), y1: g(1, 'y'), drawn: document.querySelectorAll('#cmdBody [data-pal-svg] [data-i]').length }; });
+  ok('ฟอร์มดั้มพ์: เปิดฟอร์มอีกครั้ง รายการของหนักที่กรอกยังอยู่ครบทุกช่อง และภาพมองจากด้านบนวาดครบ',
+    pk.n === 2 && pk.kg0 === '600' && pk.b0 === '800' && pk.y0 === '0' && pk.x1 === '2000' && pk.y1 === '400' && pk.drawn === 2, pk);
   const mech = { 'lift.mech.top_d': 40, 'lift.mech.hinge_d': 150, 'lift.mech.base_x': 1080, 'lift.mech.base_d': 160, 'lift.mech.knee_x': 300,
     'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160,
     'lift.cyl_min': 500, 'lift.cyl_max': 2000 };     // รุ่น 2.41: กระบอกยืดได้ยาวกว่าที่ชุดแขนไปถึง → ต้องได้คำเตือน
