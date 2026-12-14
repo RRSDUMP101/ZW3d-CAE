@@ -826,6 +826,31 @@ def _pan_edge(s: dict, ax_x: int, ax_y: int, up: int, up_sign: float, L: float) 
     return out
 
 
+def _turned(pts) -> tuple | None:
+    """ชิ้นกลึงยาว (เสื้อกระบอก ก้าน เพลา): คืน (Ø นอก, Ø ใน หรือ None) จากจุดบนขอบของชิ้น — ไม่ใช่ชิ้นกลึง = None
+
+    จุดบนขอบของชิ้นกลึงกองอยู่บนวงกลมไม่กี่ขนาดรอบแกนเดียวกัน (เหล็กกล่อง/แผ่นไม่เป็นแบบนี้) · Ø ใน = วงกลมเล็กสุด
+    ที่ยังใหญ่กว่า 60 % ของ Ø นอก และผนังหนาอย่างน้อย 2 มม. (เสื้อกระบอก) — ใช้อ่านขนาดลูกสูบ (รุ่น 2.39)"""
+    if pts is None or len(pts) < 24:
+        return None
+    p = np.asarray(pts, float)
+    c = p.mean(axis=0)
+    ax = np.linalg.svd(p - c, full_matrices=False)[2][0]
+    t = (p - c) @ ax
+    d = 2.0 * np.linalg.norm((p - c) - np.outer(t, ax), axis=1)
+    cnt: dict = {}
+    for v in d:
+        cnt[int(round(float(v)))] = cnt.get(int(round(float(v))), 0) + 1
+    kept = sorted(v for v, n in cnt.items() if n >= 6 and v >= 20)
+    if not kept or len(kept) > 6 or sum(cnt[v] for v in kept) < 0.9 * len(p):
+        return None
+    od = kept[-1]
+    if float(t.max() - t.min()) < 2.5 * od or float(d.max()) > od + 3:
+        return None
+    inner = [v for v in kept if 0.6 * od <= v <= od - 4]
+    return float(od), (float(inner[0]) if inner else None)
+
+
 def _holes(raw: dict, axis: int) -> list:
     """รูกลมทะลุตามแกน axis ของชิ้น (รูสลักบานพับ) จากผิวโค้งที่อ่านพร้อมภาพ: คืน [(ศูนย์กลาง xyz, เส้นผ่านศูนย์กลาง)]
 
@@ -1727,12 +1752,26 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                         hu = None
                     if hu:
                         lf["mech"] = mc
+                        tube = None                  # เสื้อกระบอก = ชิ้นกลึงตัวใหญ่สุดบนแนวกระบอก · ขนาดลูกสูบ = Ø ในของเสื้อ (2.39)
+                        for s in solids:
+                            if s["role"] != "sub" or not s["raw"].get("ncurved"):
+                                continue
+                            dy2, dx2 = s["y"][1] - s["y"][0], s["x"][1] - s["x"][0]
+                            if abs(yc(s)) > 60 or not 50 <= dy2 <= 220 or dx2 < 250 or dx2 <= 2.5 * dy2:
+                                continue
+                            tb = _turned((s["raw"].get("faces") or {}).get("pts"))
+                            if tb and (tube is None or tb[0] > tube[0]):
+                                tube = tb
+                        if tube and tube[1]:
+                            lf["bore"] = tube[1]
                         mech_note = (f'กลไกชุดยกอ่านจากรูสลักในแบบ (ห่างจากหน้า / ต่ำกว่าท้องพื้น มม.): จุดหมุนบนเฟรมล่าง '
                                      f'{mc["base_x"]:,}/{mc["base_d"]:g} (โคนกระบอกและโคนแขนล่าง) · หัวเข่า {mc["knee_x"]:,}/{mc["knee_d"]:g} '
                                      f'· ปลายก้านกระบอก {mc["rod_x"]:,}/{mc["rod_d"]:g} · หูยก {lf["cyl_x"]:,}/{mc["top_d"]:g} '
                                      f'· บานพับ {lf["hinge_x"]:,}/{mc["hinge_d"]:g}')
                         warnings.append(mech_note + f' — กระบอกเอียง {hu["cyl_deg"]:.0f}° ตอนเริ่มยก แรงกระบอกที่ต้องใช้ = {hu["thrust"]:.2f} เท่าของ'
-                                        'แรงยกแนวดิ่งที่หูยก · ตรวจว่าแต่ละจุดตรงกับของจริง แล้วใส่ขนาดลูกสูบและความดันใช้งานในฟอร์ม')
+                                        'แรงยกแนวดิ่งที่หูยก · ตรวจว่าแต่ละจุดตรงกับของจริง '
+                                        + (f'· ขนาดลูกสูบ Ø{lf["bore"]:g} มม. อ่านจาก Ø ในของเสื้อกระบอกในแบบ — ใส่ความดันใช้งานของชุดไฮดรอลิกในฟอร์ม'
+                                           if lf.get("bore") else 'แล้วใส่ขนาดลูกสูบและความดันใช้งานในฟอร์ม'))
             if not mech_note:
                 warnings.append("อ่านกลไกชุดยก (จุดหมุนบนเฟรมล่าง หัวเข่า ปลายก้านกระบอก) จากแบบไม่ครบ — ถ้าต้องการคิดแรงกระบอกและแรงในแขน "
                                 "ให้กรอกตำแหน่งสลักในฟอร์ม หมวดกลไกชุดยก")
@@ -1744,8 +1783,10 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                    f'และพิกัดยกของชุดยก {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น — ตรวจกับของจริงและข้อมูลผู้ผลิตชุดยก',
                    "lift.cyl_x", "lift.cyl_y", "lift.cyl_cap_kg", *(() if got_h else ("lift.hinge_x",)))
             if mech_note:
-                assume(mech_note + " — อ่านจากแบบตอนกระบะวางราบ ตรวจกับของจริง · ขนาดลูกสูบและความดันใช้งานยังไม่ได้กรอก",
-                       *(f"lift.mech.{k}" for k in lf["mech"]))
+                assume(mech_note + " — อ่านจากแบบตอนกระบะวางราบ ตรวจกับของจริง · "
+                       + (f'ขนาดลูกสูบ Ø{lf["bore"]:g} มม. อ่านจาก Ø ในของเสื้อกระบอกในแบบ (ตรวจกับป้ายกระบอก) · ความดันใช้งานยังไม่ได้กรอก'
+                          if lf.get("bore") else "ขนาดลูกสูบและความดันใช้งานยังไม่ได้กรอก"),
+                       *(f"lift.mech.{k}" for k in lf["mech"]), *(("lift.bore",) if lf.get("bore") else ()))
         else:
             assume(f'ชุดยกดั้มพ์: {"" if got_h else f"""บานพับที่ {lf["hinge_x"]:,} """}หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
                    f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',

@@ -3498,6 +3498,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                 th = rz * c["factor"] * hu["thrust"]
                 n_c = max(1, int(float(lift.get("cyl_n") or 1)))
                 geo = f"กระบอกเอียง {hu['cyl_deg']:.0f}° จากแนวนอน · แรงกระบอก = {hu['thrust']:.2f} × แรงยกแนวดิ่งที่หูยก"
+                bore_ = float(lift.get("bore") or 0)
                 if cap:
                     bar = th * (G / 1000.0) / (n_c * math.pi / 4 * float(lift["bore"]) ** 2) * 10.0
                     _rule_row(rows, f"แรงกระบอกที่ต้องใช้ตอนเริ่มยก — {c['title']}", th, cap, "กก.", key=f"cyl_thrust_{key}",
@@ -3507,7 +3508,11 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                     rows.append({"case": "rules", "part": "rule", "label": RULE_LABEL,
                                  "what": f"แรงกระบอกที่ต้องใช้ตอนเริ่มยก — {c['title']}", "value": float(th), "limit": 0.0,
                                  "unit": "กก.", "util": 0.0, "status": "info", "kind": "rule", "lower": None, "key": f"cyl_thrust_{key}",
-                                 "where": geo + " · ใส่ขนาดลูกสูบและความดันใช้งานของชุดไฮดรอลิกเพื่อเทียบกับแรงที่กระบอกดันได้"})
+                                 "where": geo + (
+                                     f" · กระบอก Ø{bore_:g} มม. {n_c} ตัว ต้องใช้ความดัน "
+                                     f"{th * (G / 1000.0) / (n_c * math.pi / 4 * bore_ ** 2) * 10.0:,.0f} บาร์ "
+                                     "· ใส่ความดันใช้งานของชุดไฮดรอลิก (ค่าตั้งวาล์วระบาย) เพื่อเทียบผ่าน/ไม่ผ่าน" if bore_ > 0 else
+                                     " · ใส่ขนาดลูกสูบและความดันใช้งานของชุดไฮดรอลิกเพื่อเทียบกับแรงที่กระบอกดันได้")})
                 if top is None or th > top[0]:
                     top = (th, c, rz * c["factor"])
             if rz > 0 and scissor and lift.get("cyl_cap_kg"):

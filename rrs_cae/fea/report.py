@@ -220,7 +220,9 @@ def html(res: dict, meta: dict | None = None) -> str:
                                      f'· ปลายก้านกระบอก {_n(lf["mech"].get("rod_x"))}/{_n(lf["mech"].get("rod_d"))} '
                                      f'· หูยก {_n(lf["cyl_x"])}/{_n(lf["mech"].get("top_d"))} · บานพับ {_n(lf["hinge_x"])}/{_n(lf["mech"].get("hinge_d"))} '
                                      + (f'· กระบอก Ø{_n(lf.get("bore"))} มม. {int(float(lf.get("cyl_n") or 1))} ตัว ที่ {_n(lf.get("pressure"))} บาร์ '
-                                        if lf.get("bore") and lf.get("pressure") else '')
+                                        if lf.get("bore") and lf.get("pressure") else
+                                        f'· กระบอก Ø{_n(lf.get("bore"))} มม. {int(float(lf.get("cyl_n") or 1))} ตัว (ยังไม่ได้กรอกความดันใช้งาน) '
+                                        if lf.get("bore") else '')
                                      + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · ไม่ได้ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง และสลักบานพับ')))
         else:
             rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '

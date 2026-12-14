@@ -3624,6 +3624,42 @@ ok("ดั้มพ์จากแบบ มีกลไกชุดยก: ค�
 ok("ดั้มพ์จากแบบ ชุดยกไม่มีแขนและกระบอกในแบบ: ไม่เดากลไก แจ้งให้กรอกในฟอร์ม",
    "mech" not in _lg1["spec"]["lift"] and "อ่านกลไกชุดยก" in _lw1 and "จากแบบไม่ครบ" in _lw1)
 
+print("\n[2.39] ชุดยกแบบกรรไกร: อ่านขนาดลูกสูบจากแบบ และบอกความดันที่ต้องใช้เมื่อยังไม่กรอกความดัน")
+import re as _re39
+_tp39 = lambda r_, z_, n_=24: [(r_ * math.cos(2 * math.pi * i_ / n_), r_ * math.sin(2 * math.pi * i_ / n_), z_) for i_ in range(n_)]
+_tb39 = recognize._turned(_tp39(57.5, 0.0) + _tp39(57.5, 400.0) + _tp39(50.0, 0.0) + _tp39(50.0, 400.0))
+ok("ชิ้นกลึง: ท่อ Ø นอก 115 Ø ใน 100 ยาว 400 → อ่านได้ทั้งสองขนาด", bool(_tb39) and _cl(_tb39[0], 115, 0.6) and _cl(_tb39[1] or 0, 100, 0.6), str(_tb39))
+_rd39 = recognize._turned(_tp39(45.0, 0.0) + _tp39(45.0, 400.0))
+ok("ชิ้นกลึง: เพลาตัน Ø90 → ไม่มี Ø ใน (ไม่เดาขนาดลูกสูบ)", bool(_rd39) and _cl(_rd39[0], 90, 0.6) and _rd39[1] is None, str(_rd39))
+_bx39 = [(x_, y_, z_) for z_ in (0.0, 800.0) for x_ in range(-50, 51, 10) for y_ in (-25.0, 25.0)] \
+    + [(x_, y_, z_) for z_ in (0.0, 800.0) for x_ in (-50.0, 50.0) for y_ in range(-25, 26, 10)]
+ok("ชิ้นกลึง: เหล็กกล่อง แผ่นสั้น หรือจุดน้อยเกินไป ไม่ถูกอ่านเป็นชิ้นกลึง",
+   recognize._turned(_bx39) is None and recognize._turned(_tp39(57.5, 0.0) + _tp39(57.5, 60.0) + _tp39(50.0, 0.0) + _tp39(50.0, 60.0)) is None
+   and recognize._turned(_tp39(57.5, 0.0, 8)) is None and recognize._turned(None) is None)
+_bi39 = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True, "bore": 100}, names=False), faces=True), "dump")
+_bw39 = " | ".join(_bi39["warnings"])
+ok("ดั้มพ์จากแบบ เสื้อกระบอกเป็นท่อ: อ่านขนาดลูกสูบจาก Ø ในของเสื้อกระบอก (ไม่ใช้ชื่อชิ้น) และจดเป็นค่าที่ต้องยืนยัน · กลไกยังอ่านได้เหมือนเดิม",
+   _cl(_bi39["spec"]["lift"].get("bore") or 0, 100, 1.0) and "ขนาดลูกสูบ Ø100" in _bw39 and "ใส่ความดันใช้งาน" in _bw39
+   and any("lift.bore" in a_["p"] for a_ in _bi39["spec"].get("assumed") or [])
+   and _cl(_bi39["spec"]["lift"]["mech"]["base_x"], _D["base"][0]) and _cl(_bi39["spec"]["lift"]["mech"]["rod_x"], _D["rod"][0]), _bw39[-260:])
+_bj39 = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True, "bore": 80}, names=False), faces=True), "dump")
+ok("ดั้มพ์จากแบบ ลูกสูบ Ø80: อ่านได้ตามแบบ (ไม่ได้ตรึงค่า 100)", _cl(_bj39["spec"]["lift"].get("bore") or 0, 80, 1.0), str(_bj39["spec"]["lift"].get("bore")))
+ok("ดั้มพ์จากแบบ กระบอกเป็นแท่งตัน (ไม่มี Ø ใน): ไม่เดาขนาดลูกสูบ แจ้งให้กรอกเอง",
+   "bore" not in _ki["spec"]["lift"] and "ใส่ขนาดลูกสูบและความดันใช้งาน" in _kiw)
+ok("ดั้มพ์จากแบบ ขนาดลูกสูบที่อ่านได้: ตรวจค่าแบบผ่าน และไม่ถือว่าแก้รูปทรงหลังนำเข้า",
+   body.normalize(copy.deepcopy(_bi39["spec"]))["lift"]["bore"] == _bi39["spec"]["lift"]["bore"]
+   and _sv36.cad_sig(_bi39["spec"]) == _sv36.cad_sig({**_bi39["spec"], "lift": {**_bi39["spec"]["lift"], "bore": 90}}))
+_b139 = body.analyze({**_ks, "lift": {**_ks["lift"], "bore": 100}})
+_bk39 = next(q_ for q_ in _b139["rules"] if q_["key"] == "cyl_thrust_lift")
+_bm39 = _re39.search(r"ต้องใช้ความดัน ([\d,]+) บาร์", _bk39["where"])
+ok("ดั้มพ์ รู้ขนาดลูกสูบ ยังไม่กรอกความดัน: แถวแรงกระบอกเป็นข้อมูล (ไม่ตัดสิน) และบอกความดันที่ต้องใช้ = แรง ÷ พื้นที่ลูกสูบ",
+   _bk39["status"] == "info" and bool(_bm39) and "Ø100" in _bk39["where"] and _b139["status"] == _k1["status"]
+   and abs(float(_bm39.group(1).replace(",", "")) - _bk39["value"] * 9.81 / (math.pi / 4 * 100 ** 2) * 10) <= 1.0, _bk39["where"])
+_rh39 = _rp36.html({**_b139, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-39", "date": "2026-12-14"})
+ok("รายงาน: รู้ขนาดลูกสูบ ยังไม่กรอกความดัน = บอกขนาดกระบอกและว่ายังไม่ได้กรอกความดันใช้งาน", "Ø100" in _rh39 and "ยังไม่ได้กรอกความดันใช้งาน" in _rh39)
+ok("ดั้มพ์ ไม่รู้ขนาดลูกสูบ: แถวข้อมูลไม่บอกความดัน (ขอให้ใส่ขนาดลูกสูบและความดัน)",
+   "ต้องใช้ความดัน" not in _kr["cyl_thrust_lift"]["where"] and "ใส่ขนาดลูกสูบ" in _kr["cyl_thrust_lift"]["where"])
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)
