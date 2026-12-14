@@ -3384,6 +3384,94 @@ ok("STEP: รูกลมในแผ่นหูบานพับ — ได�
    len(_zh[_zi]) == 1 and abs(_zh[_zi][0][1] - 52) < 1.5 and _zh[1 - _zi] == []
    and abs(float(_zh[_zi][0][0][0]) - 60) < 1.0 and abs(float(_zh[_zi][0][0][1]) - 45) < 1.0, str(_zh))
 
+print("\n[2.37] กระบะดั้มพ์: ของหนักกดเป็นจุดตามตำแหน่งที่กำหนด (กรอกเหมือนพาเลท) · หูยกใต้พื้นจากแบบ")
+_h0 = body.analyze({"kind": "dump"})
+_hit = [{"kg": 600, "x": 900, "a": 1200, "b": 800}, {"kg": 300, "x": 2000, "a": 500, "b": 500, "y": 400}]
+_h1 = body.analyze({"kind": "dump", "pallets": _hit})
+_hc = {c_["key"]: c_ for c_ in _h1["cases"]}
+_hs = _h1["spec"]
+ok("ดั้มพ์ ไม่ได้กรอกของหนักตามตำแหน่ง: ไม่มีกรณีของหนักตามตำแหน่ง (กรณีเดิมครบ)",
+   not any(c_["key"].startswith("pallet") for c_ in _h0["cases"]) and {"road", "static", "lift", "lift_rear"} <= {c_["key"] for c_ in _h0["cases"]})
+ok("ดั้มพ์ มีของหนักตามตำแหน่ง: เพิ่มกรณีตัดสิน วิ่งบนถนน และ เริ่มยก (ไม่ใช่กรณีดูประกอบ)",
+   "pallet_road" in _hc and "pallet_lift" in _hc and not _hc["pallet_road"].get("advisory") and not _hc["pallet_lift"].get("advisory")
+   and _hc["pallet_road"]["support"] == "rest" and _hc["pallet_lift"]["support"] == "lift", str(sorted(_hc)))
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: ชื่อกรณีบอกจำนวนชิ้นและน้ำหนักรวม · น้ำหนักบรรทุกของกรณี = ผลรวมรายการ",
+   "2 ชิ้น" in _hc["pallet_road"]["title"] and "900" in _hc["pallet_road"]["title"] and "พาเลท" not in _hc["pallet_road"]["title"]
+   and abs(_hc["pallet_road"]["payload_kg"] - 900) < 1e-6 and abs(_hc["pallet_lift"]["payload_kg"] - 900) < 1e-6, _hc["pallet_road"]["title"])
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: กรณีเดิม (บรรทุกแผ่เต็มพื้น) ยังคิดที่พิกัดบรรทุกเหมือนเดิม",
+   abs(_hc["road"]["payload_kg"] - _hs["payload_kg"]) < 1e-6 and abs(_hc["lift"]["payload_kg"] - _hs["payload_kg"]) < 1e-6)
+_hp = {p_["name"]: p_ for p_ in _h1["mesh"]["patches"]}
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: รอยกดตามที่กรอก (ศูนย์ ยาว กว้าง และเยื้องจากกึ่งกลาง)",
+   _cl(_hp["pallet0"]["x0"], 300, 0.5) and _cl(_hp["pallet0"]["x1"], 1500, 0.5) and _cl(_hp["pallet0"]["y0"], -400, 0.5) and _cl(_hp["pallet0"]["y1"], 400, 0.5)
+   and _cl(_hp["pallet1"]["x0"], 1750, 0.5) and _cl(_hp["pallet1"]["x1"], 2250, 0.5) and _cl(_hp["pallet1"]["y0"], 150, 0.5) and _cl(_hp["pallet1"]["y1"], 650, 0.5),
+   str({k_: v_ for k_, v_ in _hp.items() if k_.startswith("pallet")}))
+for _k in ("pallet_road", "pallet_lift"):
+    _rs = sum(r_["kg"] for r_ in _hc[_k]["reactions"])
+    near(f"ดั้มพ์ ของหนักตามตำแหน่ง ({_k}): แรงที่จุดรองรับรวม = น้ำหนักโครง + ของหนักทั้งหมด", _rs, _hc[_k]["total_kg"], 0.5)
+near("ดั้มพ์ ของหนักตามตำแหน่ง: น้ำหนักรวมของกรณี = กรณีจอดนิ่งเต็มพิกัด − พิกัดบรรทุก + ของหนักตามรายการ",
+     _hc["pallet_road"]["total_kg"], _hc["static"]["total_kg"] - _hs["payload_kg"] + 900, 0.2)
+# เริ่มยก: รับที่บานพับกับจุดยกสองแนว — แรงที่จุดยกต่างจากกรณีแผ่เต็มพื้นเท่ากับโมเมนต์ของของบรรทุกรอบบานพับที่ต่างกัน
+_hl = _hs["lift"]
+_hcyl = lambda c_: sum(r_["kg"] for r_ in c_["reactions"] if r_["label"] == "หัวกระบอก")
+_harm = float(_hl["hinge_x"]) - float(_hl["cyl_x"])
+_hdm = (sum(p_["kg"] * (_hl["hinge_x"] - p_["x"]) for p_ in _hit) - _hs["payload_kg"] * (_hl["hinge_x"] - _hs["L"] / 2)) / _harm
+near("ดั้มพ์ ของหนักตามตำแหน่ง: แรงที่จุดยกตอนเริ่มยก ตรงกับสมดุลโมเมนต์รอบบานพับ (เทียบกรณีแผ่เต็มพื้น)",
+     _hcyl(_hc["pallet_lift"]) - _hcyl(_hc["lift"]), _hdm, 1.0)
+_hr = {k_.get("key"): k_ for k_ in _h1["rules"]}
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: มีแถวแรงกระบอกที่ต้องใช้ของกรณีเริ่มยกของหนัก และเทียบกับพิกัดกระบอก",
+   "cyl_pallet_lift" in _hr and "cyl_lift" in _hr and _hr["cyl_pallet_lift"]["limit"] == _hr["cyl_lift"]["limit"]
+   and "ของหนักตามตำแหน่ง" in _hr["cyl_pallet_lift"]["what"], str(sorted(k_ for k_ in _hr if k_)))
+_ha = next((a_["t"] for a_ in _h1["assumptions"] if a_.get("k") == "pallets"), "")
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: ข้อสมมุติบอกจำนวนชิ้น น้ำหนักรวม และสิ่งที่ไม่ได้คิด (ของเลื่อน จุดผูกรัด)",
+   "2 ชิ้น" in _ha and "900" in _ha and "ผูกรัด" in _ha and "มากกว่าพิกัดบรรทุก" not in _ha, _ha)
+ok("ดั้มพ์ ไม่มีรายการ: ไม่มีข้อสมมุติของหนักตามตำแหน่ง", not any(a_.get("k") == "pallets" for a_ in _h0["assumptions"]))
+_hn = body.normalize({"kind": "dump", "pallets": [{"kg": float(_hs["payload_kg"]) + 500, "x": 1200, "a": 1000, "b": 1000}]})
+_hx = [a_["t"] for a_ in body._assumptions(_hn, body.build(_hn)[1], None) if a_.get("k") == "pallets"]
+ok("ดั้มพ์ ของหนักรวมเกินพิกัดบรรทุก: ข้อสมมุติเตือนว่ามากกว่าพิกัดบรรทุกเท่าไร",
+   len(_hx) == 1 and "มากกว่าพิกัดบรรทุก 500" in _hx[0], str(_hx))
+ok("ดั้มพ์ ของหนักตามตำแหน่ง: ตรวจค่าแบบซ้ำได้ค่าเดิม และไม่ถือว่าแก้รูปทรงหลังนำเข้า",
+   body.normalize(copy.deepcopy(_hs)) == _hs and _sv36.cad_sig(_hs) == _sv36.cad_sig({k_: v_ for k_, v_ in _hs.items() if k_ != "pallets"}))
+for _nm, _bad, _want in (
+        ("วางเกินท้ายพื้น", [{"kg": 500, "x": 900, "a": 600, "b": 600}, {"kg": 500, "x": float(_hs["L"]) - 100, "a": 600, "b": 600}], "ของหนักชิ้นที่ 2"),
+        ("เยื้องเกินขอบข้าง", [{"kg": 500, "x": 900, "a": 600, "b": 600, "y": float(_hs["W"]) / 2 - 100}], "ของหนักชิ้นที่ 1"),
+        ("ไม่ใส่น้ำหนัก", [{"x": 900, "a": 600, "b": 600}], "ของหนักชิ้นที่ 1"),
+        ("รายการไม่ใช่ชุดค่า", [[500, 900, 600, 600]], "รายการของหนักตามตำแหน่ง")):
+    try:
+        body.normalize({"kind": "dump", "pallets": _bad})
+        ok(f"ดั้มพ์ ของหนักตามตำแหน่ง — {_nm}: ต้องแจ้งผิดพลาด", False, "ไม่แจ้ง")
+    except ValueError as e_:
+        ok(f"ดั้มพ์ ของหนักตามตำแหน่ง — {_nm}: แจ้งผิดพลาดโดยเรียกว่าของหนัก ไม่เรียกว่าพาเลท", _want in str(e_) and "พาเลท" not in str(e_), str(e_))
+try:
+    body.normalize({"kind": "flat", "pallets": [{"kg": 500, "x": 99999, "a": 600, "b": 600}]})
+    ok("พื้นเรียบ: พาเลทวางเกินพื้นยังแจ้งผิดพลาด", False, "ไม่แจ้ง")
+except ValueError as e_:
+    ok("พื้นเรียบ: ข้อความผิดพลาดของพาเลทยังเรียกว่าพาเลทเหมือนเดิม", "พาเลทใบที่ 1" in str(e_), str(e_))
+_hsc = _as36._scaled(_hs, float(_hs["payload_kg"]) * 2, float(_hs["payload_kg"]))
+ok("ดั้มพ์ ผู้ช่วยหาน้ำหนักบรรทุกสูงสุด: ของหนักตามตำแหน่งปรับตามสัดส่วนเดียวกับน้ำหนักบรรทุก (เหมือนพาเลท)",
+   _cl(_hsc["pallets"][0]["kg"], 1200, 1e-6) and _cl(_hsc["pallets"][1]["kg"], 600, 1e-6) and _hsc["pallets"][1].get("y") == 400, str(_hsc["pallets"]))
+
+# ---- หูยกใต้พื้นจากแบบ: ยืนยันเพลาจุดยก · ใช้แทนเมื่อแบบไม่มีชุดยก · ปลอกเพลาบนแขนชุดยกไม่ใช่หูยก
+_lg1 = recognize.recognize(step.read(stepgen.dump_body({"lugs": True}, names=False), faces=True), "dump")
+_lw1 = " | ".join(_lg1["warnings"])
+ok("ดั้มพ์จากแบบ มีหูยกและชุดยก: จุดยกเดิม (เพลาตัวบน) และบอกว่าเพลาร้อยผ่านรูหูยกของกระบะ",
+   _cl(_lg1["spec"]["lift"]["cyl_x"], _D["pin_x"]) and _lg1["spec"]["lift"]["type"] == "scissor"
+   and [abs(v_) for v_ in _lg1["spec"]["lift"]["cyl_y"]] == [_D["hoist_y"], _D["hoist_y"]] and "ร้อยผ่านรูหูยกใต้พื้น 2 ชิ้น" in _lw1, _lw1[:400])
+_lg2 = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "mech": False, "pin_x": 700.0}, names=False), faces=True), "dump")
+_lw2 = " | ".join(_lg2["warnings"])
+ok("ดั้มพ์จากแบบ ไม่มีชุดยก (ส่งมาเฉพาะตัวกระบะ): จุดยกอ่านจากรูหูยกใต้พื้น ที่แนวกระดูกพื้นที่หูเกาะ",
+   _cl(_lg2["spec"]["lift"]["cyl_x"], 700) and _lg2["spec"]["lift"]["type"] == "scissor" and _lg2["spec"]["lift"].get("cyl_sec") is None
+   and [abs(v_) for v_ in _lg2["spec"]["lift"]["cyl_y"]] == [_D["hoist_y"], _D["hoist_y"]]
+   and "จุดยกอ่านจากรูหูยกใต้พื้น 2 ชิ้น" in _lw2 and "ไม่พบเพลาชุดยกในแบบ" in _lw2 and "อ่านจากแบบไม่ได้" not in _lw2, _lw2[:500])
+ok("ดั้มพ์จากแบบ ไม่มีชุดยก: รูปลอกเพลาที่ไม่เกาะโครงกระบะไม่ถูกอ่านเป็นหูยก (ไม่มีคำเตือนหลายตำแหน่ง)",
+   "พบหูยกใต้พื้น" not in _lw2 and "พบหูยกใต้พื้น" not in _lw1)
+ok("ดั้มพ์จากแบบ: หูยกนับเป็นน้ำหนักของกระบะ (ไม่ถูกตัดไปกับชุดยก)",
+   _lg1["info"]["mass"]["cad_kg"] > _dn["info"]["mass"]["cad_kg"] + 1.0 and abs(_lg1["spec"]["vehicle"]["kit_kg"] - _dn["spec"]["vehicle"]["kit_kg"]) < 0.6,
+   str(_lg1["info"]["mass"]["cad_kg"]) + " / " + str(_dn["info"]["mass"]["cad_kg"]))
+_lg3 = recognize.recognize(step.read(stepgen.dump_body({"mech": False}), faces=True), "dump")
+ok("ดั้มพ์จากแบบ ไม่มีทั้งชุดยกและหูยก: แจ้งว่าอ่านจุดยกไม่ได้ ใส่ค่าประมาณไว้ให้แก้",
+   "จุดยกอ่านจากแบบไม่ได้" in " | ".join(_lg3["warnings"]) and _lg3["spec"]["lift"].get("type") != "scissor"
+   and any("lift.cyl_x" in a_["p"] for a_ in _lg3["spec"].get("assumed") or []), " | ".join(_lg3["warnings"])[:300])
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

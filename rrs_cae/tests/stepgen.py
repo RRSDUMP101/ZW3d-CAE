@@ -344,10 +344,20 @@ def dump_body(spec: dict | None = None, names: bool = True) -> bytes:
             parts.append(("หูบานพับ", hp, 9, (xf(s["hinge_x"]) - 75, yb - rh - 100, zz), *ACROSS))
     # ชุดยก: เพลาตัวบน (ระดับคานยาว ปลายถึงคานรับชุดยก) · เพลาอีกตัวที่สั้นกว่า · เพลาฐานที่เฟรมล่าง
     reach = s["hoist_y"] - rb / 2
-    parts.append(("เพลาชุดยก บน", pin(s["pin_d"]), 2 * reach, (xf(s["pin_x"]), yb - 40, -reach), *ACROSS))
-    parts.append(("เพลาชุดยก หน้า", pin(50), 280, (xf(380), yb - 42, -140), *ACROSS))
-    parts.append(("เพลาชุดยก ฐาน", pin(40), 360, (xf(980), yb - rh - 60, -180), *ACROSS))
-    parts.append(("แขนชุดยก", rect(500, 60), 12, (xf(900), yb - rh - 70, -6), *ACROSS))
+    if s.get("mech", True):                      # mech=False: แบบที่ส่งมาเฉพาะตัวกระบะ ไม่มีชุดยก
+        parts.append(("เพลาชุดยก บน", pin(s["pin_d"]), 2 * reach, (xf(s["pin_x"]), yb - 40, -reach), *ACROSS))
+        parts.append(("เพลาชุดยก หน้า", pin(50), 280, (xf(380), yb - 42, -140), *ACROSS))
+        parts.append(("เพลาชุดยก ฐาน", pin(40), 360, (xf(980), yb - rh - 60, -180), *ACROSS))
+        parts.append(("แขนชุดยก", rect(500, 60), 12, (xf(900), yb - rh - 70, -6), *ACROSS))
+    if s.get("lugs"):
+        # หูยกใต้พื้น (รุ่น 2.37): แผ่น 12 มม. เชื่อมแนบด้านในของคานรับชุดยกแต่ละเส้น รูร้อยเพลาจุดยก
+        # + ปลอกเพลาบนแขนชุดยก (รูเท่ากัน แต่ไม่เกาะโครงกระบะ) ที่ตำแหน่งเพลาตัวหน้า — ต้องไม่ถูกอ่านเป็นหูยก
+        lug = [[(0, 0), (120, 0), (120, 80), (0, 80)], circle(s["pin_d"] / 2 + 1, 60, 40)]
+        for zz in (reach - 12, -reach):
+            parts.append(("หูยก", lug, 12, (xf(s["pin_x"]) - 60, yb - 80, zz), *ACROSS))
+        boss = [[(0, 0), (70, 0), (70, 70), (0, 70)], circle(26, 35, 35)]
+        for zz in (100, -130):
+            parts.append(("ปลอกเพลาแขนชุดยก", boss, 30, (xf(380) - 35, yb - 42 - 35, zz), *ACROSS))
     # ฝาข้างเปิดได้ (สั้นกว่าพื้น อยู่ระหว่างเสา) · เสา · ฝาท้าย
     sx0, sx1 = s["side_x"]
     for zz in (W / 2 - s["side_t"], -W / 2):

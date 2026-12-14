@@ -557,10 +557,12 @@ def normalize(spec: dict) -> dict:
         _tow_extras(s, float(xa_ or 0.0))
     pal = s.get("pallets")
     if pal:
-        if not isinstance(pal, list):
-            raise ValueError("รายการพาเลทต้องเป็นรายการ กก. · ศูนย์ห่างจากหน้าตู้ · ยาว · กว้าง")
+        # ดั้มพ์ (2.37): รายการเดียวกันคือ "ของหนักกดเป็นจุดตามตำแหน่งที่กำหนด" (เครื่องจักร ก้อนหิน ถังเหล็ก ฯลฯ)
+        if not isinstance(pal, list) or not all(isinstance(p, dict) for p in pal):
+            raise ValueError(("รายการของหนักตามตำแหน่ง" if kind == "dump" else "รายการพาเลท")
+                             + "ต้องเป็นรายการ กก. · ศูนย์ห่างจากหน้า · ยาว · กว้าง")
         for i, p in enumerate(pal):
-            tag = f"พาเลทใบที่ {i + 1}: "
+            tag = f"ของหนักชิ้นที่ {i + 1}: " if kind == "dump" else f"พาเลทใบที่ {i + 1}: "
             kg = _num(p, "kg", tag + "น้ำหนัก", lo=0, unit="กก.", need=True)
             x = _num(p, "x", tag + "ศูนย์ห่างจากหน้า", need=True)
             a = _num(p, "a", tag + "ความยาว", lo=0, lo_open=True, need=True)
@@ -568,7 +570,8 @@ def normalize(spec: dict) -> dict:
             y = _num(p, "y", tag + "ตำแหน่งตามขวาง") or 0.0
             if x - a / 2 < -0.5 or x + a / 2 > L + 0.5 or abs(y) + b / 2 > W / 2 + 0.5:
                 raise ValueError(f"{tag}วางเกินพื้น (ช่วง x {x - a / 2:,.0f}–{x + a / 2:,.0f} มม. บนพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม.)"
-                                 f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง ย้ายพาเลทให้อยู่บนพื้นทั้งใบ")
+                                 f" — น้ำหนัก {kg:,.0f} กก. ส่วนที่เกินพื้นจะไม่ลงโครง "
+                                 + ("ย้ายให้อยู่บนพื้นทั้งชิ้น" if kind == "dump" else "ย้ายพาเลทให้อยู่บนพื้นทั้งใบ"))
     # ส่วนของค่าตั้งต้นที่ผู้ใช้ตัดออก (เช่น ไม่มีหน้าโปร ไม่มีคานรับหัวกระบอก): จดไว้ในแบบ เพื่อให้ตรวจค่าแบบซ้ำ
     # (วิเคราะห์รอบถัดไป ผู้ช่วย ลายเซ็นแบบ) แล้วส่วนนั้นไม่กลับมาเป็นค่าตั้งต้นเอง (รุ่น 2.36)
     gone = _off_list(base, s)
@@ -1396,7 +1399,8 @@ def build(spec: dict):
         if x1 - x0 < 1 or y1 - y0 < 1:
             # วางนอกพื้นทั้งชิ้น: เดิมเส้นกริดยืดพื้นออกไปเกินจริง และน้ำหนักหายไปจากกรณีโหลดโดยไม่มีใครรู้
             what = ("ของหนักชิ้นเดียว" if name == "point" else f"ของทดสอบชิ้นที่ {int(name[4:]) + 1}"
-                    if name.startswith("test") else f"พาเลทใบที่ {int(name[6:]) + 1}")
+                    if name.startswith("test") else f"ของหนักชิ้นที่ {int(name[6:]) + 1}" if kind == "dump"
+                    else f"พาเลทใบที่ {int(name[6:]) + 1}")
             raise ValueError(f"{what} (ศูนย์ x={xc:,.0f} y={yc:,.0f} มม.) อยู่นอกพื้นยาว {L:,.0f} กว้าง {W:,.0f} มม."
                              " — ย้ายให้อยู่บนพื้น")
         xpts.extend([x0, x1]); ypts.extend([y0, y1])
@@ -2076,6 +2080,17 @@ def _cases(m: Model, meta: dict):
         lc = case("lift_rear", "lift", f"เริ่มยก ของกองค่อนท้าย (× {dl:g})", dl,
                   "น้ำหนักบรรทุกทั้งหมดอยู่บนครึ่งท้ายของพื้น")
         uniform(lc, pay, dl, x0=L / 2)
+        # ของหนักกดเป็นจุดตามตำแหน่งที่กำหนด (2.37 — กรอกเหมือนพาเลท): ลงเฉพาะรอยกดของแต่ละชิ้น ไม่รวมวัสดุแผ่เต็มพื้น
+        # ใช้ตัดสินแบบทั้งตอนวิ่งและตอนเริ่มยก (คานขวาง/กระดูกพื้นใต้ของหนักรับมากกว่ากรณีแผ่เต็มพื้น)
+        pal = [p for p in meta["patches"] if p[0].startswith("pallet")]
+        if pal:
+            what = f"ของหนักตามตำแหน่งที่กำหนด {len(pal)} ชิ้น รวม {sum(p[1] for p in pal):,.0f} กก."
+            lc = case("pallet_road", "rest", f"วิ่งบนถนน {what} (× {df:g})", df,
+                      "น้ำหนักลงเฉพาะรอยกดของแต่ละชิ้นตามที่กรอก ไม่รวมวัสดุแผ่เต็มพื้น")
+            patch_load(lc, "pallet", df)
+            lc = case("pallet_lift", "lift", f"เริ่มยก {what} (× {dl:g})", dl,
+                      "ของหนักอยู่ตำแหน่งเดิมตอนเริ่มยก รับที่บานพับท้ายกับจุดยก")
+            patch_load(lc, "pallet", dl)
         if meta["side_ids"] and s.get("bulk"):
             rho, k = float(s["bulk"]["rho"]), float(s["bulk"].get("k", 0.4))
             H = float(s["sides"]["h"])
@@ -3113,6 +3128,15 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
         if ab.get("weld"):
             t += f" · การเชื่อมแผ่นพื้นที่ตรวจจริง: {weld_label(_weld({'L': s['L'], 'floor': {'weld': ab['weld']}}))}"
         out.append({"k": "asbuilt", "t": t})
+    if kind == "dump" and s.get("pallets"):
+        pal = [p for p in meta["patches"] if p[0].startswith("pallet")]
+        tot, pay = sum(p[1] for p in pal), float(s.get("payload_kg", 0))
+        t = (f"ของหนักกดเป็นจุดตามตำแหน่งที่กำหนด {len(pal)} ชิ้น รวม {tot:,.0f} กก. (พิกัดบรรทุก {pay:,.0f} กก.) — "
+             "คิดแยกจากกรณีบรรทุกแผ่เต็มพื้น: ลงเฉพาะรอยกดของแต่ละชิ้น ทั้งตอนวิ่งและตอนเริ่มยก · "
+             "ไม่ได้คิดแรงจากของเลื่อนหรือกลิ้งตอนยก และไม่ได้ตรวจจุดผูกรัดของ")
+        if tot > pay + 0.5:
+            t += f" · รวมแล้วมากกว่าพิกัดบรรทุก {tot - pay:,.0f} กก. — น้ำหนักรวมรถและน้ำหนักลงเพลาในหน้านี้คิดที่พิกัดบรรทุก ไม่ได้คิดที่ของหนักชุดนี้"
+        out.append({"k": "pallets", "t": t})
     if kind == "flat" and meta.get("pallets_default"):
         n = sum(1 for p in meta["patches"] if p[0].startswith("pallet"))
         out.append({"k": "pallets", "t": f"น้ำหนักบรรทุกเป็นพาเลท 1.2 × 1.0 ม. {n} ใบ วางเรียงกลางพื้น (ตั้งต้น) — ถ้าของจริงวางต่างจากนี้ ให้กรอกพาเลทตามจริง"})
@@ -3385,7 +3409,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
     if s["kind"] == "dump" and lift.get("cyl_cap_kg") and "lift" in by:
         ang = math.radians(float(lift.get("cyl_angle", 90)))
         scissor = lift.get("type") == "scissor"
-        for key in ("lift", "lift_rear"):
+        for key in ("lift", "lift_rear", "pallet_lift"):
             c = by.get(key)
             rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก") if c else 0.0
             if rz > 0 and scissor:

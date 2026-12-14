@@ -92,6 +92,24 @@ const [url, out, channel] = process.argv.slice(2);
   ok('ฟอร์มดั้มพ์: กระดูกพื้นตามยาวและคานยื่นเข้าโมเดล · ชุดยกแบบกรรไกรเทียบแรงยกที่จุดยก',
     dm.kind === 'dump' && dm.groups.includes('rib') && dm.ribs === 1 && dm.more.join() === 'out' && dm.rule.length === 2 && dm.rule.every(w => w.includes('จุดยก')), dm);
   await p.screenshot({ path: `${out}/6_dump.png` });
+  // รุ่น 2.37: ของหนักตามตำแหน่งที่กำหนดของกระบะดั้มพ์ (กรอกเหมือนพาเลท ค่าที่ 5 = เยื้องตามขวาง)
+  await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
+  await p.waitForSelector('#cmdBody [data-pallets]', { state: 'attached', timeout: 15000 });
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-pallets]').closest('details'); if (q) q.open = true; });
+  await p.fill('#cmdBody [data-pallets]', '600 900 1200\n300 2000 500 500 400');
+  await p.click('#cmdOk'); await p.waitForTimeout(900);
+  ok('ฟอร์มดั้มพ์: รายการของหนักที่ใส่ค่าไม่ครบถูกแจ้งที่ช่อง ไม่ส่งไปคำนวณ',
+    (await p.locator('#cmdBody .fld-err').allInnerTexts()).join(' ').includes('บรรทัด 1'));
+  await p.fill('#cmdBody [data-pallets]', '600 900 1200 800\n300 2000 500 500 400');
+  await p.click('#cmdOk'); await idle();
+  const hv = await p.evaluate(() => ({ keys: FEA.st.res.cases.map(c => c.key), pal: FEA.st.spec.pallets,
+    title: (FEA.st.res.cases.find(c => c.key === 'pallet_road') || {}).title || '', rule: FEA.st.res.rules.some(q => q.key === 'cyl_pallet_lift'),
+    patch: FEA.st.res.mesh.patches.filter(q => q.name.startsWith('pallet')).length }));
+  ok('ฟอร์มดั้มพ์: ของหนักตามตำแหน่ง 2 ชิ้น → มีกรณีวิ่งบนถนนและเริ่มยกของหนัก · ค่าเยื้องตามขวางเก็บในแบบ',
+    hv.keys.includes('pallet_road') && hv.keys.includes('pallet_lift') && hv.title.includes('2 ชิ้น') && hv.rule && hv.patch === 2
+    && hv.pal.length === 2 && hv.pal[1].y === 400 && hv.pal[0].y === undefined, hv);
+  if (await p.locator('[data-fea-case]').count()) { await p.selectOption('[data-fea-case]', 'pallet_road'); await p.waitForTimeout(1500); }
+  await p.screenshot({ path: `${out}/7_dump_heavy.png` });
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });
