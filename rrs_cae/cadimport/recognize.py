@@ -1659,7 +1659,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                 yl = lug_line(xp, lg)[0]
                 ys_ = [yl]
             lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None,
-                       "cyl_cap_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
+                       "cyl_cap_kg": None, "rated_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
             got_p = True
             top_z = float(np.median([v[4] for v in lg])) if lg else float(next(v[0] for v in pins if v[5] is ps))
             if len(pins) > 1:
@@ -1677,7 +1677,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             xp, lg = max(lug_x, key=lambda v: (len(v[1]), -v[0]))
             yl, on_rib = lug_line(xp, lg)
             lf.update({"type": "scissor", "cyl_x": ri(xp), "cyl_y": [-yl, yl] if yl > 20 else [0], "cyl_sec": None,
-                       "cyl_cap_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
+                       "cyl_cap_kg": None, "rated_kg": 3000})              # ชุดยกใต้พื้นของกระบะดั้มพ์ปิกอัพ: ตั้งต้น 3 ตัน (ให้ตรวจกับข้อมูลผู้ผลิตชุดยก)
             got_p = True
             top_z = float(np.median([v[4] for v in lg]))
             if len(lug_x) > 1:
@@ -1780,8 +1780,8 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             warnings.append(f"ตำแหน่ง{miss}อ่านจากแบบไม่ได้ — ใส่ค่าประมาณไว้ แก้ให้ตรงตำแหน่งจริง")
         if got_p:
             assume(f'ชุดยกดั้มพ์: จุดยกที่ {lf["cyl_x"]:,} มม. อ่านจากตำแหน่งเพลา/หูยกในแบบตอนกระบะวางราบ (แบบชุดยกมักวางคร่าว ๆ) '
-                   f'และพิกัดยกของชุดยก {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น — ตรวจกับของจริงและข้อมูลผู้ผลิตชุดยก',
-                   "lift.cyl_x", "lift.cyl_y", "lift.cyl_cap_kg", *(() if got_h else ("lift.hinge_x",)))
+                   f'และพิกัดน้ำหนักบรรทุกของชุดยก {lf.get("rated_kg") or 0:,.0f} กก. เป็นค่าตั้งต้น — ตรวจกับของจริงและข้อมูลผู้ผลิตชุดยก',
+                   "lift.cyl_x", "lift.cyl_y", "lift.rated_kg", *(() if got_h else ("lift.hinge_x",)))
             if mech_note:
                 assume(mech_note + " — อ่านจากแบบตอนกระบะวางราบ ตรวจกับของจริง · "
                        + (f'ขนาดลูกสูบ Ø{lf["bore"]:g} มม. อ่านจาก Ø ในของเสื้อกระบอกในแบบ (ตรวจกับป้ายกระบอก) · ความดันใช้งานยังไม่ได้กรอก'

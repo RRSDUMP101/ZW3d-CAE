@@ -213,7 +213,8 @@ def html(res: dict, meta: dict | None = None) -> str:
         lf = s["lift"]
         if lf.get("type") == "scissor":
             rows.append(("ชุดยก", f'แบบกรรไกร/คานงัดใต้พื้น · บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · จุดยกที่ x = {_n(lf["cyl_x"])} มม. '
-                                  f'· พิกัดยกของชุดยก {_n(lf.get("cyl_cap_kg"))} กก. (แรงแนวดิ่งที่จุดยก) '
+                                  + (f'· พิกัดน้ำหนักบรรทุกของชุดยก {_n(lf.get("rated_kg"))} กก. ' if lf.get("rated_kg") else '')
+                                  + (f'· แรงยกแนวดิ่งที่ชุดยกรับได้ {_n(lf.get("cyl_cap_kg"))} กก. (ที่จุดยก) ' if lf.get("cyl_cap_kg") else '')
                                   + ('· ไม่ได้ตรวจกลไกชุดยก กระบอก และสลักบานพับ' if not isinstance(lf.get("mech"), dict) else
                                      f'· กลไก (x จากหน้า / ต่ำกว่าท้องพื้น มม.): จุดหมุนบนเฟรมล่าง {_n(lf["mech"].get("base_x"))}/{_n(lf["mech"].get("base_d"))} '
                                      f'· หัวเข่า {_n(lf["mech"].get("knee_x"))}/{_n(lf["mech"].get("knee_d"))} '
@@ -226,7 +227,8 @@ def html(res: dict, meta: dict | None = None) -> str:
                                      + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · ไม่ได้ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง และสลักบานพับ')))
         else:
             rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
-                                  f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.'))
+                                  + (f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.' if lf.get("cyl_cap_kg") else '')
+                                  + (f' · พิกัดน้ำหนักบรรทุกของชุดยก {_n(lf.get("rated_kg"))} กก.' if lf.get("rated_kg") else '')))
         if s.get("sub"):
             rows.append(("เฟรมล่าง", f'กระบะนั่งบนเฟรมล่างช่วง x = {_n(s["sub"]["x0"])}–{_n(s["sub"]["x1"])} มม. ตอนวิ่ง (ไม่ได้ตรวจกำลังของเฟรมล่าง)'))
     if res["kind"] == "trailer" and s.get("tow"):

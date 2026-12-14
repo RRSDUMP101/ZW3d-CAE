@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 
-SPEC_VERSION = 3          # 2: มี extra_at (2.12) · 3: เกณฑ์แรงกดลูกบอลตั้งต้น 10–15 % (2.14)
+SPEC_VERSION = 4          # 2: มี extra_at (2.12) · 3: เกณฑ์แรงกดลูกบอลตั้งต้น 10–15 % (2.14) · 4: พิกัดชุดยก = น้ำหนักบรรทุก (2.40)
 
 # เรื่องที่เติมให้แบบเก่า — ข้อความขึ้นในรายการ "ยังตรวจไม่ครบ" จนกว่าผู้ใช้จะยืนยันหรือแก้ค่า
 MIGRATED_EQUALIZER = ("แบบนี้บันทึกจากโปรแกรมรุ่นก่อน 2.7 ซึ่งยังไม่มีตัวเลือกโตงเตง — คิดเป็นไม่มีโตงเตง "
@@ -22,6 +22,8 @@ MIGRATED_EXTRA_AT = ("แบบนี้บันทึกจากโปรแ�
 
 MIGRATED_BALL = ("เกณฑ์แรงกดลูกบอลเปลี่ยนตามข้อกำหนดใหม่เป็น 10–15 % ของน้ำหนักรวม (เดิมตั้งไว้ 4–10 %) "
                  "— ผลตรวจแรงกดลูกบอลของแบบนี้อาจเปลี่ยน ถ้าลูกค้ากำหนดค่าอื่น ให้แก้ที่ข้อกำหนดน้ำหนัก")
+MIGRATED_RATED = ("พิกัดของชุดยกที่โปรแกรมตั้งต้นไว้ตอนนำเข้าแบบ เดิมเทียบกับแรงยกแนวดิ่งที่จุดยก — ตั้งแต่รุ่น 2.40 ถือเป็น"
+                  "พิกัดน้ำหนักบรรทุกของชุดยก เทียบกับน้ำหนักบรรทุก ผลตรวจข้อนี้อาจเปลี่ยน ตรวจกับข้อมูลผู้ผลิตชุดยก")
 OLD_BALL = (4.0, 10.0)     # ค่าตั้งต้นเดิมก่อน 2.14 — แบบที่ตั้งค่าเองเป็นอย่างอื่นคงไว้ตามเดิม
 
 
@@ -111,6 +113,20 @@ def migrate_saved(spec):
         if (_f(ru.get("ball_min")), _f(ru.get("ball_max"))) == OLD_BALL:
             ru["ball_min"], ru["ball_max"] = 10.0, 15.0
             notes.append({"t": MIGRATED_BALL, "p": ["rules.ball_min", "rules.ball_max"], "k": "migrated"})
+    # รุ่น 3 → 4 (2.40): พิกัดของชุดยกแบบกรรไกรที่โปรแกรมตั้งต้นให้ตอนนำเข้าแบบ (ยังอยู่ในรายการที่ต้องยืนยัน) เดิมเก็บใน
+    # lift.cyl_cap_kg และเทียบกับแรงยกแนวดิ่งที่จุดยก — ความหมายจริงคือน้ำหนักบรรทุกที่ชุดยกยกได้ จึงย้ายไป lift.rated_kg
+    # ค่าที่ผู้ใช้ยืนยันหรือกรอกเอง (ไม่อยู่ในรายการที่ต้องยืนยันแล้ว) คงไว้ตามเดิม
+    lf = out.get("lift")
+    if ver < 4 and out.get("kind") == "dump" and isinstance(lf, dict) and lf.get("type") == "scissor" \
+            and lf.get("cyl_cap_kg") not in (None, "") and lf.get("rated_kg") in (None, ""):
+        for a in out.get("assumed") or []:
+            if isinstance(a, dict) and "lift.cyl_cap_kg" in (a.get("p") or []):
+                a["p"] = ["lift.rated_kg" if q == "lift.cyl_cap_kg" else q for q in a["p"]]
+                a["t"] = str(a.get("t") or "").replace("พิกัดยกของชุดยก", "พิกัดน้ำหนักบรรทุกของชุดยก")
+                lf["rated_kg"] = lf["cyl_cap_kg"]
+                lf["cyl_cap_kg"] = None                # None = ไม่มีพิกัดแรงยกแนวดิ่ง (normalize ไม่เติมค่าตั้งต้นกลับ)
+                notes.append({"t": MIGRATED_RATED, "p": ["lift.rated_kg"], "k": "migrated"})
+                break
     if notes:
         have = {a.get("t") for a in out.get("assumed") or [] if isinstance(a, dict)}
         out["assumed"] = list(out.get("assumed") or []) + [a for a in notes if a["t"] not in have]

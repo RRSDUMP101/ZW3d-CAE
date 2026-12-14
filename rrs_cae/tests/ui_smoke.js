@@ -117,24 +117,35 @@ const [url, out, channel] = process.argv.slice(2);
   const mech = { 'lift.mech.top_d': 40, 'lift.mech.hinge_d': 150, 'lift.mech.base_x': 1080, 'lift.mech.base_d': 160, 'lift.mech.knee_x': 300,
     'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160 };
   for (const [k, v] of Object.entries(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+  // รุ่น 2.40: พิกัดน้ำหนักบรรทุกของชุดยก เทียบกับน้ำหนักบรรทุกตรง ๆ
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.rated_kg"]').closest('details'); if (q) q.open = true; });
+  await p.fill('#cmdBody [data-p="lift.rated_kg"]', '3000');
   await p.click('#cmdOk'); await idle();
   const hm = await p.evaluate(() => { const r = FEA.st.res.rules, g = k => r.find(q => q.key === k) || {};
     return { mech: (FEA.st.spec.lift || {}).mech, th: g('cyl_thrust_lift'), arm: g('hoist_arm').status, base: g('hoist_base').status,
-      kit: g('cyl_lift').value, shown: document.body.innerText.includes('แรงกระบอกที่ต้องใช้ตอนเริ่มยก') }; });
+      kit: g('cyl_lift').value, rated: g('cyl_rated_lift'), pay: FEA.st.spec.payload_kg, shown: document.body.innerText.includes('แรงกระบอกที่ต้องใช้ตอนเริ่มยก') }; });
   ok('ฟอร์มดั้มพ์: กรอกกลไกชุดยกและขนาดกระบอก → มีแถวแรงกระบอกที่ต้องใช้ตอนเริ่มยก เทียบกับแรงที่กระบอกดันได้ และแถวข้อมูลแรงในแขน',
     !!hm.mech && hm.mech.base_x === 1080 && ['pass', 'marginal', 'fail'].includes(hm.th.status) && hm.th.limit > 10000 && hm.th.value > hm.kit * 2
     && hm.arm === 'info' && hm.base === 'info' && hm.shown, hm);
+  ok('ฟอร์มดั้มพ์: กรอกพิกัดน้ำหนักบรรทุกของชุดยก → มีแถวเทียบน้ำหนักบรรทุกกับพิกัดของชุดยก',
+    hm.rated.limit === 3000 && Math.abs(hm.rated.value - hm.pay) < 0.5 && ['pass', 'fail'].includes(hm.rated.status), hm.rated);
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.mech.base_x"]').closest('details'); if (q) q.open = true; });
   const kept = await p.inputValue('#cmdBody [data-p="lift.mech.rod_d"]');
   for (const k of Object.keys(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, '');
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.rated_kg"]').closest('details'); if (q) q.open = true; });
+  const keptRated = await p.inputValue('#cmdBody [data-p="lift.rated_kg"]');
+  await p.fill('#cmdBody [data-p="lift.rated_kg"]', '');
   await p.click('#cmdOk'); await idle();
-  const hz = await p.evaluate(() => ({ mech: (FEA.st.spec.lift || {}).mech, bore: (FEA.st.spec.lift || {}).bore,
+  const hz = await p.evaluate(() => ({ mech: (FEA.st.spec.lift || {}).mech, bore: (FEA.st.spec.lift || {}).bore, rated: (FEA.st.spec.lift || {}).rated_kg,
+    ratedRows: FEA.st.res.rules.filter(q => String(q.key).startsWith('cyl_rated_')).length,
     rows: FEA.st.res.rules.filter(q => /^(cyl_thrust_|hoist_)/.test(String(q.key))).length }));
   ok('ฟอร์มดั้มพ์: เปิดฟอร์มอีกครั้งค่ากลไกยังอยู่ · ลบทุกช่องของกลไก = ไม่คิดกลไก (ไม่ถือว่ากรอกผิด)',
     kept === '42' && hz.mech === undefined && hz.bore === undefined && hz.rows === 0, { kept, ...hz });
+  ok('ฟอร์มดั้มพ์: พิกัดน้ำหนักบรรทุกของชุดยกยังอยู่เมื่อเปิดฟอร์มอีกครั้ง · ลบช่อง = ไม่เทียบข้อนี้',
+    keptRated === '3000' && hz.rated == null && hz.ratedRows === 0, { keptRated, rated: hz.rated, rows: hz.ratedRows });
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

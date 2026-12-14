@@ -299,10 +299,13 @@ def answers(res: dict) -> list:
         "ไม่ยุบเกินเกณฑ์", "ยุบหรือโก่งเกินเกณฑ์ ต้องเพิ่มความแข็ง")
     if kind == "dump":
         lift = [k for k in judged if k["case"].startswith("lift") and k["kind"] == "stress"]
-        lift += [k for k in res["rules"] if "กระบอก" in k["what"] and k["status"] != "info"]
+        # รุ่น 2.40: ข้อของชุดยกทุกข้อ (แรงกระบอก · แรงที่จุดยก · น้ำหนักบรรทุกเทียบพิกัดของชุดยก) เป็นคำตอบเรื่องการยก
+        hoist = lambda k: "กระบอก" in k["what"] or str(k.get("key") or "").startswith("cyl_")
+        lift += [k for k in res["rules"] if hoist(k) and k["status"] != "info"]
         add("lift", "ยกดั้มพ์ตอนบรรทุกเต็มได้ปลอดภัยไหม", lift,
-            "ยกได้ โครงและกระบอกอยู่ในเกณฑ์", "ไม่ปลอดภัย โครงหรือกระบอกเกินกำลังตอนเริ่มยก")
-    rules = [k for k in res["rules"] if k["status"] != "info" and "กระบอก" not in k["what"]]
+            "ยกได้ โครงและชุดยกอยู่ในเกณฑ์ที่ตรวจ", "ไม่ปลอดภัย โครง กระบอก หรือพิกัดของชุดยกเกินตอนเริ่มยก")
+    hoist = lambda k: "กระบอก" in k["what"] or str(k.get("key") or "").startswith("cyl_")
+    rules = [k for k in res["rules"] if k["status"] != "info" and not hoist(k)]
     if kind == "trailer":
         add("weight", "น้ำหนักและแรงกดลูกบอลอยู่ในข้อกำหนดไหม", rules,
             "อยู่ในข้อกำหนดทุกข้อ", "ไม่อยู่ในข้อกำหนด")
@@ -600,7 +603,8 @@ def _asks(rules: list) -> list:
         else:
             out.append(a)
     # รุ่น 2.38: แรงกระบอกจากกลไกชุดยก (เทียบขนาดลูกสูบ × ความดัน) เป็นคนละพิกัดกับพิกัดยกของชุดยก — ไม่รวมเป็นข้อเดียวกัน
-    for name, what, grp in (("cyl", "พิกัดแรงยกของกระบอก", [a for a in cyl if not str(a["key"]).startswith("cyl_thrust_")]),
+    for name, what, grp in (("cyl", "พิกัดแรงยกของกระบอก", [a for a in cyl if not str(a["key"]).startswith(("cyl_thrust_", "cyl_rated_"))]),
+                            ("cyl_rated", "พิกัดน้ำหนักบรรทุกของชุดยก", [a for a in cyl if str(a["key"]).startswith("cyl_rated_")]),
                             ("cyl_thrust", "แรงที่กระบอกดันได้ (ขนาดลูกสูบ × ความดัน)", [a for a in cyl if str(a["key"]).startswith("cyl_thrust_")])):
         if grp:
             w = max(grp, key=lambda a: a["value"])
@@ -701,7 +705,8 @@ def _rule_devs(rules: list, models: dict, p: float) -> dict:
             continue
         v, lim, low = models[key](p), float(k["limit"]), k.get("lower")
         ball = str(key).startswith("ball_")
-        one = "cyl_thrust" if str(key).startswith("cyl_thrust_") else ("cyl" if str(key).startswith("cyl_") else key)
+        one = ("cyl_thrust" if str(key).startswith("cyl_thrust_") else "cyl_rated" if str(key).startswith("cyl_rated_")
+               else "cyl" if str(key).startswith("cyl_") else key)
         if low is not None and v < float(low) - 1e-9:
             name, d = ("ball_min" if ball else one), 100.0 * (float(low) - v) / max(abs(float(low)), 1e-9)
         elif lim and v > lim + (body.RULE_TOL_KG if k["unit"] != "%" else 1e-9):
@@ -2516,6 +2521,9 @@ def advise(spec: dict, stock=None, mode: str = "redesign", progress=None, max_ru
                 if str(k.get("key") or "").startswith("cyl_thrust_"):
                     note = (f'{k["what"]}: เกินแรงที่กระบอกดันได้ {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกใหญ่ขึ้นหรือความดันสูงขึ้น '
                             f'หรือปรับตำแหน่งสลักของกลไกชุดยกให้กระบอกตั้งชันขึ้นตอนเริ่มยก (เสริมเหล็กช่วยไม่ได้)')
+                elif str(k.get("key") or "").startswith("cyl_rated_"):
+                    note = (f'{k["what"]}: น้ำหนักบรรทุกเกินพิกัดของชุดยก {k["value"] - k["limit"]:,.0f} กก. — ต้องลดน้ำหนักบรรทุก '
+                            f'หรือใช้ชุดยกที่พิกัดสูงขึ้น (เสริมเหล็กช่วยไม่ได้)')
                 elif "กระบอก" in k["what"]:
                     note = (f'{k["what"]}: เกินพิกัดกระบอก {k["value"] - k["limit"]:,.0f} กก. — ต้องใช้กระบอกที่พิกัดสูงขึ้น '
                             f'หรือเลื่อนหัวกระบอกไปทางหน้า (เสริมเหล็กช่วยไม่ได้)')

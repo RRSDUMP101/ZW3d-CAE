@@ -585,6 +585,7 @@ def normalize(spec: dict) -> dict:
         _num(s, "lift.cyl_angle", "มุมกระบอกตอนเริ่มยก", lo=5, hi=85, unit="°", need=True,
              hint="วัดจากแนวนอน ตอนกระบะยังนั่งบนเฟรม")
         _num(s, "lift.cyl_cap_kg", "แรงยกของกระบอก", lo=0, unit="กก.")
+        _num(s, "lift.rated_kg", "พิกัดน้ำหนักบรรทุกของชุดยก", lo=0, unit="กก.")
         if s["lift"].get("type") in (None, ""):
             s["lift"]["type"] = "cyl"
         if s["lift"]["type"] not in LIFT_TYPE:
@@ -3486,10 +3487,20 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
         return rows
     lift = s.get("lift") or {}
     hu = hoist_unit(lift) if s["kind"] == "dump" else None
-    if s["kind"] == "dump" and (lift.get("cyl_cap_kg") or hu) and "lift" in by:
+    if s["kind"] == "dump" and (lift.get("cyl_cap_kg") or lift.get("rated_kg") or hu) and "lift" in by:
         ang = math.radians(float(lift.get("cyl_angle", 90)))
         scissor = lift.get("type") == "scissor"
         cap, top = hoist_cap(lift), None
+        # รุ่น 2.40: พิกัดของชุดยกที่ผู้ผลิตบอก (เช่น "3 ตัน") = น้ำหนักบรรทุกที่ชุดยกยกได้ — เทียบกับน้ำหนักบรรทุกตรง ๆ
+        # (ไม่คูณตัวคูณตอนยก ไม่ใช่แรงที่จุดยก) · ของกองค่อนท้ายบรรทุกเท่ากรณีเต็มพิกัด จึงไม่ซ้ำแถว
+        if lift.get("rated_kg"):
+            for key in ("lift", "pallet_lift"):
+                c = by.get(key)
+                if c and float(c.get("payload_kg") or 0) > 0:
+                    _rule_row(rows, f"น้ำหนักบรรทุกเทียบพิกัดของชุดยก — {c['title']}", float(c["payload_kg"]), float(lift["rated_kg"]),
+                              "กก.", key=f"cyl_rated_{key}",
+                              note="น้ำหนักบรรทุก (ไม่คูณตัวคูณตอนยก) เทียบกับพิกัดน้ำหนักบรรทุกของชุดยกที่กรอกไว้ · พิกัดของผู้ผลิตใช้ได้เมื่อ"
+                                   "ติดตั้งชุดยกตามตำแหน่งที่ผู้ผลิตกำหนด — ไม่ได้ตรวจกำลังของชิ้นส่วนชุดยก")
         for key in ("lift", "lift_rear", "pallet_lift"):
             c = by.get(key)
             rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก") if c else 0.0
@@ -3518,7 +3529,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
             if rz > 0 and scissor and lift.get("cyl_cap_kg"):
                 # ชุดยกแบบกรรไกร/คานงัด: เทียบแรงยกแนวดิ่งที่จุดยกกับพิกัดยกของชุดยก (ค่าจากผู้ผลิตชุดยก) — ไม่แปลงเป็นแรงกระบอก
                 _rule_row(rows, f"แรงยกที่จุดยกของชุดยก — {c['title']}", rz * c["factor"], float(lift["cyl_cap_kg"]), "กก.",
-                          note="เทียบกับพิกัดยกของชุดยกที่กรอกไว้ (แรงแนวดิ่งที่จุดยกตอนเริ่มยก)", key=f"cyl_{key}")
+                          note="เทียบกับแรงยกแนวดิ่งที่ชุดยกรับได้ที่กรอกไว้ (แรงแนวดิ่งที่จุดยกตอนเริ่มยก คูณตัวคูณตอนยกแล้ว)", key=f"cyl_{key}")
             elif rz > 0 and not scissor and lift.get("cyl_cap_kg"):
                 _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang),
                           float(lift["cyl_cap_kg"]), "กก.",

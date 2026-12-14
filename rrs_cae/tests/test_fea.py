@@ -2339,7 +2339,7 @@ ok("หางลากตั้งต้น: แถวแรงกดลูก�
    and all(k["lower"] == 10.0 and k["limit"] == 15.0 for k in _brows), str([(k["lower"], k["limit"]) for k in _brows]))
 _m3 = specver.migrate_saved({"kind": "trailer", "v": 2, "rules": {"gross_max": 4500, "ball_min": 4.0, "ball_max": 10.0}})
 ok("แบบที่บันทึกด้วยค่าตั้งต้นเดิม 4–10 %: เปลี่ยนเป็น 10–15 % และขึ้นรายการให้ตรวจ",
-   _m3["rules"]["ball_min"] == 10.0 and _m3["rules"]["ball_max"] == 15.0 and _m3["v"] == specver.SPEC_VERSION == 3
+   _m3["rules"]["ball_min"] == 10.0 and _m3["rules"]["ball_max"] == 15.0 and _m3["v"] == specver.SPEC_VERSION >= 3
    and any(a["k"] == "migrated" and "10–15" in a["t"] and a["p"] == ["rules.ball_min", "rules.ball_max"] for a in _m3["assumed"]))
 _m4 = specver.migrate_saved({"kind": "trailer", "v": 2, "rules": {"ball_min": 6.0, "ball_max": 10.0}})
 ok("แบบที่ตั้งเกณฑ์เอง (6–10 %) หรือแบบรุ่นปัจจุบัน: ไม่ถูกแตะ",
@@ -3167,7 +3167,7 @@ ok("ตัวคูณแรงกระแทกที่ได้จากก�
 ok("แบบตั้งต้นและ normalize ไม่เดาสถานะงานให้ · ค่าที่ไม่รู้จักถูกทิ้ง · ค่าที่ตอบแล้วอยู่ต่อ",
    all("stage" not in body.defaults(k_) and "stage" not in body.normalize(body.defaults(k_)) for k_ in ("dump", "flat", "trailer"))
    and "stage" not in body.normalize({**body.defaults("flat"), "stage": "maybe"})
-   and body.normalize({**body.defaults("flat"), "stage": "built"})["stage"] == "built" and body.SPEC_VERSION == 3)
+   and body.normalize({**body.defaults("flat"), "stage": "built"})["stage"] == "built" and body.SPEC_VERSION >= 3)
 _dfs = _fd20.spec_diff(body.defaults("flat"), {**body.defaults("flat"), "stage": "built"})
 ok("หน้าเทียบสองฉบับเรียกว่า \"สถานะงาน\" และแสดงเป็นภาษาคน · ยกค่าไปแบบแก้ไขได้ · เป็นส่วนหนึ่งของฉบับ (ต้องบันทึกใหม่เมื่อเปลี่ยน)",
    [(d_["label"], d_["a"], d_["b"]) for d_ in _dfs] == [("สถานะงาน", "—", "คันที่ผลิตแล้ว")] and "stage" in _fd20.JOB_KEYS
@@ -3226,8 +3226,8 @@ ok("ดั้มพ์จากแบบ: แนวบานพับจาก�
 ok("ดั้มพ์จากแบบ: จุดยกจากสลักใต้พื้นที่ไปถึงคานรับชุดยก (ไม่เลือกสลักตัวอื่นที่ใหญ่กว่า) · ชุดยกแบบกรรไกร ไม่มีคานรับหัวกระบอกสมมุติ",
    _dl.get("type") == "scissor" and _cl(_dl["cyl_x"], _D["pin_x"], 2.0) and [round(abs(v)) for v in _dl["cyl_y"]] == [round(_D["hoist_y"])] * 2
    and not _dl.get("cyl_sec") and "lift" in body.normalize(_ds) and "cyl_sec" not in body.normalize(_ds)["lift"], str(_dl))
-ok("ดั้มพ์จากแบบ: พิกัดยกของชุดยกอ่านจากแบบไม่ได้ ต้องอยู่ในรายการที่ต้องยืนยัน",
-   any("lift.cyl_cap_kg" in a_["p"] for a_ in _ds["assumed"]) and any("payload_kg" in a_["p"] for a_ in _ds["assumed"]),
+ok("ดั้มพ์จากแบบ: พิกัดน้ำหนักบรรทุกของชุดยกอ่านจากแบบไม่ได้ ต้องอยู่ในรายการที่ต้องยืนยัน",
+   any("lift.rated_kg" in a_["p"] for a_ in _ds["assumed"]) and any("payload_kg" in a_["p"] for a_ in _ds["assumed"]),
    str(sorted(p_ for a_ in _ds["assumed"] for p_ in a_["p"])))
 ok("ดั้มพ์จากแบบ: ชิ้นคัดลอกซ้อนทับในแบบถูกนับครั้งเดียว และบอกผู้ใช้",
    "ซ้อนทับ" in _dw and abs(_dr["info"]["mass"]["cad_kg"]
@@ -3258,14 +3258,13 @@ _xcg = _hx - _lr["หัวกระบอก"] * (_hx - _cx) / _lc["total_kg"]
 ok("ดั้มพ์จากแบบ: แรงที่จุดยกสอดคล้องกับสมดุลโมเมนต์รอบบานพับ (ศูนย์ถ่วงรวมอยู่ในช่วงพื้น ใกล้กลางกระบะ)",
    0.35 * _ds["L"] < _xcg < 0.65 * _ds["L"], f"{_xcg:.0f}")
 _rr = [k_ for k_ in _da["rules"] if str(k_.get("key", "")).startswith("cyl_")]
-ok("ชุดยกแบบกรรไกร: ข้อกำหนดเทียบแรงยกแนวดิ่งที่จุดยกกับพิกัดยก (ไม่หารด้วยมุมกระบอก) ทั้งสองกรณียก",
-   len(_rr) == 2 and all("แรงยกที่จุดยกของชุดยก" in k_["what"] for k_ in _rr), str([k_["what"] for k_ in _rr]))
-near("ชุดยกแบบกรรไกร: ค่าที่เทียบ = แรงที่จุดยก × ตัวคูณของกรณี", next(k_["value"] for k_ in _rr if k_["key"] == "cyl_lift"),
-     _lr["หัวกระบอก"] * _lc["factor"], 0.01)
-_dcy = body.analyze({**_ds, "mesh": 120, "lift": {**_dl, "type": "cyl", "cyl_angle": 50}}, detail=False)
+ok("ชุดยกแบบกรรไกรจากแบบ: ข้อกำหนดเทียบน้ำหนักบรรทุกกับพิกัดน้ำหนักบรรทุกของชุดยก (ไม่เทียบแรงที่จุดยกกับพิกัดนี้)",
+   [k_["key"] for k_ in _rr] == ["cyl_rated_lift"] and abs(_rr[0]["value"] - float(_ds["payload_kg"])) < 0.5
+   and abs(_rr[0]["limit"] - 3000) < 0.5, str([k_["what"] for k_ in _rr]))
+_dcy = body.analyze({**_ds, "mesh": 120, "lift": {**_dl, "type": "cyl", "cyl_angle": 50, "cyl_cap_kg": 5000}}, detail=False)
 _rc = next(k_ for k_ in _dcy["rules"] if k_.get("key") == "cyl_lift")
 near("ชุดยกแบบกระบอกดันตรงที่จุดเดียวกัน: แรงกระบอก = แรงดิ่ง ÷ sin(มุมกระบอก)", _rc["value"],
-     next(k_["value"] for k_ in _rr if k_["key"] == "cyl_lift") / math.sin(math.radians(50)), 0.05)
+     _lr["หัวกระบอก"] * _lc["factor"] / math.sin(math.radians(50)), 0.05)
 ok("ชุดยกแบบกระบอกดันตรง: ข้อความข้อกำหนดเป็นแรงกระบอก", "แรงกระบอกที่ต้องใช้" in _rc["what"])
 _rh36 = _rp36.html({**_da, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-36", "date": "2026-12-12"})
 ok("รายงาน: บอกคานขวางเฉพาะตัว กระดูกพื้นตามยาว เฟรมล่าง ชุดยกแบบกรรไกร และสิ่งที่ยังไม่ได้ตรวจของชุดยก",
@@ -3366,7 +3365,8 @@ ok("รายการส่วนที่ตัดออก: ชื่อท�
 _da2 = body.analyze(_da["spec"], detail=False)
 ok("ดั้มพ์จากแบบ: วิเคราะห์ซ้ำจากค่าแบบในผล (รอบสองของหน้าจอ ผู้ช่วย) — หน้าโปรและคานรับหัวกระบอกสมมุติไม่กลับมา น้ำหนักเท่าเดิม",
    {g_["group"] for g_ in _da2["mass"]["groups"]} == set(_dg) and abs(_da2["mass"]["body_kg"] - _da["mass"]["body_kg"]) < 1e-6
-   and _da["spec"].get("off") == ["front", "lift.cyl_sec"], str(_da["spec"].get("off")))
+   and _da["spec"].get("off") == ["front", "lift.cyl_sec", "lift.cyl_cap_kg"] and "cyl_cap_kg" not in _da2["spec"]["lift"]
+   and not any(k_.get("key") == "cyl_lift" for k_ in _da2["rules"]), str(_da["spec"].get("off")))
 ok("ดั้มพ์จากแบบ: ลายเซ็นแบบจากไฟล์ของค่าแบบในผลวิเคราะห์ = ของค่าที่นำเข้า (ไม่ขึ้นว่าแก้แบบหลังนำเข้าทั้งที่ยังไม่ได้แก้)",
    _sv36.cad_sig(_da["spec"]) == _sv36.cad_sig(_ds) and not _sv36.cad_changed(_da["spec"], _sv36.cad_sig(_ds)))
 ok("หน้าเทียบสองฉบับ: ส่วนที่ตัดออกแสดงเป็นค่าของหมวดนั้น ไม่มีแถวรายการภายใน",
@@ -3618,7 +3618,7 @@ ok("ดั้มพ์จากแบบ มีกลไกชุดยก: อ�
    and _cl(_kim["top_d"], _D["top_d"]) and _cl(_kim["hinge_d"], 150) and _cl(_ki["spec"]["lift"]["cyl_x"], _D["pin_x"]), str(_kim))
 ok("ดั้มพ์จากแบบ มีกลไกชุดยก: แจ้งตำแหน่งที่อ่านได้ ให้ตรวจกับของจริง และจดเป็นค่าที่ต้องยืนยัน · พิกัดชุดยกตั้งต้น 3 ตัน",
    "กลไกชุดยกอ่านจากรูสลักในแบบ" in _kiw and "ตรวจว่าแต่ละจุดตรงกับของจริง" in _kiw
-   and any("lift.mech.base_x" in a_["p"] for a_ in _ki["spec"].get("assumed") or []) and _ki["spec"]["lift"]["cyl_cap_kg"] == 3000, _kiw[-400:])
+   and any("lift.mech.base_x" in a_["p"] for a_ in _ki["spec"].get("assumed") or []) and _ki["spec"]["lift"].get("rated_kg") == 3000, _kiw[-400:])
 ok("ดั้มพ์จากแบบ มีกลไกชุดยก: ค่าที่อ่านได้ใช้คำนวณได้ทันที (ตรวจค่าแบบผ่าน และได้อัตราแรงกระบอก)",
    body.hoist_unit(body.normalize({k_: v_ for k_, v_ in _ki["spec"].items()})["lift"])["thrust"] > 1.0)
 ok("ดั้มพ์จากแบบ ชุดยกไม่มีแขนและกระบอกในแบบ: ไม่เดากลไก แจ้งให้กรอกในฟอร์ม",
@@ -3659,6 +3659,76 @@ _rh39 = _rp36.html({**_b139, "pending": []}, {"rev": 1, "latest": 1, "report_no"
 ok("รายงาน: รู้ขนาดลูกสูบ ยังไม่กรอกความดัน = บอกขนาดกระบอกและว่ายังไม่ได้กรอกความดันใช้งาน", "Ø100" in _rh39 and "ยังไม่ได้กรอกความดันใช้งาน" in _rh39)
 ok("ดั้มพ์ ไม่รู้ขนาดลูกสูบ: แถวข้อมูลไม่บอกความดัน (ขอให้ใส่ขนาดลูกสูบและความดัน)",
    "ต้องใช้ความดัน" not in _kr["cyl_thrust_lift"]["where"] and "ใส่ขนาดลูกสูบ" in _kr["cyl_thrust_lift"]["where"])
+
+# ------------------------------------------------------------------ รุ่น 2.40: พิกัดของชุดยก = น้ำหนักบรรทุกที่ยกได้
+print("\n[2.40] ชุดยก: พิกัดของชุดยกเป็นน้ำหนักบรรทุกที่ยกได้ เทียบกับน้ำหนักบรรทุกตรง ๆ")
+from rrs_cae.fea import specver as _sv40
+_q0 = {"kind": "dump", "mesh": 150, "payload_kg": 1800,
+       "lift": {"type": "scissor", "cyl_sec": None, "cyl_x": 800, "cyl_y": [-220, 220], "hinge_x": 2250, "cyl_cap_kg": None, "rated_kg": 3000}}
+_q1 = body.analyze(_q0, detail=False)
+_qr = {k_["key"]: k_ for k_ in _q1["rules"]}
+_qc = [k_ for k_ in _qr if str(k_).startswith("cyl_")]
+ok("พิกัดน้ำหนักบรรทุกของชุดยก: เทียบน้ำหนักบรรทุก (ไม่คูณตัวคูณตอนยก) กับพิกัด — มีแถวเดียว ไม่ซ้ำกรณีของกองค่อนท้าย",
+   _qc == ["cyl_rated_lift"] and abs(_qr["cyl_rated_lift"]["value"] - 1800) < 0.5 and abs(_qr["cyl_rated_lift"]["limit"] - 3000) < 0.5
+   and _qr["cyl_rated_lift"]["status"] == "pass" and "พิกัดของชุดยก" in _qr["cyl_rated_lift"]["what"], str(_qc))
+ok("ไม่ได้กรอกแรงยกแนวดิ่งที่ชุดยกรับได้: ไม่เติมค่าตั้งต้น 5,000 กก. กลับ และไม่มีแถวเทียบแรงที่จุดยก",
+   "cyl_cap_kg" not in _q1["spec"]["lift"] and "cyl_lift" not in _qr and abs(float(_q1["spec"]["lift"]["rated_kg"]) - 3000) < 1e-6)
+_q2 = body.analyze({**_q0, "payload_kg": 3200}, detail=False)
+_qr2 = {k_["key"]: k_ for k_ in _q2["rules"]}
+ok("น้ำหนักบรรทุกเกินพิกัดของชุดยก = ข้อนี้ไม่ผ่าน และผลรวมไม่ผ่าน",
+   _qr2["cyl_rated_lift"]["status"] == "fail" and abs(_qr2["cyl_rated_lift"]["value"] - 3200) < 0.5 and _q2["status"] == "fail",
+   f'{_qr2["cyl_rated_lift"]["status"]} {_q2["status"]}')
+_qa1, _qa2 = ({q_["key"]: q_ for q_ in _as36.answers(r_)} for r_ in (_q1, _q2))
+ok("สรุปภาษาคน: น้ำหนักบรรทุกเกินพิกัดของชุดยก = คำตอบเรื่องยกดั้มพ์ไม่ผ่าน (ไม่ไปอยู่ในคำตอบเรื่องน้ำหนักรถ)",
+   _qa2["lift"]["status"] == "fail" and (_qa1["lift"]["status"] != "fail" or _q1["status"] == "fail")
+   and "พิกัดของชุดยก" not in str((_qa2.get("weight") or {}).get("detail")), str(_qa2["lift"]))
+_qk = {a_["key"]: a_ for a_ in _as36._asks(_q2["rules"])}
+ok("ข้อเสนอ: พิกัดน้ำหนักบรรทุกของชุดยกเป็นข้อของอุปกรณ์ แยกจากพิกัดแรงยกและแรงที่กระบอกดันได้",
+   "cyl_rated" in _qk and _qk["cyl_rated"]["equip"] and "น้ำหนักบรรทุกของชุดยก" in _qk["cyl_rated"]["what"]
+   and abs(_qk["cyl_rated"]["limit"] - 3000) < 0.5 and "cyl" not in _qk and "cyl_thrust" not in _qk, str(sorted(_qk)))
+_qm = _as36._rule_models(_q2, 3200.0, _q1, 1800.0)
+_qd = _as36._rule_devs(_q2["rules"], _qm, 3300.0)
+ok("ข้อเสนอ: ค่าของข้อนี้ขึ้นตรงกับน้ำหนักบรรทุก (3,300 กก. เกินพิกัด 10 %) และลดน้ำหนักถึงพิกัดแล้วไม่ต้องขอปรับ",
+   abs(_qd.get("cyl_rated", 0) - 10.0) < 0.05 and "cyl_rated" not in _as36._rule_devs(_q2["rules"], _qm, 3000.0), str(_qd))
+_q3 = body.analyze({**_q0, "pallets": [{"kg": 900, "x": 600, "a": 800, "b": 800}, {"kg": 700, "x": 1500, "a": 800, "b": 800}]}, detail=False)
+_qr3 = {k_["key"]: k_ for k_ in _q3["rules"]}
+ok("ของหนักตามตำแหน่ง: เทียบน้ำหนักรวมของของหนักกับพิกัดของชุดยกอีกแถว",
+   "cyl_rated_pallet_lift" in _qr3 and abs(_qr3["cyl_rated_pallet_lift"]["value"] - 1600) < 0.5 and "cyl_rated_lift" in _qr3,
+   str(sorted(k_ for k_ in _qr3 if str(k_).startswith("cyl_"))))
+_q4 = body.analyze({"kind": "dump", "mesh": 150, "lift": {"rated_kg": 1500}}, detail=False)
+_qr4 = {k_["key"]: k_ for k_ in _q4["rules"]}
+ok("กระบอกดันตรง: กรอกพิกัดน้ำหนักบรรทุกของชุดยกได้เหมือนกัน และแถวแรงกระบอกเดิมยังอยู่",
+   _qr4["cyl_rated_lift"]["status"] == "fail" and "cyl_lift" in _qr4 and "แรงกระบอกที่ต้องใช้" in _qr4["cyl_lift"]["what"])
+try:
+    body.normalize({"kind": "dump", "lift": {"rated_kg": -5}})
+    _qe = ""
+except ValueError as e_:
+    _qe = str(e_)
+ok("ตรวจค่าแบบ: พิกัดน้ำหนักบรรทุกของชุดยกติดลบถูกแจ้งเป็นภาษาไทย", "พิกัดน้ำหนักบรรทุกของชุดยก" in _qe, _qe)
+_qh = _rp36.html({**_q1, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-40", "date": "2026-12-14"})
+ok("รายงาน: แถวชุดยกบอกพิกัดน้ำหนักบรรทุกของชุดยก และไม่พิมพ์แรงยกแนวดิ่งที่ไม่ได้กรอก",
+   "พิกัดน้ำหนักบรรทุกของชุดยก 3,000 กก." in _qh and "แรงยกแนวดิ่งที่ชุดยกรับได้" not in _qh)
+ok("ป้ายชื่อช่อง: มีชื่อช่องพิกัดน้ำหนักบรรทุกของชุดยก",
+   any("พิกัดน้ำหนักบรรทุกของชุดยก" in str(v_) for v_ in (_fd36.spec_diff(_q0, {**_q0, "lift": {**_q0["lift"], "rated_kg": 2500}}) or [])))
+# แบบที่บันทึกจากรุ่นก่อน: พิกัดที่โปรแกรมตั้งต้นให้ตอนนำเข้า (ยังไม่ยืนยัน) ย้ายความหมาย · ค่าที่ยืนยันแล้วคงเดิม
+_qo = {"kind": "dump", "v": 3, "lift": {"type": "scissor", "cyl_cap_kg": 3000},
+       "assumed": [{"t": "ชุดยกดั้มพ์: จุดยกที่ 775 มม. และพิกัดยกของชุดยก 3,000 กก. เป็นค่าตั้งต้น", "p": ["lift.cyl_x", "lift.cyl_cap_kg"]}]}
+_qn = _sv40.migrate_saved(_qo)
+ok("แบบเก่าจากการนำเข้า: พิกัดตั้งต้นที่ยังไม่ยืนยันย้ายเป็นพิกัดน้ำหนักบรรทุกของชุดยก พร้อมบันทึกให้ตรวจ",
+   _qn["lift"].get("rated_kg") == 3000 and _qn["lift"].get("cyl_cap_kg") is None and "cyl_cap_kg" not in body.normalize(_qn)["lift"]
+   and any("lift.rated_kg" in a_["p"] and "พิกัดน้ำหนักบรรทุกของชุดยก" in a_["t"] for a_ in _qn["assumed"])
+   and any(a_.get("k") == "migrated" for a_ in _qn["assumed"]) and not any("lift.cyl_cap_kg" in a_["p"] for a_ in _qn["assumed"])
+   and _qo["lift"]["cyl_cap_kg"] == 3000 and _qn["v"] == _sv40.SPEC_VERSION, str(_qn["lift"]))
+_qv = _sv40.migrate_saved({"kind": "dump", "v": 3, "lift": {"type": "scissor", "cyl_cap_kg": 2500}})
+_qw = _sv40.migrate_saved({"kind": "dump", "v": 3, "lift": {"cyl_cap_kg": 5000},
+                           "assumed": [{"t": "กระบอกรับได้ 5,000 กก. เป็นค่าตั้งต้น", "p": ["lift.cyl_cap_kg"]}]})
+ok("แบบเก่า: ค่าที่ผู้ใช้ยืนยันหรือกรอกเอง และชุดยกแบบกระบอกดันตรง ไม่ถูกแตะ · แปลงซ้ำไม่เปลี่ยน",
+   _qv["lift"] == {"type": "scissor", "cyl_cap_kg": 2500} and _qw["lift"] == {"cyl_cap_kg": 5000} and _sv40.migrate_saved(_qn) == _qn)
+_qi = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True}, names=False), faces=True), "dump")
+ok("ดั้มพ์จากแบบ: ชุดยกใต้พื้นได้พิกัดน้ำหนักบรรทุกตั้งต้น 3,000 กก. (ต้องยืนยัน) ไม่ตั้งเป็นแรงยกแนวดิ่งที่จุดยก",
+   _qi["spec"]["lift"].get("rated_kg") == 3000 and not _qi["spec"]["lift"].get("cyl_cap_kg")
+   and any("lift.rated_kg" in a_["p"] and "พิกัดน้ำหนักบรรทุกของชุดยก 3,000 กก." in a_["t"] for a_ in _qi["spec"].get("assumed") or [])
+   and not any("lift.cyl_cap_kg" in a_["p"] for a_ in _qi["spec"].get("assumed") or []), str(_qi["spec"]["lift"]))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
