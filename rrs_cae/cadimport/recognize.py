@@ -1804,7 +1804,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
             sub_kg = ri(sum(_mass(s) for s in subs))
             warnings.append(f"เฟรมล่าง ชุดยก และชิ้นใต้กระบะ {len(subs):,} ชิ้น หนัก {sub_kg:,} กก. ไม่ยกไปกับกระบะ — ไม่นับเป็นน้ำหนักกระบะ "
                             + (f"กระบะนั่งบนเฟรมล่างช่วง {spec['sub']['x0']:,}–{spec['sub']['x1']:,} มม. ตอนวิ่ง " if spec.get("sub") else "")
-                            + "· รุ่นนี้ยังไม่ตรวจกำลังของเฟรมล่าง กลไกชุดยก และสลักบานพับ")
+                            + "· รุ่นนี้ยังไม่ตรวจกำลังของเฟรมล่างและสลักบานพับ (ชิ้นส่วนชุดยกตรวจอย่างง่ายจากขนาดที่กรอก)")
             if sub_kg > 0 and not (spec.get("vehicle") or {}).get("kit_kg"):
                 spec["vehicle"] = {**(spec.get("vehicle") or {}), "kit_kg": sub_kg}
                 warnings.append(f"ใส่น้ำหนักเฟรมล่างและชุดยก {sub_kg:,} กก. ไว้ในข้อมูลรถ ช่อง \"เฟรมล่าง+ชุดไฮดรอลิก\" (ใช้ตอนตรวจน้ำหนักลงเพลา)")

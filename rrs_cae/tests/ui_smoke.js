@@ -147,6 +147,9 @@ const [url, out, channel] = process.argv.slice(2);
     'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160,
     'lift.cyl_min': 500, 'lift.cyl_max': 2000 };     // รุ่น 2.41: กระบอกยืดได้ยาวกว่าที่ชุดแขนไปถึง → ต้องได้คำเตือน
   for (const [k, v] of Object.entries(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+  // รุ่น 2.46: ขนาดชิ้นส่วนของชุดยก — กรอกช่องเดียว ช่องที่เหลือใช้ค่าตั้งต้นและต้องถูกบอกว่ายังเป็นค่าตั้งต้น
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.parts.plate_t"]').closest('details'); if (q) q.open = true; });
+  await p.fill('#cmdBody [data-p="lift.parts.plate_t"]', '12');
   // รุ่น 2.40: พิกัดน้ำหนักบรรทุกของชุดยก เทียบกับน้ำหนักบรรทุกตรง ๆ
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.rated_kg"]').closest('details'); if (q) q.open = true; });
   await p.fill('#cmdBody [data-p="lift.rated_kg"]', '3000');
@@ -168,6 +171,13 @@ const [url, out, channel] = process.argv.slice(2);
     && ht.fit.value > 500 && ht.lf.cyl_min === 500 && ht.lf.cyl_max === 2000, { tilt: ht.tilt.value, fit: ht.fit.value });
   ok('ฟอร์มดั้มพ์: ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก → มีแถบเตือนของชุดยกบนหน้าผล',
     ht.warn.includes('linkage') && ht.bars >= 1, { warn: ht.warn, bars: ht.bars });
+  const hp46 = await p.evaluate(() => { const r = FEA.st.res, s = r.rules.filter(q => String(q.key).startsWith('hoist_s_'));
+    return { keys: s.map(q => q.key).sort().join(), info: s.every(q => q.status === 'info' && q.unit === 'MPa' && q.value > 0 && q.u > 0),
+      todo: (r.hoist_todo || []).map(q => q.k), bar: document.querySelectorAll('[data-hoist-todo]').length, parts: (FEA.st.spec.lift || {}).parts,
+      clash: !!(r.hoist && r.hoist.clash && Array.isArray(r.hoist.clash.hits) && r.hoist.clash.min) }; });
+  ok('ฟอร์มดั้มพ์: ขนาดชิ้นส่วนของชุดยก → มีแถวข้อมูลกำลังของสลัก แผ่นแขน แขนล่าง หูยก ผลตรวจการชน และแถบบอกช่องที่ยังเป็นค่าตั้งต้น',
+    hp46.keys === 'hoist_s_arm,hoist_s_lug,hoist_s_pin,hoist_s_plate,hoist_s_plate_brg' && hp46.info && hp46.todo.includes('pin_d') && !hp46.todo.includes('plate_t')
+    && hp46.bar === 1 && !!hp46.parts && hp46.parts.plate_t === 12 && Object.keys(hp46.parts).length === 1 && hp46.clash, hp46);
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
   // รุ่น 2.43: ภาพจำลองการยกดั้มพ์ — เปิดจากแถบเครื่องมือของภาพ 3 มิติ เลื่อนแถบมุมยกแล้วค่าที่อ่านได้เปลี่ยนตาม
   await p.click('[data-hoist-sim]');
@@ -195,6 +205,10 @@ const [url, out, channel] = process.argv.slice(2);
   ok('ภาพจำลองการยกดั้มพ์: เลื่อนแถบมุมยก → มุมและความยาวกระบอกที่อ่านได้เปลี่ยนตาม และบอกว่าถึงมุมยกสุด',
     hs0.deg === 0 && Math.abs(hs0.len - hsH.flat) < 1.5 && !hs0.end && Math.abs(hs1.deg - hsH.end) < 0.11 && hs1.len > hs0.len + 100 && Math.abs(hs1.len - hsH.last[5]) < 1.5 && hs1.end
     && hs1.play.includes('เล่น'), { hs0, hs1 });
+  const hsC = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), b = d.querySelector('[data-hs-clash]');
+    return b ? { n: +b.dataset.hsClash, hits: FEA.st.res.hoist.clash.hits.length, now: b.querySelector('[data-hs-o="clash"]').textContent, txt: b.textContent.includes('ตรวจการชนระหว่างยก') } : null; });
+  ok('ภาพจำลองการยกดั้มพ์: มีสรุปผลตรวจการชนระหว่างยก และบอกสถานะที่มุมที่กำลังดู',
+    !!hsC && hsC.n === hsC.hits && hsC.txt && hsC.now.length > 1 && hsC.now !== '—', hsC);
   await p.click('#hsDlg [data-hs-close]');
   ok('ภาพจำลองการยกดั้มพ์: กดปิดแล้วกล่องหายไป', await p.evaluate(() => document.querySelector('#hsDlg').hidden === true));
   await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);

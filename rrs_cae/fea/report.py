@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape as e
 
 from . import criteria
-from .body import EXAMPLE_STAMP, is_example, pct, weld_label
+from .body import EXAMPLE_STAMP, HOIST_PART_LABEL, hoist_parts, is_example, pct, weld_label
 
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
@@ -167,6 +167,21 @@ def _mphotos(m: dict) -> str:
     return f'<p class="note"><b>รูปถ่ายประกอบผลวัด {no}</b> ({len(ps)} รูป)</p><div class="figs mphotos">{figs}</div>'
 
 
+
+def _hoist_parts_txt(lf: dict) -> str:
+    """ขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ (2.46) และช่องที่ยังเป็นค่าตั้งต้นของโปรแกรม"""
+    try:
+        v, dfl = hoist_parts(lf)
+    except Exception:
+        return ""
+    t = (f'· ขนาดที่ใช้: สลัก Ø{_n(v["pin_d"])} (ปลายก้าน Ø{_n(v["pin_rod_d"])}) {v["pin_mat"]} · แผ่นแขนบน {v["plate_n"]} แผ่น หนา {_n(v["plate_t"])} '
+         f'ขอบ {_n(v["plate_e"])} · แขนล่าง {v["arm_n"]} ตัว {v["arm_sec"]} · หูยก {v["lug_n"]} แผ่น หนา {_n(v["lug_t"])} กว้าง {_n(v["lug_w"])} · {v["mat"]} '
+         f'· เสื้อกระบอก Ø{_n(v["cyl_od"])} · ชุดยกกว้าง {_n(v["width"])} มม.')
+    if dfl:
+        t += " · ยังเป็นค่าตั้งต้นของโปรแกรม (ไม่ใช่ค่าจริง): " + " / ".join(HOIST_PART_LABEL[k] for k in dfl)
+    return t
+
+
 def html(res: dict, meta: dict | None = None) -> str:
     """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no, customer, by, images, rev, latest, history}"""
     meta = meta or {}
@@ -228,7 +243,9 @@ def html(res: dict, meta: dict | None = None) -> str:
                                         f'ยืดสุด {_n(lf.get("cyl_max")) if lf.get("cyl_max") else "—"} มม. '
                                         if lf.get("cyl_min") or lf.get("cyl_max") else '')
                                      + (f'· ตัวหยุดมุมยกที่ {_n(lf.get("tilt_stop"))}° ' if lf.get("tilt_stop") else '')
-                                     + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · ไม่ได้ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง และสลักบานพับ')))
+                                     + '· คิดแรงกระบอกและแรงในแขนตอนเริ่มยก · กำลังของสลัก แผ่นแขนบน แขนล่าง หูยก ตรวจด้วยสูตรมืออย่างง่าย (ข้อมูล/คำเตือน) '
+                                     + _hoist_parts_txt(lf)
+                                     + ' · ไม่ได้ตรวจรอยเชื่อม ความล้า เฟรมล่าง และสลักบานพับ')))
         else:
             rows.append(("ชุดยก", f'บานพับท้ายที่ x = {_n(lf["hinge_x"])} มม. · หัวกระบอกที่ x = {_n(lf["cyl_x"])} มม. '
                                   + (f'· กระบอกรับได้ {_n(lf.get("cyl_cap_kg"))} กก.' if lf.get("cyl_cap_kg") else '')
@@ -265,7 +282,7 @@ def html(res: dict, meta: dict | None = None) -> str:
                   'ไม่ได้มาจากแบบที่จะผลิต ผลข้างล่างจึงใช้อ้างอิงการผลิตหรือรับประกันไม่ได้ — แก้ค่าตามแบบจริงแล้ววิเคราะห์ใหม่</div>')
     if res.get("mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
-    for w in res.get("hoist_warn") or []:
+    for w in (res.get("hoist_warn") or []) + (res.get("hoist_check") or []):
         notes += f'<div class="verdict marginal">ชุดยก: {e(w.get("t") or "")}</div>'
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'

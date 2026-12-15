@@ -551,12 +551,22 @@ const FEA = (() => {
       const a = [p0[0] + r0 * nx, p0[1] + r0 * nz], b = [p1[0] + r1 * nx, p1[1] + r1 * nz], at = f => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], s = at(f0), e = at(f1);
       plate([s, e, [e[0] + nx * t, e[1] + nz * t], [s[0] + nx * t, s[1] + nz * t]], (y0 + y1) / 2, Math.abs(y1 - y0), c, 1);
     }
+    const spT = (() => {                         // ตำแหน่งท่อค้ำบนแนวหัวเข่า–หูยก (สัดส่วนจากหัวเข่า) ที่ห่างแกนกระบอกพอทุกท่า · ไม่มี = ไม่วาด
+      const dseg = (p, a, b) => { const ex = b[0] - a[0], ez = b[1] - a[1], l2 = ex * ex + ez * ez || 1, u = Math.min(1, Math.max(0, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ez) / l2));
+        return Math.hypot(p[0] - a[0] - u * ex, p[1] - a[1] - u * ez); };
+      return [0.45, 0.6, 0.3, 0.75, 0.18].find(f => P.every(r => { const C = rot(H.lug, r[0]);
+        return dseg([r[1] + (C[0] - r[1]) * f, r[2] + (C[1] - r[2]) * f], H.base, [r[3], r[4]]) > Ro + 28 + 12; })) ?? null;
+    })();
+    const hitsAt = deg => ((H.clash && H.clash.hits) || []).filter(h => deg >= h.deg0 - 1e-6 && deg <= h.deg1 + 1e-6);
     function build(deg) {
       F = [];
       const ps = pose(deg), T = p => rot(p, deg), C = T(H.lug), D = H.base, Hg = H.hinge, A = ps.A, B = ps.B;
       const xl = q("[data-hs-xray]"), xa = xl && xl.checked ? 0.2 : 1, xu = xa < 1 ? 0.3 : 1, hi = hiOn();              // กระบะโปร่ง: เห็นกลไกจากด้านบน
       const sy = (p, a, b, r, c, m, n) => shaft(p, ym + Math.min(a, b), ym + Math.max(a, b), r, c, m, n);      // เพลาตามขวาง วัดจากกึ่งกลางชุดยก
       const pair = fn => [-1, 1].forEach(fn);
+      // รุ่น 2.46: ชิ้นที่ผลตรวจการชน (H.clash.hits) บอกว่าทับชิ้นอื่นที่มุมนี้ วาดเป็นสีแดง
+      const hitP = k => hitsAt(deg).some(h => h.part === k), RED = [236, 24, 72];
+      const K = { arm: hitP("plate") ? RED : COL.arm, link: hitP("arm") ? RED : COL.link, barrel: hitP("cyl") ? RED : COL.barrel, ram: hitP("cyl") ? RED : COL.ram };
       // ---- เฟรมล่าง (อยู่กับที่): คานยาวสองข้างนอกชุดยก คานขวาง ท่อขวางที่จุดหมุนของชุดยกพร้อมแผ่นประกบคาน และหูบานพับ
       pair(s => {
         const y = ym + s * yS;
@@ -579,10 +589,10 @@ const FEA = (() => {
         shaft(D, y - Ro * 0.75, y + Ro * 0.75, Rb, COL.cap, 0, 22);
         tube(at(Rb * 0.55), at(Rb + 10), y, Ro * 0.7, Ro * 0.98, COL.cap, 0, 22, 0);
         tube(at(Rb + 10), at(Rb + 30), y, Ro * 1.05, Ro * 1.05, COL.cap, 1);
-        tube(at(Rb + 30), at(bl - 55), y, Ro, Ro, COL.barrel, 1, 30, 0);
+        tube(at(Rb + 30), at(bl - 55), y, Ro, Ro, K.barrel, 1, 30, 0);
         tube(at(bl - 55), at(bl), y, Ro * 1.07, Ro * 1.07, COL.cap, 1);
         tube(at(bl), at(bl + 12), y, Rr * 1.5, Rr * 1.5, COL.cap, 0);
-        tube(at(bl + 12), at(cl - Rc * 0.7), y, Rr, Rr, COL.ram, 2, 22, 0);
+        tube(at(bl + 12), at(cl - Rc * 0.7), y, Rr, Rr, K.ram, 2, 22, 0);
         tube(at(cl - Rc - 22), at(cl - Rc * 0.7), y, Rr * 1.3, Rr * 1.3, COL.cap, 0);
         [Rb + 58, bl - 82].forEach(s => { tube(off(s, Ro * 0.9), off(s, Ro + 16), y, 12, 12, COL.pin, 1, 10); tube(off(s, Ro + 16), off(s, Ro + 26), y, 8, 8, COL.cap, 0, 10); });
       });
@@ -592,29 +602,29 @@ const FEA = (() => {
       const armShape = blob([[C[0], C[1], 38], [B[0], B[1], 41], [A[0], A[1], 38]], 22);
       pair(s => {
         const y = ym + s * yp;
-        plate(armShape, y, 10, COL.arm, 1);
-        lip(B, 41, C, 38, A, y - s * 10, y + s * 19, 0.02, 0.98, COL.arm);
-        lip(A, 38, B, 41, C, y - s * 10, y + s * 19, 0.12, 0.95, COL.arm);
-        [[C, 30], [A, 30], [B, 36]].forEach(([p, r]) => sy(p, s * (yp + 5), s * (yp + 17), r, COL.link, 1));
+        plate(armShape, y, 10, K.arm, 1);
+        lip(B, 41, C, 38, A, y - s * 10, y + s * 19, 0.02, 0.98, K.arm);
+        lip(A, 38, B, 41, C, y - s * 10, y + s * 19, 0.12, 0.95, K.arm);
+        [[C, 30], [A, 30], [B, 36]].forEach(([p, r]) => sy(p, s * (yp + 5), s * (yp + 17), r, K.link, 1));
         sy(B, s * (yp - 45), s * (yp - 5), 32, COL.cap, 1);
         sy(B, s * (yp + 24), s * (yp + 29), 24, COL.pin, 1);
       });
-      const fl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, fo = ((B[1] - A[1]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[1] - A[1])) > 0 ? -1 : 1;   // ด้านนอกของขอบหน้า (ตรงข้ามหูยก)
-      sy([A[0] + (B[0] - A[0]) * 0.42 + fo * (B[1] - A[1]) / fl * 8, A[1] + (B[1] - A[1]) * 0.42 - fo * (B[0] - A[0]) / fl * 8], -(yp - 5), yp - 5, 28, COL.arm, 1, 20);
+      // ท่อค้ำระหว่างแผ่นแขนคู่ (2.46): อยู่บนแนวหัวเข่า–หูยก ตรงที่พ้นแนวกระบอกทุกมุมยก — เดิมอยู่ริมขอบหน้า กระบอกทะลุผ่านตอนยกสุด
+      if (spT != null) sy([A[0] + (C[0] - A[0]) * spT, A[1] + (C[1] - A[1]) * spT], -(yp - 5), yp - 5, 28, K.arm, 1, 20);
       // ---- แขนล่าง/เหล็กดึง (จุดหมุนบนเฟรมล่าง–หัวเข่า): เหล็กกล่องนอกแผ่นแขน ปลอกหัว-ท้าย แผ่นเสริม และเพลาหัวเข่า
       const al = Math.hypot(A[0] - D[0], A[1] - D[1]) || 1, vx = (A[0] - D[0]) / al, vz = (A[1] - D[1]) / al, av = (s, r) => [D[0] + vx * s - vz * r, D[1] + vz * s + vx * r];
       pair(s => {
         const y = ym + s * ya;
-        shaft(D, y - 18, y + 18, 38, COL.link, 1); shaft(A, y - 18, y + 18, 33, COL.link, 1);
-        bar(av(30, 0), av(al - 26, 0), y, 33, 45, COL.link, 1);
+        shaft(D, y - 18, y + 18, 38, K.link, 1); shaft(A, y - 18, y + 18, 33, K.link, 1);
+        bar(av(30, 0), av(al - 26, 0), y, 33, 45, K.link, 1);
         const g = Math.min(110, al * 0.3);
         [y - 19, y + 19].forEach(v => {
-          plate(blob([[D[0], D[1], 33], [...av(g, 22), 0], [...av(g, -22), 0]]), v, 5, COL.link, 1);
-          plate(blob([[A[0], A[1], 29], [...av(al - g, 22), 0], [...av(al - g, -22), 0]]), v, 5, COL.link, 1);
+          plate(blob([[D[0], D[1], 33], [...av(g, 22), 0], [...av(g, -22), 0]]), v, 5, K.link, 1);
+          plate(blob([[A[0], A[1], 29], [...av(al - g, 22), 0], [...av(al - g, -22), 0]]), v, 5, K.link, 1);
         });
         sy(A, s * (ya + 24), s * (ya + 29), 28, COL.pin, 1);
       });
-      sy(A, -(ya + 24), ya + 24, 22, COL.pin, 1);
+      pair(s => sy(A, s * (yp - 8), s * (ya + 24), 22, COL.pin, 1));                                 // สลักหัวเข่า: สลักสั้นข้างละตัว (ไม่พาดข้ามแนวกระบอก — 2.46)
       // ---- ใต้พื้นกระบะ (หมุนรอบบานพับ): พื้น คานขอบ คานขวางรายตัว คานยาว กระดูกพื้นตามยาว คานรับหูยก หูยก หูบานพับ
       const by = (x0, x1, ya_, yb_, z0, z1, c, a) => box(x0, x1, Math.min(ya_, yb_), Math.max(ya_, yb_), z0, z1, c, a == null ? 1 : a, T);
       // ลอนนอนของฝา: แถบสีอ่อนผิวเดียว ลอยจากแผ่นฝา 3 มม. — ไม่วาดขอบลอนเป็นผิวแคบ (ผิวแคบกว่าหนึ่งจุดภาพทำให้ภาพวูบวาบตอนกระบะขยับ)
@@ -792,6 +802,12 @@ const FEA = (() => {
       set("use", H.cyl_min > 0 && H.cyl_max > H.cyl_min ? `${Math.round(100 * Math.max(0, ps.len - H.cyl_min) / (H.cyl_max - H.cyl_min))} %` : "—");
       const sl = q("[data-hs-deg]"); if (sl && document.activeElement !== sl) sl.value = vs.deg;
       const end = q("[data-hs-end]"); if (end) end.hidden = vs.deg < DMAX - 0.05;
+      const ce = q("[data-hs-o=\"clash\"]");
+      if (ce) {
+        const hh = hitsAt(vs.deg);
+        ce.textContent = !H.clash ? "—" : hh.length ? hh.map(h => `${h.a} ทับ ${h.b}`).join(" · ") : "ไม่พบชิ้นส่วนทับกันที่มุมนี้";
+        ce.classList.toggle("hit", hh.length > 0);
+      }
     }
     // จำนวนจุดบนผืนวาดที่มีภาพ (สีต่างจากพื้นหลัง) — ใช้ตรวจว่าภาพวาดขึ้นจริง
     function ink() {
@@ -855,6 +871,22 @@ const FEA = (() => {
     if (hsSim) { hsSim.stop(); hsSim = null; }
     if (d) { d.hidden = true; $(".dlg", d).innerHTML = ""; }
   }
+  // รุ่น 2.46: สรุปผลตรวจการชนระหว่างยก (res.hoist.clash) ในกล่องภาพจำลอง
+  function hsClashHtml(H, r) {
+    const c = H.clash;
+    if (!c) return "";
+    const n0 = v => Math.round(v).toLocaleString("en-US"), g = v => String(Math.round(v * 10) / 10);
+    const hit = c.hits.map(h => `<li><b>${esc(h.a)}</b> ทับ <b>${esc(h.b)}</b> ลึกสุด ${n0(-h.gap)} มม. ที่ ${g(h.deg)}° (ช่วง ${g(h.deg0)}–${g(h.deg1)}°)</li>`).join("");
+    const near = c.near.map(h => `<li>${esc(h.a)} กับ ${esc(h.b)}: ${h.gap < 0 ? `ทับกัน ${g(-h.gap)}` : `ห่าง ${g(h.gap)}`} มม. ที่ ${g(h.deg)}°</li>`).join("");
+    const todo = (r.hoist_todo || []).map(q => esc(q.label)).join(" / ");
+    return `<div class="${c.hits.length ? "failbar" : "infobar"} hs-clash" data-hs-clash="${c.hits.length}">
+        <b>ตรวจการชนระหว่างยก</b> (ภาพด้านข้าง ทุก ${g(H.step)}° · ชุดยกกว้าง ${n0(c.width)} มม. · เทียบ ${c.n_obs} ชิ้นใต้พื้น${c.sub_cross ? "และเฟรมล่าง" : " · ยังไม่ได้กรอกคานขวางของเฟรมล่าง"}):
+        ${c.hits.length ? `พบชิ้นส่วนทับกัน ${c.hits.length} คู่ (ทับลึกเกิน ${g(c.pen)} มม.) — ชิ้นที่ทับวาดเป็นสีแดงตอนเลื่อนถึงมุมนั้น<ul>${hit}</ul>` : "ไม่พบชิ้นส่วนทับกัน"}
+        ${near ? `<div>ชิดกันไม่ถึง ${g(c.near_mm)} มม.:<ul>${near}</ul></div>` : (!c.hits.length && c.min ? ` · ชิดที่สุด: ${esc(c.min.a)} กับ ${esc(c.min.b)} ห่าง ${g(c.min.gap)} มม. ที่ ${g(c.min.deg)}°` : "")}
+        <div>ที่มุมนี้: <b data-hs-o="clash">—</b></div>
+        ${todo ? `<div><small>ยังใช้ค่าตั้งต้นของโปรแกรม: ${todo} — กรอกค่าจริงในฟอร์ม หัวข้อ "ขนาดชิ้นส่วนของชุดยก" แล้ววิเคราะห์ใหม่</small></div>` : ""}
+      </div>`;
+  }
   function hsOpen() {
     const r = st.res, H = r && r.hoist;
     if (!H) return;
@@ -893,11 +925,12 @@ const FEA = (() => {
           <div><small>ใช้ระยะชักไปแล้ว</small><b data-hs-o="use">—</b></div>
         </div>
         <p class="hs-max"><b>มุมยกสุดในภาพ ${n1(H.end_deg)}°:</b> ${end} <span class="hs-end" data-hs-end hidden>ถึงมุมยกสุดแล้ว</span></p>
-        ${(r.hoist_warn || []).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
+        ${hsClashHtml(H, r)}
+        ${(r.hoist_warn || []).concat((r.hoist_check || []).filter(w => w.k !== "clash")).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
         <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
           ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา คานขวางใต้พื้นรายตัว กระดูกพื้นตามยาว คานยาว คานขอบ ช่วงเฟรมล่าง ขนาดลูกสูบ) ตรงตามค่าที่กรอก
           ส่วนที่ไม่ได้กรอกวาดตามสัดส่วนทั่วไปของชุดยกกรรไกรและกระบะดั้มพ์ฝาเปิดข้าง ไม่ใช่รูปจริงของงานนี้: รูปและความหนาของแผ่นแขน ปีกพับ ท่อค้ำ แขนล่าง หูยึด ระยะตามขวางของชุดยกและเฟรมล่าง ก้านและฝาของกระบอก เสามุม ลอนฝา บานพับฝา และ "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ — เอาเครื่องหมายออกได้ถ้างานนี้ไม่มี)
-          · โปรแกรม<b>ไม่ได้ตรวจการชนกัน</b>ของชิ้นส่วนระหว่างยก และไม่ได้คิดแรงในชุดยกระหว่างยก (คิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
+          · <b>การตรวจการชน</b>ข้างบนคิดในภาพด้านข้างด้วยรูปชิ้นส่วนทั่วไป (ไม่ใช่รูปที่วาดในภาพนี้ และไม่ใช่รูปจริง) เป็นคำเตือนให้ไปตรวจกับของจริง · ไม่ได้คิดแรงในชุดยกระหว่างยก (คิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
       </div>`;
     d.hidden = false;
     $("[data-hs-close]", box).onclick = hsClose;
@@ -2509,7 +2542,7 @@ const FEA = (() => {
           <small>บรรทัดละแนว: หน้าตัด · ห่างจากแนวกลางพื้น (0 = แนวกลางเส้นเดียว · มากกว่า 0 = คู่ซ้าย-ขวา) · เริ่มที่ · สิ้นสุดที่ (ห่างจากหน้า มม.)</small>`, "full")
         + fld("กระบะนั่งบนเฟรมล่าง เริ่มที่", N("sub.x0", "mm")) + fld("ถึง", N("sub.x1", "mm"))
         + `<p class="cmd-note">ส่วนนี้มาจากแบบที่นำเข้า (รุ่น 2.36) หรือกรอกเองได้ · เว้นช่วงเฟรมล่างว่าง = กระบะนั่งตลอดแนวคานยาว
-          · โปรแกรมยังไม่ตรวจกำลังของเฟรมล่าง กลไกชุดยก และสลักบานพับ</p>`, !!(more.length || ribs.length || s.sub));
+          · โปรแกรมยังไม่ตรวจกำลังของเฟรมล่างและสลักบานพับ (ชิ้นส่วนชุดยกตรวจอย่างง่าย ดูหัวข้อ "ขนาดชิ้นส่วนของชุดยก")</p>`, !!(more.length || ribs.length || s.sub));
     }
     if (k !== "trailer") {
       h += sec("ฝาข้าง หน้าโปร ฝาท้าย",
@@ -2559,7 +2592,38 @@ const FEA = (() => {
         + fld("มุมยกที่ตัวหยุดจำกัดไว้ (ถ้ามีโซ่/สลิงจำกัดมุม หรือวาล์วตัดยก)", N("lift.tilt_stop", "°"))
         + `<p class="cmd-note">ใส่ขนาดลูกสูบและความดัน = เทียบแรงกระบอกที่ต้องใช้กับแรงที่กระบอกดันได้ (ผ่าน/ไม่ผ่าน) · ไม่ใส่ = แสดงแรงที่ต้องใช้เป็นข้อมูล
           · ใส่ความยาวกระบอกหดสุด/ยืดสุด = โปรแกรมบอกมุมยกสุด ตรวจว่ากระบอกใส่ได้ตอนกระบะวางราบ และเตือนถ้าชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก
-          (เป็นคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน) · ยังไม่ได้ตรวจกำลังของแขน สลัก หูยก และเฟรมล่าง</p>`, false);
+          (เป็นคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน) · กำลังของสลัก แผ่นแขนบน แขนล่าง หูยก และการชนระหว่างยก ดูหัวข้อถัดไป</p>`, false);
+      // รุ่น 2.46: ขนาดชิ้นส่วนของชุดยก — ใช้ตรวจกำลัง (สูตรมือ) และตรวจการชนระหว่างยก · เว้นว่าง = ค่าตั้งต้นของโปรแกรม
+      const NP = (p, unit, ph) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="${p}" data-t="num" value="${gp(s, p) ?? ""}" placeholder="${esc(ph)}">${unit ? `<span>${unit}</span>` : ""}</div>`;
+      const MP = p => `<select data-p="${p}" data-t="txt"><option value="">ค่าตั้งต้น SS400 · 245 MPa</option>${Object.keys(st.mats).filter(m => !/^AL/.test(m)).map(m =>
+        `<option ${gp(s, p) === m ? "selected" : ""} value="${esc(m)}">${esc(m)} · ${st.mats[m].fy} MPa</option>`).join("")}</select>`;
+      const hp = gp(s, "lift.parts") || {};
+      h += sec("ขนาดชิ้นส่วนของชุดยก: สลัก แผ่นแขน แขนล่าง หูยก (ใช้ตรวจกำลังและการชนระหว่างยก)",
+        `<p class="cmd-note">ใช้กับชุดยกแบบกรรไกรที่กรอกตำแหน่งสลักครบ · <b>ช่องที่เว้นว่างใช้ค่าตั้งต้นของโปรแกรม</b> (ตัวเลขสีจางในช่อง — เป็นค่าทั่วไป ไม่ใช่ของจริง)
+          และผลวิเคราะห์จะบอกว่าช่องไหนยังเป็นค่าตั้งต้น · วัดจากของจริงหรือดูแบบของผู้ผลิตชุดยก</p>`
+        + fld("Ø สลัก (หูยก หัวเข่า จุดหมุนบนเฟรมล่าง)", NP("lift.parts.pin_d", "mm", "40"))
+        + fld("Ø สลักปลายก้านกระบอก (ว่าง = เท่าสลักอื่น)", NP("lift.parts.pin_rod_d", "mm", "เท่า Ø สลัก"))
+        + fld("วัสดุสลัก", MP("lift.parts.pin_mat"))
+        + fld("แผ่นแขนบน หนา (ต่อแผ่น)", NP("lift.parts.plate_t", "mm", "10"))
+        + fld("จำนวนแผ่นแขนบน", NP("lift.parts.plate_n", "แผ่น", "2"))
+        + fld("ระยะจากศูนย์รูสลักถึงขอบแผ่นแขนบน", NP("lift.parts.plate_e", "mm", "0.75 × Ø สลัก"))
+        + fld("หน้าตัดแขนล่าง", X("lift.parts.arm_sec", "box 50x30x3.2"))
+        + fld("จำนวนแขนล่าง", NP("lift.parts.arm_n", "ตัว", "2"))
+        + fld("หูยกของกระบะ หนา (ต่อแผ่น)", NP("lift.parts.lug_t", "mm", "12"))
+        + fld("จำนวนแผ่นหูยก", NP("lift.parts.lug_n", "แผ่น", "2"))
+        + fld("หูยก กว้างตรงรูสลัก", NP("lift.parts.lug_w", "mm", "2 × Ø สลัก"))
+        + fld("วัสดุแผ่นแขนบน แขนล่าง หูยก", MP("lift.parts.mat"))
+        + fld("Ø นอกของเสื้อกระบอก", NP("lift.parts.cyl_od", "mm", "1.15 × Ø ลูกสูบ"))
+        + fld("ความกว้างรวมของชุดยก (นอกสุดถึงนอกสุด)", NP("lift.parts.width", "mm", "400"))
+        + fld("คานขวางของเฟรมล่างใต้ชุดยก: ระยะจากหน้า (ถ้ามี)", Ls("lift.parts.sub_cross_x"))
+        + fld("หน้าตัดคานขวางของเฟรมล่าง", X("lift.parts.sub_cross_sec", "box 75x45x3.2"))
+        + fld("หลังคานขวางของเฟรมล่าง ต่ำกว่าท้องพื้น (ว่าง = ชิดใต้คานยาว)", NP("lift.parts.sub_cross_d", "mm", "ใต้คานยาว"))
+        + `<p class="cmd-note"><b>ตรวจกำลัง</b> (ตอนเริ่มยก จากแรงกระบอก แรงแขนล่าง แรงที่หูยก): สลักรับแรงเฉือนสองหน้าตัด · แรงกดที่รูสลักของแผ่นแขนบนและหูยก
+          · แรงดัดของแผ่นแขนบนที่หน้าตัดผ่านรูสลักปลายก้าน · แรงดึง/อัดของแขนล่าง (อัด = เทียบแรงโก่งด้วย) · แรงดึงของหูยกที่หน้าตัดผ่านรู
+          — สูตรมืออย่างง่าย เกณฑ์ของโปรแกรมเอง (จุดคราก ÷ ค่าความปลอดภัย) ไม่ได้รับรองตามมาตรฐานใด · <b>ตรวจการชน</b>: ไล่มุมยกทุก 0.5° ในภาพด้านข้าง
+          เทียบกระบอก แผ่นแขนบน แขนล่าง กับท้องแผ่นพื้น คานขวาง กระดูกพื้น คานยาวที่อยู่ในแนวความกว้างของชุดยก และคานขวางของเฟรมล่างที่กรอก
+          · ผลทั้งสองเป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน</b> · ยังไม่ได้ตรวจรอยเชื่อม ความล้า เฟรมล่าง หูบนเฟรมล่าง และสลักบานพับ</p>`,
+        Object.keys(hp).length > 0);
       h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
         fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
         + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
@@ -2673,7 +2737,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (p.startsWith("lift.mech.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg") setp(s, p, null);
+          if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg") setp(s, p, null);
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
@@ -2691,6 +2755,7 @@ const FEA = (() => {
         if (el.value.trim() === "") {
           if (p === "spine.sec") s.spine = null;
           else if (p === "chassis.sec") setp(s, p, null);
+          else if (p.startsWith("lift.parts.")) setp(s, p, null);
           else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "tow.cross_front", "tow.center", "tow.brace_sec", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
           else if (root === "box") { if (gp(st.spec, p) !== undefined) setp(s, p, null); }   // ผนังตู้ใหม่ เว้นว่าง = ค่าตั้งต้น · ลบหน้าตัดเดิม = ไม่มี
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
@@ -2760,6 +2825,10 @@ const FEA = (() => {
     if (s.sub && s.sub.x0 == null && s.sub.x1 == null) s.sub = null;
     if (s.lift && s.lift.mech && Object.values(s.lift.mech).every(v => v == null || v === "")) delete s.lift.mech;      // ไม่ได้กรอกกลไกชุดยก
     if (s.lift) ["bore", "pressure", "cyl_n"].forEach(k => { if (s.lift[k] == null) delete s.lift[k]; });
+    if (s.lift && s.lift.parts) {                           // ขนาดชิ้นส่วนของชุดยก (2.46): ช่องว่าง = ค่าตั้งต้น ไม่เก็บ
+      Object.keys(s.lift.parts).forEach(k => { if (s.lift.parts[k] == null || s.lift.parts[k] === "") delete s.lift.parts[k]; });
+      if (!Object.keys(s.lift.parts).length) delete s.lift.parts;
+    }
     if (s.cross && s.cross.between_rails === false) delete s.cross.between_rails;      // ไม่ติ๊ก = ค่าตั้งต้น ไม่ถือว่าแก้แบบหลังนำเข้า
     const ped = $("[data-pal-ed]", body);
     if (ped) {
@@ -4053,6 +4122,10 @@ const FEA = (() => {
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
       + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
+      + (r.hoist_check || []).map(w => `<div class="warnbar" data-hoist-check="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
+      + ((r.hoist_todo || []).length ? `<div class="infobar" data-hoist-todo><b>ชุดยก — ต้องกรอกเพิ่ม ${r.hoist_todo.length} ช่อง:</b> ผลตรวจกำลังของสลัก แผ่นแขนบน แขนล่าง หูยก และผลตรวจการชนระหว่างยก
+          ยังใช้<b>ค่าตั้งต้นของโปรแกรม</b> (ไม่ใช่ค่าจริงของงานนี้) ในช่อง: ${r.hoist_todo.map(q => `${esc(q.label)} <span class="mono">(ใช้ ${esc(String(q.used))})</span>`).join(" · ")}
+          — แก้แบบ หัวข้อ "ขนาดชิ้นส่วนของชุดยก" กรอกค่าจากของจริงหรือแบบของผู้ผลิตชุดยก แล้ววิเคราะห์ใหม่</div>` : "")
       + (r.weld_mesh_note ? `<div class="warnbar">${esc(r.weld_mesh_note)}</div>` : "")
       + (r.chassis_note ? `<div class="warnbar"><b>${esc(r.chassis_note)}</b></div>` : "")
       + (r.box_note ? `<div class="${r.box && r.box.calibrated ? "infobar" : "warnbar"}" data-box-note><b>${esc(r.box_note)}</b></div>` : "")

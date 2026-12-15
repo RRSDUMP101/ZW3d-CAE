@@ -3545,7 +3545,7 @@ _kj = lambda r_: sorted((k_["key"], k_["status"]) for k_ in r_["rules"] if k_.ge
 ok("ดั้มพ์ มีกลไกชุดยก: แถวพิกัดชุดยกเดิม (แรงยกแนวดิ่งเทียบพิกัดที่กรอก) ยังอยู่ และผลรวมไม่เปลี่ยนเพราะแถวข้อมูล",
    _kr["cyl_lift"]["limit"] == 3000 and abs(_kr["cyl_lift"]["value"] - _krz) < 0.5 and _k1["status"] == _k0["status"] and _kj(_k1) == _kj(_k0),
    f'{_k1["status"]} / {_k0["status"]}')
-ok("ดั้มพ์ มีกลไกชุดยก: ข้อสมมุติบอกว่าคิดเฉพาะตอนเริ่มยก และยังไม่ตรวจกำลังของแขน สลัก หูยก เฟรมล่าง",
+ok("ดั้มพ์ มีกลไกชุดยก: ข้อสมมุติบอกว่าคิดเฉพาะตอนเริ่มยก และยังไม่ตรวจรอยเชื่อม เฟรมล่าง",
    any(a_.get("k") == "hoist" and "ตอนเริ่มยก" in a_["t"] and "เฟรมล่าง" in a_["t"] for a_ in _k1["assumptions"]))
 _kb = copy.deepcopy(_ks)
 _kb["lift"].update({"bore": 100, "pressure": 160})
@@ -3606,8 +3606,8 @@ near("แรงดันกระบอกตอนทดสอบยก (มี
      _kp["mech"] / _kp["plain"], _ku2["thrust"] * math.sin(math.radians(50)) * 2, 0.5)
 _rh38 = _rp36.html({**_k2, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-38", "date": "2026-12-14"})
 ok("รายงาน: บอกตำแหน่งสลักของกลไกชุดยก ขนาดกระบอก และสิ่งที่ยังไม่ได้ตรวจ",
-   all(w_ in _rh38 for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจกำลังของแขน", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก")),
-   str([w_ for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจกำลังของแขน", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก") if w_ not in _rh38]))
+   all(w_ in _rh38 for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจรอยเชื่อม", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก")),
+   str([w_ for w_ in ("จุดหมุนบนเฟรมล่าง", "หัวเข่า", "ปลายก้านกระบอก", "Ø100", "ไม่ได้ตรวจรอยเชื่อม", "แรงกระบอกที่ต้องใช้ตอนเริ่มยก") if w_ not in _rh38]))
 
 # ---- นำเข้าจากแบบ: อ่านตำแหน่งสลักของกลไกชุดยก
 _ki = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True}, names=False), faces=True), "dump")
@@ -3907,6 +3907,92 @@ ok("โครงใต้พื้นในภาพ: ค่าแบบที�
    _v1["cross"] == [] and _v1["ribs"] == [] and _v1["edge"] == {"front": None, "rear": None, "side": None} and _v1["lug_beam"] is None
    and _v1["has_front"] is False and "cross" in _json.loads(_json.dumps(_wn)),
    str({k_: _v1[k_] for k_ in ("cross", "ribs", "edge", "lug_beam", "has_front")}))
+
+# ---- รุ่น 2.46: ตรวจกำลังของชิ้นส่วนชุดยก (สูตรมือ) และตรวจการชนระหว่างยก — ช่องที่ไม่ได้กรอกใช้ค่าตั้งต้นและต้องถูกบอก
+print("\n[2.46] ชุดยกแบบกรรไกร: กำลังของสลัก แผ่นแขน แขนล่าง หูยก และการชนระหว่างยก")
+_xv0, _xd0 = body.hoist_parts(_vl)
+_xv1, _xd1 = body.hoist_parts({**_vl, "parts": {"pin_d": 44, "plate_t": 12}})
+ok("ขนาดชิ้นส่วนชุดยก: ไม่กรอก = ค่าตั้งต้นทุกช่องและบอกครบทุกช่องที่ต้องกรอก · กรอกบางช่อง = ช่องนั้นหายจากรายการ ช่องที่อิงกันปรับตาม",
+   _xd0 == list(body.HOIST_PART_NEED) and "pin_d" not in _xd1 and "plate_t" not in _xd1 and "lug_t" in _xd1
+   and abs(_xv1["pin_rod_d"] - 44) < 1e-9 and abs(_xv1["plate_e"] - 33) < 1e-9 and abs(_xv1["lug_w"] - 88) < 1e-9
+   and abs(_xv0["cyl_od"] - 115) < 1e-9, str((_xd1, _xv1["plate_e"])))
+_xu = body.hoist_unit(_vl)
+_xh = body.hoist_strength(_vl, 1000.0, 1.5, 12000.0)
+_xr = {r_["k"]: r_ for r_ in _xh["rows"]}
+_xP = _xu["thrust"] * 1000.0 * 9.81
+near("กำลังชุดยก: แรงเฉือนสลักปลายก้าน = แรงกระบอก ÷ (2 × พื้นที่หน้าตัดสลัก Ø40)", dict(
+    (a_.rsplit(" ", 1)[0], float(a_.rsplit(" ", 1)[1].replace(",", ""))) for a_ in _xr["pin"]["note"].split(" MPa")[0].split(" · "))["สลักปลายก้านกระบอก"],
+    _xP / (2 * math.pi / 4 * 40 ** 2), 2.0)
+near("กำลังชุดยก: ค่าที่ยอมให้ของสลัก = 0.577 × จุดคราก ÷ ค่าความปลอดภัย", _xr["pin"]["allow"], 0.577 * 245 / 1.5, 0.01)
+near("กำลังชุดยก: แรงกดรูสลักของหูยก = แรงที่หูยก ÷ (จำนวนแผ่น × หนา × Ø สลัก)", _xr["lug"]["value"],
+     _xu["top"] * 1000.0 * 9.81 / (2 * 12 * 40), 0.01)
+_xh2 = body.hoist_strength({**_vl, "parts": {"plate_t": 20}}, 2000.0, 1.5)
+_xr2 = {r_["k"]: r_ for r_ in _xh2["rows"]}
+near("กำลังชุดยก: แรงเป็นสองเท่า แผ่นแขนหนาเป็นสองเท่า → ความเค้นดัดของแผ่นแขนเท่าเดิม", _xr2["plate"]["value"], _xr["plate"]["value"], 0.01)
+near("กำลังชุดยก: แรงเป็นสองเท่า → ความเค้นในแขนล่างเป็นสองเท่า", _xr2["arm"]["value"], 2 * _xr["arm"]["value"], 0.01)
+ok("กำลังชุดยก: ครบ 5 รายการ อัตราใช้ = ค่า ÷ ค่าที่ยอมให้ · แขนล่างรับแรงอัดจึงจะเทียบแรงโก่ง · บอกอัตราเมื่อกระบอกดันเต็มแรง",
+   sorted(_xr) == ["arm", "lug", "pin", "plate", "plate_brg"] and all(abs(r_["u"] - r_["value"] / r_["allow"]) < 1e-9 and r_["value"] > 0 for r_ in _xh["rows"])
+   and (_xu["arm"] > 0) == ("โก่ง" in _xr["arm"]["note"]) and abs(_xh["cap_x"] - 12000.0 / (_xP / 9.81)) < 1e-6 and _xh2["cap_x"] is None
+   and "plate_t" not in _xh2["defaults"], str(sorted(_xr)))
+_xsq = [(0, 0), (10, 0), (10, 10), (0, 10)]
+ok("ระยะห่างของรูปนูน: ห่างกัน = ระยะจริง · ทับกัน = ค่าลบเท่าระยะที่ต้องเลื่อนออก · เส้นตรงพาดผ่านรูป = ทับ",
+   abs(body._poly_gap(_xsq, [(20, 0), (30, 0), (30, 10), (20, 10)]) - 10) < 1e-9 and abs(body._poly_gap(_xsq, [(7, 2), (17, 2), (17, 8), (7, 8)]) + 3) < 1e-9
+   and abs(body._poly_gap([(13, 14)], _xsq) - 5) < 1e-9 and body._poly_gap([(-5, 5), (15, 5)], _xsq) < 0
+   and abs(body._poly_gap([(-5, 14), (15, 14)], _xsq) - 4) < 1e-9)
+_xc = body.hoist_clash(_wq)
+_xnm = [h_["b"] for h_ in _xc["hits"] + _xc["near"]]
+ok("ตรวจการชน: ได้ผลครบ (คู่ที่ทับ คู่ที่ชิด คู่ที่ชิดที่สุด ช่องที่ยังเป็นค่าตั้งต้น) · กระดูกพื้นแนวเดียวกับหูยกเป็นตัวรับหูยก ไม่นับ · คานยื่นนอกคานยาวไม่อยู่ในแนวชุดยก",
+   _xc["min"] is not None and _xc["defaults"] == list(body.HOIST_PART_NEED) and not any("220" in b_ for b_ in _xnm)
+   and not any("500 มม." in b_ or "2,000 มม." in b_ for b_ in _xnm) and _xc["sub_cross"] == 0
+   and all(h_["gap"] <= -body.HOIST_CLASH_PEN + 0.06 and h_["deg0"] <= h_["deg1"] for h_ in _xc["hits"])
+   and all(-body.HOIST_CLASH_PEN - 0.06 <= h_["gap"] <= body.HOIST_CLASH_NEAR for h_ in _xc["near"]), str(_xnm))
+_xbx = (_vl["mech"]["base_x"] + _vl["mech"]["rod_x"]) / 2
+_xq2 = copy.deepcopy(_wq)
+_xq2["lift"]["parts"] = {"sub_cross_x": [_xbx], "sub_cross_d": max(0.0, (_vl["mech"]["base_d"] + _vl["mech"]["rod_d"]) / 2 - 20)}
+_xc2 = body.hoist_clash(body.normalize(_xq2))
+_xh3 = [h_ for h_ in _xc2["hits"] if "เฟรมล่าง" in h_["b"] and h_["part"] == "cyl"]
+ok("ตรวจการชน: วางคานขวางของเฟรมล่างตรงแนวกระบอก → แจ้งว่ากระบอกทับคานนั้นตั้งแต่ตอนวางราบ",
+   _xc2["sub_cross"] == 1 and len(_xh3) == 1 and _xh3[0]["deg0"] == 0 and _xh3[0]["gap"] < -20, str(_xc2["hits"])[:300])
+_xq3 = copy.deepcopy(_wq)
+_xq3["lift"]["parts"] = {"width": float(_wq["W"])}
+ok("ตรวจการชน: ชุดยกกว้างขึ้นจนถึงคานยาวและคานยื่น → มีชิ้นใต้พื้นให้เทียบมากขึ้น",
+   body.hoist_clash(body.normalize(_xq3))["n_obs"] > _xc["n_obs"])
+def _xbad(parts_, word_):
+    q_ = copy.deepcopy(_wq)
+    q_["lift"]["parts"] = parts_
+    try:
+        body.normalize(q_)
+    except ValueError as ex_:
+        return word_ in str(ex_)
+    return False
+_xq4 = copy.deepcopy(_wq)
+_xq4["lift"]["parts"] = {"pin_d": "", "mat": None}
+ok("ขนาดชิ้นส่วนชุดยก: ค่าผิดถูกแจ้งเป็นภาษาไทยว่าช่องไหน · ไม่ได้กรอกสักช่อง = ไม่เก็บ",
+   _xbad({"mat": "ไม้"}, "วัสดุ") and _xbad({"pin_d": 40, "lug_w": 30}, "ความกว้างหูยก") and _xbad({"arm_sec": "อะไร"}, "หน้าตัดแขนล่าง")
+   and _xbad({"plate_t": -1}, "ความหนาแผ่นแขนบน") and _xbad({"sub_cross_x": ["ก"]}, "รายการตัวเลข") and "parts" not in body.normalize(_xq4)["lift"])
+from rrs_cae import service as _sv46   # noqa: E402
+_xs = {"kind": "dump", "mesh": 150, "lift": {**_vl, "pressure": 160, "parts": {"plate_t": 2.0}}}
+_xa = body.analyze(_xs, detail=False)
+_xs0 = copy.deepcopy(_xs)
+_xs0["lift"].pop("parts")
+_xa0 = body.analyze(_xs0, detail=False)
+_xrr = [r_ for r_ in _xa["rules"] if str(r_.get("key")).startswith("hoist_s_")]
+_xnj = lambda r_: sorted((k_["key"], k_["status"]) for k_ in r_["rules"] if k_.get("status") != "info")
+ok("ผลวิเคราะห์: มีแถวข้อมูลกำลังชุดยก 5 แถว (ไม่ตัดสิน) · แผ่นแขนบางมาก → มีคำเตือนกำลัง · ผลตัดสินและสถานะไม่เปลี่ยนเพราะข้อมูลชุดยก",
+   len(_xrr) == 5 and all(r_["status"] == "info" and r_["unit"] == "MPa" and r_["util"] == 0.0 and "ไม่รวมในผลตัดสิน" in r_["where"] for r_ in _xrr)
+   and any(w_["k"] == "strength" and "แรงกดที่รูสลักของแผ่นแขนบน" in w_["t"] for w_ in _xa["hoist_check"])
+   and not any(w_["k"] == "strength" and "แรงกดที่รูสลักของแผ่นแขนบน" in w_["t"] for w_ in _xa0.get("hoist_check") or [])
+   and not any(w_["k"] in ("strength", "clash") for w_ in _xa.get("hoist_warn") or [])
+   and [i_["p"] for i_ in _sv46.fea_ready({**_xa, "pending": []})["items"] if i_["k"] == "hoist_parts"][:1] == [["lift.parts.pin_d"]]
+   and _xnj(_xa) == _xnj(_xa0) and _xa["status"] == _xa0["status"], str([(r_["key"], round(r_["u"], 2)) for r_ in _xrr]))
+ok("ผลวิเคราะห์: บอกช่องที่ต้องกรอกเพิ่ม (ยังเป็นค่าตั้งต้น) พร้อมค่าที่ใช้ · ช่องที่กรอกแล้วไม่อยู่ในรายการ · ผลตรวจการชนแนบไปกับตารางท่าของภาพจำลอง",
+   [q_["k"] for q_ in _xa0["hoist_todo"]] == list(body.HOIST_PART_NEED) and "plate_t" not in [q_["k"] for q_ in _xa["hoist_todo"]]
+   and all(q_["label"] and q_["used"] not in (None, "") for q_ in _xa0["hoist_todo"]) and isinstance(_xa["hoist"]["clash"]["hits"], list)
+   and any(a_.get("k") == "hoist_clash" for a_ in _xa["assumptions"]))
+from rrs_cae.fea import report as _rp46   # noqa: E402
+_xhtml = _rp46.html({**_xa0, "pending": []}, {"rev": 1, "latest": 1, "report_no": "T-46", "date": "2026-12-15"})
+ok("รายงาน: บอกขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ และช่องที่ยังเป็นค่าตั้งต้นของโปรแกรม",
+   "ขนาดที่ใช้: สลัก Ø40" in _xhtml and "ยังเป็นค่าตั้งต้นของโปรแกรม" in _xhtml and "ไม่ได้ตรวจรอยเชื่อม" in _xhtml)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

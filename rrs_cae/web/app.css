@@ -1025,3 +1025,6 @@ a{color:var(--accent)}
 .adv-weight .infobar ul{margin:4px 0 6px 18px;padding:0}
 .adv-weight .infobar .btn,.adv-weight .warnbar .btn{margin-top:4px}
 .adv-weight .warnbar ul{margin:0 0 4px 18px;padding:0}
+/* รุ่น 2.46: สรุปผลตรวจการชนในกล่องภาพจำลองการยก */
+.hs-clash ul{margin:3px 0 4px 18px;padding:0}
+.hs-clash [data-hs-o="clash"].hit{color:var(--fail)}
