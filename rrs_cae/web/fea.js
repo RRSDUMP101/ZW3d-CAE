@@ -443,7 +443,7 @@ const FEA = (() => {
     const zs1 = Math.min(Math.max(H.base[1], H.hinge[1]) + 30, -CH - 6, -LBd - 6, lapR ? zr0 - 6 : 0), zs0 = zs1 - SH;   // เฟรมล่าง: สลักฐานและบานพับอยู่ในความลึกของคาน
     const sx0 = H.sub_x0 != null ? H.sub_x0 : Math.min(0, H.base[0] - 200), sx1 = H.sub_x1 != null ? Math.max(H.sub_x1, H.hinge[0] + 60) : H.hinge[0] + 110;
     const hiOn = () => { const el = q("[data-hs-rack]"); return !el || el.checked; };                // คอกสูง: คอกตะแกรงเหนือฝา เสามุมสูง แผงหน้าสูงพร้อมบังแค็บ
-    const COL = { floor: [134, 142, 152], wall: [190, 196, 202], post: [172, 178, 186], mesh: [70, 78, 88], under: [106, 114, 124], sub: [58, 64, 72],
+    const COL = { floor: [134, 142, 152], wall: [190, 196, 202], post: [172, 178, 186], rib: [204, 209, 214], mesh: [70, 78, 88], under: [106, 114, 124], sub: [58, 64, 72],
       arm: [224, 98, 40], link: [200, 78, 34], barrel: [40, 44, 50], cap: [78, 84, 92], ram: [214, 220, 226], pin: [156, 162, 170], lug: [112, 120, 130] };
     // ---- ท่าของกลไกที่มุม deg (สอดแทรกเชิงเส้นจากตาราง)
     function pose(deg) {
@@ -617,6 +617,8 @@ const FEA = (() => {
       sy(A, -(ya + 24), ya + 24, 22, COL.pin, 1);
       // ---- ใต้พื้นกระบะ (หมุนรอบบานพับ): พื้น คานขอบ คานขวางรายตัว คานยาว กระดูกพื้นตามยาว คานรับหูยก หูยก หูบานพับ
       const by = (x0, x1, ya_, yb_, z0, z1, c, a) => box(x0, x1, Math.min(ya_, yb_), Math.max(ya_, yb_), z0, z1, c, a == null ? 1 : a, T);
+      // ลอนนอนของฝา: แถบสีอ่อนผิวเดียว ลอยจากแผ่นฝา 3 มม. — ไม่วาดขอบลอนเป็นผิวแคบ (ผิวแคบกว่าหนึ่งจุดภาพทำให้ภาพวูบวาบตอนกระบะขยับ)
+      const band = (P, a) => { if (gl) face(P.map(([x, y, z]) => { const r = T([x, z]); return [r[0], y, r[1]]; }), COL.rib, a == null ? 1 : a, 0); };
       const hw = H.W / 2, eg = H.edge || {}, eF = hbOf(eg.front, 75, 40), eR = hbOf(eg.rear, 75, 40), eS = hbOf(eg.side, 75, 40);
       by(0, H.L, -hw, hw, 0, FT, COL.floor, xa);
       by(0, eF[1], -hw, hw, -eF[0], 1, COL.under, xu); by(H.L - eR[1], H.L, -hw, hw, -eR[0], 1, COL.under, xu);
@@ -648,13 +650,13 @@ const FEA = (() => {
       const ma = 0.42 * (xa < 1 ? 0.4 : 1);                                                         // ตะแกรง: โปร่งแสง
       pair(s => {
         const yo = s * hw;
-        by(0, PW, yo, yo - s * PT, -70, zPf, COL.post, xa); by(H.L - PW, H.L + 40, yo, yo - s * PT, -70, zPr, COL.post, xa);
+        by(-2, PW, yo + s * 2, yo - s * PT, -70, zPf, COL.post, xa); by(H.L - PW, H.L + 40, yo + s * 2, yo - s * PT, -70, zPr, COL.post, xa);   // ยื่นพ้นขอบพื้น 2 มม. ไม่ให้ผิวซ้อนระนาบเดียวกับคานขอบ
         const a = PW + 14, b = H.L - PW - 14, zb = FT - 4, zt = FT + sh - 5;                          // ฝาข้าง (เปิดลงได้): กรอบ แผ่นฝา ลอนนอน
         by(a, b, yo, yo - s * 50, zt - 50, zt, COL.wall, xa); by(a, b, yo, yo - s * 50, zb, zb + 36, COL.wall, xa);
         by(a, a + 25, yo, yo - s * 50, zb + 36, zt - 50, COL.wall, xa); by(b - 25, b, yo, yo - s * 50, zb + 36, zt - 50, COL.wall, xa);
         by(a + 25, b - 25, yo - s * 16, yo - s * 40, zb + 36, zt - 50, COL.wall, xa);
         const ph = zt - 50 - (zb + 36);
-        [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => by(a + 25, b - 25, yo - s * 3, yo - s * 16, zb + 36 + ph * f0, zb + 36 + ph * f1, COL.wall, xa));
+        [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => { const z0 = zb + 36 + ph * f0, z1 = zb + 36 + ph * f1, y = yo - s * 10; band([[a + 25, y, z0], [b - 25, y, z0], [b - 25, y, z1], [a + 25, y, z1]], xa); });
         [0.08, 0.5, 0.92].forEach(f => { const x = a + (b - a) * f; by(x - 32, x + 32, yo, yo + s * 9, -48, zb + 60, COL.post, xa); });
         if (hi) {                                                                                 // คอกตะแกรงเหนือฝาข้าง: กรอบท่อ 2 แถว 3 ช่อง
           const z0 = FT + sh + 18, zm = (z0 + zR) / 2, yi = yo - s * 9, yj = yo - s * 45;
@@ -667,7 +669,7 @@ const FEA = (() => {
       // แผงหน้า: แผ่นลอนนอนระหว่างเสาหน้า ราวบน และบังแค็บ (ชั้นยื่นไปหน้ารถ + แผ่นข้าง + ท่อราว)
       const yq = hw - PT, nr = Math.max(2, Math.round(hF / 135));
       by(0, 26, -yq, yq, FT, zF, COL.wall, xa);
-      for (let i = 0; i < nr; i++) { const z = FT + (hF - 40) * (i + 0.28) / nr; by(-12, 0, -yq, yq, z, z + (hF - 40) / nr * 0.46, COL.wall, xa); }
+      for (let i = 0; i < nr; i++) { const z0 = FT + (hF - 40) * (i + 0.28) / nr, z1 = z0 + (hF - 40) / nr * 0.46; [-6, 32].forEach(x => band([[x, -yq, z0], [x, yq, z0], [x, yq, z1], [x, -yq, z1]], xa)); }
       by(-20, 31, -yq - 6, yq + 6, zF - 2, zF + 34, COL.post, xa);
       if (hi) {
         by(-320, -24, -hw + 12, hw - 12, zF + 58, zF + 90, COL.post, xa);
@@ -680,7 +682,7 @@ const FEA = (() => {
       by(x0t, x0t + 48, -yt, yt, zt2 - 50, zt2, COL.wall, xa); by(x0t, x0t + 48, -yt, yt, zb2, zb2 + 36, COL.wall, xa);
       pair(s => by(x0t, x0t + 48, s * yt, s * (yt - 25), zb2 + 36, zt2 - 50, COL.wall, xa));
       by(x0t + 10, x0t + 32, -yt + 25, yt - 25, zb2 + 36, zt2 - 50, COL.wall, xa);
-      [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => by(x0t + 32, x0t + 45, -yt + 25, yt - 25, zb2 + 36 + ph2 * f0, zb2 + 36 + ph2 * f1, COL.wall, xa));
+      [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => { const z0 = zb2 + 36 + ph2 * f0, z1 = zb2 + 36 + ph2 * f1, x = x0t + 38; band([[x, -yt + 25, z0], [x, yt - 25, z0], [x, yt - 25, z1], [x, -yt + 25, z1]], xa); });
       if (hi && zR - (zt2 + 20) > 90) {
         const z0 = zt2 + 20, zm = (z0 + zR) / 2;
         [z0, zm - 15, zR - 30].forEach(z => by(x0t + 8, x0t + 44, -yt, yt, z, z + 30, COL.wall, xa));
@@ -727,7 +729,7 @@ const FEA = (() => {
         }
         if (pass === 0) nOp = o / 11;
       }
-      const { cy, sy, ce, se, sc } = V, kx = sc * 2 / w, ky = sc * 2 / h, R = 4 * (H.L + H.W);
+      const { cy, sy, ce, se, sc } = V, kx = sc * 2 / w, ky = sc * 2 / h, R = H.L + H.W + 1200;       // ช่วงความลึกพอดีกับตัวกระบะ: แยกผิวที่ห่างกันไม่กี่ มม. ได้แม้บัฟเฟอร์ความลึก 16 บิต
       gl.viewport(0, 0, cv.width, cv.height);
       gl.clearColor(bg[0] / 255, bg[1] / 255, bg[2] / 255, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, glBuf); gl.bufferData(gl.ARRAY_BUFFER, arr.subarray(0, o), gl.DYNAMIC_DRAW);
