@@ -412,6 +412,9 @@ const FEA = (() => {
   /* รุ่น 2.43: ภาพจำลอง 3 มิติของการยกดั้มพ์ (ชุดยกแบบกรรไกร) — วาดจากท่าของกลไกที่ตัวแก้คำนวณไว้ (res.hoist.poses · body.hoist_sim)
    * ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา ตำแหน่งคานขวาง ขนาดคาน ขนาดลูกสูบ) ตรงตามค่าที่กรอก
    * ส่วนที่ไม่ได้กรอก (รูปแผ่นแขน แขนล่าง หูยึด เฟรมล่าง ก้านกระบอก ฝาหัว-ท้ายกระบอก) วาดตามสัดส่วนทั่วไป — เป็นภาพแผนผัง ไม่ใช่รูปจริง
+   * รุ่น 2.44: จัดชุดยกตามแบบชุดยกกรรไกรของกระบะดั้มพ์ปิกอัพ — กระบอกอยู่กลาง แผ่นแขนบนเป็นคู่ประกบกระบอก (มีปีกพับ ท่อค้ำ ท่อหัวก้าน)
+   * แขนล่างเป็นเหล็กกล่องอยู่นอกแผ่นแขน โคนกระบอกและโคนแขนล่างหมุนรอบท่อขวางบนเฟรมล่าง เพลาหูยกยาวตลอดระหว่างหูยกสองข้าง เฟรมล่างอยู่นอกชุดยก
+   * และกระบะแบบฝาเปิดข้าง: เสามุม ฝาลอนนอน บานพับฝา คอกตะแกรงเหนือฝา แผงหน้า + บังแค็บ ฝาท้าย · โครงใต้พื้นรายตัวตามค่าแบบ (คานขวางตามช่วง กระดูกพื้น คานขอบ)
    * วาดด้วย WebGL (แสงเงาและการบังกันถูกต้องทุกจุด) · เครื่องที่ไม่มี WebGL วาดด้วยผืนวาด 2 มิติแบบเรียงหน้า-หลังแทน
    * hoistSim(host, H) → { set(deg), play(on), stop(), ink(), mode, state } · host = กล่องที่มี canvas[data-hs-cv] canvas[data-hs-ov] และตัวควบคุม data-hs-* */
   function hoistSim(host, H) {
@@ -420,18 +423,28 @@ const FEA = (() => {
     const P = H.poses, DMAX = H.end_deg, rad = d => d * Math.PI / 180, TAU = 2 * Math.PI;
     const vs = { deg: 0, yaw: 0.62, el: 0.16, zoom: 1, px: 0, py: 0, play: false, dir: 1, t: 0, raf: 0, hold: 0, fit: null };   // px, py = เลื่อนภาพ (จุดบนจอ)
     // ---- ขนาดที่ใช้วาด (มม.) · z = 0 ที่ท้องพื้นกระบะตอนวางราบ
-    const pos = (v, d) => (v > 0 ? v : d);
+    const pos = (v, d) => (v > 0 ? v : d), hbOf = (v, dh, db) => (v && v[0] > 0 ? [v[0], pos(v[1], db)] : [dh, db]);
     const CH = pos(H.cross_h, 60), RH = pos(H.rail_h, 100), RB = pos(H.rail_b, 50), FT = 8, stacked = H.stacked !== false;
-    const zr1 = stacked ? -CH : 0, zr0 = zr1 - RH, SH = 110, zs1 = zr0 - 8, zs0 = zs1 - SH;        // คานยาวใต้กระบะ · เฟรมล่าง
+    const zr1 = stacked ? -CH : 0, zr0 = zr1 - RH;                                               // คานยาวใต้กระบะ
     const ry = H.rail_y > 0 ? Math.min(H.rail_y, H.W / 2 - 40) : H.W * 0.25;
     const sh = pos(H.side_h, 400), fh = pos(H.front_h, sh), th = pos(H.tail_h, sh);
-    const bore = pos(H.bore, 90), nC = Math.max(1, H.cyl_n | 0), Ro = bore * 0.58, Rr = bore * 0.3, eyeR = Math.max(26, bore * 0.4), eyeW = bore * 0.6;
-    const cylY = Array.from({ length: nC }, (_, i) => (i - (nC - 1) / 2) * Ro * 2.5);
-    const ys = H.ys && H.ys.length ? H.ys : [0], gap = Ro + (nC - 1) * Ro * 1.25 + 16;
-    const py = ys.length === 1 ? [ys[0] - gap, ys[0] + gap] : ys.slice().sort((a, b) => a - b);    // แผ่นแขนบน: คู่ประกบกระบอก หรือข้างละแผ่นตามหูยก
-    const yLo = py[0], yHi = py[py.length - 1], ym = (yLo + yHi) / 2;
-    const COL = { floor: [134, 142, 152], wall: [188, 194, 200], under: [106, 114, 124], sub: [58, 64, 72], arm: [224, 98, 40], link: [200, 78, 34],
-      barrel: [40, 44, 50], cap: [78, 84, 92], ram: [214, 220, 226], pin: [156, 162, 170], lug: [106, 114, 124] };
+    const PW = Math.min(190, H.L * 0.09), PT = Math.min(100, H.W * 0.06);                        // เสามุมกระบะ: กว้างตามยาว · หนาตามขวาง
+    const bore = pos(H.bore, 90), nC = Math.max(1, H.cyl_n | 0), Ro = bore * 0.575, Rr = bore * 0.3, Rc = bore * 0.36, Rb = Math.max(42, Ro * 0.8);
+    // รุ่น 2.44 — ชุดยกตามแนวขวางแบบชุดยกจริง: กระบอกอยู่กลาง · แผ่นแขนบนเป็นคู่ประกบกระบอก (±yp) · แขนล่างอยู่นอกแผ่นแขน (±ya)
+    // · หูยกของกระบะอยู่นอกสุดของชุดแขน (±yb) · เฟรมล่างอยู่นอกชุดยก (±yS) — ไม่ได้อยู่แนวเดียวกับคานยาวของกระบะ
+    const ysS = (H.ys && H.ys.length ? H.ys : [0]).slice().sort((a, b) => a - b), two = ysS.length > 1;
+    const ym = (ysS[0] + ysS[ysS.length - 1]) / 2, cw = Ro + (nC - 1) * Ro * 1.25;
+    let yp = cw + 70, Yl = two ? (ysS[ysS.length - 1] - ysS[0]) / 2 : 0;
+    if (two && Yl < yp + 60) yp = Math.max(cw + 24, Yl - 60);
+    Yl = Math.max(Yl, yp + 47);
+    const ya = yp + 42, yb = Yl - 31, SW = 46, SH = 76, yS = Math.max(ya + 48, Math.min(Math.max(Yl + 32, ya + 48), H.W / 2 - 40));
+    const cylY = Array.from({ length: nC }, (_, i) => ym + (i - (nC - 1) / 2) * Ro * 2.5);
+    const LBd = Math.min(120, Math.max(60, 65 - H.lug[1])), lapR = Math.abs(yS - ry) < RB / 2 + SW / 2 + 6;   // เฟรมล่างอยู่ใต้คานยาวของกระบะพอดี
+    const zs1 = Math.min(Math.max(H.base[1], H.hinge[1]) + 30, -CH - 6, -LBd - 6, lapR ? zr0 - 6 : 0), zs0 = zs1 - SH;   // เฟรมล่าง: สลักฐานและบานพับอยู่ในความลึกของคาน
+    const sx0 = H.sub_x0 != null ? H.sub_x0 : Math.min(0, H.base[0] - 200), sx1 = H.sub_x1 != null ? Math.max(H.sub_x1, H.hinge[0] + 60) : H.hinge[0] + 110;
+    const hiOn = () => { const el = q("[data-hs-rack]"); return !el || el.checked; };                // คอกสูง: คอกตะแกรงเหนือฝา เสามุมสูง แผงหน้าสูงพร้อมบังแค็บ
+    const COL = { floor: [134, 142, 152], wall: [190, 196, 202], post: [172, 178, 186], mesh: [70, 78, 88], under: [106, 114, 124], sub: [58, 64, 72],
+      arm: [224, 98, 40], link: [200, 78, 34], barrel: [40, 44, 50], cap: [78, 84, 92], ram: [214, 220, 226], pin: [156, 162, 170], lug: [112, 120, 130] };
     // ---- ท่าของกลไกที่มุม deg (สอดแทรกเชิงเส้นจากตาราง)
     function pose(deg) {
       const k = Math.min(P.length - 2, Math.max(0, Math.floor(deg / H.step))), a = P[k], b = P[k + 1] || a;
@@ -506,10 +519,10 @@ const FEA = (() => {
       return lo.concat(up);
     }
     // แผ่นในระนาบ x–z (รูปหลายเหลี่ยมนูน) หนา t ที่ระยะข้าง y · T = แปลงจุด (หมุนตามกระบะ)
-    function plate(pts, y, t, c, m, T) {
+    function plate(pts, y, t, c, m, T, al = 1) {
       const w = T ? pts.map(T) : pts, a = w.map(p => [p[0], y - t / 2, p[1]]), b = w.map(p => [p[0], y + t / 2, p[1]]), n = w.length;
-      for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([a[i], a[j], b[j], b[i]], c, 1, m); }
-      face(a, c, 1, m, a.map(() => [0, -1, 0])); face(b, c, 1, m, b.map(() => [0, 1, 0]));
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([a[i], a[j], b[j], b[i]], c, al, m); }
+      face(a, c, al, m, a.map(() => [0, -1, 0])); face(b, c, al, m, b.map(() => [0, 1, 0]));
     }
     // กล่อง x0..x1 · y0..y1 · z0..z1 (พิกัดตอนวางราบ) · T = หมุนตามกระบะ · ผืนวาด 2 มิติ: แบ่งชิ้นใหญ่เป็นช่อง ให้เรียงหน้า-หลังถูก
     function box(x0, x1, y0, y1, z0, z1, c, a, T, m) {
@@ -525,80 +538,155 @@ const FEA = (() => {
         if (i === nx - 1) face([p[1], p[2], p[6], p[5]], c, a, m, null, ns);
       }
     }
+    // แท่งหน้าตัดสี่เหลี่ยมตามแนว p0→p1 ในระนาบ x–z: กว้าง wy (ตามขวาง) สูง hz (ตั้งฉากกับแนวแท่ง)
+    function bar(p0, p1, y, wy, hz, c, m) {
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * hz / 2, nz = dx / l * hz / 2;
+      plate([[p0[0] + nx, p0[1] + nz], [p1[0] + nx, p1[1] + nz], [p1[0] - nx, p1[1] - nz], [p0[0] - nx, p0[1] - nz]], y, wy, c, m);
+    }
+    // ปีกพับของแผ่นแขน: แถบแบนบนเส้นสัมผัสด้านนอกของวงกลมสองวง (p0, r0)–(p1, r1) ฝั่งตรงข้ามจุด third · ช่วง f0..f1 ของขอบ · y0..y1 ตามขวาง
+    function lip(p0, r0, p1, r1, third, y0, y1, f0, f1, c) {
+      const dx = p1[0] - p0[0], dz = p1[1] - p0[1], l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
+      let ex = -uz, ez = ux; if (ex * (third[0] - p0[0]) + ez * (third[1] - p0[1]) > 0) { ex = -ex; ez = -ez; }
+      const k = Math.max(-0.95, Math.min(0.95, (r0 - r1) / l)), w = Math.sqrt(1 - k * k), nx = ux * k + ex * w, nz = uz * k + ez * w, t = 6;
+      const a = [p0[0] + r0 * nx, p0[1] + r0 * nz], b = [p1[0] + r1 * nx, p1[1] + r1 * nz], at = f => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], s = at(f0), e = at(f1);
+      plate([s, e, [e[0] + nx * t, e[1] + nz * t], [s[0] + nx * t, s[1] + nz * t]], (y0 + y1) / 2, Math.abs(y1 - y0), c, 1);
+    }
     function build(deg) {
       F = [];
       const ps = pose(deg), T = p => rot(p, deg), C = T(H.lug), D = H.base, Hg = H.hinge, A = ps.A, B = ps.B;
-      const xl = q("[data-hs-xray]"), xa = xl && xl.checked ? 0.2 : 1;                       // กระบะโปร่ง: เห็นกลไกจากด้านบน
-      // ---- เฟรมล่าง (อยู่กับที่): คานยาวสองข้าง คานขวาง ฐานจุดหมุนของชุดยก และหูบานพับ
-      const x0 = Math.min(0, D[0] - 200), x1 = Hg[0] + 90;
-      [-ry, ry].forEach(y => {
-        box(x0, x1, y - 32, y + 32, zs0, zs1, COL.sub);
-        plate(blob([[Hg[0], Hg[1], 34], [Hg[0] - 90, zs1 - 4, 0], [Hg[0] + 70, zs1 - 4, 0], [Hg[0] - 90, zs1 - 30, 0], [Hg[0] + 70, zs1 - 30, 0]]), y + (y < 0 ? 38 : -38), 12, COL.sub);
+      const xl = q("[data-hs-xray]"), xa = xl && xl.checked ? 0.2 : 1, xu = xa < 1 ? 0.3 : 1, hi = hiOn();              // กระบะโปร่ง: เห็นกลไกจากด้านบน
+      const sy = (p, a, b, r, c, m, n) => shaft(p, ym + Math.min(a, b), ym + Math.max(a, b), r, c, m, n);      // เพลาตามขวาง วัดจากกึ่งกลางชุดยก
+      const pair = fn => [-1, 1].forEach(fn);
+      // ---- เฟรมล่าง (อยู่กับที่): คานยาวสองข้างนอกชุดยก คานขวาง ท่อขวางที่จุดหมุนของชุดยกพร้อมแผ่นประกบคาน และหูบานพับ
+      pair(s => {
+        const y = ym + s * yS;
+        box(sx0, sx1, y - SW / 2, y + SW / 2, zs0, zs1, COL.sub);
+        const bk = blob([[D[0], D[1], 39], [D[0] - 67, zs1 + 11, 0], [D[0] + 67, zs1 + 11, 0]]);
+        [y - SW / 2 - 6, y + SW / 2 + 6].forEach(v => plate(bk, v, 10, COL.sub));
+        box(D[0] - 67, D[0] + 67, y - SW / 2 - 11, y + SW / 2 + 11, zs1 + 3, zs1 + 11, COL.sub);
+        plate(blob([[Hg[0], Hg[1], 34], [Hg[0] - 80, zs1 - 4, 0], [Hg[0] + 60, zs1 - 4, 0], [Hg[0] - 80, zs0 + 4, 0], [Hg[0] + 60, zs0 + 4, 0]]), y - s * (SW / 2 + 7), 12, COL.sub);
       });
-      [x0 + 35, (D[0] + Hg[0]) / 2, x1 - 45].filter(x => Math.abs(x - D[0]) > 150).forEach(x => box(x - 30, x + 30, -ry + 30, ry - 30, zs0 + 14, zs1 - 14, COL.sub));
-      box(D[0] - 45, D[0] + 45, -ry + 30, ry - 30, zs0 + 6, Math.max(zs0 + 40, Math.min(zs1 - 6, D[1] - 30)), COL.sub);            // คานขวางรับจุดหมุนของชุดยก
-      [yLo - 34, yHi + 34].forEach(y => plate(blob([[D[0], D[1], 36], [D[0] - 70, zs0 + 30, 0], [D[0] + 70, zs0 + 30, 0]]), y, 12, COL.sub));
-      shaft(Hg, -ry - 56, ry + 56, 17, COL.pin, 1);
-      [-ry - 60, ry + 56].forEach(y => shaft(Hg, y, y + 4, 26, COL.pin, 1));
-      shaft(D, yLo - 48, yHi + 48, 17, COL.pin, 1);
-      [yLo - 52, yHi + 48].forEach(y => shaft(D, y, y + 4, 26, COL.pin, 1));
-      // ---- กระบอก: หูโคนที่จุดหมุนบนเฟรมล่าง ฝาท้าย ตัวกระบอก ฝาหัว ก้านโครเมียม หูปลายก้านที่สลักบนแผ่นแขน
+      [sx0 + 30, (D[0] + Hg[0]) / 2, sx1 - 30].filter(x => Math.abs(x - D[0]) > 130).forEach(x => box(x - 25, x + 25, ym - yS + SW / 2, ym + yS - SW / 2, zs0 + 8, zs1 - 8, COL.sub));
+      sy(D, -(yS - SW / 2), yS - SW / 2, 31, COL.sub, 1, 22);                                        // ท่อขวางที่จุดหมุนของชุดยก: โคนกระบอกและโคนแขนล่างหมุนรอบท่อนี้
+      sy(D, -(yS + SW / 2 + 16), yS + SW / 2 + 16, 15, COL.pin, 1);
+      pair(s => { sy(D, s * (yS + SW / 2 + 16), s * (yS + SW / 2 + 21), 24, COL.pin, 1); sy(Hg, s * (yS + SW / 2 + 22), s * (yS + SW / 2 + 27), 26, COL.pin, 1); });
+      sy(Hg, -(yS + SW / 2 + 22), yS + SW / 2 + 22, 17, COL.pin, 1);
+      // ---- กระบอก: ปลอกโคนรอบท่อขวาง ฝาท้าย ตัวกระบอก ฝาหัว ก้านโครเมียม และท่อหัวก้านที่สลักระหว่างแผ่นแขนคู่
       const cl = Math.hypot(B[0] - D[0], B[1] - D[1]) || 1, ux = (B[0] - D[0]) / cl, uz = (B[1] - D[1]) / cl, at = s => [D[0] + ux * s, D[1] + uz * s];
-      const closed = H.cyl_min > 0 ? Math.min(H.cyl_min, H.flat) : H.flat, bl = Math.max(eyeR + 70, Math.min(closed - eyeR - 48, cl - eyeR - 14));
+      const closed = H.cyl_min > 0 ? Math.min(H.cyl_min, H.flat) : H.flat, bl = Math.max(Rb + 100, Math.min(closed - 70, cl - Rc - 30));
       const up = ux >= 0 ? 1 : -1, nx = -uz * up, nz = ux * up, off = (s, r) => [D[0] + ux * s + nx * r, D[1] + uz * s + nz * r];   // ด้านบนของกระบอก (ช่องน้ำมัน)
       cylY.forEach(y => {
-        shaft(D, y - eyeW / 2, y + eyeW / 2, eyeR, COL.cap);
-        tube(at(eyeR * 0.5), at(eyeR + 4), y, Ro * 0.62, Ro * 0.9, COL.cap, 0, 22, 0);
-        tube(at(eyeR + 4), at(eyeR + 30), y, Ro * 1.07, Ro * 1.07, COL.cap, 1);
-        tube(at(eyeR + 30), at(bl - 36), y, Ro, Ro, COL.barrel, 1, 30, 0);
-        tube(at(bl - 36), at(bl), y, Ro * 1.08, Ro * 1.08, COL.cap, 1);
-        tube(at(bl), at(bl + 12), y, Rr * 1.55, Rr * 1.55, COL.cap, 0);
-        tube(at(bl + 12), at(cl - eyeR * 0.6), y, Rr, Rr, COL.ram, 2, 22, 0);
-        tube(at(cl - eyeR - 14), at(cl - eyeR * 0.6), y, Rr * 1.35, Rr * 1.35, COL.cap, 0);
-        shaft(B, y - eyeW * 0.42, y + eyeW * 0.42, eyeR * 0.88, COL.cap);
-        [eyeR + 56, bl - 62].forEach(s => { tube(off(s, Ro * 0.9), off(s, Ro + 16), y, 12, 12, COL.pin, 1, 10); tube(off(s, Ro + 16), off(s, Ro + 26), y, 8, 8, COL.cap, 0, 10); });
+        shaft(D, y - Ro * 0.75, y + Ro * 0.75, Rb, COL.cap, 0, 22);
+        tube(at(Rb * 0.55), at(Rb + 10), y, Ro * 0.7, Ro * 0.98, COL.cap, 0, 22, 0);
+        tube(at(Rb + 10), at(Rb + 30), y, Ro * 1.05, Ro * 1.05, COL.cap, 1);
+        tube(at(Rb + 30), at(bl - 55), y, Ro, Ro, COL.barrel, 1, 30, 0);
+        tube(at(bl - 55), at(bl), y, Ro * 1.07, Ro * 1.07, COL.cap, 1);
+        tube(at(bl), at(bl + 12), y, Rr * 1.5, Rr * 1.5, COL.cap, 0);
+        tube(at(bl + 12), at(cl - Rc * 0.7), y, Rr, Rr, COL.ram, 2, 22, 0);
+        tube(at(cl - Rc - 22), at(cl - Rc * 0.7), y, Rr * 1.3, Rr * 1.3, COL.cap, 0);
+        [Rb + 58, bl - 82].forEach(s => { tube(off(s, Ro * 0.9), off(s, Ro + 16), y, 12, 12, COL.pin, 1, 10); tube(off(s, Ro + 16), off(s, Ro + 26), y, 8, 8, COL.cap, 0, 10); });
       });
-      // ---- แผ่นแขนบน (หูยก–ปลายก้าน–หัวเข่า) และแขนล่าง/เหล็กดึง (จุดหมุนบนเฟรมล่าง–หัวเข่า)
-      const armShape = blob([[C[0], C[1], 38], [B[0], B[1], 36], [A[0], A[1], 38]]), linkShape = blob([[D[0], D[1], 28], [A[0], A[1], 28]]);
-      py.forEach(y => {
-        plate(armShape, y, 12, COL.arm, 1);
-        [C, B, A].forEach(p => shaft(p, y - 11, y + 11, 25, COL.link, 1, 16));
-        const o = y + (y < ym ? -18 : 18);
-        plate(linkShape, o, 12, COL.link, 1);
-        [D, A].forEach(p => shaft(p, o - 10, o + 10, 21, COL.arm, 1, 16));
+      sy(B, -(yp - 45), yp - 45, Rc, COL.cap, 1, 22);                                                // ท่อหัวก้าน
+      sy(B, -(yp + 24), yp + 24, 16, COL.pin, 1);
+      // ---- แผ่นแขนบน (หูยก–ปลายก้าน–หัวเข่า): คู่ประกบกระบอก มีปีกพับตามขอบบนและขอบหน้า ปลอกรอบรูสลัก และท่อค้ำระหว่างแผ่น
+      const armShape = blob([[C[0], C[1], 38], [B[0], B[1], 41], [A[0], A[1], 38]], 22);
+      pair(s => {
+        const y = ym + s * yp;
+        plate(armShape, y, 10, COL.arm, 1);
+        lip(B, 41, C, 38, A, y - s * 10, y + s * 19, 0.02, 0.98, COL.arm);
+        lip(A, 38, B, 41, C, y - s * 10, y + s * 19, 0.12, 0.95, COL.arm);
+        [[C, 30], [A, 30], [B, 36]].forEach(([p, r]) => sy(p, s * (yp + 5), s * (yp + 17), r, COL.link, 1));
+        sy(B, s * (yp - 45), s * (yp - 5), 32, COL.cap, 1);
+        sy(B, s * (yp + 24), s * (yp + 29), 24, COL.pin, 1);
       });
-      shaft(A, yLo - 40, yHi + 40, 14, COL.pin, 1); [yLo - 44, yHi + 40].forEach(y => shaft(A, y, y + 4, 22, COL.pin, 1));
-      shaft(B, yLo - 20, yHi + 20, 16, COL.pin, 1); [yLo - 24, yHi + 20].forEach(y => shaft(B, y, y + 4, 24, COL.pin, 1));
-      // ---- กระบะ (หมุนรอบบานพับ): พื้น คานขวางใต้พื้น คานยาว คานรับหูยก หูยก หูบานพับ ฝาข้าง หน้าโปร ฝาท้าย
-      box(0, H.L, -H.W / 2, H.W / 2, 0, FT, COL.floor, xa, T);
-      (H.cross_x && H.cross_x.length ? H.cross_x : [H.L * 0.1, H.L * 0.5, H.L * 0.9]).forEach(x => box(x - 25, x + 25, -H.W / 2 + 12, H.W / 2 - 12, -CH, 2, COL.under, 1, T));
+      const fl = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, fo = ((B[1] - A[1]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[1] - A[1])) > 0 ? -1 : 1;   // ด้านนอกของขอบหน้า (ตรงข้ามหูยก)
+      sy([A[0] + (B[0] - A[0]) * 0.42 + fo * (B[1] - A[1]) / fl * 8, A[1] + (B[1] - A[1]) * 0.42 - fo * (B[0] - A[0]) / fl * 8], -(yp - 5), yp - 5, 28, COL.arm, 1, 20);
+      // ---- แขนล่าง/เหล็กดึง (จุดหมุนบนเฟรมล่าง–หัวเข่า): เหล็กกล่องนอกแผ่นแขน ปลอกหัว-ท้าย แผ่นเสริม และเพลาหัวเข่า
+      const al = Math.hypot(A[0] - D[0], A[1] - D[1]) || 1, vx = (A[0] - D[0]) / al, vz = (A[1] - D[1]) / al, av = (s, r) => [D[0] + vx * s - vz * r, D[1] + vz * s + vx * r];
+      pair(s => {
+        const y = ym + s * ya;
+        shaft(D, y - 18, y + 18, 38, COL.link, 1); shaft(A, y - 18, y + 18, 33, COL.link, 1);
+        bar(av(30, 0), av(al - 26, 0), y, 33, 45, COL.link, 1);
+        const g = Math.min(110, al * 0.3);
+        [y - 19, y + 19].forEach(v => {
+          plate(blob([[D[0], D[1], 33], [...av(g, 22), 0], [...av(g, -22), 0]]), v, 5, COL.link, 1);
+          plate(blob([[A[0], A[1], 29], [...av(al - g, 22), 0], [...av(al - g, -22), 0]]), v, 5, COL.link, 1);
+        });
+        sy(A, s * (ya + 24), s * (ya + 29), 28, COL.pin, 1);
+      });
+      sy(A, -(ya + 24), ya + 24, 22, COL.pin, 1);
+      // ---- ใต้พื้นกระบะ (หมุนรอบบานพับ): พื้น คานขอบ คานขวางรายตัว คานยาว กระดูกพื้นตามยาว คานรับหูยก หูยก หูบานพับ
+      const by = (x0, x1, ya_, yb_, z0, z1, c, a) => box(x0, x1, Math.min(ya_, yb_), Math.max(ya_, yb_), z0, z1, c, a == null ? 1 : a, T);
+      const hw = H.W / 2, eg = H.edge || {}, eF = hbOf(eg.front, 75, 40), eR = hbOf(eg.rear, 75, 40), eS = hbOf(eg.side, 75, 40);
+      by(0, H.L, -hw, hw, 0, FT, COL.floor, xa);
+      by(0, eF[1], -hw, hw, -eF[0], 1, COL.under, xu); by(H.L - eR[1], H.L, -hw, hw, -eR[0], 1, COL.under, xu);
+      pair(s => by(eF[1], H.L - eR[1], s * hw, s * (hw - eS[1]), -eS[0], 1, COL.under, xu));
+      const crs = H.cross && H.cross.length ? H.cross : (H.cross_x && H.cross_x.length ? H.cross_x : [H.L * 0.1, H.L * 0.5, H.L * 0.9]).map(x => ({ x, span: "full" }));
+      crs.forEach(c => {
+        const [h, b] = hbOf(c.hb, CH, 50), yo = hw - eS[1];
+        if (c.span === "out") pair(s => by(c.x - b / 2, c.x + b / 2, s * (ry + RB / 2), s * yo, -h, 1, COL.under, xu));
+        else by(c.x - b / 2, c.x + b / 2, c.span === "in" ? -ry : -yo, c.span === "in" ? ry : yo, -h, 1, COL.under, xu);
+      });
       const rx0 = H.rail_x0 != null ? H.rail_x0 : 0, rx1 = H.rail_x1 != null ? H.rail_x1 : H.L;
-      [-ry, ry].forEach(y => {
-        box(rx0, rx1, y - RB / 2, y + RB / 2, zr0, zr1 + 2, COL.under, 1, T);
-        plate(blob([[Hg[0], Hg[1], 32], [Hg[0] - 80, zr0 + 4, 0], [Hg[0] + 60, zr0 + 4, 0], [Hg[0] - 80, zr0 + 30, 0], [Hg[0] + 60, zr0 + 30, 0]]), y + (y < 0 ? 24 : -24), 12, COL.lug, 0, T);
+      pair(s => by(rx0, rx1, s * ry - RB / 2, s * ry + RB / 2, zr0, zr1 + 1, COL.under, xu));
+      const ribs = H.ribs || [], near = (y, x, tol) => ribs.some(r => Math.abs(Math.abs(r.y) - y) < tol && r.x0 <= x && x <= r.x1);
+      ribs.forEach(r => { const [h, b] = hbOf(r.hb, 40, 45); (r.y > 0.5 ? [-1, 1] : [1]).forEach(s => by(r.x0, r.x1, s * r.y - b / 2, s * r.y + b / 2, -h, 1, COL.under, xu)); });
+      const lug = H.lug, lb = hbOf(H.lug_beam, 60, 50);
+      if (!near(Yl, lug[0], 45)) {                                                               // ไม่มีกระดูกพื้นแนวหูยก: วาดคานรับหูยก (ตามหน้าตัดที่กรอก หรือขนาดทั่วไป)
+        const wy = Math.max(ry, Yl + 40), h = Math.min(lb[0], 100);
+        by(lug[0] - lb[1] / 2 - 15, lug[0] + lb[1] / 2 + 15, ym - wy, ym + wy, -h, 1, COL.under);
+      }
+      const lugShape = blob([[lug[0], lug[1], 40], [lug[0] - 68, 0, 0], [lug[0] + 68, 0, 0], [lug[0] - 68, -22, 0], [lug[0] + 68, -22, 0]]);
+      pair(s => { plate(lugShape, ym + s * yb, 12, COL.lug, 0, T); sy(C, s * (yb - 28), s * (yb - 6), 30, COL.lug, 1); sy(C, s * (yb + 8), s * (yb + 13), 28, COL.pin, 1); });
+      sy(C, -(yb + 8), yb + 8, 22, COL.pin, 1);                                                      // เพลาหูยก: ยาวตลอดระหว่างหูยกสองข้าง ผ่านแผ่นแขนคู่
+      const yh = yS + SW / 2 + 8, zh = lapR ? zr0 + 4 : -2;
+      if (!lapR && !near(yh, Hg[0], 60)) by(Hg[0] - 30, Hg[0] + 30, ym - Math.max(ry, yh + 25), ym + Math.max(ry, yh + 25), -60, 1, COL.under);   // คานขวางรับหูบานพับ
+      const hgShape = blob([[Hg[0], Hg[1], 32], [Hg[0] - 85, zh, 0], [Hg[0] + 65, zh, 0], [Hg[0] - 85, zh - 24, 0], [Hg[0] + 65, zh - 24, 0]]);
+      pair(s => plate(hgShape, ym + s * yh, 12, COL.lug, 0, T));
+      // ---- ตัวกระบะแบบฝาเปิดข้าง: เสามุม ฝาข้างลอนนอนพร้อมบานพับ คอกตะแกรงเหนือฝา แผงหน้า + บังแค็บ ฝาท้าย (ส่วนที่ไม่ได้กรอก = สัดส่วนทั่วไป)
+      const hF = hi ? Math.max(2 * sh, H.front_h > 0 ? H.front_h : 0) : fh, zF = FT + hF, zPf = Math.max(zF, FT + sh) + 4, zR = FT + 2 * sh, zPr = (hi ? zR : FT + Math.max(sh, th)) + 4;
+      const ma = 0.42 * (xa < 1 ? 0.4 : 1);                                                         // ตะแกรง: โปร่งแสง
+      pair(s => {
+        const yo = s * hw;
+        by(0, PW, yo, yo - s * PT, -70, zPf, COL.post, xa); by(H.L - PW, H.L + 40, yo, yo - s * PT, -70, zPr, COL.post, xa);
+        const a = PW + 14, b = H.L - PW - 14, zb = FT - 4, zt = FT + sh - 5;                          // ฝาข้าง (เปิดลงได้): กรอบ แผ่นฝา ลอนนอน
+        by(a, b, yo, yo - s * 50, zt - 50, zt, COL.wall, xa); by(a, b, yo, yo - s * 50, zb, zb + 36, COL.wall, xa);
+        by(a, a + 25, yo, yo - s * 50, zb + 36, zt - 50, COL.wall, xa); by(b - 25, b, yo, yo - s * 50, zb + 36, zt - 50, COL.wall, xa);
+        by(a + 25, b - 25, yo - s * 16, yo - s * 40, zb + 36, zt - 50, COL.wall, xa);
+        const ph = zt - 50 - (zb + 36);
+        [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => by(a + 25, b - 25, yo - s * 3, yo - s * 16, zb + 36 + ph * f0, zb + 36 + ph * f1, COL.wall, xa));
+        [0.08, 0.5, 0.92].forEach(f => { const x = a + (b - a) * f; by(x - 32, x + 32, yo, yo + s * 9, -48, zb + 60, COL.post, xa); });
+        if (hi) {                                                                                 // คอกตะแกรงเหนือฝาข้าง: กรอบท่อ 2 แถว 3 ช่อง
+          const z0 = FT + sh + 18, zm = (z0 + zR) / 2, yi = yo - s * 9, yj = yo - s * 45;
+          [z0, zm - 15, zR - 30].forEach(z => by(a, b, yi, yj, z, z + 30, COL.wall, xa));
+          [a, a + (b - a) / 3 - 15, a + (b - a) * 2 / 3 - 15, b - 36].forEach((x, i) => by(x, x + (i % 3 ? 30 : 36), yi, yj, z0 + 30, zR - 30, COL.wall, xa));
+          by(a + 36, b - 36, yo - s * 25, yo - s * 29, z0 + 30, zR - 30, COL.mesh, ma);
+          shaft(T([H.L + 14, zPr + 14]), Math.min(yo - s * PT, yo - s * 6), Math.max(yo - s * PT, yo - s * 6), 42, COL.post, 0, 20);                 // หูแขวนฝาท้ายบนหัวเสาท้าย
+        }
       });
-      const lug = H.lug, lz = -Math.min(CH, 60);
-      box(lug[0] - 40, lug[0] + 40, -ry, ry, lz, 2, COL.under, 1, T);                         // คานรับหูยก
-      const lugShape = blob([[lug[0], lug[1], 34], [lug[0] - 85, 0, 0], [lug[0] + 85, 0, 0], [lug[0] - 85, -20, 0], [lug[0] + 85, -20, 0]]);
-      const lugY = py.map(y => y + (y < ym ? 16 : -16));                                  // หูยกของกระบะ: ประกบด้านในของแผ่นแขน
-      lugY.forEach(y => plate(lugShape, y, 12, COL.lug, 0, T));
-      const cLo = Math.min(yLo, ...lugY) - 26, cHi = Math.max(yHi, ...lugY) + 26;
-      if (ys.length === 1) { shaft(C, cLo, cHi, 16, COL.pin, 1); [cLo - 4, cHi].forEach(y => shaft(C, y, y + 4, 24, COL.pin, 1)); }
-      else py.forEach((y, i) => { const a = Math.min(y, lugY[i]) - 26, b = Math.max(y, lugY[i]) + 26; shaft(C, a, b, 16, COL.pin, 1); [a - 4, b].forEach(v => shaft(C, v, v + 4, 24, COL.pin, 1)); });
-      const pp = pos(H.post_pitch, 800), nP = Math.max(1, Math.round((H.L - 100) / pp));
-      [-1, 1].forEach(s => {
-        const yo = s * H.W / 2, yi = yo - s * 6;
-        box(0, H.L, Math.min(yo, yi), Math.max(yo, yi), FT - 2, FT + sh, COL.wall, xa, T);
-        box(0, H.L, Math.min(yo + s * 4, yo - s * 46), Math.max(yo + s * 4, yo - s * 46), FT + sh - 50, FT + sh, COL.wall, xa, T);                 // ขอบบนฝา
-        box(0, H.L, Math.min(yo, yo + s * 30), Math.max(yo, yo + s * 30), -30, FT + 20, COL.wall, xa, T);                                         // คานขอบข้าง
-        for (let i = 0; i <= nP; i++) { const x = 50 + (H.L - 100) * i / nP; box(x - 25, x + 25, Math.min(yo, yo + s * 25), Math.max(yo, yo + s * 25), FT + 20, FT + sh - 50, COL.wall, xa, T); }
-      });
-      box(0, 6, -H.W / 2 + 6, H.W / 2 - 6, FT - 2, FT + fh, COL.wall, xa, T);
-      box(-25, 25, -H.W / 2 - 4, H.W / 2 + 4, FT + fh - 50, FT + fh, COL.wall, xa, T);
-      [-H.W / 4, H.W / 4].forEach(y => box(-25, 0, y - 25, y + 25, FT, FT + fh - 50, COL.wall, xa, T));
-      box(H.L - 6, H.L, -H.W / 2 + 8, H.W / 2 - 8, FT - 2, FT + th, COL.wall, xa, T);
-      box(H.L - 4, H.L + 36, -H.W / 2 + 8, H.W / 2 - 8, FT + th - 40, FT + th, COL.wall, xa, T);
-      box(H.L - 4, H.L + 36, -H.W / 2 + 8, H.W / 2 - 8, FT - 2, FT + 38, COL.wall, xa, T);
+      // แผงหน้า: แผ่นลอนนอนระหว่างเสาหน้า ราวบน และบังแค็บ (ชั้นยื่นไปหน้ารถ + แผ่นข้าง + ท่อราว)
+      const yq = hw - PT, nr = Math.max(2, Math.round(hF / 135));
+      by(0, 26, -yq, yq, FT, zF, COL.wall, xa);
+      for (let i = 0; i < nr; i++) { const z = FT + (hF - 40) * (i + 0.28) / nr; by(-12, 0, -yq, yq, z, z + (hF - 40) / nr * 0.46, COL.wall, xa); }
+      by(-20, 31, -yq - 6, yq + 6, zF - 2, zF + 34, COL.post, xa);
+      if (hi) {
+        by(-320, -24, -hw + 12, hw - 12, zF + 58, zF + 90, COL.post, xa);
+        const ck = blob([[-320, zF + 90, 0], [-320, zF + 58, 0], [-26, zF - 300, 0], [8, zF - 300, 0], [PW + 45, zF + 2, 0], [PW - 10, zF + 90, 0]]);
+        pair(s => plate(ck, s * (hw - 6), 8, COL.post, 0, T, xa));
+        shaft(T([2, zF + 72]), -(hw - 130), hw - 130, 24, COL.post, 1, 16);
+      }
+      // ฝาท้าย: กรอบ แผ่นฝา ลอนนอน · คอกสูง = ตะแกรงเหนือฝาท้าย แขวนจากหัวเสาท้าย
+      const yt = hw - PT + 22, zb2 = FT - 2, zt2 = FT + th - 2, x0t = H.L - 6, ph2 = zt2 - 50 - (zb2 + 36);
+      by(x0t, x0t + 48, -yt, yt, zt2 - 50, zt2, COL.wall, xa); by(x0t, x0t + 48, -yt, yt, zb2, zb2 + 36, COL.wall, xa);
+      pair(s => by(x0t, x0t + 48, s * yt, s * (yt - 25), zb2 + 36, zt2 - 50, COL.wall, xa));
+      by(x0t + 10, x0t + 32, -yt + 25, yt - 25, zb2 + 36, zt2 - 50, COL.wall, xa);
+      [[0.12, 0.3], [0.44, 0.62], [0.76, 0.92]].forEach(([f0, f1]) => by(x0t + 32, x0t + 45, -yt + 25, yt - 25, zb2 + 36 + ph2 * f0, zb2 + 36 + ph2 * f1, COL.wall, xa));
+      if (hi && zR - (zt2 + 20) > 90) {
+        const z0 = zt2 + 20, zm = (z0 + zR) / 2;
+        [z0, zm - 15, zR - 30].forEach(z => by(x0t + 8, x0t + 44, -yt, yt, z, z + 30, COL.wall, xa));
+        [-yt, -15, yt - 40].forEach((y, i) => by(x0t + 8, x0t + 44, y, y + (i === 1 ? 30 : 40), z0 + 30, zR - 30, COL.wall, xa));
+        by(x0t + 24, x0t + 28, -yt + 40, yt - 40, z0 + 30, zR - 30, COL.mesh, ma);
+      }
       ps.C = C;
       return ps;
     }
@@ -607,9 +695,10 @@ const FEA = (() => {
       const cy = Math.cos(vs.yaw), sy = Math.sin(vs.yaw), ce = Math.cos(vs.el), se = Math.sin(vs.el);
       const raw = p => { const xr = p[0] * cy - p[1] * sy, yr = p[0] * sy + p[1] * cy; return [xr, -(yr * se + p[2] * ce), yr * ce - p[2] * se]; };
       if (!vs.fit || vs.fit.k !== w + "x" + h) {              // จัดภาพให้พอดี: กรอบของทั้งการเคลื่อนที่ (วางราบถึงยกสุด) ในมุมมองนี้
-        const top = FT + Math.max(sh, fh, th), pts = [];
-        [0, DMAX / 2, DMAX].forEach(d => [[0, zr0], [H.L, zr0], [0, top], [H.L, top]].forEach(c => { const r = rot(c, d); [-1, 1].forEach(sd => pts.push(raw([r[0], sd * H.W / 2, r[1]]))); }));
-        [Math.min(0, H.base[0] - 200), H.hinge[0] + 90].forEach(x => [-1, 1].forEach(sd => pts.push(raw([x, sd * H.W / 2, zs0]))));
+        const hi = hiOn(), top = FT + (hi ? Math.max(2 * sh, H.front_h > 0 ? H.front_h : 0) + 96 : Math.max(sh, fh, th) + 40), xf = hi ? -325 : -25, pts = [];
+        [0, DMAX / 2, DMAX].forEach(d => [[xf, zr0], [H.L + 45, zr0], [xf, top], [H.L + 45, top]].forEach(c => { const r = rot(c, d); [-1, 1].forEach(sd => pts.push(raw([r[0], sd * H.W / 2, r[1]]))); }));
+        const zlo = Math.min(zs0, H.base[1] - 45, P[0][2] - 45);
+        [sx0, sx1].forEach(x => [-1, 1].forEach(sd => pts.push(raw([x, sd * H.W / 2, zlo]))));
         const us = pts.map(v => v[0]), vv = pts.map(v => v[1]), u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vv), v1 = Math.max(...vv);
         vs.fit = { k: w + "x" + h, u: (u0 + u1) / 2, v: (v0 + v1) / 2, sc: Math.min(w / ((u1 - u0) * 1.08 || 1), h / ((v1 - v0) * 1.1 || 1)) };
       }
@@ -682,8 +771,10 @@ const FEA = (() => {
       if (ov) { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); }
       if (g && (!lb || lb.checked)) {                         // ชื่อสลัก: จุดกับป้าย ที่ตำแหน่งสลักบนระนาบกลางของชุดยก
         g.font = "12px sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
-        [[ps.C, "หูยก", -1], [ps.A, "หัวเข่า", 1], [ps.B, "ปลายก้านกระบอก", -1], [H.base, "จุดหมุนบนเฟรมล่าง", 1], [H.hinge, "บานพับท้าย", 1]].forEach(([p, t, up]) => {
-          const v = V.pr([p[0], ym, p[1]]), tx = v[0] + 9, ty = v[1] + up * 15;
+        const lf = (ps.B[0] < ps.C[0]) === (V.pr([1, 0, 0])[0] > V.pr([0, 0, 0])[0]);          // ปลายก้านอยู่ซ้ายของหูยกบนจอ = ป้ายปลายก้านชิดซ้ายของจุด (ไม่ทับป้ายหูยก)
+        [[ps.C, "หูยก", -1, lf ? 1 : -1], [ps.A, "หัวเข่า", 1, 1], [ps.B, "ปลายก้านกระบอก", -1, lf ? -1 : 1], [H.base, "จุดหมุนบนเฟรมล่าง", 1, 1], [H.hinge, "บานพับท้าย", 1, 1]].forEach(([p, t, up, sd]) => {
+          const v = V.pr([p[0], ym, p[1]]), tx = v[0] + sd * 9, ty = v[1] + up * 15;
+          g.textAlign = sd < 0 ? "right" : "left";
           g.fillStyle = dark ? "#fff" : "#10161d"; g.beginPath(); g.arc(v[0], v[1], 3, 0, TAU); g.fill();
           g.strokeStyle = dark ? "rgba(16,22,29,.85)" : "rgba(255,255,255,.88)"; g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
         });
@@ -728,7 +819,7 @@ const FEA = (() => {
     const sl = q("[data-hs-deg]");
     if (sl) { sl.min = 0; sl.max = DMAX; sl.step = 0.1; sl.value = 0; sl.oninput = () => { play(false); const v = Number(sl.value); vs.deg = v > DMAX - 0.1 ? DMAX : v; draw(); }; }   // ขั้นสุดท้ายของแถบ = มุมยกสุดพอดี
     const pb = q("[data-hs-play]"); if (pb) pb.onclick = () => play(!vs.play);
-    ["[data-hs-lab]", "[data-hs-xray]"].forEach(s => { const el = q(s); if (el) el.onchange = () => { if (!vs.play) draw(); }; });
+    ["[data-hs-lab]", "[data-hs-xray]", "[data-hs-rack]"].forEach(s => { const el = q(s); if (el) el.onchange = () => { if (s === "[data-hs-rack]") vs.fit = null; if (!vs.play) draw(); }; });
     const VIEW = { side: [0, 0.02], iso: [0.62, 0.16], front: [1.22, 0.1], under: [0.5, -0.3] };   // หน้า = มองจากหัวรถ เห็นใต้ท้องกระบะตอนยก
     host.querySelectorAll("[data-hs-view]").forEach(b => { b.onclick = () => { [vs.yaw, vs.el] = VIEW[b.dataset.hsView]; vs.zoom = 1; vs.px = vs.py = 0; vs.fit = null; draw(); }; });
     // ลาก = หมุนมุมมอง · Shift+ลาก หรือปุ่มขวา/ปุ่มกลางลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี
@@ -791,6 +882,7 @@ const FEA = (() => {
           <span class="seg">${[["side", "ข้าง"], ["iso", "เฉียง"], ["front", "หน้า"], ["under", "ใต้ท้อง"]].map(([k, l]) => `<button data-hs-view="${k}">${l}</button>`).join("")}</span>
           <label class="chk"><input type="checkbox" data-hs-lab checked> ชื่อสลัก</label>
           <label class="chk" title="ทำพื้นและฝากระบะให้โปร่ง เพื่อมองเห็นชุดยกจากด้านบน"><input type="checkbox" data-hs-xray> กระบะโปร่ง</label>
+          <label class="chk" title="วาดคอกตะแกรงเหนือฝาข้าง-ฝาท้าย เสามุมสูง และแผงหน้าสูงพร้อมบังแค็บ (สัดส่วนทั่วไป ไม่ได้มาจากค่าที่กรอก) — เอาออก = วาดเฉพาะฝาตามความสูงที่กรอก"><input type="checkbox" data-hs-rack checked> คอกสูง</label>
         </div>
         <div class="hs-out">
           <div><small>มุมยกของกระบะ</small><b data-hs-o="deg">—</b></div>
@@ -801,7 +893,8 @@ const FEA = (() => {
         <p class="hs-max"><b>มุมยกสุดในภาพ ${n1(H.end_deg)}°:</b> ${end} <span class="hs-end" data-hs-end hidden>ถึงมุมยกสุดแล้ว</span></p>
         ${(r.hoist_warn || []).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
         <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
-          ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา ตำแหน่งคานขวาง ขนาดคาน ขนาดลูกสูบ) ตรงตามค่าที่กรอก ส่วนที่ไม่ได้กรอก (รูปแผ่นแขน แขนล่าง หูยึด เฟรมล่าง ก้านและฝาของกระบอก) วาดตามสัดส่วนทั่วไป ไม่ใช่รูปจริง
+          ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา คานขวางใต้พื้นรายตัว กระดูกพื้นตามยาว คานยาว คานขอบ ช่วงเฟรมล่าง ขนาดลูกสูบ) ตรงตามค่าที่กรอก
+          ส่วนที่ไม่ได้กรอกวาดตามสัดส่วนทั่วไปของชุดยกกรรไกรและกระบะดั้มพ์ฝาเปิดข้าง ไม่ใช่รูปจริงของงานนี้: รูปและความหนาของแผ่นแขน ปีกพับ ท่อค้ำ แขนล่าง หูยึด ระยะตามขวางของชุดยกและเฟรมล่าง ก้านและฝาของกระบอก เสามุม ลอนฝา บานพับฝา และ "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ — เอาเครื่องหมายออกได้ถ้างานนี้ไม่มี)
           · โปรแกรม<b>ไม่ได้ตรวจการชนกัน</b>ของชิ้นส่วนระหว่างยก และไม่ได้คิดแรงในชุดยกระหว่างยก (คิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
       </div>`;
     d.hidden = false;

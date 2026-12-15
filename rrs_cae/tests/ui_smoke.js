@@ -180,6 +180,15 @@ const [url, out, channel] = process.argv.slice(2);
     return { deg: num('deg'), len: num('len'), max: +sl.max, ink: n, mode: d._sim.mode, end: !d.querySelector('[data-hs-end]').hidden, play: d.querySelector('[data-hs-play]').textContent }; }, v);
   const hs0 = await hsAt(0), hs1 = await hsAt('max');
   await p.screenshot({ path: `${out}/8_dump_sim.png` });
+  // รุ่น 2.44: ตัวเลือก "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ) — เอาออกแล้วภาพยังวาดได้ และส่วนที่วาดลดลง
+  const hsRack = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), c = d.querySelector('[data-hs-rack]');
+    if (!c) return null;
+    d._sim.set(0); const on = d._sim.ink(); c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); const off = d._sim.ink();
+    c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true }));
+    const h = FEA.st.res.hoist;
+    return { on, off, was: true, cross: Array.isArray(h.cross) ? h.cross.length : -1, edge: !!h.edge }; });
+  ok('ภาพจำลองการยกดั้มพ์: มีตัวเลือก "คอกสูง" — เอาออกแล้วภาพยังวาดขึ้น และผลวิเคราะห์ส่งโครงใต้พื้นรายตัวให้ภาพ',
+    !!hsRack && hsRack.on > 500 && hsRack.off > 500 && hsRack.cross > 0 && hsRack.edge, hsRack);
   const hsH = await p.evaluate(() => { const h = FEA.st.res.hoist; return { end: h.end_deg, by: h.by, n: h.poses.length, flat: h.flat, last: h.poses[h.poses.length - 1] }; });
   ok('ภาพจำลองการยกดั้มพ์: เปิดได้ มีภาพบนผืนวาด และตารางท่าของชุดยกมาจากผลวิเคราะห์',
     hs0.ink > 500 && hs1.ink > 500 && hsH.n > 10 && hsH.by === 'linkage' && Math.abs(hsH.last[0] - hsH.end) < 0.01 && Math.abs(hs0.max - hsH.end) < 0.01, { hs0, hsH: { end: hsH.end, by: hsH.by, n: hsH.n } });

@@ -284,8 +284,34 @@ def hoist_sim(s: dict) -> dict | None:
         cross_x = [round(float(v), 1) for v in _cross_positions(s)]
     except Exception:
         cross_x = []
+    def hb(v):                                             # [สูง, กว้าง] ของหน้าตัด (อ่านไม่ได้ = None)
+        try:
+            p = sx.parse(v)
+            return [round(float(p.h), 1), round(float(p.b), 1)]
+        except Exception:
+            return None
+
+    def fnum(v, d=None):
+        try:
+            return round(float(v), 1)
+        except (TypeError, ValueError):
+            return d
+
+    # รุ่น 2.44: โครงใต้พื้นรายตัวสำหรับภาพ — คานขวาง (ชุดหลัก + ตัวเพิ่ม พร้อมช่วง) กระดูกพื้นตามยาว คานขอบ ช่วงเฟรมล่าง คานรับหูยก
+    cr = s.get("cross") or {}
+    cross = [{"x": x, "span": "in" if cr.get("between_rails") else "full", "hb": hb(cr.get("sec"))} for x in cross_x]
+    for it in cross_more(s):
+        if fnum(it.get("x")) is not None:
+            cross.append({"x": fnum(it.get("x")), "span": it.get("span") or "full", "hb": hb(it.get("sec"))})
+    ribs = [{"y": fnum(it.get("y"), 0.0), "x0": fnum(it.get("x0"), 0.0), "x1": fnum(it.get("x1"), float(s["L"])), "hb": hb(it.get("sec"))}
+            for it in floor_ribs(s)]
+    eg, sub = s.get("edge") or {}, s.get("sub") if isinstance(s.get("sub"), dict) else {}
+    frame = {"cross": sorted(cross, key=lambda c: c["x"]), "ribs": ribs,
+             "edge": {"front": hb(eg.get("front") or eg.get("sec")), "rear": hb(eg.get("rear") or eg.get("sec")), "side": hb(eg.get("sec"))},
+             "sub_x0": fnum(sub.get("x0")), "sub_x1": fnum(sub.get("x1")), "lug_beam": hb(lift.get("cyl_sec")),
+             "side_top": hb((s.get("sides") or {}).get("top")), "has_front": bool(s.get("front"))}
     rl = s.get("rails") or {}
-    look = {"cross_x": cross_x, "cross_h": dim("cross", "sec", "h"), "rail_h": dim("rails", "sec", "h"), "rail_b": dim("rails", "sec", "b"),
+    look = {**frame, "cross_x": cross_x, "cross_h": dim("cross", "sec", "h"), "rail_h": dim("rails", "sec", "h"), "rail_b": dim("rails", "sec", "b"),
             "stacked": bool(rl.get("stacked", True)), "rail_x0": num(rl.get("x0")), "rail_x1": num(rl.get("x1")),
             "front_h": num((s.get("front") or {}).get("h")), "tail_h": num((s.get("tail") or {}).get("h")),
             "post_pitch": num((s.get("sides") or {}).get("post_pitch"))}

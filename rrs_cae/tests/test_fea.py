@@ -3878,6 +3878,36 @@ ok("ผลวิเคราะห์: มีตารางท่า (hoist) �
    and "poses" in _json.loads(_json.dumps(_u1["hoist"]))
    and "hoist" not in body.analyze({"kind": "dump", "mesh": 150, "payload_kg": 600}, detail=False))
 
+# ------------------------------------------------------------------ รุ่น 2.44: โครงใต้พื้นรายตัวสำหรับภาพจำลองการยก
+print("\n[2.44] ภาพจำลองการยกดั้มพ์: โครงใต้พื้นรายตัว (คานขวางตามช่วง กระดูกพื้น คานขอบ ช่วงเฟรมล่าง คานรับหูยก)")
+_wq = body.normalize({"kind": "dump", "rails": {"stacked": False},
+                      "cross": {"sec": "channel 100x50x4", "x": [1000, 1700], "between_rails": True,
+                                "more": [{"x": 500, "sec": "channel 85x35x2.5", "span": "out"}, {"x": 2000, "sec": "channel 85x35x2.5", "span": "out"}]},
+                      "ribs": [{"sec": "channel 100x50x5", "y": 220, "x0": 0, "x1": 1000}, {"sec": "hat 32.5x45.5x2.5@180", "y": 0, "x0": 1000}],
+                      "sub": {"x0": 0, "x1": 2300}, "lift": {**_vl, "cyl_y": [-220, 220], "cyl_sec": None}})
+_wn = body.hoist_sim(_wq)
+_wc = {c_["x"]: c_ for c_ in _wn["cross"]}
+ok("โครงใต้พื้นในภาพ: คานขวางชุดหลักและตัวเพิ่มมาครบ เรียงตามตำแหน่ง พร้อมช่วง (ระหว่างคานยาว / ยื่นนอกคานยาว) และขนาดหน้าตัดของแต่ละตัว",
+   [c_["x"] for c_ in _wn["cross"]] == [500.0, 1000.0, 1700.0, 2000.0] and _wc[1000.0]["span"] == "in" and _wc[500.0]["span"] == "out"
+   and _wc[1000.0]["hb"] == [100.0, 50.0] and _wc[2000.0]["hb"] == [85.0, 35.0] and _wn["cross_x"] == [1000.0, 1700.0],
+   str(_wn["cross"])[:300])
+ok("โครงใต้พื้นในภาพ: กระดูกพื้นตามยาว (ระยะจากกึ่งกลาง ช่วง x ขนาดหน้าตัด) คานขอบ ช่วงเฟรมล่าง และฝาบน มาจากค่าแบบ · ไม่มีคานรับหูยก = ว่าง",
+   len(_wn["ribs"]) == 2 and _wn["ribs"][0] == {"y": 220.0, "x0": 0.0, "x1": 1000.0, "hb": [100.0, 50.0]}
+   and _wn["ribs"][1]["y"] == 0.0 and abs(_wn["ribs"][1]["x1"] - _wq["L"]) < 0.06 and _wn["ribs"][1]["hb"] == [32.5, 45.5]
+   and _wn["sub_x0"] == 0.0 and _wn["sub_x1"] == 2300.0 and _wn["lug_beam"] is None and _wn["ys"] == [-220.0, 220.0]
+   and all(isinstance(_wn["edge"][k_], list) and len(_wn["edge"][k_]) == 2 for k_ in ("front", "rear", "side")) and isinstance(_wn["side_top"], list),
+   str({k_: _wn[k_] for k_ in ("ribs", "edge", "sub_x0", "sub_x1", "lug_beam", "side_top")})[:300])
+_wb = body.hoist_sim(body.normalize({"kind": "dump", "lift": {**_vl, "cyl_sec": "box 100x50x3.2"}}))
+ok("โครงใต้พื้นในภาพ: แบบตั้งต้น — คานขวางเต็มความกว้าง ไม่มีกระดูกพื้น ไม่ได้กำหนดช่วงเฟรมล่าง · คานรับหูยกมีเฉพาะเมื่อกรอกหน้าตัด",
+   len(_vn["cross"]) == len(_vn["cross_x"]) and all(c_["span"] == "full" and c_["hb"] == [60.0, 60.0] for c_ in _vn["cross"])
+   and _vn["ribs"] == [] and _vn["sub_x0"] is None and _vn["sub_x1"] is None and _vn["has_front"] is True
+   and (_vn["lug_beam"] is None) == (not _vq["lift"].get("cyl_sec")) and _wb["lug_beam"] == [100.0, 50.0],
+   str({k_: _vn[k_] for k_ in ("ribs", "sub_x0", "lug_beam", "has_front")}))
+ok("โครงใต้พื้นในภาพ: ค่าแบบที่ไม่ครบ (ไม่มีหมวดคานขวาง/คานขอบ/กระดูกพื้น) = รายการว่างและค่าว่าง ไม่ล้ม และส่งเป็น JSON ได้",
+   _v1["cross"] == [] and _v1["ribs"] == [] and _v1["edge"] == {"front": None, "rear": None, "side": None} and _v1["lug_beam"] is None
+   and _v1["has_front"] is False and "cross" in _json.loads(_json.dumps(_wn)),
+   str({k_: _v1[k_] for k_ in ("cross", "ribs", "edge", "lug_beam", "has_front")}))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)
