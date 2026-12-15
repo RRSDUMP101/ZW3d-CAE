@@ -3994,6 +3994,62 @@ _xhtml = _rp46.html({**_xa0, "pending": []}, {"rev": 1, "latest": 1, "report_no"
 ok("รายงาน: บอกขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ และช่องที่ยังเป็นค่าตั้งต้นของโปรแกรม",
    "ขนาดที่ใช้: สลัก Ø40" in _xhtml and "ยังเป็นค่าตั้งต้นของโปรแกรม" in _xhtml and "ไม่ได้ตรวจรอยเชื่อม" in _xhtml)
 
+# ---- รุ่น 2.47: นำเข้าแบบอ่านขนาดชิ้นส่วนของชุดยก · เพลาหัวเข่ายาวพาดข้ามแนวกระบอก = ขีดของชุดแขนเมื่อกระบอกแตะเพลา
+print("\n[2.47] ชุดยกแบบกรรไกร: ขนาดชิ้นส่วนจากแบบที่นำเข้า และมุมที่กระบอกแตะเพลาหัวเข่า")
+_yi = recognize.recognize(step.read(stepgen.dump_body({"lugs": True, "scissor": True, "bore": 100}, names=False), faces=True), "dump")
+_yp = _yi["spec"]["lift"].get("parts") or {}
+ok("นำเข้าแบบ: อ่านขนาดชิ้นส่วนของชุดยกจากรูปชิ้น (Ø สลักจากรู · ความหนาและขอบแผ่นแขน · แขนล่าง · หูยก · Ø นอกเสื้อกระบอก · ความกว้าง · เพลาหัวเข่ายาวพาดข้าม)",
+   abs(_yp.get("pin_d", 0) - 42) <= 1 and abs(_yp.get("pin_rod_d", 0) - 52) <= 1 and abs(_yp.get("plate_t", 0) - 10) < 0.2 and _yp.get("plate_n") == 2
+   and abs(_yp.get("plate_e", 0) - 35) <= 1 and _yp.get("arm_sec") == "flat 40x10" and _yp.get("arm_n") == 2 and abs(_yp.get("lug_t", 0) - 12) < 0.2
+   and abs(_yp.get("lug_w", 0) - 120) <= 1 and _yp.get("lug_n") == 2 and abs(_yp.get("cyl_od", 0) - 115) <= 1 and 300 < _yp.get("width", 0) < 400
+   and _yp.get("knee_through") == "yes", str(_yp))
+_ya = [a_ for a_ in _yi["spec"].get("assumed") or [] if "lift.parts.pin_d" in a_.get("p", [])]
+ok("นำเข้าแบบ: ขนาดชิ้นส่วนของชุดยกถูกบันทึกว่าอ่านจากแบบ (ให้ตรวจกับของจริง) และบอกว่าวัสดุยังต้องกรอกเอง",
+   len(_ya) == 1 and "อ่านจากรูปชิ้นในแบบ" in _ya[0]["t"] and "วัสดุสลัก" in _ya[0]["t"] and "ตรวจกับของจริง" in _ya[0]["t"], str(_ya)[:200])
+_yn = body.normalize(copy.deepcopy(_yi["spec"]))
+ok("นำเข้าแบบ: ขนาดที่อ่านได้ผ่านการตรวจค่าแบบ และช่องที่ต้องกรอกเพิ่มเหลือเฉพาะวัสดุ",
+   body.hoist_parts(_yn["lift"])[1] == ["pin_mat", "mat"], str(body.hoist_parts(_yn["lift"])[1]))
+ok("นำเข้าแบบ: ไม่มีกลไกชุดยกแบบกรรไกรในแบบ = ไม่ใส่ขนาดชิ้นส่วน",
+   "parts" not in recognize.recognize(step.read(stepgen.dump_body({"lugs": True}, names=False), faces=True), "dump")["spec"]["lift"])
+_yl0 = {**_vl, "cyl_max": 2000}
+_yt0 = body.hoist_travel(_yl0, table=True)
+_yt1 = body.hoist_travel({**_yl0, "parts": {"knee_through": "yes"}}, table=True)
+_yt2 = body.hoist_travel({**_yl0, "parts": {"knee_through": "no"}})
+_yD = (_vl["mech"]["base_x"], -_vl["mech"]["base_d"])
+def _ygap(row_):
+    (ax_, az_), (bx_, bz_) = row_[1], row_[2]
+    ex_, ez_ = bx_ - _yD[0], bz_ - _yD[1]
+    l2_ = ex_ * ex_ + ez_ * ez_
+    u_ = min(1.0, max(0.0, ((ax_ - _yD[0]) * ex_ + (az_ - _yD[1]) * ez_) / l2_))
+    return math.hypot(ax_ - _yD[0] - u_ * ex_, az_ - _yD[1] - u_ * ez_), u_ * math.sqrt(l2_)
+_yg, _yu = _ygap(_yt1["tab"][-1])
+_yr = (115 / 2 if _yu < 0.8 * 602 else 0.26 * 115) + 20
+ok("ช่วงยก: เพลาหัวเข่ายาวพาดข้ามแนวกระบอก → ชุดแขนถึงขีดเมื่อกระบอกแตะเพลา ก่อนถึงขีดเดิม · ท่าสุดท้ายกระบอกยังไม่ทับเพลา ห่างไม่เกิน 3 มม.",
+   _yt1["lim_by"] == "contact" and _yt0["lim_by"] in ("dead", "straight") and _yt1["lim_deg"] < _yt0["lim_deg"] - 0.5
+   and 0 <= _yg - _yr < 3.0 and _yt1["by"] == "linkage" and any("แตะเพลาหัวเข่า" in w_ for w_ in _yt1["warn"]),
+   f"{_yt1['lim_deg']:.2f} / {_yt0['lim_deg']:.2f} gap {_yg - _yr:.2f}")
+ok("ช่วงยก: ระบุว่าไม่ใช่เพลายาว หรือไม่ระบุ = ขีดของชุดแขนเหมือนเดิม",
+   abs(_yt2["lim_deg"] - _yt0["lim_deg"]) < 1e-9 and _yt2["lim_by"] == _yt0["lim_by"])
+_yq = copy.deepcopy(_wq)
+_yq["lift"] = {**_yq["lift"], "cyl_max": 2000, "parts": {"knee_through": "yes"}}
+_yc1 = body.hoist_clash(body.normalize(_yq))
+_yq["lift"]["parts"] = {"knee_through": "no"}
+_yc2 = body.hoist_clash(body.normalize(_yq))
+_yq["lift"].pop("parts")
+_yc0 = body.hoist_clash(body.normalize(_yq))
+_ykn = lambda c_: [h_ for h_ in c_["hits"] + c_["near"] if "เพลาหัวเข่า" in h_["b"]]
+ok("ตรวจการชน: เพลายาว = ภาพหยุดก่อนกระบอกทับเพลา (เหลือแค่ชิด) · ไม่ใช่เพลายาว = ไม่เทียบกับเพลาหัวเข่า · ไม่ระบุ = เทียบเผื่อไว้และบอกว่าเป็นเงื่อนไข",
+   _ykn(_yc1) and all(h_["deg0"] is None and h_["b"] == "เพลาหัวเข่า" for h_ in _ykn(_yc1)) and not _ykn(_yc2)
+   and any(h_["deg0"] is not None and "ถ้าเป็นเพลายาว" in h_["b"] for h_ in _ykn(_yc0)), str([(h_["b"], h_["gap"]) for h_ in _ykn(_yc1) + _ykn(_yc0)]))
+_ysim = body.hoist_sim(body.normalize({"kind": "dump", "lift": {**_yl0, "parts": {"knee_through": "yes"}}}))
+_ybad = ""
+try:
+    body.normalize({"kind": "dump", "lift": {**_vl, "parts": {"knee_through": "maybe"}}})
+except ValueError as ex_:
+    _ybad = str(ex_)
+ok("ภาพจำลอง: ตารางท่าบอกว่าเพลาหัวเข่าเป็นเพลายาว และจบที่มุมที่กระบอกแตะเพลา · ค่าที่ไม่ใช่ yes/no ถูกแจ้ง",
+   _ysim["knee_through"] == "yes" and _ysim["lim_by"] == "contact" and abs(_ysim["end_deg"] - _yt1["lim_deg"]) < 0.06 and "yes หรือ no" in _ybad, _ybad)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

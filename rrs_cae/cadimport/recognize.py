@@ -1701,7 +1701,7 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                     continue
                 for c, dia in _holes(s["raw"], ax_y):
                     if 18 <= dia <= 90 and rx0 - 200 < xm_of(c) < lf["hinge_x"] - 200:
-                        hol.append((xm_of(c), zm_of(c), s))
+                        hol.append((xm_of(c), zm_of(c), s, float(dia)))
             arms = [s for s in solids if any(q[2] is s and near_(q, (xc_, top_z)) for q in hol) and s["x"][1] - s["x"][0] > 320]
             cand = []                                # ตำแหน่งรูอื่นบนแขนบน ที่มีในแขนอย่างน้อยสองแผ่น
             for q in hol:
@@ -1764,6 +1764,64 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                                 tube = tb
                         if tube and tube[1]:
                             lf["bore"] = tube[1]
+                        # รุ่น 2.47: ขนาดชิ้นส่วนของชุดยก (lift.parts) จากรูปชิ้นในแบบ — ใช้ตรวจกำลังและการชนระหว่างยก
+                        # อ่านได้เท่าไรใส่เท่านั้น (ที่อ่านไม่ได้ปล่อยเป็นค่าตั้งต้น) · วัสดุไม่มีในแบบ ต้องกรอกเอง
+                        pt_: dict = {}
+                        at_ = lambda v: [q for q in hol if near_(q, v)]
+                        dl = [q[3] for v in ((xc_, top_z), A_, D_) for q in at_(v)]
+                        if dl:
+                            pt_["pin_d"] = float(round(min(dl)))
+                        dr = [q[3] for q in at_(B_)]
+                        if dr and pt_.get("pin_d") and min(dr) <= 1.6 * pt_["pin_d"]:
+                            pt_["pin_rod_d"] = float(round(min(dr)))
+                        side_t = {}
+                        for s in arms:
+                            if s.get("t"):
+                                side_t[yc(s) >= 0] = side_t.get(yc(s) >= 0, 0.0) + float(s["t"])
+                        if side_t:
+                            pt_["plate_t"] = round(min(side_t.values()), 1)
+                            pt_["plate_n"] = len(side_t)
+                        ed = [min(v[0] - s["x"][0], s["x"][1] - v[0], v[1] - s["z"][0], s["z"][1] - v[1])
+                              for s in arms for v in ((xc_, top_z), A_, B_) if any(q[2] is s for q in at_(v))]
+                        ed = [e_ for e_ in ed if e_ > 0.3 * (pt_.get("pin_d") or 20)]
+                        if ed:
+                            pt_["plate_e"] = float(round(min(ed)))
+                        yp_ = max((max(abs(s["y"][0]), abs(s["y"][1])) for s in arms), default=0.0)
+                        la_ = math.hypot(A_[0] - D_[0], A_[1] - D_[1])
+                        ta_ = math.atan2(abs(A_[1] - D_[1]), abs(A_[0] - D_[0]))
+                        low = [s for s in solids if s["role"] in ("sub", "other") and s.get("t") and not any(s is a_ for a_ in arms)
+                               and abs(yc(s)) >= yp_ - 30 and s["y"][1] - s["y"][0] <= 90
+                               and s["x"][1] - s["x"][0] >= 0.55 * la_ and s["x"][0] <= min(A_[0], D_[0]) + 0.3 * la_
+                               and s["x"][1] >= max(A_[0], D_[0]) - 0.3 * la_ and s["x"][1] - s["x"][0] <= 1.2 * la_
+                               and s["z"][1] <= max(A_[1], D_[1]) + 60 and s["z"][0] >= min(A_[1], D_[1]) - 60]
+                        if low:
+                            s = max(low, key=lambda q: q["x"][1] - q["x"][0])
+                            dxs, dzs, dys = s["x"][1] - s["x"][0], s["z"][1] - s["z"][0], s["y"][1] - s["y"][0]
+                            # ความลึกของหน้าตัด: กรอบของชิ้นที่เอียง = h·cos + ยาว·sin (เอียงไม่ถึง 3° ใช้ความสูงของกรอบตรง ๆ)
+                            hh = dzs if ta_ < math.radians(3) else max(float(s["t"]), (dzs - dxs * math.tan(ta_)) * math.cos(ta_))
+                            pt_["arm_sec"] = (f"flat {hh:.0f}x{float(s['t']):g}" if dys <= 1.5 * float(s["t"]) + 0.5
+                                              else f"box {hh:.0f}x{dys:.0f}x{float(s['t']):g}")
+                            pt_["arm_n"] = max(1, len({yc(q) >= 0 for q in low}))
+                            yp_ = max(yp_, max(max(abs(q["y"][0]), abs(q["y"][1])) for q in low))
+                        lugs_ = [q[2] for q in at_((xc_, top_z)) if not any(q[2] is a_ for a_ in arms) and q[2].get("t")
+                                 and q[2]["x"][1] - q[2]["x"][0] <= 320 and q[2]["z"][1] > top_z]
+                        if lugs_ and pt_.get("pin_d"):
+                            s = max(lugs_, key=lambda q: q["x"][1] - q["x"][0])
+                            wl = s["x"][1] - s["x"][0]
+                            if wl > pt_["pin_d"] + 5:
+                                pt_["lug_t"], pt_["lug_w"] = round(float(s["t"]), 1), float(round(wl))
+                                pt_["lug_n"] = max(1, len({yc(q) >= 0 for q in lugs_}))
+                        if tube and tube[0]:
+                            pt_["cyl_od"] = float(round(tube[0]))
+                        if yp_ > 30:
+                            pt_["width"] = float(round(2 * yp_))
+                        rp_ = (pt_.get("pin_d") or 40) / 2
+                        if any(s["role"] in ("sub", "other") and s["y"][0] < -30 and s["y"][1] > 30
+                               and abs((s["x"][0] + s["x"][1]) / 2 - A_[0]) <= 12 and abs((s["z"][0] + s["z"][1]) / 2 - A_[1]) <= 12
+                               and s["x"][1] - s["x"][0] <= 4 * rp_ + 20 and s["z"][1] - s["z"][0] <= 4 * rp_ + 20 for s in solids):
+                            pt_["knee_through"] = "yes"
+                        if pt_:
+                            lf["parts"] = pt_
                         mech_note = (f'กลไกชุดยกอ่านจากรูสลักในแบบ (ห่างจากหน้า / ต่ำกว่าท้องพื้น มม.): จุดหมุนบนเฟรมล่าง '
                                      f'{mc["base_x"]:,}/{mc["base_d"]:g} (โคนกระบอกและโคนแขนล่าง) · หัวเข่า {mc["knee_x"]:,}/{mc["knee_d"]:g} '
                                      f'· ปลายก้านกระบอก {mc["rod_x"]:,}/{mc["rod_d"]:g} · หูยก {lf["cyl_x"]:,}/{mc["top_d"]:g} '
@@ -1787,6 +1845,15 @@ def recognize(model: dict, kind: str | None = None, flip: bool = False, base: di
                        + (f'ขนาดลูกสูบ Ø{lf["bore"]:g} มม. อ่านจาก Ø ในของเสื้อกระบอกในแบบ (ตรวจกับป้ายกระบอก) · ความดันใช้งานยังไม่ได้กรอก'
                           if lf.get("bore") else "ขนาดลูกสูบและความดันใช้งานยังไม่ได้กรอก"),
                        *(f"lift.mech.{k}" for k in lf["mech"]), *(("lift.bore",) if lf.get("bore") else ()))
+                if lf.get("parts"):
+                    from ..fea.body import HOIST_PART_LABEL as _hpl, HOIST_PART_NEED as _hpn
+                    pp = lf["parts"]
+                    miss_ = [_hpl[k] for k in _hpn if k not in pp]
+                    assume("ขนาดชิ้นส่วนของชุดยกอ่านจากรูปชิ้นในแบบ: "
+                           + " · ".join(f"{_hpl[k].split(' (yes')[0]} {'ใช่' if pp[k] == 'yes' else (f'{pp[k]:g}' if isinstance(pp[k], float) else pp[k])}" for k in pp)
+                           + " — Ø สลักอ่านจากรูที่เล็กที่สุดตรงจุดนั้น ความหนาแผ่นแขนบนรวมแผ่นประกบที่ซ้อนกันข้างเดียวกัน ตรวจกับของจริง"
+                           + (" · ยังต้องกรอกเอง (ไม่มีในแบบ): " + " / ".join(miss_) if miss_ else ""),
+                           *(f"lift.parts.{k}" for k in pp))
         else:
             assume(f'ชุดยกดั้มพ์: {"" if got_h else f"""บานพับที่ {lf["hinge_x"]:,} """}หัวกระบอกที่ {lf["cyl_x"]:,} มม. คานรับหัวกระบอก {lf.get("cyl_sec") or "ไม่มี"} '
                    f'กระบอกรับได้ {lf.get("cyl_cap_kg", 0):,.0f} กก. เป็นค่าตั้งต้น ไม่ได้อ่านจากแบบ',

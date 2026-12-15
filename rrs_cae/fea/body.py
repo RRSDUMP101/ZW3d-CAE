@@ -160,6 +160,20 @@ def hoist_travel(lift: dict, table: bool = False) -> dict | None:
         B = (C[0] + math.cos(r) * bx - math.sin(r) * bz, C[1] + math.sin(r) * bx + math.cos(r) * bz)
         return A, math.hypot(B[0] - D[0], B[1] - D[1]), B
 
+    # รุ่น 2.47: เพลาหัวเข่าเป็นเพลายาวพาดข้ามแนวกระบอก (lift.parts.knee_through = yes) → ก้าน/เสื้อกระบอกแตะเพลา = ขีดของชุดแขน
+    # (แกนกระบอกวิ่งเข้าหาหัวเข่าเมื่อใกล้จุดที่กระบอกดันแล้วไม่ยกขึ้นอีก จึงแตะเพลาก่อนถึงจุดนั้นเสมอ)
+    pv = hoist_parts(lift)[0]
+    thru = pv.get("knee_through") == "yes"
+    cmin_ = float(lift["cyl_min"]) if lift.get("cyl_min") not in (None, "") else None
+    lb_ = 0.8 * (cmin_ if cmin_ and cmin_ <= hu["cyl_len"] + HOIST_FIT_TOL else hu["cyl_len"])
+
+    def touch(A, B):
+        ex, ez = B[0] - D[0], B[1] - D[1]
+        l2 = ex * ex + ez * ez
+        u = min(1.0, max(0.0, ((A[0] - D[0]) * ex + (A[1] - D[1]) * ez) / l2))
+        dist = math.hypot(A[0] - D[0] - u * ex, A[1] - D[1] - u * ez)
+        return dist - (pv["cyl_od"] / 2.0 if u * math.sqrt(l2) < lb_ else 0.26 * pv["cyl_od"]) - pv["pin_d"] / 2.0 < 0
+
     degs, lens, prev, by = [0.0], [hu["cyl_len"]], A0, None
     tab = [(0.0, A0, B0, hu["cyl_len"])]                  # ท่าของกลไกทุกขั้นมุม (มุม · หัวเข่า · ปลายก้าน · ความยาวกระบอก)
     n = int(round(HOIST_SWEEP / HOIST_STEP))
@@ -170,6 +184,9 @@ def hoist_travel(lift: dict, table: bool = False) -> dict | None:
             break
         if q[1] < lens[-1] - 1e-9:
             by = "dead"
+            break
+        if thru and touch(q[0], q[2]):
+            by = "contact"
             break
         prev = q[0]
         degs.append(i * HOIST_STEP)
@@ -218,7 +235,7 @@ def hoist_travel(lift: dict, table: bool = False) -> dict | None:
         out["tilt"], out["by"] = lim_deg, "linkage"
     if out["tilt"] is not None:
         out["tilt_len"] = at_deg(out["tilt"]) if out["by"] != "linkage" else lim_len
-    lim_txt = ("แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง" if by == "straight" else "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก")
+    lim_txt = ("แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง" if by == "straight" else "กระบอกแตะเพลาหัวเข่าที่พาดข้ามแนวกระบอก" if by == "contact" else "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก")
     if out["by"] == "linkage":
         wk.append("linkage")
         warn.append(f"ชุดแขนถึงขีดที่มุมยก {lim_deg:.0f}° ({lim_txt} · กระบอกยาว {lim_len:,.0f} มม.) "
@@ -320,6 +337,7 @@ def hoist_sim(s: dict) -> dict | None:
             "hinge": [float(lift["hinge_x"]), -float(mc["hinge_d"])], "base": [float(mc["base_x"]), -float(mc["base_d"])],
             "lug": [float(lift["cyl_x"]), -float(mc["top_d"])], "ys": [float(v) for v in lift.get("cyl_y", [0])],
             "cyl_n": max(1, int(float(lift.get("cyl_n") or 1))), "bore": num(lift.get("bore")),
+            "knee_through": hoist_parts(lift)[0].get("knee_through"),
             "cyl_min": ht["min"], "cyl_max": ht["max"], "stop": ht["stop"], "flat": round(ht["flat"], 2),
             "lim_deg": ht["lim_deg"], "lim_by": ht["lim_by"], "step": HOIST_SIM_STEP, "end_deg": round(end, 3), "by": by,
             "poses": [[round(v, 3) for v in at(d)] for d in degs]}
@@ -352,6 +370,7 @@ HOIST_PARTS = (("pin_d", "Ø สลักของชุดยก (หูยก 
                ("mat", "วัสดุแผ่นแขนบน แขนล่าง และหูยก", ""),
                ("cyl_od", "Ø นอกของเสื้อกระบอก", "มม."),
                ("width", "ความกว้างรวมของชุดยก (นอกสุดถึงนอกสุด)", "มม."),
+               ("knee_through", "เพลาหัวเข่าเป็นเพลายาวพาดข้ามแนวกระบอก (yes / no)", ""),
                ("sub_cross_x", "คานขวางของเฟรมล่างใต้ชุดยก: ระยะจากหน้า", "มม."),
                ("sub_cross_sec", "หน้าตัดคานขวางของเฟรมล่าง", ""),
                ("sub_cross_d", "หลังคานขวางของเฟรมล่าง ต่ำกว่าท้องพื้น", "มม."))
@@ -372,7 +391,7 @@ def hoist_parts(lift: dict) -> tuple[dict, list]:
     v = dict(HOIST_PART_DEF)
     for k, _, _ in HOIST_PARTS:
         if has(k):
-            v[k] = src[k] if k in ("pin_mat", "mat", "arm_sec", "sub_cross_sec") else (
+            v[k] = src[k] if k in ("pin_mat", "mat", "arm_sec", "sub_cross_sec", "knee_through") else (
                 [float(x) for x in src[k]] if k == "sub_cross_x" else float(src[k]))
     for k in ("plate_n", "arm_n", "lug_n"):
         v[k] = max(1, int(round(float(v[k]))))
@@ -408,6 +427,9 @@ def _hoist_parts_check(s: dict) -> None:
         if k in ("pin_mat", "mat"):
             if pt[k] not in MATERIALS:
                 raise ValueError(f"{nm} '{pt[k]}' ไม่รู้จัก — ใช้ " + " · ".join(MATERIALS))
+        elif k == "knee_through":
+            if pt[k] not in ("yes", "no"):
+                raise ValueError(f"{nm} ต้องเป็น yes หรือ no (กรอกไว้ '{pt[k]}')")
         elif k in ("arm_sec", "sub_cross_sec"):
             try:
                 sx.parse(pt[k])
@@ -659,7 +681,11 @@ def hoist_clash(s: dict, hs: dict | None = None) -> dict | None:
             for name, rc, _ in fixed:
                 note(part, name, _poly_gap(poly, rc) - rad, deg)
         # (ค) เพลาที่พาดข้ามแนวกระบอก
-        for name, p in (("เพลาหูยก (ถ้าเป็นเพลายาวพาดข้ามแนวกระบอก)", Cw), ("เพลาหัวเข่า (ถ้าเป็นเพลายาวพาดข้ามแนวกระบอก)", A)):
+        kt = v.get("knee_through")
+        for name, p in (("เพลาหูยก (ถ้าเป็นเพลายาวพาดข้ามแนวกระบอก)", Cw),
+                        ("เพลาหัวเข่า" + ("" if kt == "yes" else " (ถ้าเป็นเพลายาวพาดข้ามแนวกระบอก)"), A)):
+            if kt == "no" and p is A:
+                continue
             note("cyl", name, min(_poly_gap([p], [tuple(D), M]) - ro, _poly_gap([p], [M, B]) - rr) - rs, deg)
 
     rnd = lambda t: {**t, "gap": round(t["gap"], 1)}
