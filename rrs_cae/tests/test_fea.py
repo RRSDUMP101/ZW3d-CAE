@@ -4050,6 +4050,62 @@ except ValueError as ex_:
 ok("ภาพจำลอง: ตารางท่าบอกว่าเพลาหัวเข่าเป็นเพลายาว และจบที่มุมที่กระบอกแตะเพลา · ค่าที่ไม่ใช่ yes/no ถูกแจ้ง",
    _ysim["knee_through"] == "yes" and _ysim["lim_by"] == "contact" and abs(_ysim["end_deg"] - _yt1["lim_deg"]) < 0.06 and "yes หรือ no" in _ybad, _ybad)
 
+# ---- รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก · ข้อมูลกระบอกของแต่ละคัน (ระยะชัก Ø ก้าน มุมยกที่ต้องการ อัตราไหลของปั๊ม)
+print("\n[2.48] ชุดยกแบบกรรไกร: วิเคราะห์ระยะชักของกระบอก และข้อมูลกระบอกของแต่ละคัน")
+_zt = body.hoist_travel(_vl)
+_zk = body.hoist_stroke(_vl)
+ok("ระยะชัก: ระยะชักที่ใช้ถึงมุมยกสุด = ความยาวกระบอกที่มุมยกสุด − ความยาวหดสุด · ที่เหลือ = ยืดสุด − ความยาวที่มุมยกสุด · รวมกันเท่าระยะชักของกระบอก",
+   _zk is not None and abs(_zk["stroke"] - 298) < 1e-6 and abs(_zk["end"] - _zt["tilt"]) < 1e-9 and abs(_zk["used"] - (_zt["tilt_len"] - 602)) < 1e-6
+   and abs(_zk["used"] + _zk["left"] - _zk["stroke"]) < 1e-6 and abs(_zk["pre"] - (_zt["flat"] - 602)) < 1e-6,
+   f"{_zk['used']:.1f} + {_zk['left']:.1f} = {_zk['stroke']:.1f}")
+_zr = _zk["tab"]
+ok("ระยะชัก: ตารางมุมยกเริ่มที่วางราบ จบที่มุมยกสุด ความยาวกระบอกเพิ่มขึ้นตลอด และแถวแรกตรงกับระยะสลักตอนวางราบ",
+   _zr[0]["deg"] == 0 and abs(_zr[0]["len"] - _zt["flat"]) < 1e-6 and _zr[-1]["end"] and abs(_zr[-1]["len"] - _zt["tilt_len"]) < 0.05
+   and all(b_["len"] > a_["len"] for a_, b_ in zip(_zr, _zr[1:])) and all(r_["rate"] > 0 for r_ in _zr), str(len(_zr)))
+_zw = body.hoist_stroke({**_vl, "tilt_want": _zt["tilt"] + 4})
+_zw2 = body.hoist_stroke({**_vl, "cyl_max": 602 + _zw["want"]["stroke"] + 1, "tilt_want": _zt["tilt"] + 4}) if _zw["want"]["len"] else None
+ok("ระยะชัก: มุมยกที่ต้องการเกินที่กระบอกยกถึง → บอกความยาวยืดสุดและระยะชักที่ต้องมี และจำนวนที่ขาด · ใส่กระบอกตามที่บอกแล้วยกถึง",
+   _zw["want"]["ok"] is False and _zw["want"]["why"] == "stroke" and abs(_zw["want"]["short"] - (_zw["want"]["len"] - 900)) < 1e-6
+   and _zw["warn_k"] == ["want"] and "ขาด" in _zw["warn"][0] and _zw2 is not None and _zw2["want"]["ok"] is True and not _zw2["warn"],
+   _zw["warn"][0][:80] if _zw["warn"] else "")
+_zl = body.hoist_stroke({**_vl, "cyl_max": 5000, "tilt_want": 88})
+ok("ระยะชัก: มุมยกที่ต้องการเกินขีดของชุดแขน → บอกว่ากระบอกยาวขึ้นไม่ช่วย",
+   _zl["want"]["why"] == "linkage" and _zl["want"]["len"] is None and "ไม่ช่วย" in _zl["warn"][0])
+_zf = body.hoist_stroke({**_vl, "pressure": 160, "cyl_rod": 60, "pump_lpm": 12, "cyl_n": 1})
+_za = math.pi / 4 * 100 ** 2
+ok("ระยะชัก: แรงดัน = ความดัน × พื้นที่ลูกสูบ · แรงดึงกลับใช้พื้นที่วงแหวน · น้ำมัน = พื้นที่ × ระยะที่กระบอกยืดจากวางราบ · เวลายก = น้ำมัน ÷ อัตราไหล",
+   abs(_zf["push_kg"] - _za * 16 / (body.G / 1000.0)) < 1 and abs(_zf["pull_kg"] / _zf["push_kg"] - (1 - 0.36)) < 1e-6
+   and abs(_zf["vol_l"] - _za * _zf["travel"] / 1e6) < 1e-6 and abs(_zf["tank_l"] - 0.36 * _zf["vol_l"]) < 1e-6
+   and abs(_zf["up_s"] - _zf["vol_l"] / 12 * 60) < 1e-6, f"{_zf['push_kg']:.0f} กก. {_zf['vol_l']:.2f} ล. {_zf['up_s']:.1f} วิ")
+_zb = body.hoist_stroke({**_vl, "pressure": 160, "cyl_rod": 20})
+ok("ระยะชัก: ก้านเล็กเกิน → เตือนการโก่งของก้าน (ออยเลอร์ ประมาณ) · ก้าน Ø60 ไม่เตือน",
+   _zb["rod_chk"]["sf"] < body.HOIST_ROD_SF and _zb["warn_k"] == ["rod"] and _zf["rod_chk"]["sf"] > body.HOIST_ROD_SF and not _zf["warn"]
+   and abs(_zf["rod_chk"]["sf"] / _zb["rod_chk"]["sf"] - 81) < 0.01, f"{_zb['rod_chk']['sf']:.2f} / {_zf['rod_chk']['sf']:.1f}")
+_zq = copy.deepcopy(_wq)
+_zq["lift"] = {**_zq["lift"], "cyl_max": None, "cyl_stroke": 413, "cyl_min": 600}
+_zn = body.normalize(copy.deepcopy(_zq))
+_zq2 = copy.deepcopy(_zq)
+_zq2["lift"].update({"cyl_min": None, "cyl_max": 1013})
+_zn2 = body.normalize(_zq2)
+ok("ข้อมูลกระบอก: กรอกหดสุด + ระยะชัก → โปรแกรมคิดยืดสุดให้ · กรอกยืดสุด + ระยะชัก → คิดหดสุดให้",
+   abs(_zn["lift"]["cyl_max"] - 1013) < 1e-6 and abs(_zn2["lift"]["cyl_min"] - 600) < 1e-6 and "cyl_stroke" not in _wq["lift"])
+def _zbad(**kw):
+    q_ = copy.deepcopy(_wq)
+    q_["lift"] = {**q_["lift"], **kw}
+    try:
+        body.normalize(q_)
+    except ValueError as ex_:
+        return str(ex_)
+    return ""
+ok("ข้อมูลกระบอก: ระยะชักไม่ตรงกับยืดสุด − หดสุด / ก้านใหญ่กว่าลูกสูบ / มุมยกที่ต้องการเกินช่วง → แจ้งผิดพลาดเป็นข้อความ",
+   "ไม่ตรงกัน" in _zbad(cyl_min=600, cyl_max=1013, cyl_stroke=400) and "ต้องเล็กกว่า" in _zbad(cyl_rod=120) and _zbad(tilt_want=95) != ""
+   and _zbad(cyl_min=600, cyl_max=1013, cyl_stroke=413) == "" and _zbad(cyl_rod=60, tilt_want=45, pump_lpm=10) == "")
+ok("ระยะชัก: ไม่มีกลไกชุดยก = ไม่วิเคราะห์", body.hoist_stroke({k_: v_ for k_, v_ in _vl.items() if k_ != "mech"}) is None)
+_zo = body.hoist_stroke({k_: v_ for k_, v_ in _vl.items() if k_ not in ("cyl_min", "cyl_max")})
+ok("ระยะชัก: ยังไม่ได้กรอกความยาวกระบอก → นับจากตอนวางราบ บอกความยาวที่ต้องมีถึงขีดของชุดแขน",
+   _zo["stroke"] is None and _zo["from_min"] is False and abs(_zo["tab"][0]["ext"]) < 1e-9 and abs(_zo["used"] - (_zo["end_len"] - _zo["flat"])) < 1e-6
+   and _zo["left"] is None)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

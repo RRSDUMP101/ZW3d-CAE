@@ -1028,3 +1028,10 @@ a{color:var(--accent)}
 /* รุ่น 2.46: สรุปผลตรวจการชนในกล่องภาพจำลองการยก */
 .hs-clash ul{margin:3px 0 4px 18px;padding:0}
 .hs-clash [data-hs-o="clash"].hit{color:var(--fail)}
+
+/* รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก */
+details.hk { border: 1px solid var(--line, #d5dae2); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+details.hk summary { cursor: pointer; }
+details.hk ul { margin: 8px 0; padding-left: 20px; }
+details.hk li { margin: 3px 0; }
+details.hk tr.hk-end td { font-weight: 700; }

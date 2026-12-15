@@ -168,6 +168,35 @@ def _mphotos(m: dict) -> str:
 
 
 
+def _hoist_stroke_html(k) -> str:
+    """ตารางวิเคราะห์ระยะชักของกระบอก (รุ่น 2.48) — ข้อมูล ไม่รวมในผลตัดสิน"""
+    if not k:
+        return ""
+    ref = "จากหดสุด" if k.get("from_min") else "จากตอนวางราบ"
+    li = [f'ระยะสลักของกระบอกตอนกระบะวางราบ {k["flat"]:,.0f} มม.'
+          + (f' · กระบอกหดสุด {k["min"]:,.0f} มม.' if k.get("min") is not None else "")
+          + (f' · ยืดสุด {k["max"]:,.0f} มม. · ระยะชัก {k["stroke"]:,.0f} มม.' if k.get("stroke") is not None else ""),
+          f'มุมยกสุด {k["end"]:.1f}° · กระบอกยาว {k["end_len"]:,.0f} มม. · ระยะชักที่ใช้ {k["used"]:,.0f} มม. {ref}'
+          + (f' · เหลือ {k["left"]:,.0f} มม.' if k.get("left") is not None else "")]
+    w = k.get("want")
+    if w and w.get("len") is not None:
+        li.append(f'มุมยกที่ต้องการ {w["deg"]:g}°: กระบอกต้องยืดถึง {w["len"]:,.0f} มม. (ระยะชัก {w["stroke"]:,.0f} มม. {ref})'
+                  + (" — กระบอกนี้ยกถึง" if w.get("ok") else " — กระบอกนี้ยกไม่ถึง" if w.get("ok") is False else ""))
+    if k.get("push_kg"):
+        li.append(f'แรงดันของกระบอกที่ {k["bar"]:,.0f} บาร์ {k["push_kg"]:,.0f} กก.'
+                  + (f' · แรงดึงกลับ {k["pull_kg"]:,.0f} กก.' if k.get("pull_kg") else ""))
+    if k.get("vol_l") is not None:
+        li.append(f'น้ำมันที่ใช้ยกถึงมุมยกสุด {k["vol_l"]:.1f} ลิตร (ไม่รวมสายและวาล์ว)'
+                  + (f' · เวลายกประมาณ {k["up_s"]:.0f} วินาที ที่ปั๊ม {k["pump_lpm"]:g} ลิตร/นาที' if k.get("up_s") is not None else ""))
+    if k.get("rod_chk"):
+        li.append(f'การโก่งของก้านตอนยืดถึง {k["rod_chk"]["L"]:,.0f} มม. (ประมาณ): {k["rod_chk"]["sf"]:.1f} เท่าของแรงดันกระบอก')
+    rows = "".join(f'<tr><td class="r">{q["deg"]:g}°{" (ยกสุด)" if q.get("end") else ""}</td><td class="r">{q["len"]:,.0f}</td>'
+                   f'<td class="r">{q["ext"]:,.0f}</td><td class="r">{q["rate"]:.1f}</td></tr>' for q in k["tab"])
+    return ('<div class="note"><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ข้อมูลจากตำแหน่งสลักที่กรอก ไม่รวมในผลตัดสิน<ul>'
+            + "".join(f"<li>{e(x)}</li>" for x in li) + '</ul><table><tr><th class="r">มุมยก</th><th class="r">ความยาวกระบอก สลักถึงสลัก (มม.)</th>'
+            f'<th class="r">ระยะชักที่ใช้ {ref} (มม.)</th><th class="r">กระบอกยืด ต่อมุมยก 1° (มม.)</th></tr>{rows}</table></div>')
+
+
 def _hoist_parts_txt(lf: dict) -> str:
     """ขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ (2.46) และช่องที่ยังเป็นค่าตั้งต้นของโปรแกรม"""
     try:
@@ -284,6 +313,7 @@ def html(res: dict, meta: dict | None = None) -> str:
         notes += f'<div class="verdict marginal">{e(res["mesh_note"])}</div>'
     for w in (res.get("hoist_warn") or []) + (res.get("hoist_check") or []):
         notes += f'<div class="verdict marginal">ชุดยก: {e(w.get("t") or "")}</div>'
+    notes += _hoist_stroke_html(res.get("hoist_stroke"))
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
     if res.get("weld_mesh_note"):

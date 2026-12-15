@@ -340,7 +340,8 @@ def fea_ready(res: dict) -> dict:
     for w in res.get("hoist_warn") or []:       # ช่วงยกของชุดยก (2.41): คำเตือน ไม่ใช่ผลตัดสิน — ค้างให้ตรวจกับของจริงก่อนส่งรับรอง
         add("hoist", "open", "ชุดยก: " + str(w.get("t") or ""), "editat", p=["lift.cyl_min" if w.get("k") == "fit" else "lift.cyl_max"])
     for w in res.get("hoist_check") or []:      # กำลัง/การชนของชุดยก (2.46): สูตรมือและรูปทั่วไป — ค้างให้ตรวจกับของจริงก่อนส่งรับรอง
-        add("hoist_parts", "open", "ชุดยก: " + str(w.get("t") or ""), "editat", p=["lift.parts.pin_d"])
+        add("hoist_parts", "open", "ชุดยก: " + str(w.get("t") or ""), "editat",
+            p=["lift.tilt_want" if w.get("k") == "stroke" else "lift.cyl_rod" if w.get("k") == "rod" else "lift.parts.pin_d"])
     off = res.get("offstock") or []
     if off:
         add("offstock", "open", f'คำนวณด้วยเหล็ก {", ".join(off)} ซึ่งไม่มีในสต็อก — เปลี่ยนเป็นเหล็กในสต็อก หรือสั่งเหล็กเกรดนี้มาผลิตจริง', "edit")

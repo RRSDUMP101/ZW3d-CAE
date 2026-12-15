@@ -354,6 +354,127 @@ def hoist_cap(lift: dict) -> float | None:
     return max(1, int(float(lift.get("cyl_n") or 1))) * math.pi / 4 * bore ** 2 * bar * 0.1 / (G / 1000.0)
 
 
+HOIST_ROD_SF = 3.0      # ก้านกระบอกรับแรงอัด: แรงโก่งออยเลอร์ (ปลายหมุนสองข้าง) ต้องไม่ต่ำกว่าแรงดันของกระบอกคูณค่านี้ — เกณฑ์ของโปรแกรมเอง
+HOIST_STROKE_STEP = 5.0  # องศา: ระยะห่างของแถวในตารางระยะชักตามมุมยก
+
+
+def hoist_stroke(lift: dict) -> dict | None:
+    """วิเคราะห์ระยะชักของกระบอก (รุ่น 2.48) สำหรับชุดยกแบบกรรไกร — ใช้การไล่มุมชุดเดียวกับ hoist_travel
+
+    ความยาวกระบอก = ระยะสลักโคนกระบอกถึงสลักปลายก้าน · ระยะชักที่ใช้ = ความยาวที่มุมนั้น − ความยาวหดสุด
+    (ไม่ได้กรอกความยาวหดสุด = นับจากความยาวตอนกระบะวางราบ)
+    คืนตารางมุมยก → ความยาวกระบอก/ระยะชัก · ระยะชักที่ใช้ถึงมุมยกสุด · ระยะชักที่เหลือ · กระบอกที่ต้องใช้สำหรับมุมยกที่ต้องการ
+    (tilt_want) · แรงดัน/แรงดึง ปริมาตรน้ำมัน เวลายก (ถ้ากรอกอัตราไหลของปั๊ม) · การโก่งของก้านตอนยืดสุด (ประมาณ)
+    warn = คำเตือน (ข้อความ) ไม่ใช่ผลตัดสิน · คืน None ถ้าไม่ใช่ชุดยกแบบกรรไกรหรือยังไม่ได้กรอกตำแหน่งสลัก
+    """
+    ht = hoist_travel(lift, table=True)
+    if not ht:
+        return None
+    tab = ht["tab"]
+    degs, lens = [r[0] for r in tab], [r[3] for r in tab]
+    num = lambda k: float(lift[k]) if lift.get(k) not in (None, "") else None
+    flat, cmin, cmax = ht["flat"], ht["min"], ht["max"]
+    fits = cmin is not None and cmin <= flat + HOIST_FIT_TOL
+    ref = cmin if fits else flat                        # จุดเริ่มนับระยะชัก
+    top = degs[-1]                                      # มุมสุดท้ายที่ชุดแขนไปถึงในการไล่มุม
+
+    def at_deg(v):
+        if v >= top:
+            return lens[-1]
+        j = min(int(v / HOIST_STEP), len(lens) - 2)
+        return lens[j] + (lens[j + 1] - lens[j]) * (v - degs[j]) / HOIST_STEP
+
+    def at_len(v):
+        if v <= flat:
+            return 0.0
+        for j in range(1, len(lens)):
+            if lens[j] >= v:
+                return degs[j - 1] + (degs[j] - degs[j - 1]) * (v - lens[j - 1]) / max(lens[j] - lens[j - 1], 1e-12)
+        return None
+
+    end = ht["tilt"] if ht["tilt"] is not None else (ht["lim_deg"] if ht["lim_deg"] is not None else top)
+    end_len = ht["tilt_len"] if ht["tilt_len"] is not None else at_deg(end)
+    out = {"flat": flat, "min": cmin, "max": cmax, "stroke": (cmax - cmin) if cmin is not None and cmax is not None else None,
+           "from_min": fits, "lim_deg": ht["lim_deg"], "lim_len": ht["lim_len"], "lim_by": ht["lim_by"], "stop": ht["stop"],
+           "tilt": ht["tilt"], "by": ht["by"], "end": end, "end_len": end_len,
+           "pre": (flat - cmin) if cmin is not None else None,          # ก้านที่ยืดอยู่แล้วตอนกระบะวางราบ
+           "travel": end_len - flat, "used": end_len - ref,
+           "left": (cmax - end_len) if cmax is not None and cmax >= end_len - 1e-6 else None,
+           "pct": (100.0 * (end_len - cmin) / (cmax - cmin)) if fits and cmax is not None and cmax > cmin else None,
+           "warn": [], "warn_k": []}
+    rows, d = [], 0.0
+    marks = sorted({round(i * HOIST_STROKE_STEP, 3) for i in range(int(end / HOIST_STROKE_STEP) + 1)} | {round(end, 2)})
+    for d in marks:
+        ln = at_deg(d)
+        d2 = min(d + 1.0, top)
+        rows.append({"deg": d, "len": ln, "ext": ln - ref, "rate": ((at_deg(d2) - at_deg(d2 - 1.0)) if top >= 1.0 else 0.0),
+                     "end": abs(d - end) < 0.006})
+    out["tab"] = rows
+    want = num("tilt_want")
+    if want is not None:
+        w = {"deg": want, "ok": None, "len": None, "stroke": None, "short": None, "why": None}
+        reach = ht["lim_deg"] is None or want <= ht["lim_deg"] + 1e-9
+        if want > top + 1e-9 or not reach:
+            w["ok"], w["why"] = False, "linkage"
+        else:
+            w["len"] = at_deg(want)
+            w["stroke"] = w["len"] - ref                # ระยะชักที่ต้องมี เมื่อความยาวหดสุดเท่าที่กรอก (หรือเท่าระยะสลักตอนวางราบ)
+            if ht["stop"] is not None and ht["stop"] < want - 1e-9:
+                w["ok"], w["why"] = False, "stop"
+            elif cmax is not None and cmax < w["len"] - 0.5:
+                w["ok"], w["why"], w["short"] = False, "stroke", w["len"] - cmax
+            elif cmax is not None or ht["stop"] is not None:
+                w["ok"] = True
+        out["want"] = w
+        lim_txt = {"straight": "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง", "contact": "กระบอกแตะเพลาหัวเข่า",
+                   "dead": "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"}.get(ht["lim_by"], "สุดช่วงที่โปรแกรมไล่มุม")
+        if w["why"] == "linkage":
+            out["warn_k"].append("want")
+            out["warn"].append(f"ต้องการมุมยก {want:g}° แต่ชุดแขนไปได้ถึง {top:.0f}° ({lim_txt}) — เปลี่ยนกระบอกให้ยาวขึ้นไม่ช่วย "
+                               "ต้องย้ายตำแหน่งสลักของชุดแขน หรือลดมุมยกที่ต้องการ")
+        elif w["why"] == "stroke":
+            out["warn_k"].append("want")
+            out["warn"].append(f"ต้องการมุมยก {want:g}° แต่กระบอกสุดระยะชักที่ {ht['tilt']:.0f}° — ที่ {want:g}° ระยะสลักของกระบอกยาว {w['len']:,.0f} มม. "
+                               f"กระบอกที่กรอกยืดสุด {cmax:,.0f} มม. ขาด {w['short']:,.0f} มม. · ต้องใช้กระบอกที่ยืดสุดอย่างน้อย {w['len']:,.0f} มม. "
+                               f"(ระยะชักอย่างน้อย {w['stroke']:,.0f} มม. เมื่อหดสุด {ref:,.0f} มม.) และหดสุดไม่เกิน {flat:,.0f} มม.")
+        elif w["why"] == "stop":
+            out["warn_k"].append("want")
+            out["warn"].append(f"ต้องการมุมยก {want:g}° แต่ตัวหยุดมุมยกที่กรอกไว้หยุดที่ {ht['stop']:g}°")
+    try:
+        bore, rod, bar = float(lift.get("bore") or 0), float(lift.get("cyl_rod") or 0), float(lift.get("pressure") or 0)
+    except (TypeError, ValueError):
+        bore = rod = bar = 0.0
+    n_c = max(1, int(float(lift.get("cyl_n") or 1)))
+    out["cyl_n"], out["bore"], out["rod"], out["bar"] = n_c, bore or None, rod or None, bar or None
+    if bore > 0:
+        a_b = math.pi / 4 * bore ** 2
+        a_r = a_b - math.pi / 4 * rod ** 2 if 0 < rod < bore else None
+        out["vol_l"] = n_c * a_b * max(out["travel"], 0.0) / 1e6           # น้ำมันที่ต้องจ่ายเข้าด้านลูกสูบ จากวางราบถึงมุมยกสุด
+        out["vol_full_l"] = n_c * a_b * out["stroke"] / 1e6 if out["stroke"] else None
+        if a_r:
+            out["ret_l"] = n_c * a_r * max(out["travel"], 0.0) / 1e6
+            out["tank_l"] = out["vol_l"] - out["ret_l"]                    # ระดับน้ำมันในถังที่ลดลงตอนยกสุด = ปริมาตรก้านที่ยืดออก
+        if bar > 0:
+            out["push_kg"] = n_c * a_b * bar * 0.1 / (G / 1000.0)
+            if a_r:
+                out["pull_kg"] = n_c * a_r * bar * 0.1 / (G / 1000.0)
+            if rod > 0:
+                # การโก่งของก้าน (ประมาณ): ออยเลอร์ปลายหมุนสองข้าง คิดทั้งความยาวสลักถึงสลักเป็นก้านเปล่า (เผื่อไว้ — เสื้อกระบอกแข็งกว่าก้าน)
+                ll = max(end_len, 1.0)
+                pcr = math.pi ** 2 * 205000.0 * (math.pi * rod ** 4 / 64) / ll ** 2
+                one = a_b * bar * 0.1
+                out["rod_chk"] = {"L": ll, "pcr_kg": pcr / (G / 1000.0), "push_kg": one / (G / 1000.0), "sf": pcr / one, "need": HOIST_ROD_SF}
+                if pcr / one < HOIST_ROD_SF:
+                    out["warn_k"].append("rod")
+                    out["warn"].append(f"ก้านกระบอก Ø{rod:g} มม. ตอนยืดถึง {ll:,.0f} มม.: แรงโก่ง (ประมาณ) {pcr / (G / 1000.0):,.0f} กก. เป็น {pcr / one:.1f} เท่า"
+                                       f"ของแรงดันกระบอกเต็มความดัน ({one / (G / 1000.0):,.0f} กก.) ต่ำกว่า {HOIST_ROD_SF:g} เท่าที่โปรแกรมใช้เป็นเกณฑ์ "
+                                       "— ตรวจกับตารางการโก่งของผู้ผลิตกระบอก")
+        lpm = num("pump_lpm")
+        if lpm:
+            out["pump_lpm"], out["up_s"] = lpm, out["vol_l"] / lpm * 60.0
+    return out
+
+
 # ---- รุ่น 2.46: ขนาดชิ้นส่วนของชุดยกแบบกรรไกร (lift.parts) — ใช้ตรวจกำลังของสลัก แผ่นแขน แขนล่าง หูยก และตรวจการชนระหว่างยก
 # ช่องที่ไม่ได้กรอกใช้ค่าตั้งต้นของโปรแกรม (ค่าทั่วไป ไม่ใช่ของจริง) และผลจะบอกเสมอว่าช่องไหนยังเป็นค่าตั้งต้น
 HOIST_PARTS = (("pin_d", "Ø สลักของชุดยก (หูยก หัวเข่า จุดหมุนบนเฟรมล่าง)", "มม."),
@@ -1179,6 +1300,24 @@ def normalize(spec: dict) -> dict:
         if c0 is not None and c1 is not None and c1 <= c0:
             raise ValueError(f"ความยาวกระบอกยืดสุด ({c1:g} มม.) ต้องมากกว่าความยาวหดสุด ({c0:g} มม.) — ดูค่า Min/Max ในแบบของกระบอก")
         _num(s, "lift.tilt_stop", "มุมยกที่ตัวหยุดจำกัดไว้", lo=1, hi=89, unit="°")
+        # รุ่น 2.48: ข้อมูลกระบอกของคันนี้ — ระยะชัก (กรอกแทนความยาวหดสุดหรือยืดสุดตัวใดตัวหนึ่งได้) Ø ก้าน มุมยกที่ต้องการ อัตราไหลของปั๊ม
+        ck = _num(s, "lift.cyl_stroke", "ระยะชักของกระบอก (Stroke)", lo=0, lo_open=True, unit="มม.")
+        if ck is not None:
+            if c0 is not None and c1 is not None:
+                if abs(c1 - c0 - ck) > 1.0:
+                    raise ValueError(f"ข้อมูลกระบอกไม่ตรงกัน: ยืดสุด {c1:g} − หดสุด {c0:g} = {c1 - c0:g} มม. แต่ระยะชักที่กรอก {ck:g} มม. "
+                                     "— แก้ให้ตรงกับแบบของกระบอก หรือเว้นช่องใดช่องหนึ่งว่างให้โปรแกรมคิดให้")
+            elif c0 is not None:
+                c1 = s["lift"]["cyl_max"] = c0 + ck
+            elif c1 is not None:
+                if c1 - ck <= 0:
+                    raise ValueError(f"ระยะชัก ({ck:g} มม.) ต้องน้อยกว่าความยาวกระบอกยืดสุด ({c1:g} มม.)")
+                c0 = s["lift"]["cyl_min"] = c1 - ck
+        rd_ = _num(s, "lift.cyl_rod", "Ø ก้านกระบอก", lo=0, lo_open=True, unit="มม.")
+        if rd_ is not None and s["lift"].get("bore") not in (None, "") and rd_ >= float(s["lift"]["bore"]):
+            raise ValueError(f"Ø ก้านกระบอก ({rd_:g} มม.) ต้องเล็กกว่าขนาดลูกสูบ ({float(s['lift']['bore']):g} มม.)")
+        _num(s, "lift.tilt_want", "มุมยกที่ต้องการ", lo=1, hi=89, unit="°")
+        _num(s, "lift.pump_lpm", "อัตราไหลของปั๊มไฮดรอลิก", lo=0, lo_open=True, unit="ลิตร/นาที")
         mc = s["lift"].get("mech")
         if mc is not None:
             if not isinstance(mc, dict):
@@ -3665,6 +3804,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
             hc = hoist_clash(s, hs)              # รุ่น 2.46: ตรวจการชนระหว่างยก (ภาพด้านข้าง รูปชิ้นส่วนทั่วไป) — คำเตือน
             if hc:
                 hs["clash"] = hc
+        hk = hoist_stroke(s.get("lift") or {})   # รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ข้อมูลและคำเตือน)
+        if hk:
+            out["hoist_stroke"] = hk
         hw = []                                  # ผลตรวจกำลัง/การชนของชุดยก (2.46): แยกจากคำเตือนช่วงยก — ไม่เปลี่ยนคำตอบเรื่องยกดั้มพ์
         pv_all, dfl_all = hoist_parts(s.get("lift") or {})
         if dfl_all and hoist_unit(s.get("lift") or {}):   # ช่องที่ต้องกรอกเพิ่ม: ผลตรวจกำลัง/การชนของชุดยกยังใช้ค่าตั้งต้นของโปรแกรม
@@ -3682,6 +3824,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
                                                        for h in hits[:4]) + (f" · และอีก {len(hits) - 4} คู่" if len(hits) > 4 else "")
                                           + " — รูปชิ้นส่วนเป็นรูปทั่วไปจากตำแหน่งสลักและขนาดที่กรอก ตรวจระยะหลบกับของจริงหรือแบบ 3 มิติ "
                                             "(ดูชิ้นที่ทับเป็นสีแดงในภาพจำลองการยก)" + dtx})
+        for k_, t_ in zip((hk or {}).get("warn_k", []), (hk or {}).get("warn", [])):
+            hw.append({"k": "stroke" if k_ == "want" else "rod", "t": t_})
         if hw:
             out["hoist_check"] = hw
     fu = max((k["util"] for c in cases_out for k in c["checks"]
@@ -3830,6 +3974,11 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
                                              "คานขวาง กระดูกพื้น คานยาว คานปิดหัว/ท้ายที่อยู่ในแนวความกว้างของชุดยก และคานขวางของเฟรมล่างที่กรอกไว้ "
                                              "· รูปชิ้นส่วนเป็นรูปทั่วไปจากตำแหน่งสลักและขนาดที่กรอก ไม่ใช่รูปจริง และไม่รู้ตำแหน่งตามขวางของแต่ละชิ้น "
                                              "— เป็นคำเตือนให้ตรวจกับของจริง ไม่รวมในผลตัดสิน · ไม่ได้ตรวจสายไฮดรอลิก บังโคลน ถัง และชิ้นส่วนของรถ"})
+        if hoist_unit(s.get("lift") or {}):
+            out.append({"k": "hoist_stroke", "t": "ระยะชักของกระบอกคิดจากระยะสลักโคนกระบอกถึงสลักปลายก้านที่แต่ละมุมยก ตามตำแหน่งสลักที่กรอก "
+                                                  "(ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลัก) · ปริมาตรน้ำมันไม่รวมสายและวาล์ว · เวลายกคิดจากอัตราไหลของปั๊มที่กรอก "
+                                                  "ไม่คิดการรั่วภายในและรอบเครื่องยนต์ · การโก่งของก้านเป็นค่าประมาณ (ออยเลอร์ ปลายหมุนสองข้าง "
+                                                  "คิดทั้งความยาวเป็นก้านเปล่า) ไม่ใช่ค่าของผู้ผลิตกระบอก — เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน"})
         if any((s.get("lift") or {}).get(k) not in (None, "") for k in ("cyl_min", "cyl_max", "tilt_stop")):
             out.append({"k": "hoist_travel", "t": "มุมยกสุดและขีดของชุดแขนคิดจากตำแหน่งสลักที่กรอกและความยาวกระบอกสลักถึงสลัก (หดสุด/ยืดสุด) "
                                                   "ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลักและการแอ่นของแขน · ตำแหน่งสลักคลาดราว 10 มม. เปลี่ยนมุมยกสุดได้หลายองศา "

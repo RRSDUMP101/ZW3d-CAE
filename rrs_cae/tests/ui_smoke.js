@@ -146,7 +146,13 @@ const [url, out, channel] = process.argv.slice(2);
   const mech = { 'lift.mech.top_d': 40, 'lift.mech.hinge_d': 150, 'lift.mech.base_x': 1080, 'lift.mech.base_d': 160, 'lift.mech.knee_x': 300,
     'lift.mech.knee_d': 150, 'lift.mech.rod_x': 480, 'lift.mech.rod_d': 42, 'lift.bore': 100, 'lift.pressure': 160,
     'lift.cyl_min': 500, 'lift.cyl_max': 2000 };     // รุ่น 2.41: กระบอกยืดได้ยาวกว่าที่ชุดแขนไปถึง → ต้องได้คำเตือน
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.bore"]').closest('details'); if (q) q.open = true; });   // รุ่น 2.48: ข้อมูลกระบอกย้ายไปหัวข้อของตัวเอง
   for (const [k, v] of Object.entries(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+  // รุ่น 2.48: ข้อมูลกระบอกของคันนี้ — กรอกหดสุด + ยืดสุด แล้วช่องระยะชักถูกคิดให้ · มุมยกที่ต้องการและ Ø ก้าน
+  await p.fill('#cmdBody [data-p="lift.cyl_rod"]', '60');
+  await p.fill('#cmdBody [data-p="lift.tilt_want"]', '30');
+  const auto48 = await p.evaluate(() => { const q = k => document.querySelector(`#cmdBody [data-p="lift.cyl_${k}"]`);
+    q('max').dispatchEvent(new Event('change', { bubbles: true })); return q('stroke').value; });
   // รุ่น 2.46: ขนาดชิ้นส่วนของชุดยก — กรอกช่องเดียว ช่องที่เหลือใช้ค่าตั้งต้นและต้องถูกบอกว่ายังเป็นค่าตั้งต้น
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.parts.plate_t"]').closest('details'); if (q) q.open = true; });
   await p.fill('#cmdBody [data-p="lift.parts.plate_t"]', '12');
@@ -171,6 +177,15 @@ const [url, out, channel] = process.argv.slice(2);
     && ht.fit.value > 500 && ht.lf.cyl_min === 500 && ht.lf.cyl_max === 2000, { tilt: ht.tilt.value, fit: ht.fit.value });
   ok('ฟอร์มดั้มพ์: ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก → มีแถบเตือนของชุดยกบนหน้าผล',
     ht.warn.includes('linkage') && ht.bars >= 1, { warn: ht.warn, bars: ht.bars });
+  const hk48 = await p.evaluate(() => { const k = FEA.st.res.hoist_stroke || {}, el = document.querySelector('[data-hoist-stroke]');
+    return { used: k.used, left: k.left, stroke: k.stroke, end: k.end, want: k.want, rod: (k.rod_chk || {}).sf, rows: el ? el.querySelectorAll('tbody tr').length : 0,
+      tab: (k.tab || []).length, txt: el ? el.innerText.includes('ระยะชักที่ใช้') : false, lf: FEA.st.spec.lift }; });
+  { const el = await p.$('[data-hoist-stroke]');
+    if (el) { await el.evaluate(q => { q.open = true; q.scrollIntoView(); }); await el.screenshot({ path: `${out}/8_dump_stroke.png` }); } }
+  ok('ฟอร์มดั้มพ์: ข้อมูลกระบอกของคันนี้ → ช่องระยะชักถูกคิดให้จากหดสุด/ยืดสุด และหน้าผลมีหัวข้อวิเคราะห์ระยะชักพร้อมตารางมุมยก',
+    Number(auto48) === 1500 && hk48.stroke === 1500 && hk48.used > 100 && hk48.left > 0 && Math.abs(hk48.used + hk48.left - 1500) < 0.01
+    && hk48.rows === hk48.tab && hk48.rows >= 4 && hk48.txt && hk48.want && hk48.want.deg === 30 && hk48.want.ok === true && hk48.rod > 3
+    && hk48.lf.cyl_rod === 60 && hk48.lf.cyl_stroke === 1500, { auto48, used: hk48.used, left: hk48.left, rows: hk48.rows, want: hk48.want });
   const hp46 = await p.evaluate(() => { const r = FEA.st.res, s = r.rules.filter(q => String(q.key).startsWith('hoist_s_'));
     return { keys: s.map(q => q.key).sort().join(), info: s.every(q => q.status === 'info' && q.unit === 'MPa' && q.value > 0 && q.u > 0),
       todo: (r.hoist_todo || []).map(q => q.k), bar: document.querySelectorAll('[data-hoist-todo]').length, parts: (FEA.st.spec.lift || {}).parts,
@@ -215,6 +230,7 @@ const [url, out, channel] = process.argv.slice(2);
   await p.waitForSelector('#cmdBody [data-p="lift.mech.base_x"]', { state: 'attached', timeout: 15000 });
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.mech.base_x"]').closest('details'); if (q) q.open = true; });
   const kept = await p.inputValue('#cmdBody [data-p="lift.mech.rod_d"]');
+  await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.bore"]').closest('details'); if (q) q.open = true; });
   for (const k of Object.keys(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, '');
   await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.rated_kg"]').closest('details'); if (q) q.open = true; });
   const keptRated = await p.inputValue('#cmdBody [data-p="lift.rated_kg"]');
