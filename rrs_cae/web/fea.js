@@ -940,6 +940,8 @@ const FEA = (() => {
       const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""} data-hk-deg="${q.deg}"><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
       return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""}</summary>
         <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>
+        <p><button class="btn sm" data-fea-fix="lift.cyl_min" data-hk-edit>กรอก/แก้ข้อมูลกระบอกของคันนี้ ▶</button>
+          <small> เปิดช่องกรอก Ø ลูกสูบ · Ø ก้าน · หดสุด · ระยะชัก · ยืดสุด · ความดัน · มุมยกที่ต้องการ</small></p>
         <div class="scroll"><table class="fea-tbl"><thead><tr><th class="r">มุมยก</th><th class="r">กระบอกยาว (มม.)</th><th class="r">ระยะชักที่ใช้ (มม.)</th><th class="r">ยืดต่อ 1° (มม.)</th></tr></thead><tbody>${tb}</tbody></table></div>
         <p class="note">${sim ? "<b>แถวที่เน้น = มุมที่ภาพกำลังแสดง · คลิกแถวเพื่อดูท่าที่มุมนั้น</b> · " : ""}กระบอกยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน · ระยะชักที่ใช้นับ${ref} · คิดจากตำแหน่งสลักที่กรอก ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลัก — เป็นข้อมูลให้เทียบกับของจริง ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน · แก้ข้อมูลกระบอกได้ในแก้แบบ หัวข้อ "กระบอกไฮดรอลิกของคันนี้"</p></details>`;
     }
@@ -1008,6 +1010,7 @@ const FEA = (() => {
       </div>`;
     d.hidden = false;
     $("[data-hs-close]", box).onclick = hsClose;
+    $$("[data-fea-fix]", box).forEach(b => b.onclick = () => { hsClose(); editAt(b.dataset.feaFix); });   // รุ่น 2.54: ปุ่มไปช่องกรอกข้อมูลกระบอก
     hsSim = hoistSim(box, H);
     d._sim = hsSim;                                         // ให้ชุดทดสอบหน้าจอถามได้ว่าภาพวาดขึ้นจริง
     box.focus();

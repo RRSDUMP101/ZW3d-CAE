@@ -182,6 +182,12 @@ const [url, out, channel] = process.argv.slice(2);
       tab: (k.tab || []).length, txt: el ? el.innerText.includes('ระยะชักที่ใช้') : false, lf: FEA.st.spec.lift }; });
   { const el = await p.$('[data-hoist-stroke]');
     if (el) { await el.evaluate(q => { q.open = true; q.scrollIntoView(); }); await el.screenshot({ path: `${out}/8_dump_stroke.png` }); } }
+  // รุ่น 2.54: ปุ่มในหัวข้อวิเคราะห์ระยะชัก เปิดฟอร์มที่ช่องข้อมูลกระบอกโดยตรง (หัวข้อถูกกางให้)
+  await p.click('[data-hoist-stroke] [data-hk-edit]'); await p.waitForTimeout(1200);
+  const ed54 = await p.evaluate(() => { const el = document.querySelector('#cmdBody [data-p="lift.cyl_min"]'), d = el && el.closest('details');
+    return { has: !!el, open: !d || d.open, vis: !!el && el.getBoundingClientRect().height > 0 }; });
+  ok('หัวข้อวิเคราะห์ระยะชัก: ปุ่ม "กรอก/แก้ข้อมูลกระบอกของคันนี้" เปิดฟอร์มที่ช่องข้อมูลกระบอกและกางหัวข้อให้', ed54.has && ed54.open && ed54.vis, ed54);
+  await p.click('#cmdOk'); await idle();
   ok('ฟอร์มดั้มพ์: ข้อมูลกระบอกของคันนี้ → ช่องระยะชักถูกคิดให้จากหดสุด/ยืดสุด และหน้าผลมีหัวข้อวิเคราะห์ระยะชักพร้อมตารางมุมยก',
     Number(auto48) === 1500 && hk48.stroke === 1500 && hk48.used > 100 && hk48.left > 0 && Math.abs(hk48.used + hk48.left - 1500) < 0.01
     && hk48.rows === hk48.tab && hk48.rows >= 4 && hk48.txt && hk48.want && hk48.want.deg === 30 && hk48.want.ok === true && hk48.rod > 3
