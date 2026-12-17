@@ -819,7 +819,8 @@ const FEA = (() => {
           });
         };
         const bs = H.base, mid = V.pr([(bs[0] + ps.B[0]) / 2, ym, (bs[1] + ps.B[1]) / 2]), hv = V.pr([H.hinge[0], ym, H.hinge[1]]);
-        box(mid, mid[0] <= hv[0] ? -1 : 1, "กระบอกไฮดรอลิก", rows);
+        if (H.cyl_min > 0 || H.cyl_max > 0) rows.unshift(["กระบอกที่กรอก", `${H.cyl_min > 0 ? f0(H.cyl_min) : "?"}–${H.cyl_max > 0 ? f0(H.cyl_max) : "?"} มม.`]);
+        box(mid, mid[0] <= hv[0] ? -1 : 1, `กระบอกไฮดรอลิก${H.bore > 0 ? " Ø" + f0(H.bore) : ""}`, rows);
         box(hv, mid[0] <= hv[0] ? 1 : -1, `มุมยก ${f1(vs.deg)}°`, []);
         vals = { deg: vs.deg, rows };
       } else vals = null;
@@ -922,6 +923,10 @@ const FEA = (() => {
       const why = k.by === "stroke" ? "กระบอกสุดระยะชัก" : k.by === "stop" ? "ตัวหยุดมุมยก" : k.lim_by === "contact" ? "กระบอกแตะเพลาหัวเข่า"
         : k.lim_deg != null ? "ชุดแขนถึงขีด" : "สุดช่วงที่โปรแกรมไล่มุม";
       const li = [];
+      const cylTxt = [k.bore ? `Ø${n0(k.bore)}` : "", k.rod ? `ก้าน Ø${n0(k.rod)}` : "", k.min != null ? `หดสุด ${n0(k.min)}` : "", k.stroke != null ? `ระยะชัก ${n0(k.stroke)}` : "",
+        k.max != null ? `ยืดสุด ${n0(k.max)} มม.` : ""].filter(Boolean).join(" · ");
+      li.push(`<b>กระบอกที่ใช้คิด:</b> ${cylTxt || "ยังไม่ได้กรอกข้อมูลกระบอก"}`);
+      if (k.verdict) li.push(`<span data-hk-verdict="${k.limit}"><b>${k.limit === "stroke" || k.limit === "none" ? "" : "สำคัญ: "}</b>${k.verdict}</span>`);
       li.push(`ระยะสลักของกระบอกตอนกระบะวางราบ <b>${n0(k.flat)} มม.</b>` + (k.min != null ? (k.pre >= -3
         ? ` — กระบอกหดสุด ${n0(k.min)} มม. ใส่ได้ ก้านยืดอยู่แล้ว ${n0(Math.max(0, k.pre))} มม.` : ` — กระบอกหดสุด ${n0(k.min)} มม. <b>ยาวเกิน ${n0(-k.pre)} มม. ใส่ไม่ได้</b>`)
         : ` — กระบอกที่ใช้ต้องหดสุดไม่เกินค่านี้`));
@@ -938,7 +943,8 @@ const FEA = (() => {
         + (k.up_s != null ? ` · เวลายกประมาณ <b>${f1(k.up_s)} วินาที</b> ที่ปั๊ม ${f1(k.pump_lpm)} ลิตร/นาที` : "") + " — ไม่รวมสายและวาล์ว");
       if (k.rod_chk) li.push(`การโก่งของก้านตอนยืดถึง ${n0(k.rod_chk.L)} มม. (ประมาณ): แรงโก่ง ${n0(k.rod_chk.pcr_kg)} กก. = <b>${f1(k.rod_chk.sf)} เท่า</b>ของแรงดันกระบอก 1 ตัว (โปรแกรมใช้ ${k.rod_chk.need} เท่าเป็นเกณฑ์เตือน)`);
       const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""} data-hk-deg="${q.deg}"><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
-      return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""}</summary>
+      return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ${k.limit === "none" ? `ยังไม่ได้กรอกความยาวกระบอก (ชุดแขนไปได้ถึง ${f1(k.end)}°)` : k.limit === "nolimit" ? "หามุมยกสุดไม่ได้ — ดูข้อสำคัญข้างใน"
+        : `ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""} · จำกัดโดย${k.limit === "stroke" ? "ระยะชักของกระบอก" : k.limit === "stop" ? "ตัวหยุดมุมยก" : "ชุดแขน"}`}</summary>
         <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>
         <p><button class="btn sm" data-fea-fix="lift.cyl_min" data-hk-edit>กรอก/แก้ข้อมูลกระบอกของคันนี้ ▶</button>
           <small> เปิดช่องกรอก Ø ลูกสูบ · Ø ก้าน · หดสุด · ระยะชัก · ยืดสุด · ความดัน · มุมยกที่ต้องการ</small></p>
@@ -976,6 +982,7 @@ const FEA = (() => {
     const end = H.by === "stroke" ? `กระบอกสุดระยะชัก (ยืดสุด ${n0(H.cyl_max)} มม.)`
       : H.by === "stop" ? "ถึงตัวหยุดมุมยกที่กรอกไว้"
         : H.by === "linkage" ? `ชุดแขนถึงขีด (${H.lim_by === "straight" ? "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง" : H.lim_by === "contact" ? "กระบอกแตะเพลาหัวเข่าที่พาดข้ามแนวกระบอก" : "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"})`
+          : (r.hoist_stroke || {}).limit === "nolimit" ? "หามุมยกสุดไม่ได้ — กระบอกที่กรอกยาวกว่าที่ชุดแขนใช้ และชุดแขนไม่ถึงขีด (ดูข้อสำคัญในหัวข้อวิเคราะห์ระยะชักด้านล่าง) ภาพจึงยกถึงมุมนี้เป็นตัวอย่าง"
           : "ยังไม่รู้มุมยกสุดจริง — ยังไม่ได้กรอกความยาวกระบอกยืดสุดหรือมุมของตัวหยุด ภาพจึงยกถึงมุมนี้เป็นตัวอย่าง";
     const box = $(".dlg", d);
     box.innerHTML = `<div class="dlg-head">${icon("body")}<div><h2 id="hsDlgT">ภาพจำลองการยกดั้มพ์ — ชุดยกแบบกรรไกร</h2>
@@ -3108,13 +3115,23 @@ const FEA = (() => {
           const cq = k => $(`[data-p="lift.cyl_${k}"]`, body), cv = el => { const r = el && pnum(el.value); return r && !r.err && !r.empty ? r.v : null; };
           const put = (el, x) => { if (el && x > 0) { el.value = String(Math.round(x * 100) / 100); fldMsg(el, ""); } };
           const cm = cq("min"), cs = cq("stroke"), cx = cq("max");
-          if (cm && cs && cx) {
-            cm.addEventListener("change", () => { const a = cv(cm), k = cv(cs), b = cv(cx); if (a != null && k != null) put(cx, a + k); else if (a != null && b != null) put(cs, b - a); });
-            cs.addEventListener("change", () => { const a = cv(cm), k = cv(cs), b = cv(cx); if (a != null && k != null) put(cx, a + k); else if (b != null && k != null) put(cm, b - k); });
-            cx.addEventListener("change", () => { const a = cv(cm), k = cv(cs), b = cv(cx); if (a != null && b != null) put(cs, b - a); else if (b != null && k != null) put(cm, b - k); });
+          if (cm && cs && cx) {                             // คงสองช่องที่ผู้ใช้แก้ล่าสุด แล้วคิดช่องที่สาม (รุ่น 2.55: ไม่เขียนทับช่องที่เพิ่งพิมพ์)
+            const F = { min: cm, stroke: cs, max: cx }; let last = [];
+            const calc = (ed) => {
+              last = [ed, ...last.filter(x => x !== ed)].slice(0, 2);
+              const third = ["min", "stroke", "max"].filter(x => !last.includes(x));
+              // แก้มาช่องเดียว: หดสุด/ระยะชัก → คิดยืดสุด · ยืดสุด → คิดระยะชัก (ถ้ามีหดสุด) ไม่งั้นคิดหดสุด
+              const tgt = third.length === 1 ? third[0] : ed === "max" ? (cv(cm) != null ? "stroke" : "min") : cv(ed === "min" ? cs : cm) != null ? "max" : cv(cx) != null ? (ed === "min" ? "stroke" : "min") : null;
+              if (!tgt) return;
+              const a = cv(cm), k = cv(cs), b = cv(cx);
+              if (tgt === "max" && a != null && k != null) put(cx, a + k);
+              else if (tgt === "stroke" && a != null && b != null) put(cs, b - a);
+              else if (tgt === "min" && b != null && k != null) put(cm, b - k);
+            };
+            Object.entries(F).forEach(([nm, el]) => el.addEventListener("change", () => calc(nm)));
           }
         }
-        const ped = $("[data-pal-ed]", body);
+        const ped =$("[data-pal-ed]", body);
         if (ped) palInit(ped, body);
         const xi = $("[data-extras]", body);
         if (xi) xi.addEventListener("input", () => fldMsg(xi, ""));

@@ -4106,6 +4106,26 @@ ok("ระยะชัก: ยังไม่ได้กรอกความ�
    _zo["stroke"] is None and _zo["from_min"] is False and abs(_zo["tab"][0]["ext"]) < 1e-9 and abs(_zo["used"] - (_zo["end_len"] - _zo["flat"])) < 1e-6
    and _zo["left"] is None)
 
+# ---- รุ่น 2.55: บอกว่าอะไรจำกัดมุมยก และเปลี่ยนกระบอกแล้วอะไรเปลี่ยน
+print("\n[2.55] ชุดยกแบบกรรไกร: ตัวจำกัดมุมยก — กระบอก ชุดแขน หรือหาไม่ได้")
+_ua, _ub = body.hoist_stroke({**_vl, "cyl_max": 5000}), body.hoist_stroke({**_vl, "cyl_max": 6000})
+ok("ตัวจำกัดมุมยก: กระบอกสั้นกว่าที่ชุดแขนใช้ = จำกัดโดยระยะชัก และบอกว่ากระบอกยาวขึ้นมุมยกจะเพิ่ม",
+   _zk["limit"] == "stroke" and "ระยะชักของกระบอก" in _zk["verdict"] and "จะเพิ่ม" in _zk["verdict"], _zk["verdict"][:70])
+ok("ตัวจำกัดมุมยก: กระบอกยาวกว่าที่ชุดแขนใช้ = จำกัดโดยชุดแขน เปลี่ยนกระบอกแล้วมุมยกสุดเท่าเดิม ต่างกันเฉพาะระยะชักที่เหลือ และบอกเหตุผลไว้",
+   _ua["limit"] == "linkage" and _ub["limit"] == "linkage" and abs(_ua["end"] - _ub["end"]) < 1e-9 and abs(_ub["left"] - _ua["left"] - 1000) < 1e-6
+   and "ไม่ใช่กระบอก" in _ua["verdict"] and "มุมยกสุดไม่เปลี่ยน" in _ua["verdict"], _ua["verdict"][:70])
+ok("ตัวจำกัดมุมยก: ยังไม่ได้กรอกความยาวกระบอก = บอกให้กรอก ไม่ใช่คำเตือน", _zo["limit"] == "none" and "ยังไม่ได้กรอก" in _zo["verdict"] and not _zo["warn"])
+_ul = {"type": "scissor", "hinge_x": 1700, "cyl_x": 800,     # บานพับใกล้หูยก: ชุดแขนไม่ถึงขีดในช่วงที่ไล่มุม
+       "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42}}
+_ut = body.hoist_travel(_ul)
+_uc, _ud = body.hoist_stroke({**_ul, "cyl_max": 5000}), body.hoist_stroke({**_ul, "cyl_max": 6000})
+ok("ตัวจำกัดมุมยก: กระบอกยาวกว่าที่ใช้ และชุดแขนไม่ถึงขีดในช่วงที่ไล่มุม = บอกตรง ๆ ว่าหามุมยกสุดไม่ได้ เป็นคำเตือนให้ตรวจตำแหน่งสลัก",
+   _ut["lim_deg"] is None and _uc["limit"] == "nolimit" and _uc["tilt"] is None and _uc["warn_k"] == ["want"]
+   and "หามุมยกสุดไม่ได้" in _uc["warn"][0] and "<b>" not in _uc["warn"][0] and _ud["limit"] == "nolimit", _uc["warn"][0][:60])
+_ue = body.hoist_stroke({**_ul, "cyl_max": 5000, "tilt_stop": 45})
+ok("ตัวจำกัดมุมยก: กรณีหามุมยกสุดไม่ได้ พอกรอกมุมของตัวหยุด = ได้มุมยกสุดตามตัวหยุด และคำเตือนหายไป",
+   _ue["limit"] == "stop" and abs(_ue["end"] - 45) < 0.06 and not _ue["warn"], str(_ue["limit"]) + " " + str(_ue["end"]))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

@@ -178,6 +178,8 @@ def _hoist_stroke_html(k) -> str:
           + (f' · ยืดสุด {k["max"]:,.0f} มม. · ระยะชัก {k["stroke"]:,.0f} มม.' if k.get("stroke") is not None else ""),
           f'มุมยกสุด {k["end"]:.1f}° · กระบอกยาว {k["end_len"]:,.0f} มม. · ระยะชักที่ใช้ {k["used"]:,.0f} มม. {ref}'
           + (f' · เหลือ {k["left"]:,.0f} มม.' if k.get("left") is not None else "")]
+    if k.get("verdict"):
+        li.insert(0, k["verdict"].replace("<b>", "").replace("</b>", ""))
     w = k.get("want")
     if w and w.get("len") is not None:
         li.append(f'มุมยกที่ต้องการ {w["deg"]:g}°: กระบอกต้องยืดถึง {w["len"]:,.0f} มม. (ระยะชัก {w["stroke"]:,.0f} มม. {ref})'

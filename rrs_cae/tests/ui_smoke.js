@@ -179,7 +179,7 @@ const [url, out, channel] = process.argv.slice(2);
     ht.warn.includes('linkage') && ht.bars >= 1, { warn: ht.warn, bars: ht.bars });
   const hk48 = await p.evaluate(() => { const k = FEA.st.res.hoist_stroke || {}, el = document.querySelector('[data-hoist-stroke]');
     return { used: k.used, left: k.left, stroke: k.stroke, end: k.end, want: k.want, rod: (k.rod_chk || {}).sf, rows: el ? el.querySelectorAll('tbody tr').length : 0,
-      tab: (k.tab || []).length, txt: el ? el.innerText.includes('ระยะชักที่ใช้') : false, lf: FEA.st.spec.lift }; });
+      tab: (k.tab || []).length, verdict: el && el.querySelector('[data-hk-verdict]') ? el.querySelector('[data-hk-verdict]').dataset.hkVerdict : null, txt: el ? el.innerText.includes('ระยะชักที่ใช้') : false, lf: FEA.st.spec.lift }; });
   { const el = await p.$('[data-hoist-stroke]');
     if (el) { await el.evaluate(q => { q.open = true; q.scrollIntoView(); }); await el.screenshot({ path: `${out}/8_dump_stroke.png` }); } }
   // รุ่น 2.54: ปุ่มในหัวข้อวิเคราะห์ระยะชัก เปิดฟอร์มที่ช่องข้อมูลกระบอกโดยตรง (หัวข้อถูกกางให้)
@@ -191,7 +191,7 @@ const [url, out, channel] = process.argv.slice(2);
   ok('ฟอร์มดั้มพ์: ข้อมูลกระบอกของคันนี้ → ช่องระยะชักถูกคิดให้จากหดสุด/ยืดสุด และหน้าผลมีหัวข้อวิเคราะห์ระยะชักพร้อมตารางมุมยก',
     Number(auto48) === 1500 && hk48.stroke === 1500 && hk48.used > 100 && hk48.left > 0 && Math.abs(hk48.used + hk48.left - 1500) < 0.01
     && hk48.rows === hk48.tab && hk48.rows >= 4 && hk48.txt && hk48.want && hk48.want.deg === 30 && hk48.want.ok === true && hk48.rod > 3
-    && hk48.lf.cyl_rod === 60 && hk48.lf.cyl_stroke === 1500, { auto48, used: hk48.used, left: hk48.left, rows: hk48.rows, want: hk48.want });
+    && hk48.lf.cyl_rod === 60 && hk48.lf.cyl_stroke === 1500 && hk48.verdict === 'linkage', { auto48, used: hk48.used, left: hk48.left, rows: hk48.rows, want: hk48.want });
   const hp46 = await p.evaluate(() => { const r = FEA.st.res, s = r.rules.filter(q => String(q.key).startsWith('hoist_s_'));
     return { keys: s.map(q => q.key).sort().join(), info: s.every(q => q.status === 'info' && q.unit === 'MPa' && q.value > 0 && q.u > 0),
       todo: (r.hoist_todo || []).map(q => q.k), bar: document.querySelectorAll('[data-hoist-todo]').length, parts: (FEA.st.spec.lift || {}).parts,
