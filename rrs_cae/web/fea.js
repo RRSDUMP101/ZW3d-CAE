@@ -789,8 +789,8 @@ const FEA = (() => {
           const v = V.pr([p[0], ym, p[1]]), tx = v[0] + sd * 9, ty = v[1] + up * 15;
           g.textAlign = sd < 0 ? "right" : "left";
           g.fillStyle = dark ? "#fff" : "#10161d"; g.beginPath(); g.arc(v[0], v[1], 3, 0, TAU); g.fill();
-          g.globalAlpha = 0.6;                              // รุ่น 2.52: ชื่อสลักโปร่งขึ้น ไม่บังโมเดล (จุดสลักยังทึบ)
-          g.strokeStyle = dark ? "rgba(16,22,29,.45)" : "rgba(255,255,255,.45)"; g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
+          g.globalAlpha = 0.38;                             // รุ่น 2.52–2.53: ชื่อสลักโปร่ง ไม่บังโมเดล (จุดสลักยังทึบ)
+          g.strokeStyle = dark ? "rgba(16,22,29,.3)" : "rgba(255,255,255,.3)"; g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
           g.globalAlpha = 1;
         });
       }
