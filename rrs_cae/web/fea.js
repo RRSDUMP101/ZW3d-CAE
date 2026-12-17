@@ -792,8 +792,41 @@ const FEA = (() => {
           g.strokeStyle = dark ? "rgba(16,22,29,.85)" : "rgba(255,255,255,.88)"; g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
         });
       }
+      const vb = q("[data-hs-val]");
+      if (g && (!vb || vb.checked)) {                         // รุ่น 2.49: ค่าตัวเลขบนภาพ — กล่องข้างกระบอก (ความยาว ระยะชัก น้ำมัน) และมุมยกที่บานพับ
+        const f0 = v => Math.round(v).toLocaleString("en-US"), f1 = v => (Math.round(v * 10) / 10).toLocaleString("en-US", { minimumFractionDigits: 1 });
+        const hasMin = H.cyl_min > 0 && H.cyl_min <= H.flat + 3, ref = hasMin ? H.cyl_min : H.flat;
+        const rows = [["กระบอกยาว", `${f0(ps.len)} มม.`], [hasMin ? "ระยะชักที่ใช้" : "ยืดจากวางราบ", `${f0(Math.max(0, ps.len - ref))} มม.`
+          + (hasMin && H.cyl_max > H.cyl_min ? ` (${Math.round(100 * Math.max(0, ps.len - ref) / (H.cyl_max - H.cyl_min))} %)` : "")]];
+        if (H.cyl_max > 0) rows.push(["ระยะชักที่เหลือ", `${f0(Math.max(0, H.cyl_max - ps.len))} มม.`]);
+        if (H.bore > 0) rows.push(["น้ำมันที่จ่ายแล้ว", `${f1(H.cyl_n * Math.PI / 4 * H.bore * H.bore * Math.max(0, ps.len - H.flat) / 1e6)} ลิตร`]);
+        const box = (anchor, sd, up, title, rs) => {
+          g.font = "600 12px sans-serif";
+          const lw = Math.max(...rs.map(r => g.measureText(r[0]).width), 0), vw = Math.max(...rs.map(r => g.measureText(r[1]).width), 0);
+          const bw = Math.max(lw + vw + 30, g.measureText(title).width + 20), bh = 24 + rs.length * 17 + 4;
+          let x = anchor[0] + sd * 60 - (sd < 0 ? bw : 0), y = anchor[1] + up * 40 - bh / 2;
+          x = Math.max(6, Math.min(w - bw - 6, x)); y = Math.max(6, Math.min(h - bh - 6, y));
+          g.strokeStyle = "#e11d48"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(anchor[0], anchor[1]);
+          g.lineTo(Math.max(x, Math.min(x + bw, anchor[0])), Math.max(y, Math.min(y + bh, anchor[1]))); g.stroke();
+          g.fillStyle = "#e11d48"; g.beginPath(); g.arc(anchor[0], anchor[1], 3.5, 0, TAU); g.fill();
+          g.fillStyle = dark ? "rgba(16,22,29,.92)" : "rgba(255,255,255,.94)"; g.strokeStyle = "#e11d48"; g.lineWidth = 1.2;
+          g.beginPath(); g.rect(x, y, bw, bh); g.fill(); g.stroke();
+          g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = "#e11d48"; g.fillText(title, x + 10, y + 13);
+          rs.forEach((r, i) => {
+            const yy = y + 32 + i * 17;
+            g.font = "12px sans-serif"; g.textAlign = "left"; g.fillStyle = dark ? "#c9d3de" : "#46525f"; g.fillText(r[0], x + 10, yy);
+            g.font = "600 12px sans-serif"; g.textAlign = "right"; g.fillStyle = dark ? "#fff" : "#10161d"; g.fillText(r[1], x + bw - 10, yy);
+          });
+        };
+        const bs = H.base, mid = V.pr([(bs[0] + ps.B[0]) / 2, ym, (bs[1] + ps.B[1]) / 2]), hv = V.pr([H.hinge[0], ym, H.hinge[1]]);
+        box(mid, mid[0] <= hv[0] ? -1 : 1, 0, "กระบอกไฮดรอลิก", rows);
+        box(hv, mid[0] <= hv[0] ? 1 : -1, 1, `มุมยก ${f1(vs.deg)}°`, []);
+        vals = { deg: vs.deg, rows };
+      } else vals = null;
       readout(ps);
     }
+    let hkRows = [];
+    let vals = null;                                        // ค่าตัวเลขที่วาดบนภาพครั้งล่าสุด (ให้ชุดทดสอบหน้าจอถามได้)
     function readout(ps) {
       const n1 = v => (Math.round(v * 10) / 10).toLocaleString("en-US", { minimumFractionDigits: 1 }), n0 = v => Math.round(v).toLocaleString("en-US");
       const set = (k, t) => { const el = q(`[data-hs-o="${k}"]`); if (el) el.textContent = t; };
@@ -801,6 +834,10 @@ const FEA = (() => {
       set("len", `${n0(ps.len)} มม.`);
       set("ext", H.cyl_min > 0 ? `${n0(Math.max(0, ps.len - H.cyl_min))} มม.` : `${n0(ps.len - H.flat)} มม. (จากตอนวางราบ)`);
       set("use", H.cyl_min > 0 && H.cyl_max > H.cyl_min ? `${Math.round(100 * Math.max(0, ps.len - H.cyl_min) / (H.cyl_max - H.cyl_min))} %` : "—");
+      set("left", H.cyl_max > 0 ? `${n0(Math.max(0, H.cyl_max - ps.len))} มม.` : "—");
+      let now = null;                                       // รุ่น 2.49: เน้นแถวของตารางระยะชักที่ตรงกับมุมที่ภาพแสดง
+      hkRows.forEach(tr => { if (Number(tr.dataset.hkDeg) <= vs.deg + 0.05) now = tr; });
+      hkRows.forEach(tr => tr.classList.toggle("now", tr === now));
       const sl = q("[data-hs-deg]"); if (sl && document.activeElement !== sl) sl.value = vs.deg;
       const end = q("[data-hs-end]"); if (end) end.hidden = vs.deg < DMAX - 0.05;
       const ce = q("[data-hs-o=\"clash\"]");
@@ -835,10 +872,12 @@ const FEA = (() => {
       const b = q("[data-hs-play]"); if (b) { b.textContent = on ? "■ หยุด" : "▶ เล่น"; b.classList.toggle("on", on); }
       if (on) { if (vs.deg >= DMAX) vs.dir = -1; vs.raf = requestAnimationFrame(tick); }
     }
+    hkRows = [...host.querySelectorAll("[data-hk-deg]")];
+    hkRows.forEach(tr => { tr.onclick = () => { play(false); vs.deg = Math.min(DMAX, Number(tr.dataset.hkDeg)); draw(); }; });
     const sl = q("[data-hs-deg]");
     if (sl) { sl.min = 0; sl.max = DMAX; sl.step = 0.1; sl.value = 0; sl.oninput = () => { play(false); const v = Number(sl.value); vs.deg = v > DMAX - 0.1 ? DMAX : v; draw(); }; }   // ขั้นสุดท้ายของแถบ = มุมยกสุดพอดี
     const pb = q("[data-hs-play]"); if (pb) pb.onclick = () => play(!vs.play);
-    ["[data-hs-lab]", "[data-hs-xray]", "[data-hs-rack]"].forEach(s => { const el = q(s); if (el) el.onchange = () => { if (s === "[data-hs-rack]") vs.fit = null; if (!vs.play) draw(); }; });
+    ["[data-hs-lab]", "[data-hs-val]", "[data-hs-xray]", "[data-hs-rack]"].forEach(s => { const el = q(s); if (el) el.onchange = () => { if (s === "[data-hs-rack]") vs.fit = null; if (!vs.play) draw(); }; });
     const VIEW = { side: [0, 0.02], iso: [0.62, 0.16], front: [1.22, 0.1], under: [0.5, -0.3] };   // หน้า = มองจากหัวรถ เห็นใต้ท้องกระบะตอนยก
     host.querySelectorAll("[data-hs-view]").forEach(b => { b.onclick = () => { [vs.yaw, vs.el] = VIEW[b.dataset.hsView]; vs.zoom = 1; vs.px = vs.py = 0; vs.fit = null; draw(); }; });
     // ลาก = หมุนมุมมอง · Shift+ลาก หรือปุ่มขวา/ปุ่มกลางลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี
@@ -863,7 +902,7 @@ const FEA = (() => {
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => { if (!vs.play) draw(); }) : null;
     if (ro) ro.observe(cv);
     draw();
-    return { set(deg) { play(false); vs.deg = Math.max(0, Math.min(DMAX, deg)); draw(); }, play, stop() { play(false); if (ro) ro.disconnect(); }, ink, mode: gl ? "gl" : "2d", state: vs };
+    return { set(deg) { play(false); vs.deg = Math.max(0, Math.min(DMAX, deg)); draw(); }, play, stop() { play(false); if (ro) ro.disconnect(); }, ink, mode: gl ? "gl" : "2d", state: vs, vals: () => vals };
   }
   // กล่องภาพจำลองการยก (2.43): เปิดจากปุ่ม "▶ จำลองการยก" บนแถบเครื่องมือของภาพ 3 มิติ — ใช้ผลวิเคราะห์ล่าสุด (st.res.hoist)
   let hsSim = null;
@@ -873,6 +912,37 @@ const FEA = (() => {
     if (d) { d.hidden = true; $(".dlg", d).innerHTML = ""; }
   }
   // รุ่น 2.46: สรุปผลตรวจการชนระหว่างยก (res.hoist.clash) ในกล่องภาพจำลอง
+    // รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ชุดยกแบบกรรไกร) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
+  // sim = อยู่ในกล่องภาพจำลองการยก (รุ่น 2.49): เปิดไว้เสมอ แถวของมุมปัจจุบันถูกเน้น และคลิกแถวเพื่อไปที่มุมนั้น
+  function strokeHtml(r, sim) {
+      const k = r.hoist_stroke;
+      if (!k) return "";
+      const f1 = v => (Math.round(v * 10) / 10).toLocaleString("th-TH", { maximumFractionDigits: 1 });
+      const ref = k.from_min ? "จากหดสุด" : "จากตอนวางราบ";
+      const why = k.by === "stroke" ? "กระบอกสุดระยะชัก" : k.by === "stop" ? "ตัวหยุดมุมยก" : k.lim_by === "contact" ? "กระบอกแตะเพลาหัวเข่า"
+        : k.lim_deg != null ? "ชุดแขนถึงขีด" : "สุดช่วงที่โปรแกรมไล่มุม";
+      const li = [];
+      li.push(`ระยะสลักของกระบอกตอนกระบะวางราบ <b>${n0(k.flat)} มม.</b>` + (k.min != null ? (k.pre >= -3
+        ? ` — กระบอกหดสุด ${n0(k.min)} มม. ใส่ได้ ก้านยืดอยู่แล้ว ${n0(Math.max(0, k.pre))} มม.` : ` — กระบอกหดสุด ${n0(k.min)} มม. <b>ยาวเกิน ${n0(-k.pre)} มม. ใส่ไม่ได้</b>`)
+        : ` — กระบอกที่ใช้ต้องหดสุดไม่เกินค่านี้`));
+      li.push(`มุมยกสุด <b>${f1(k.end)}°</b> (${why}) · กระบอกยาว ${n0(k.end_len)} มม. · <b>ระยะชักที่ใช้ ${n0(k.used)} มม.</b> ${ref}`
+        + (k.stroke != null ? ` จากระยะชักของกระบอก ${n0(k.stroke)} มม.` + (k.pct != null ? ` (ใช้ ${Math.round(k.pct)} %)` : "")
+          + (k.left != null ? ` · <b>เหลือ ${n0(k.left)} มม.</b>` : "") : ""));
+      if (k.stroke == null) li.push(`ยังไม่ได้กรอกความยาวกระบอก: ถ้าจะยกถึง ${f1(k.end)}° ต้องใช้กระบอกที่หดสุดไม่เกิน ${n0(k.flat)} มม. และยืดสุดอย่างน้อย ${n0(k.end_len)} มม. (ระยะชักอย่างน้อย ${n0(k.end_len - k.flat)} มม.)`);
+      const w = k.want;
+      if (w) li.push(w.why === "linkage" ? `มุมยกที่ต้องการ ${w.deg}°: <b>ชุดแขนไปไม่ถึง</b>`
+        : `มุมยกที่ต้องการ ${w.deg}°: กระบอกต้องยืดถึง <b>${n0(w.len)} มม.</b> = ระยะชัก <b>${n0(w.stroke)} มม.</b> ${ref} — `
+          + (w.ok === true ? "กระบอกนี้ยกถึง" : w.why === "stroke" ? `<b>กระบอกนี้ยกไม่ถึง ขาด ${n0(w.short)} มม.</b>` : w.why === "stop" ? "<b>ตัวหยุดมุมยกหยุดก่อน</b>" : "กรอกความยาวกระบอกเพื่อเทียบ"));
+      if (k.push_kg) li.push(`แรงดันของกระบอกที่ ${n0(k.bar)} บาร์: <b>${n0(k.push_kg)} กก.</b>` + (k.pull_kg ? ` · แรงดึงกลับ ${n0(k.pull_kg)} กก.` : "") + ` (Ø${n0(k.bore)}${k.rod ? " / ก้าน Ø" + n0(k.rod) : ""} มม. ${k.cyl_n} ตัว)`);
+      if (k.vol_l != null) li.push(`น้ำมันที่ใช้ยกถึงมุมยกสุด <b>${f1(k.vol_l)} ลิตร</b>` + (k.tank_l != null ? ` · ระดับน้ำมันในถังลดลง ${f1(k.tank_l)} ลิตร (ปริมาตรก้านที่ยืดออก)` : "")
+        + (k.up_s != null ? ` · เวลายกประมาณ <b>${f1(k.up_s)} วินาที</b> ที่ปั๊ม ${f1(k.pump_lpm)} ลิตร/นาที` : "") + " — ไม่รวมสายและวาล์ว");
+      if (k.rod_chk) li.push(`การโก่งของก้านตอนยืดถึง ${n0(k.rod_chk.L)} มม. (ประมาณ): แรงโก่ง ${n0(k.rod_chk.pcr_kg)} กก. = <b>${f1(k.rod_chk.sf)} เท่า</b>ของแรงดันกระบอก 1 ตัว (โปรแกรมใช้ ${k.rod_chk.need} เท่าเป็นเกณฑ์เตือน)`);
+      const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""} data-hk-deg="${q.deg}"><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
+      return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""}</summary>
+        <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>
+        <div class="scroll"><table class="fea-tbl"><thead><tr><th class="r">มุมยก</th><th class="r">กระบอกยาว (มม.)</th><th class="r">ระยะชักที่ใช้ (มม.)</th><th class="r">ยืดต่อ 1° (มม.)</th></tr></thead><tbody>${tb}</tbody></table></div>
+        <p class="note">${sim ? "<b>แถวที่เน้น = มุมที่ภาพกำลังแสดง · คลิกแถวเพื่อดูท่าที่มุมนั้น</b> · " : ""}กระบอกยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน · ระยะชักที่ใช้นับ${ref} · คิดจากตำแหน่งสลักที่กรอก ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลัก — เป็นข้อมูลให้เทียบกับของจริง ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน · แก้ข้อมูลกระบอกได้ในแก้แบบ หัวข้อ "กระบอกไฮดรอลิกของคันนี้"</p></details>`;
+    }
   function hsClashHtml(H, r) {
     const c = H.clash;
     if (!c) return "";
@@ -916,6 +986,7 @@ const FEA = (() => {
           <input type="range" data-hs-deg aria-label="มุมยก (องศา)">
           <span class="seg">${[["side", "ข้าง"], ["iso", "เฉียง"], ["front", "หน้า"], ["under", "ใต้ท้อง"]].map(([k, l]) => `<button data-hs-view="${k}">${l}</button>`).join("")}</span>
           <label class="chk"><input type="checkbox" data-hs-lab checked> ชื่อสลัก</label>
+          <label class="chk" title="แสดงค่าบนภาพ: ความยาวกระบอก ระยะชักที่ใช้และที่เหลือ น้ำมันที่จ่ายแล้ว และมุมยก — ค่าเปลี่ยนตามมุมที่ภาพแสดง"><input type="checkbox" data-hs-val checked> ค่าบนภาพ</label>
           <label class="chk" title="ทำพื้นและฝากระบะให้โปร่ง เพื่อมองเห็นชุดยกจากด้านบน"><input type="checkbox" data-hs-xray> กระบะโปร่ง</label>
           <label class="chk" title="วาดคอกตะแกรงเหนือฝาข้าง-ฝาท้าย เสามุมสูง และแผงหน้าสูงพร้อมบังแค็บ (สัดส่วนทั่วไป ไม่ได้มาจากค่าที่กรอก) — เอาออก = วาดเฉพาะฝาตามความสูงที่กรอก"><input type="checkbox" data-hs-rack checked> คอกสูง</label>
         </div>
@@ -924,8 +995,10 @@ const FEA = (() => {
           <div><small>ความยาวกระบอก (สลักถึงสลัก)</small><b data-hs-o="len">—</b></div>
           <div><small>ก้านกระบอกโผล่</small><b data-hs-o="ext">—</b></div>
           <div><small>ใช้ระยะชักไปแล้ว</small><b data-hs-o="use">—</b></div>
+          <div><small>ระยะชักที่เหลือ</small><b data-hs-o="left">—</b></div>
         </div>
         <p class="hs-max"><b>มุมยกสุดในภาพ ${n1(H.end_deg)}°:</b> ${end} <span class="hs-end" data-hs-end hidden>ถึงมุมยกสุดแล้ว</span></p>
+        ${strokeHtml(r, true)}
         ${hsClashHtml(H, r)}
         ${(r.hoist_warn || []).concat((r.hoist_check || []).filter(w => w.k !== "clash")).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
         <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
@@ -4139,36 +4212,6 @@ const FEA = (() => {
     const head = `<div class="pg-head"><div><h2>${esc(r.name)} ${tag(r.status)}${pend.length && r.status !== "fail" ? ` <span class="tag warn" title="ผลนี้ยังไม่ใช่คำตอบสุดท้าย ดูรายการด้านล่าง">ยังตรวจไม่ครบ ${pend.length} ข้อ</span>` : ""}${st.dirty ? ` <span class="tag warn">แก้ค่าแล้ว ยังไม่ได้วิเคราะห์ใหม่</span>` : ""}</h2>
       <p>${s.customer ? `ลูกค้า ${esc(s.customer)} · ` : ""}${KIND[r.kind]} · พื้น ${n0(s.L)} × ${n0(s.W)} มม. หนา ${s.floor.t} มม. · บรรทุก ${n0(s.payload_kg)} กก. · ${repTxt}</p>
       <p class="sub">${n0(r.model.nodes)} จุดต่อ · ${n0(r.model.dof)} องศาอิสระ · Mesh ${r.model.mesh} มม. · ${r.seconds} วินาที</p></div>${btns}</div>`;
-    // รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ชุดยกแบบกรรไกร) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
-    const strokeHtml = r => {
-      const k = r.hoist_stroke;
-      if (!k) return "";
-      const f1 = v => (Math.round(v * 10) / 10).toLocaleString("th-TH", { maximumFractionDigits: 1 });
-      const ref = k.from_min ? "จากหดสุด" : "จากตอนวางราบ";
-      const why = k.by === "stroke" ? "กระบอกสุดระยะชัก" : k.by === "stop" ? "ตัวหยุดมุมยก" : k.lim_by === "contact" ? "กระบอกแตะเพลาหัวเข่า"
-        : k.lim_deg != null ? "ชุดแขนถึงขีด" : "สุดช่วงที่โปรแกรมไล่มุม";
-      const li = [];
-      li.push(`ระยะสลักของกระบอกตอนกระบะวางราบ <b>${n0(k.flat)} มม.</b>` + (k.min != null ? (k.pre >= -3
-        ? ` — กระบอกหดสุด ${n0(k.min)} มม. ใส่ได้ ก้านยืดอยู่แล้ว ${n0(Math.max(0, k.pre))} มม.` : ` — กระบอกหดสุด ${n0(k.min)} มม. <b>ยาวเกิน ${n0(-k.pre)} มม. ใส่ไม่ได้</b>`)
-        : ` — กระบอกที่ใช้ต้องหดสุดไม่เกินค่านี้`));
-      li.push(`มุมยกสุด <b>${f1(k.end)}°</b> (${why}) · กระบอกยาว ${n0(k.end_len)} มม. · <b>ระยะชักที่ใช้ ${n0(k.used)} มม.</b> ${ref}`
-        + (k.stroke != null ? ` จากระยะชักของกระบอก ${n0(k.stroke)} มม.` + (k.pct != null ? ` (ใช้ ${Math.round(k.pct)} %)` : "")
-          + (k.left != null ? ` · <b>เหลือ ${n0(k.left)} มม.</b>` : "") : ""));
-      if (k.stroke == null) li.push(`ยังไม่ได้กรอกความยาวกระบอก: ถ้าจะยกถึง ${f1(k.end)}° ต้องใช้กระบอกที่หดสุดไม่เกิน ${n0(k.flat)} มม. และยืดสุดอย่างน้อย ${n0(k.end_len)} มม. (ระยะชักอย่างน้อย ${n0(k.end_len - k.flat)} มม.)`);
-      const w = k.want;
-      if (w) li.push(w.why === "linkage" ? `มุมยกที่ต้องการ ${w.deg}°: <b>ชุดแขนไปไม่ถึง</b>`
-        : `มุมยกที่ต้องการ ${w.deg}°: กระบอกต้องยืดถึง <b>${n0(w.len)} มม.</b> = ระยะชัก <b>${n0(w.stroke)} มม.</b> ${ref} — `
-          + (w.ok === true ? "กระบอกนี้ยกถึง" : w.why === "stroke" ? `<b>กระบอกนี้ยกไม่ถึง ขาด ${n0(w.short)} มม.</b>` : w.why === "stop" ? "<b>ตัวหยุดมุมยกหยุดก่อน</b>" : "กรอกความยาวกระบอกเพื่อเทียบ"));
-      if (k.push_kg) li.push(`แรงดันของกระบอกที่ ${n0(k.bar)} บาร์: <b>${n0(k.push_kg)} กก.</b>` + (k.pull_kg ? ` · แรงดึงกลับ ${n0(k.pull_kg)} กก.` : "") + ` (Ø${n0(k.bore)}${k.rod ? " / ก้าน Ø" + n0(k.rod) : ""} มม. ${k.cyl_n} ตัว)`);
-      if (k.vol_l != null) li.push(`น้ำมันที่ใช้ยกถึงมุมยกสุด <b>${f1(k.vol_l)} ลิตร</b>` + (k.tank_l != null ? ` · ระดับน้ำมันในถังลดลง ${f1(k.tank_l)} ลิตร (ปริมาตรก้านที่ยืดออก)` : "")
-        + (k.up_s != null ? ` · เวลายกประมาณ <b>${f1(k.up_s)} วินาที</b> ที่ปั๊ม ${f1(k.pump_lpm)} ลิตร/นาที` : "") + " — ไม่รวมสายและวาล์ว");
-      if (k.rod_chk) li.push(`การโก่งของก้านตอนยืดถึง ${n0(k.rod_chk.L)} มม. (ประมาณ): แรงโก่ง ${n0(k.rod_chk.pcr_kg)} กก. = <b>${f1(k.rod_chk.sf)} เท่า</b>ของแรงดันกระบอก 1 ตัว (โปรแกรมใช้ ${k.rod_chk.need} เท่าเป็นเกณฑ์เตือน)`);
-      const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""}><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
-      return `<details class="hk" data-hoist-stroke ${k.warn.length || w ? "open" : ""}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""}</summary>
-        <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>
-        <div class="scroll"><table class="fea-tbl"><thead><tr><th class="r">มุมยก</th><th class="r">กระบอกยาว (มม.)</th><th class="r">ระยะชักที่ใช้ (มม.)</th><th class="r">ยืดต่อ 1° (มม.)</th></tr></thead><tbody>${tb}</tbody></table></div>
-        <p class="note">กระบอกยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน · ระยะชักที่ใช้นับ${ref} · คิดจากตำแหน่งสลักที่กรอก ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลัก — เป็นข้อมูลให้เทียบกับของจริง ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน · แก้ข้อมูลกระบอกได้ในแก้แบบ หัวข้อ "กระบอกไฮดรอลิกของคันนี้"</p></details>`;
-    };
     const card = !!r.ready;
     const pendHtml = (r.example && !card ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")

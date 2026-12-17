@@ -204,6 +204,25 @@ const [url, out, channel] = process.argv.slice(2);
     const num = k => parseFloat(d.querySelector(`[data-hs-o="${k}"]`).textContent.replace(/,/g, ''));
     return { deg: num('deg'), len: num('len'), max: +sl.max, ink: n, mode: d._sim.mode, end: !d.querySelector('[data-hs-end]').hidden, play: d.querySelector('[data-hs-play]').textContent }; }, v);
   const hs0 = await hsAt(0), hs1 = await hsAt('max');
+  // รุ่น 2.49: ตารางวิเคราะห์ระยะชักอยู่ในกล่องภาพจำลองการยก — แถวของมุมปัจจุบันถูกเน้น และคลิกแถวแล้วภาพไปที่มุมนั้น
+  const hk49 = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), el = d.querySelector('[data-hs-stroke]');
+    if (!el) return null;
+    const rows = [...el.querySelectorAll('tr[data-hk-deg]')], now = () => rows.filter(q => q.classList.contains('now')).map(q => +q.dataset.hkDeg);
+    const atEnd = now(); rows[2].click(); const num = k => parseFloat(d.querySelector(`[data-hs-o="${k}"]`).textContent.replace(/,/g, ''));
+    const r = { rows: rows.length, open: el.open, atEnd, want: +rows[2].dataset.hkDeg, deg: num('deg'), now: now(), left: num('left'), endRow: +rows[rows.length - 1].dataset.hkDeg };
+    d._sim.set(+d.querySelector('[data-hs-deg]').max); return r; });
+  ok('ภาพจำลองการยกดั้มพ์: มีตารางวิเคราะห์ระยะชักในกล่อง แถวของมุมที่ภาพแสดงถูกเน้น คลิกแถวแล้วภาพไปที่มุมนั้น และบอกระยะชักที่เหลือ',
+    !!hk49 && hk49.open && hk49.rows >= 4 && hk49.atEnd.length === 1 && Math.abs(hk49.atEnd[0] - hk49.endRow) < 0.01 && Math.abs(hk49.deg - hk49.want) < 0.11
+    && hk49.now.length === 1 && hk49.now[0] === hk49.want && hk49.left > 0, hk49);
+  // รุ่น 2.49: ค่าตัวเลขบนภาพ (กล่องข้างกระบอก) เปลี่ยนตามมุมยก และปิดได้
+  const hv49 = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), c = d.querySelector('[data-hs-val]');
+    if (!c) return null;
+    const mx = +d.querySelector('[data-hs-deg]').max, txt = () => (d._sim.vals() || { rows: [] }).rows.map(r => r.join(' ')).join(' | ');
+    d._sim.set(10); const a = txt(), n = d._sim.vals().rows.length; d._sim.set(mx); const b = txt();
+    c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); const off = d._sim.vals();
+    c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); return { a, b, n, off, on: !!d._sim.vals() }; });
+  ok('ภาพจำลองการยกดั้มพ์: มีค่าตัวเลขบนภาพ (ความยาวกระบอก ระยะชักที่ใช้/ที่เหลือ น้ำมัน) เปลี่ยนตามมุมยก และปิดการแสดงได้',
+    !!hv49 && hv49.n >= 3 && hv49.a !== hv49.b && hv49.a.includes('กระบอกยาว') && hv49.a.includes('ระยะชักที่เหลือ') && hv49.off === null && hv49.on, hv49);
   await p.screenshot({ path: `${out}/8_dump_sim.png` });
   // รุ่น 2.44: ตัวเลือก "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ) — เอาออกแล้วภาพยังวาดได้ และส่วนที่วาดลดลง
   const hsRack = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), c = d.querySelector('[data-hs-rack]');

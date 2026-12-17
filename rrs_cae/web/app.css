@@ -177,7 +177,7 @@ input[type=radio],input[type=checkbox]{width:auto}
 .hs-bar .seg button{background:var(--surface);color:var(--ink);border:0;border-right:1px solid var(--line);padding:3px 10px;cursor:pointer;font-size:12.5px}
 .hs-bar .seg button:last-child{border-right:0}
 .hs-bar .btn{min-width:84px}
-.hs-out{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.hs-out{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}
 .hs-out div{border:1px solid var(--line-2);border-radius:4px;padding:6px 10px;background:var(--surface-2);min-width:0}
 .hs-out small{display:block;color:var(--ink-2);font-size:11.5px}
 .hs-out b{font-size:17px;font-variant-numeric:tabular-nums}
@@ -1035,3 +1035,6 @@ details.hk summary { cursor: pointer; }
 details.hk ul { margin: 8px 0; padding-left: 20px; }
 details.hk li { margin: 3px 0; }
 details.hk tr.hk-end td { font-weight: 700; }
+/* รุ่น 2.49: ตารางระยะชักในกล่องภาพจำลองการยก */
+details.hk-sim tr[data-hk-deg] { cursor: pointer; }
+details.hk-sim tr.now td { background: var(--accent); color: #fff; }
