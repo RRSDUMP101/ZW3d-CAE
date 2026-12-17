@@ -800,16 +800,13 @@ const FEA = (() => {
           + (hasMin && H.cyl_max > H.cyl_min ? ` (${Math.round(100 * Math.max(0, ps.len - ref) / (H.cyl_max - H.cyl_min))} %)` : "")]];
         if (H.cyl_max > 0) rows.push(["ระยะชักที่เหลือ", `${f0(Math.max(0, H.cyl_max - ps.len))} มม.`]);
         if (H.bore > 0) rows.push(["น้ำมันที่จ่ายแล้ว", `${f1(H.cyl_n * Math.PI / 4 * H.bore * H.bore * Math.max(0, ps.len - H.flat) / 1e6)} ลิตร`]);
-        // กล่องค่าชิดขอบภาพ (ไม่ทับโมเดล) พื้นโปร่ง เส้นชี้บางแบบประ สีฟ้า — สีแดงสงวนไว้ให้ชิ้นที่ตรวจพบว่าทับกัน
+        // กล่องค่าชิดขอบภาพ (ไม่ทับโมเดล) พื้นโปร่ง สีฟ้า ไม่มีเส้นชี้ (รุ่น 2.51) — สีแดงสงวนไว้ให้ชิ้นที่ตรวจพบว่าทับกัน
         const KC = dark ? "#7dd3fc" : "#0369a1";
         const box = (anchor, sd, title, rs) => {
           g.font = "600 12px sans-serif";
           const lw = Math.max(...rs.map(r => g.measureText(r[0]).width), 0), vw = Math.max(...rs.map(r => g.measureText(r[1]).width), 0);
           const bw = Math.max(lw + vw + 30, g.measureText(title).width + 20), bh = 24 + rs.length * 17 + 4;
           const x = sd < 0 ? 10 : w - bw - 10, y = Math.max(10, Math.min(h - bh - 10, anchor[1] - bh / 2));
-          g.strokeStyle = KC; g.lineWidth = 1; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(anchor[0], anchor[1]);
-          g.lineTo(sd < 0 ? x + bw : x, Math.max(y, Math.min(y + bh, anchor[1]))); g.stroke(); g.setLineDash([]);
-          g.fillStyle = KC; g.beginPath(); g.arc(anchor[0], anchor[1], 3, 0, TAU); g.fill();
           g.fillStyle = dark ? "rgba(16,22,29,.62)" : "rgba(255,255,255,.72)"; g.strokeStyle = KC; g.lineWidth = 1;
           g.beginPath(); g.rect(x, y, bw, bh); g.fill(); g.stroke();
           g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = KC; g.fillText(title, x + 10, y + 13);
