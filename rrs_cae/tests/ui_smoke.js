@@ -387,6 +387,49 @@ const [url, out, channel] = process.argv.slice(2);
       sk1.f === 'lift.mech.knee_x' && sk1.on && sk1.dim && sk2.f === 'lift.mech.rod_d' && sk2.on === 'B' && sk2.cur.includes('47') && sk3 === 'lift.cyl_max', { sk1, sk2, sk3 });
     await p.screenshot({ path: `${out}/10_sketch.png` });
   }
+  // รุ่น 2.59: แรงตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท (หัวข้อในหน้าผล + กราฟ + ค่าแรงในกล่องภาพจำลอง)
+  {
+    const opn = sel => p.evaluate(s => { const q = document.querySelector(s).closest('details'); if (q) q.open = true; }, sel);
+    const num = t => parseFloat(String(t).replace(/,/g, ''));
+    for (const k of ['vehicle.wheelbase', 'vehicle.track', 'lift.load_cg_h']) await opn(`#cmdBody [data-p="${k}"]`);
+    const veh = { 'vehicle.wheelbase': 3000, 'vehicle.body_x0': 1300, 'vehicle.kerb_front': 1000, 'vehicle.kerb_rear': 700, 'vehicle.track': 1500, 'vehicle.floor_h': 950 };
+    for (const [k, v] of Object.entries(veh)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+    await p.click('#cmdOk'); await idle();
+    const lt0 = await p.evaluate(() => { const k = FEA.st.res.lift_through || {}, d = document.querySelector('[data-lift-through]'), fo = k.force || { tab: [], curve: [] }, ax = k.axle || { tab: [] };
+      return { has: !!d, warn: d ? d.dataset.liftThrough : null, wk: (k.warn || []).map(w => w.k).join(), end: k.end, by: k.end_by, start: fo.start ? fo.start.thrust : null,
+        rows: d ? d.querySelectorAll('[data-lift-force] tbody tr').length : -1, tab: fo.tab.length, line: d ? (d.querySelector('[data-lift-chart] polyline.lc-line') || { getAttribute: () => '' }).getAttribute('points').split(' ').length : 0,
+        curve: fo.curve.length, arows: d ? d.querySelectorAll('[data-lift-axle] tbody tr').length : -1, atab: ax.tab.length, acols: d ? d.querySelectorAll('[data-lift-axle] thead th').length : 0,
+        side: !!k.side, need: (k.need || []).length, txt: d ? d.textContent : '', st: FEA.st.res.status, rules: FEA.st.res.rules.some(r => String(r.key).includes('lift_through')) }; });
+    ok('แรงตลอดช่วงยก: หน้าผลมีหัวข้อแรงตลอดช่วงยก — กราฟแรงกระบอกตามมุมยก ตารางแรงทุก 5° จนยกสุด และบอกว่าเป็นข้อมูล ไม่รวมในผลตัดสิน',
+      lt0.has && lt0.by === 'stop' && Math.abs(lt0.end - 30) < 0.1 && lt0.tab >= 7 && lt0.rows === lt0.tab && lt0.curve > 10 && lt0.line === lt0.curve && lt0.start > 0
+      && lt0.warn === lt0.wk && lt0.txt.includes('ไม่รวมในผลตัดสิน') && lt0.txt.includes('ไม่ไหลออก') && !lt0.rules, { ...lt0, txt: undefined });
+    ok('น้ำหนักลงเพลา/เสถียรภาพตอนเท: กรอกข้อมูลรถ ระยะล้อ และความสูงท้องพื้นแล้ว มีตารางน้ำหนักลงเพลาตามมุมยกพร้อมความสูงจุดศูนย์ถ่วงและมุมเอียงข้าง (บอกว่าคิดแบบรถแข็ง ค่าสมมติของโปรแกรม)',
+      lt0.arows === lt0.atab && lt0.atab === lt0.tab && lt0.acols === 6 && lt0.side && lt0.need === 0 && lt0.txt.includes('รถแข็ง') && lt0.txt.includes('ค่าสมมติของโปรแกรม'), { arows: lt0.arows, acols: lt0.acols });
+    await p.evaluate(() => { const d = document.querySelector('[data-lift-through]'); d.open = true; d.querySelector('[data-lift-chart]').scrollIntoView({ block: 'center' }); });
+    await p.waitForTimeout(300);
+    await p.hover('[data-lift-through] [data-lc-hit]', { force: true }); await p.waitForTimeout(250);
+    const tip59 = await p.evaluate(() => { const t = document.querySelector('[data-lift-through] [data-lc-tip]'); return { on: !t.hidden, txt: t.textContent }; });
+    await p.screenshot({ path: `${out}/11_lift_through.png` });
+    await p.click('[data-hoist-sim]');
+    await p.waitForSelector('#hsDlg:not([hidden]) [data-hs-cv]', { timeout: 15000 }); await p.waitForTimeout(500);
+    const th59 = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), sl = d.querySelector('[data-hs-deg]'), o = d.querySelector('[data-hs-o="thrust"]');
+      const at = v => { sl.value = v; sl.dispatchEvent(new Event('input', { bubbles: true })); return o ? o.textContent : null; };
+      return { a: at(0), b: at(sl.max), sec: !!d.querySelector('[data-lift-through]') }; });
+    await p.click('#hsDlg [data-hs-close]'); await p.waitForTimeout(300);
+    ok('แรงตลอดช่วงยก: ชี้บนกราฟแล้วบอกมุมยกและแรงกระบอก · กล่องภาพจำลองการยกแสดงแรงกระบอก ณ มุมที่ภาพแสดง (0° = ค่าตอนเริ่มยก และเปลี่ยนตามมุม)',
+      tip59.on && tip59.txt.includes('มุมยก') && tip59.txt.includes('กก.') && th59.sec && Math.abs(num(th59.a) - lt0.start) <= 1 && num(th59.b) !== num(th59.a), { tip59, th59 });
+    // ลบระยะล้อออก = ไม่เดาค่า: ไม่มีเสถียรภาพด้านข้าง และมีปุ่มพาไปช่องที่ต้องกรอก
+    await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
+    await p.waitForSelector('#cmdBody [data-p="vehicle.track"]', { state: 'attached', timeout: 15000 });
+    await opn('#cmdBody [data-p="vehicle.track"]');
+    await p.fill('#cmdBody [data-p="vehicle.track"]', ''); await p.click('#cmdOk'); await idle();
+    const nd59 = await p.evaluate(() => ({ side: FEA.st.res.lift_through.side, need: (FEA.st.res.lift_through.need || []).map(q => q.k).join(), btn: !!document.querySelector('[data-lift-need="side"] [data-fea-fix="vehicle.track"]'),
+      acols: document.querySelectorAll('[data-lift-through] [data-lift-axle] thead th').length }));
+    await p.evaluate(() => document.querySelector('[data-lift-need="side"] [data-fea-fix]').click()); await p.waitForTimeout(1200);
+    const fc59 = await p.evaluate(() => document.activeElement && document.activeElement.dataset.p);
+    ok('เสถียรภาพตอนเท: ไม่ได้กรอกระยะล้อ = ไม่เดาค่า ไม่มีมุมเอียงข้าง และมีปุ่มพาไปช่องที่ต้องกรอก',
+      nd59.side === null && nd59.need === 'side' && nd59.btn && nd59.acols === 4 && fc59 === 'vehicle.track', { nd59, fc59 });
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

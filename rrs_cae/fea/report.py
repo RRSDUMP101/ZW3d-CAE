@@ -208,6 +208,63 @@ def _hoist_stroke_html(k) -> str:
             f'<th class="r">ระยะชักที่ใช้ {ref} (มม.)</th><th class="r">กระบอกยืด ต่อมุมยก 1° (มม.)</th></tr>{rows}</table></div>')
 
 
+def _lift_through_html(k) -> str:
+    """แรงตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท (รุ่น 2.59) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน"""
+    if not k:
+        return ""
+    fo, ax, sd = k.get("force"), k.get("axle"), k.get("side")
+    end_txt = {"stroke": "กระบอกสุดระยะชัก", "stop": "ตัวหยุดมุมยก", "linkage": "ชุดแขนถึงขีด",
+               "want": "มุมยกที่ต้องการ — ยังไม่รู้มุมยกสุดจริง"}.get(k.get("end_by"), "มุมตัวอย่างของโปรแกรม — ยังไม่รู้มุมยกสุดจริง")
+    src = {"given": "ค่าที่กรอก", "sides": "ครึ่งความสูงฝาข้าง — ของเต็มเสมอขอบ", "floor": "ไม่มีฝาข้าง — ถือว่าอยู่ที่ระดับพื้น"}[k["load"]["src"]]
+    li = [f'กรณี{k["case"]} · ไล่ถึงมุมยก {k["end"]:.1f}° ({end_txt}) · ของบรรทุก {k["load"]["kg"]:,.0f} กก. '
+          f'จุดศูนย์ถ่วงห่างจากหน้ากระบะ {k["load"]["x"]:,.0f} มม. สูงเหนือพื้น {k["load"]["cg_h"]:,.0f} มม. ({src}) · คิดแบบของยังอยู่ครบไม่ไหลออก']
+    out = ""
+    if fo:
+        st, pk, hp = fo["start"], fo["peak"], fo["hinge_peak"]
+        bar = lambda q: f' = {q["bar"]:,.0f} บาร์' if q.get("bar") is not None else ""
+        li.append(f'แรงกระบอกตอนเริ่มยก {st["thrust"]:,.0f} กก.{bar(st)} · สูงสุดตลอดช่วงยก {pk["thrust"]:,.0f} กก.{bar(pk)} ที่ {pk["deg"]:.0f}°'
+                  + (f' · กระบอกดันได้ {fo["cap"]:,.0f} กก. ที่ {fo["pressure"]:g} บาร์' if fo.get("cap") else ""))
+        li.append(f'แรงที่บานพับท้ายสูงสุด {hp["hinge"]:,.0f} กก. ที่ {hp["deg"]:.0f}° (แนวนอน {abs(hp["hx"]):,.0f} · แนวดิ่ง {abs(hp["hz"]):,.0f} กก. รวมสองข้าง) '
+                  '— ยังไม่ได้ตรวจกำลังของสลักและแผ่นบานพับ')
+        rows = "".join(
+            f'<tr><td class="r">{q["deg"]:.1f}°{" (ยกสุด)" if q.get("end") else ""}</td><td class="r">{q["thrust"]:,.0f}</td>'
+            f'<td class="r">{"" if q.get("bar") is None else format(q["bar"], ",.0f")}</td>'
+            f'<td class="r">{"" if q.get("pct") is None else format(q["pct"], ",.0f")}</td>'
+            f'<td class="r">{abs(q["arm"]):,.0f} {"อัด" if q["arm"] > 0 else "ดึง"}</td><td class="r">{q["top"]:,.0f}</td><td class="r">{q["hinge"]:,.0f}</td></tr>'
+            for q in fo["tab"])
+        out += ('<table><tr><th class="r">มุมยก</th><th class="r">แรงกระบอก (กก.)</th><th class="r">ความดัน (บาร์)</th>'
+                '<th class="r">% ของแรงดันกระบอก</th><th class="r">แรงในแขนล่าง (กก.)</th><th class="r">แรงที่สลักหูยก (กก.)</th>'
+                f'<th class="r">แรงที่บานพับ (กก.)</th></tr>{rows}</table>')
+    if ax:
+        fm, rm = ax["front_min"], ax["rear_max"]
+        if ax.get("liftoff") is not None:
+            li.append(f'น้ำหนักลงเพลาหน้า: วางราบ {ax["front0"]:,.0f} กก. → เป็นศูนย์ที่ {ax["liftoff"]:.0f}° (หน้ารถลอย) '
+                      f'น้ำหนักทั้งคัน {ax["total"]:,.0f} กก. ลงเพลาหลัง — เลยมุมนี้รถไม่อยู่ในสมดุลแล้ว จึงไม่มีค่าในตาราง')
+        else:
+            li.append(f'น้ำหนักลงเพลาหน้า: วางราบ {ax["front0"]:,.0f} กก. → ต่ำสุด {fm["front"]:,.0f} กก. ที่ {fm["deg"]:.0f}° '
+                      f'· เพลาหลังสูงสุด {rm["rear"]:,.0f} กก. ที่ {rm["deg"]:.0f}° (น้ำหนักรวม {ax["total"]:,.0f} กก.)')
+        b = ax.get("back")
+        if b and ax.get("liftoff") is None:
+            li.append(f'ที่มุมยกสุด หน้ารถจะลอยเมื่อของบรรทุกทั้งหมดไปอยู่หลังตำแหน่ง {b["x"]:,.0f} มม. จากหน้ากระบะ (ท้ายกระบะอยู่ที่ {ax["L"]:,.0f} มม.)'
+                      if b["in_bed"] else 'ที่มุมยกสุด ต่อให้ของบรรทุกทั้งหมดไปอยู่ท้ายสุดของกระบะ น้ำหนักลงเพลาหน้ายังไม่เป็นศูนย์ (คิดแบบสถิต)')
+        rows = "".join(f'<tr><td class="r">{q["deg"]:.1f}°</td>'
+                       + (f'<td class="r">{q["front"]:,.0f}</td><td class="r">{q["front_pct"]:.0f}</td><td class="r">{q["rear"]:,.0f}</td>'
+                          if q["front"] > 0 else '<td class="r" colspan="3">หน้ารถลอยแล้ว</td>')
+                       + (f'<td class="r">{s_["cg_h"]:,.0f}</td><td class="r">{s_["tip_deg"]:.0f}°</td>' if sd else "") + "</tr>"
+                       for q, s_ in zip(ax["tab"], (sd["rows"] if sd else ax["tab"])))
+        out += ('<table><tr><th class="r">มุมยก</th><th class="r">ลงเพลาหน้า (กก.)</th><th class="r">% ของน้ำหนักรวม</th><th class="r">ลงเพลาหลัง (กก.)</th>'
+                + ('<th class="r">จุดศูนย์ถ่วงรวมสูงจากพื้นดิน (มม.)</th><th class="r">มุมเอียงข้างที่รถเริ่มล้ม (รถแข็ง)</th>' if sd else "")
+                + f'</tr>{rows}</table>')
+    if sd:
+        li.append(f'ความสูงจุดศูนย์ถ่วงรวม {sd["start"]["cg_h"]:,.0f} → {sd["end"]["cg_h"]:,.0f} มม. · มุมเอียงข้างที่รถเริ่มล้มแบบรถแข็ง '
+                  f'{sd["start"]["tip_deg"]:.0f}° → {sd["end"]["tip_deg"]:.0f}° (ล้อห่าง {sd["track"]:,.0f} มม. · จุดศูนย์ถ่วงรถเปล่าสูง {sd["kerb_cg_h"]:,.0f} มม. '
+                  + ("ค่าที่กรอก" if sd["kerb_cg_src"] == "given" else "ค่าสมมติของโปรแกรม ไม่ใช่ข้อมูลผู้ผลิต") + ') — รถจริงล้มที่มุมน้อยกว่านี้ ใช้เทียบระหว่างแบบเท่านั้น')
+    li += [f'คำเตือน: {w["t"]}' for w in k.get("warn") or []]
+    li += [f'ยังไม่ได้คิด: {n["t"]}' for n in k.get("need") or []]
+    return ('<div class="note"><b>แรงตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท</b> — คิดแบบสถิต พื้นราบ ของบรรทุกยังอยู่ครบ '
+            'เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน<ul>' + "".join(f"<li>{e(x)}</li>" for x in li) + "</ul>" + out + "</div>")
+
+
 def _hoist_parts_txt(lf: dict) -> str:
     """ขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ (2.46) และช่องที่ยังเป็นค่าตั้งต้นของโปรแกรม"""
     try:
@@ -325,6 +382,7 @@ def html(res: dict, meta: dict | None = None) -> str:
     for w in (res.get("hoist_warn") or []) + (res.get("hoist_check") or []):
         notes += f'<div class="verdict marginal">ชุดยก: {e(w.get("t") or "")}</div>'
     notes += _hoist_stroke_html(res.get("hoist_stroke"))
+    notes += _lift_through_html(res.get("lift_through"))
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
     if res.get("weld_mesh_note"):

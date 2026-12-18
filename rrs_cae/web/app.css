@@ -660,6 +660,24 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .lib-note.bad{color:var(--fail);font-weight:600}
 input.lib-ro{background:var(--surface-2);color:var(--ink-2)}
 input.auto-val{color:var(--accent)}
+/* รุ่น 2.59: กราฟแรงกระบอกตลอดช่วงยก */
+.lc-wrap{position:relative;max-width:460px;margin:6px 0}
+.lc-wrap svg{display:block;width:100%;height:auto}
+.lc-grid{stroke:var(--line-2);stroke-width:1}
+.lc-grid.lc-zero{stroke:var(--ink-3)}
+.lc-tick{font-size:10.5px;fill:var(--ink-2)}
+.lc-key{margin:2px 0 6px;font-size:12px;line-height:1.5;color:var(--ink)}
+.lc-key span{display:block}
+.lc-cap-t{margin:10px 0 3px;font-size:12px;line-height:1.45;color:var(--ink-2)}
+.lc-cap-t b{color:var(--ink)}
+.lc-tbl th,.lc-tbl td{padding-left:6px;padding-right:6px;white-space:nowrap}
+.lc-key i{display:inline-block;width:22px;height:0;vertical-align:middle;margin-right:6px;border-top:2px solid var(--accent)}
+.lc-key i.lc-k-cap{border-top:1.5px dashed var(--ink-2)}
+.lc-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.lc-cap{stroke:var(--ink-2);stroke-width:1.5;stroke-dasharray:6 4}
+.lc-dot{fill:var(--accent);stroke:var(--surface);stroke-width:2}
+.lc-cross{stroke:var(--ink-3);stroke-width:1}
+.lc-tip{position:absolute;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:4px 8px;font-size:12px;line-height:1.4;box-shadow:0 2px 8px rgba(0,0,0,.18);white-space:nowrap;z-index:3}
 /* รุ่น 2.58: ทางเลือกของตัวช่วยมุมยก และภาพช่วยกรอกของชุดยก/กระบอก */
 .hk-fit{margin:6px 0 8px;padding:8px 10px;border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--surface-2);border-radius:3px}
 .hk-fit ol{margin:4px 0 4px 20px;padding:0}

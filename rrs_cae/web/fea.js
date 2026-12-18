@@ -844,6 +844,13 @@ const FEA = (() => {
       set("ext", H.cyl_min > 0 ? `${n0(Math.max(0, ps.len - H.cyl_min))} มม.` : `${n0(ps.len - H.flat)} มม. (จากตอนวางราบ)`);
       set("use", H.cyl_min > 0 && H.cyl_max > H.cyl_min ? `${Math.round(100 * Math.max(0, ps.len - H.cyl_min) / (H.cyl_max - H.cyl_min))} %` : "—");
       set("left", H.cyl_max > 0 ? `${n0(Math.max(0, H.cyl_max - ps.len))} มม.` : "—");
+      const lc = st.res && st.res.lift_through && st.res.lift_through.force && st.res.lift_through.force.curve;   // รุ่น 2.59: แรงกระบอก ณ มุมนี้
+      if (lc) {
+        let j = 0; while (j + 1 < lc.length && lc[j + 1][0] <= vs.deg) j++;
+        const a = lc[j], b = lc[Math.min(j + 1, lc.length - 1)], f = b[0] > a[0] ? Math.min(1, Math.max(0, (vs.deg - a[0]) / (b[0] - a[0]))) : 0;
+        const kg = a[1] + (b[1] - a[1]) * f;
+        set("thrust", vs.deg > lc[lc.length - 1][0] + 0.5 ? "—" : `${kg < 0 ? "รั้ง " : ""}${n0(Math.abs(kg))} กก.`);
+      }
       let now = null;                                       // รุ่น 2.49: เน้นแถวของตารางระยะชักที่ตรงกับมุมที่ภาพแสดง
       hkRows.forEach(tr => { if (Number(tr.dataset.hkDeg) <= vs.deg + 0.05) now = tr; });
       hkRows.forEach(tr => tr.classList.toggle("now", tr === now));
@@ -923,6 +930,106 @@ const FEA = (() => {
   // รุ่น 2.46: สรุปผลตรวจการชนระหว่างยก (res.hoist.clash) ในกล่องภาพจำลอง
     // รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ชุดยกแบบกรรไกร) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
   // sim = อยู่ในกล่องภาพจำลองการยก (รุ่น 2.49): เปิดไว้เสมอ แถวของมุมปัจจุบันถูกเน้น และคลิกแถวเพื่อไปที่มุมนั้น
+  /* รุ่น 2.59: แรงของชุดยกตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท (ผลจากฝั่งคำนวณ r.lift_through)
+   * ข้อมูลและคำเตือน ไม่ใช่แถวเกณฑ์ · กราฟ: แรงกระบอกที่ต้องใช้ตามมุมยก (เส้นเดียว แกนเดียว) + เส้นอ้างอิงแรงดันของกระบอก */
+  function liftChart(fo) {
+    // แผงผลกว้างราว 400 px: วาดที่ขนาดจริง (ตัวหนังสือไม่ถูกย่อ) · ค่าที่จุดสำคัญอยู่ในบรรทัดใต้กราฟ ไม่วางป้ายทับเส้น
+    const W = 400, H = 196, ml = 50, mr = 12, mt = 22, mb = 36, c = fo.curve;
+    const xmax = Math.max(c[c.length - 1][0], 1), ys = c.map(p => p[1]);
+    const ymax = Math.max(...ys, fo.cap || 0) * 1.1, ymin = Math.min(0, ...ys) * 1.1;
+    const X = d => ml + (W - ml - mr) * d / xmax, Y = v => mt + (H - mt - mb) * (ymax - v) / (ymax - ymin || 1), r1 = v => Math.round(v * 10) / 10;
+    const raw = (ymax - ymin) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw || 1))), stp = [1, 2, 5, 10].map(m => m * mag).find(m => m >= raw) || raw;
+    let g = "";
+    for (let v = Math.ceil(ymin / stp) * stp; v <= ymax + 1e-9; v += stp)
+      g += `<line class="lc-grid${Math.abs(v) < 1e-9 ? " lc-zero" : ""}" x1="${ml}" x2="${W - mr}" y1="${r1(Y(v))}" y2="${r1(Y(v))}"/><text class="lc-tick" x="${ml - 6}" y="${r1(Y(v) + 4)}" text-anchor="end">${n0(v)}</text>`;
+    for (let d = 0; d <= xmax + 1e-9; d += xmax > 50 ? 10 : 5)
+      g += `<text class="lc-tick" x="${r1(X(d))}" y="${H - mb + 14}" text-anchor="middle">${d}°</text>`;
+    const pts = c.map(p => `${r1(X(p[0]))},${r1(Y(p[1]))}`).join(" ");
+    const dot = q => `<circle class="lc-dot" cx="${r1(X(q.deg))}" cy="${r1(Y(q.thrust))}" r="4"/>`;
+    const pkLate = fo.peak.deg > 1 && fo.peak.thrust > fo.start.thrust * 1.02, last = fo.tab[fo.tab.length - 1];
+    const d1 = v => Math.round(v * 10) / 10, kg = q => `${q.thrust < 0 ? "รั้ง " : ""}${n0(Math.abs(q.thrust))} กก.`;
+    return `<div class="lc-wrap" data-lift-chart><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟแรงกระบอกที่ต้องใช้ตามมุมยก">
+        <text class="lc-tick" x="2" y="11">แรงกระบอกที่ต้องใช้ (กก. รวมทุกตัว)</text><text class="lc-tick" x="${r1((ml + W - mr) / 2)}" y="${H - 5}" text-anchor="middle">มุมยกของกระบะ</text>${g}
+        ${fo.cap ? `<line class="lc-cap" x1="${ml}" x2="${W - mr}" y1="${r1(Y(fo.cap))}" y2="${r1(Y(fo.cap))}"/>` : ""}
+        <polyline class="lc-line" points="${pts}"/>${dot(fo.start)}${pkLate ? dot(fo.peak) : ""}${dot(last)}
+        <line class="lc-cross" data-lc-x y1="${mt}" y2="${H - mb}" hidden/><circle class="lc-dot" data-lc-dot r="4" hidden/>
+        <rect data-lc-hit x="${ml}" y="${mt}" width="${W - ml - mr}" height="${H - mt - mb}" fill="transparent"/></svg><div class="lc-tip" data-lc-tip hidden></div>
+        <p class="lc-key"><span><i class="lc-k-line"></i>แรงที่ต้องใช้: เริ่มยก <b>${kg(fo.start)}</b>${pkLate ? ` · สูงสุด <b>${kg(fo.peak)}</b> ที่ ${d1(fo.peak.deg)}°` : ""} · ยกสุด (${d1(last.deg)}°) <b>${kg(last)}</b></span>
+          ${fo.cap ? `<span><i class="lc-k-cap"></i>กระบอกดันได้ <b>${n0(fo.cap)} กก.</b> ที่ ${n0(fo.pressure)} บาร์</span>` : ""}</p></div>`;
+  }
+  function liftWire(root) {
+    $$("[data-lift-chart]", root).forEach(w => {
+      const r = st.res, fo = r && r.lift_through && r.lift_through.force;
+      const hit = $("[data-lc-hit]", w), tip = $("[data-lc-tip]", w), cx = $("[data-lc-x]", w), dot = $("[data-lc-dot]", w), svg = $("svg", w);
+      if (!fo || !hit) return;
+      const c = fo.curve, xmax = Math.max(c[c.length - 1][0], 1), area = fo.bore ? fo.cyl_n * Math.PI / 4 * fo.bore * fo.bore : 0;
+      const x0 = +hit.getAttribute("x"), wd = +hit.getAttribute("width");
+      const ys = c.map(p => p[1]), ymax = Math.max(...ys, fo.cap || 0) * 1.1, ymin = Math.min(0, ...ys) * 1.1, y0 = +hit.getAttribute("y"), hh = +hit.getAttribute("height");
+      const off = () => { tip.hidden = true; cx.setAttribute("hidden", ""); dot.setAttribute("hidden", ""); };
+      hit.addEventListener("mousemove", ev => {
+        const bb = svg.getBoundingClientRect(), sx = svg.viewBox.baseVal.width / bb.width, px = (ev.clientX - bb.left) * sx;
+        const d = Math.min(xmax, Math.max(0, (px - x0) / wd * xmax));
+        let j = 0; for (let i = 1; i < c.length; i++) if (Math.abs(c[i][0] - d) < Math.abs(c[j][0] - d)) j = i;
+        const [deg, kg] = c[j], gx = x0 + wd * deg / xmax, gy = y0 + hh * (ymax - kg) / (ymax - ymin || 1);
+        cx.removeAttribute("hidden"); cx.setAttribute("x1", gx); cx.setAttribute("x2", gx);
+        dot.removeAttribute("hidden"); dot.setAttribute("cx", gx); dot.setAttribute("cy", gy);
+        tip.hidden = false;
+        tip.innerHTML = `<b>มุมยก ${Math.round(deg * 10) / 10}°</b><br>${kg < 0 ? "กระบอกต้องรั้ง" : "แรงกระบอก"} ${n0(Math.abs(kg))} กก.`
+          + (area ? `<br>ความดัน ${n0(Math.abs(kg) * 9.81 / area * 10)} บาร์` : "") + (fo.cap ? `<br>${Math.round(100 * kg / fo.cap)} % ของแรงดันกระบอก` : "");
+        const left = gx / sx; tip.style.left = `${Math.min(Math.max(left + 10, 0), bb.width - 150)}px`; tip.style.top = `${Math.max(gy / sx - 56, 0)}px`;
+      });
+      hit.addEventListener("mouseleave", off);
+    });
+  }
+  function liftHtml(r, sim) {
+    const k = r.lift_through;
+    if (!k) return "";
+    const f1 = v => (Math.round(v * 10) / 10).toLocaleString("th-TH", { maximumFractionDigits: 1 });
+    const fo = k.force, ax = k.axle, sd = k.side, li = [];
+    const endTxt = { stroke: "กระบอกสุดระยะชัก", stop: "ตัวหยุดมุมยก", linkage: "ชุดแขนถึงขีด", want: "มุมยกที่ต้องการ — ยังไม่รู้มุมยกสุดจริง" }[k.end_by] || "มุมตัวอย่างของโปรแกรม — ยังไม่รู้มุมยกสุดจริง";
+    const src = { given: "ค่าที่กรอก", sides: "ครึ่งความสูงฝาข้าง — ของเต็มเสมอขอบ", floor: "ไม่มีฝาข้าง — ถือว่าอยู่ที่ระดับพื้น" }[k.load.src];
+    li.push(`<b>กรณีที่คิด:</b> ${esc(k.case)} · ไล่ถึงมุมยก <b>${f1(k.end)}°</b> (${endTxt}) · ของบรรทุก ${n0(k.load.kg)} กก. จุดศูนย์ถ่วงห่างจากหน้ากระบะ ${n0(k.load.x)} มม.
+      สูงเหนือพื้น <b>${n0(k.load.cg_h)} มม.</b> (${src}) · <b>คิดแบบของยังอยู่ครบไม่ไหลออก</b>`);
+    const bar = q => q.bar != null ? ` = ${n0(q.bar)} บาร์` : "";
+    if (fo) {
+      li.push(`แรงกระบอกตอนเริ่มยก <b>${n0(fo.start.thrust)} กก.</b>${bar(fo.start)} · สูงสุดตลอดช่วงยก <b>${n0(fo.peak.thrust)} กก.</b>${bar(fo.peak)} ที่ ${f1(fo.peak.deg)}°`
+        + (fo.cap ? ` · กระบอกดันได้ ${n0(fo.cap)} กก. ที่ ${n0(fo.pressure)} บาร์` : " · ใส่ขนาดลูกสูบและความดันเพื่อเทียบกับแรงที่กระบอกดันได้"));
+      li.push(`แรงที่บานพับท้ายสูงสุด <b>${n0(fo.hinge_peak.hinge)} กก.</b> ที่ ${f1(fo.hinge_peak.deg)}° (แนวนอน ${n0(Math.abs(fo.hinge_peak.hx))} · แนวดิ่ง ${n0(Math.abs(fo.hinge_peak.hz))} กก. รวมสองข้าง)
+        · แรงที่สลักหูยกสูงสุด ${n0(fo.top_peak.top)} กก. ที่ ${f1(fo.top_peak.deg)}° — ยังไม่ได้ตรวจกำลังของสลักและแผ่นบานพับ`);
+    } else li.push("ชุดยกนี้ยังไม่ได้กรอกตำแหน่งสลักของกลไกแบบกรรไกร จึงไม่มีแรงของชุดยกตามมุม (มีเฉพาะน้ำหนักลงเพลา)");
+    if (ax) {
+      li.push((ax.liftoff != null
+        ? `น้ำหนักลงเพลาหน้า: วางราบ ${n0(ax.front0)} กก. → <b>เป็นศูนย์ที่ ${f1(ax.liftoff)}° (หน้ารถลอย)</b> น้ำหนักทั้งคัน ${n0(ax.total)} กก. ลงเพลาหลัง — เลยมุมนี้รถไม่อยู่ในสมดุลแล้ว จึงไม่มีค่าในตาราง`
+        : `น้ำหนักลงเพลาหน้า: วางราบ ${n0(ax.front0)} กก. → ต่ำสุด <b>${n0(ax.front_min.front)} กก.</b> ที่ ${f1(ax.front_min.deg)}° · เพลาหลังสูงสุด <b>${n0(ax.rear_max.rear)} กก.</b> ที่ ${f1(ax.rear_max.deg)}° (น้ำหนักรวม ${n0(ax.total)} กก.)`)
+        + (ax.gawr_r ? ` · พิกัดเพลาหลังที่กรอก ${n0(ax.gawr_r)} กก.` : ""));
+      if (ax.back && ax.liftoff == null) li.push(ax.back.in_bed
+        ? `ที่มุมยกสุด หน้ารถจะลอยเมื่อของบรรทุกทั้งหมดไปอยู่หลังตำแหน่ง <b>${n0(ax.back.x)} มม.</b> จากหน้ากระบะ (ท้ายกระบะอยู่ที่ ${n0(ax.L)} มม.)`
+        : "ที่มุมยกสุด ต่อให้ของบรรทุกทั้งหมดไปอยู่ท้ายสุดของกระบะ น้ำหนักลงเพลาหน้ายังไม่เป็นศูนย์ (คิดแบบสถิต)");
+    }
+    if (sd) li.push(`ความสูงจุดศูนย์ถ่วงรวมจากพื้นดิน ${n0(sd.start.cg_h)} → <b>${n0(sd.end.cg_h)} มม.</b> · มุมเอียงข้างที่รถเริ่มล้ม (คิดแบบรถแข็ง) ${f1(sd.start.tip_deg)}° → <b>${f1(sd.end.tip_deg)}°</b>
+      (ล้อห่าง ${n0(sd.track)} มม. · จุดศูนย์ถ่วงรถเปล่าสูง ${n0(sd.kerb_cg_h)} มม. ${sd.kerb_cg_src === "given" ? "ค่าที่กรอก" : "<b>ค่าสมมติของโปรแกรม</b> ไม่ใช่ข้อมูลผู้ผลิต"}) — รถจริงล้มที่มุมน้อยกว่านี้ ใช้เทียบระหว่างแบบเท่านั้น`);
+    const warn = (k.warn || []).map(w => `<div class="warnbar" data-lift-warn="${esc(w.k)}"><b>ตอนยก/เท:</b> ${esc(w.t)}</div>`).join("");
+    const need = (k.need || []).map(q => `<p data-lift-need="${esc(q.k)}"><button class="btn sm" data-fea-fix="${esc(q.p)}">กรอกข้อมูลรถ ▶</button> <small>${esc(q.t)}</small></p>`).join("");
+    const ft = fo ? `<p class="lc-cap-t"><b>แรงของชุดยกตามมุมยก</b> (กก. รวมสองข้าง) — % = แรงที่ต้องใช้เทียบกับแรงที่กระบอกดันได้ · หูยก/บานพับ = แรงลัพธ์ที่สลัก</p>
+        <div class="scroll"><table class="fea-tbl lc-tbl" data-lift-force><thead><tr><th class="r">มุมยก</th><th class="r">กระบอก</th><th class="r">บาร์</th><th class="r">%</th>
+        <th class="r">แขนล่าง</th><th class="r">หูยก</th><th class="r">บานพับ</th></tr></thead><tbody>${fo.tab.map(q =>
+      `<tr${q.end ? ' class="hk-end"' : ""}><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.thrust)}</td><td class="r mono">${q.bar == null ? "—" : n0(q.bar)}</td>
+        <td class="r mono">${q.pct == null ? "—" : n0(q.pct)}</td><td class="r mono">${n0(Math.abs(q.arm))} ${q.arm > 0 ? "อัด" : "ดึง"}</td><td class="r mono">${n0(q.top)}</td><td class="r mono">${n0(q.hinge)}</td></tr>`).join("")}</tbody></table></div>` : "";
+    const at = ax ? `<p class="lc-cap-t"><b>น้ำหนักลงเพลาตามมุมยก</b> (กก.) — % = เพลาหน้าเทียบกับน้ำหนักรวม${sd ? " · จุดศูนย์ถ่วง = ความสูงของจุดศูนย์ถ่วงรวมจากพื้นดิน (มม.) · ล้มข้าง = มุมเอียงข้างที่รถเริ่มล้ม คิดแบบรถแข็ง" : ""}</p>
+        <div class="scroll"><table class="fea-tbl lc-tbl" data-lift-axle><thead><tr><th class="r">มุมยก</th><th class="r">เพลาหน้า</th><th class="r">%</th><th class="r">เพลาหลัง</th>
+        ${sd ? `<th class="r">จุดศูนย์ถ่วง</th><th class="r">ล้มข้าง</th>` : ""}</tr></thead><tbody>${ax.tab.map((q, i) =>
+      `<tr${i === ax.tab.length - 1 ? ' class="hk-end"' : ""}><td class="r mono">${f1(q.deg)}°</td>${q.front > 0 ? `<td class="r mono">${n0(q.front)}</td><td class="r mono">${n0(q.front_pct)}</td><td class="r mono">${n0(q.rear)}</td>` : `<td class="r" colspan="3">หน้ารถลอยแล้ว</td>`}
+        ${sd ? `<td class="r mono">${n0(sd.rows[i].cg_h)}</td><td class="r mono">${f1(sd.rows[i].tip_deg)}°</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "";
+    const sum = [fo ? `แรงกระบอกสูงสุด ${n0(fo.peak.thrust)} กก. ที่ ${f1(fo.peak.deg)}°` : "", ax ? (ax.liftoff != null ? `หน้ารถลอยที่ ${f1(ax.liftoff)}°` : `เพลาหน้าต่ำสุด ${n0(ax.front_min.front)} กก.`) : "ยังไม่ได้กรอกข้อมูลรถ",
+      (k.warn || []).length ? `มีคำเตือน ${k.warn.length} ข้อ` : ""].filter(Boolean).join(" · ");
+    return `<details class="hk${sim ? " hk-sim" : ""}" data-lift-through="${(k.warn || []).map(w => w.k).join(",")}" ${!sim && (k.warn || []).length ? "open" : ""}><summary><b>แรงตลอดช่วงยก · น้ำหนักลงเพลาตอนเท</b> — ${sum}</summary>
+        ${warn}<ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>${fo ? liftChart(fo) : ""}${ft}${at}${need}
+        <p><button class="btn sm" data-fea-fix="lift.load_cg_h">แก้ความสูงของของบรรทุก ▶</button> <small>ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น · ระยะล้อและความสูงท้องพื้นอยู่ในหัวข้อ "รถที่ติดตั้ง"</small></p>
+        <p class="note">คิดแบบสถิต รถจอดบนพื้นราบและแน่น <b>ของบรรทุกยังอยู่ครบไม่ไหลออกตลอดช่วงยก</b> (ค่าสูงสุดที่เป็นไปได้ของช่วงปลาย — เมื่อของเริ่มไหลแรงจะลดเร็วกว่านี้)
+          · แรงทุกค่ารวมสองข้างและคูณตัวคูณตอนยกแล้ว ค่าที่ 0° ตรงกับแถว "แรงกระบอกที่ต้องใช้ตอนเริ่มยก" · น้ำหนักลงเพลาไม่คูณตัวคูณ
+          · ไม่คิดแรงเสียดทานของสลัก น้ำหนักของชุดยกเอง แรงกระแทกตอนของหลุดจากกระบะ ลม ของหนักเยื้องซ้าย–ขวา และการยุบของแหนบ/ยาง
+          · เป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</b> และไม่ใช่การรับรองว่าเทบนพื้นเอียงได้ — เทบนพื้นราบและแน่นเสมอ</p></details>`;
+  }
   // รุ่น 2.58: ทางเลือกให้ได้มุมยกที่ต้องการพอดี (จากฝั่งคำนวณ) — ข้อมูลช่วยตัดสินใจ มีปุ่มเติมค่าลงฟอร์ม
   function fitHtml(ft) {
     if (!ft || !ft.lines || !ft.lines.length) return "";
@@ -1040,19 +1147,22 @@ const FEA = (() => {
           <div><small>ก้านกระบอกโผล่</small><b data-hs-o="ext">—</b></div>
           <div><small>ใช้ระยะชักไปแล้ว</small><b data-hs-o="use">—</b></div>
           <div><small>ระยะชักที่เหลือ</small><b data-hs-o="left">—</b></div>
+          ${r.lift_through && r.lift_through.force ? `<div title="แรงกระบอกที่ต้องใช้ ณ มุมนี้ รวมทุกตัว คิดแบบของบรรทุกยังอยู่ครบ (ดูหัวข้อ แรงตลอดช่วงยก)"><small>แรงกระบอกที่ต้องใช้ (ของยังอยู่ครบ)</small><b data-hs-o="thrust">—</b></div>` : ""}
         </div>
         <p class="hs-max" data-hs-max="${H.by ? "real" : "demo"}"><b>${H.by ? `มุมยกสุดในภาพ ${n1(H.end_deg)}°:` : `ภาพยกถึง ${n1(H.end_deg)}° เป็นตัวอย่างเท่านั้น (ไม่ใช่ขีดจำกัดของกระบะ):`}</b> ${end}${H.by ? "" : " · อยากให้ภาพยกถึงมุมจริง ให้กรอก “มุมยกที่ตัวหยุดจำกัดไว้” หรือความยาวกระบอกยืดสุดของกระบอกที่ติดตั้ง"} <span class="hs-end" data-hs-end hidden>${H.by ? "ถึงมุมยกสุดแล้ว" : "สุดมุมตัวอย่างแล้ว"}</span></p>
         ${strokeHtml(r, true)}
+        ${liftHtml(r, true)}
         ${hsClashHtml(H, r)}
         ${(r.hoist_warn || []).concat((r.hoist_check || []).filter(w => w.k !== "clash")).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
         <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
           ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา คานขวางใต้พื้นรายตัว กระดูกพื้นตามยาว คานยาว คานขอบ ช่วงเฟรมล่าง ขนาดลูกสูบ) ตรงตามค่าที่กรอก
           ส่วนที่ไม่ได้กรอกวาดตามสัดส่วนทั่วไปของชุดยกกรรไกรและกระบะดั้มพ์ฝาเปิดข้าง ไม่ใช่รูปจริงของงานนี้: รูปและความหนาของแผ่นแขน ปีกพับ ท่อค้ำ แขนล่าง หูยึด ระยะตามขวางของชุดยกและเฟรมล่าง ก้านและฝาของกระบอก เสามุม ลอนฝา บานพับฝา และ "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ — เอาเครื่องหมายออกได้ถ้างานนี้ไม่มี)
-          · <b>การตรวจการชน</b>ข้างบนคิดในภาพด้านข้างด้วยรูปชิ้นส่วนทั่วไป (ไม่ใช่รูปที่วาดในภาพนี้ และไม่ใช่รูปจริง) เป็นคำเตือนให้ไปตรวจกับของจริง · ไม่ได้คิดแรงในชุดยกระหว่างยก (คิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
+          · <b>การตรวจการชน</b>ข้างบนคิดในภาพด้านข้างด้วยรูปชิ้นส่วนทั่วไป (ไม่ใช่รูปที่วาดในภาพนี้ และไม่ใช่รูปจริง) เป็นคำเตือนให้ไปตรวจกับของจริง · แรงในชุดยกระหว่างยกเป็นข้อมูลในหัวข้อ “แรงตลอดช่วงยก” (แถวเกณฑ์และการตรวจกำลังของชิ้นส่วนยังคิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
       </div>`;
     d.hidden = false;
     $("[data-hs-close]", box).onclick = hsClose;
     $$("[data-fit]", box).forEach(b => b.onclick = () => { hsClose(); fitApply(+b.dataset.fit); });              // รุ่น 2.58
+    liftWire(box);                                                                                                   // รุ่น 2.59
     $$("[data-fea-fix]", box).forEach(b => b.onclick = () => { hsClose(); editAt(b.dataset.feaFix); });   // รุ่น 2.54: ปุ่มไปช่องกรอกข้อมูลกระบอก
     hsSim = hoistSim(box, H);
     d._sim = hsSim;                                         // ให้ชุดทดสอบหน้าจอถามได้ว่าภาพวาดขึ้นจริง
@@ -2795,6 +2905,7 @@ const FEA = (() => {
         + fld("ความยาวกระบอกยืดสุด (สลักถึงสลัก · Max ในแบบกระบอก)", N("lift.cyl_max", "mm"))
         + fld("มุมยกที่ต้องการ (ให้โปรแกรมบอกว่ากระบอกนี้ยกถึงไหม และต้องใช้ระยะชักเท่าไร)", N("lift.tilt_want", "°"))
         + fld("มุมยกที่ตัวหยุดจำกัดไว้ (ถ้ามีโซ่/สลิงจำกัดมุม หรือวาล์วตัดยก)", N("lift.tilt_stop", "°"))
+        + fld("ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้นกระบะ (ไม่กรอก = ครึ่งความสูงฝาข้าง · ใช้คิดแรงตลอดช่วงยกและน้ำหนักลงเพลาตอนเท)", N("lift.load_cg_h", "mm"))
         + fld("อัตราไหลของปั๊มไฮดรอลิก (ถ้ารู้ · ใช้ประมาณเวลายก)", N("lift.pump_lpm", "ลิตร/นาที"))
         + `<p class="cmd-note">ใส่ขนาดลูกสูบและความดัน = เทียบแรงกระบอกที่ต้องใช้กับแรงที่กระบอกดันได้ (ผ่าน/ไม่ผ่าน) · ไม่ใส่ = แสดงแรงที่ต้องใช้เป็นข้อมูล
           · ใส่ความยาวกระบอก = โปรแกรมบอกมุมยกสุด ระยะชักที่ใช้และที่เหลือ ตรวจว่ากระบอกใส่ได้ตอนกระบะวางราบ และเตือนถ้าชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก
@@ -2913,6 +3024,9 @@ const FEA = (() => {
         + fld("พิกัดเพลาหน้า / หลัง", `<div class="unit">${N("vehicle.gawr_f")}${N("vehicle.gawr_r", "kg")}</div>`)
         + fld("คนขับ+ผู้โดยสาร", N("vehicle.crew_kg", "kg", 10))
         + fld("เฟรมล่าง+ชุดไฮดรอลิก", N("vehicle.kit_kg", "kg", 10))
+        + (s.kind === "dump" ? fld("ระยะกึ่งกลางล้อซ้าย–ขวา (เพลาหลัง · ใช้คิดเสถียรภาพตอนเท)", N("vehicle.track", "mm", 5))
+          + fld("ความสูงท้องพื้นกระบะจากพื้นดิน (ตอนบรรทุก)", N("vehicle.floor_h", "mm", 5))
+          + fld("ความสูงจุดศูนย์ถ่วงของรถเปล่าจากพื้นดิน (ไม่รู้ = เว้นว่าง โปรแกรมสมมติ 0.7 × ความสูงท้องพื้น)", N("vehicle.cg_h", "mm", 5)) : "")
         + fld("", `<label class="chk"><input type="checkbox" data-saveveh> บันทึกเป็นข้อมูลรุ่นรถ</label>`, "full")
         + `<p class="cmd-note">กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่า (จากใบชั่ง) ให้ครบ จึงจะคำนวณน้ำหนักลงเพลา</p>`, false);
     }
@@ -4605,6 +4719,7 @@ const FEA = (() => {
       + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + (r.hoist_check || []).map(w => `<div class="warnbar" data-hoist-check="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + strokeHtml(r)
+      + liftHtml(r)
       + ((r.hoist_todo || []).length ? `<div class="infobar" data-hoist-todo><b>ชุดยก — ต้องกรอกเพิ่ม ${r.hoist_todo.length} ช่อง:</b> ผลตรวจกำลังของสลัก แผ่นแขนบน แขนล่าง หูยก และผลตรวจการชนระหว่างยก
           ยังใช้<b>ค่าตั้งต้นของโปรแกรม</b> (ไม่ใช่ค่าจริงของงานนี้) ในช่อง: ${r.hoist_todo.map(q => `${esc(q.label)} <span class="mono">(ใช้ ${esc(String(q.used))})</span>`).join(" · ")}
           — แก้แบบ หัวข้อ "ขนาดชิ้นส่วนของชุดยก" กรอกค่าจากของจริงหรือแบบของผู้ผลิตชุดยก แล้ววิเคราะห์ใหม่</div>` : "")
@@ -4921,6 +5036,7 @@ const FEA = (() => {
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     $$("[data-fit]", pg).forEach(b => b.onclick = () => fitApply(+b.dataset.fit));
+    liftWire(pg);
     $$("[data-rdy-stage]", pg).forEach(b => b.onclick = e => { e.preventDefault(); setStage(b.dataset.rdyStage); });
     $$("[data-rdy-more]", pg).forEach(d => d.ontoggle = () => { if (st.rdyOpen !== d.open) { st.rdyOpen = d.open; fitView(); redraw(); } });
     $$("[data-qa-act]", pg).forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.qaAct === "fix") fixGo(); else propOpen(); });

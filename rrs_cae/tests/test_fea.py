@@ -4267,6 +4267,135 @@ ok("ตัวช่วยมุมยก: รายงานคำนวณม�
 ok("ตัวช่วยมุมยก: ข้อความของทางเลือกไม่ตัดสินผ่าน/ไม่ผ่าน และไม่อ้างว่าตำแหน่งใหม่ใช้ได้",
    not any(w_ in x_["t"] for x_ in _f0["lines"] + _f2["lines"] + _f6["lines"] for w_ in ("ผ่าน", "อนุมัติ", "พร้อมผลิต", "ปลอดภัย", "<b>")))
 
+# ---- รุ่น 2.59: แรงของชุดยกตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท — ข้อมูลและคำเตือน ไม่ใช่แถวเกณฑ์
+print("\n[2.59] แรงตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท")
+import math as _m59   # noqa: E402
+_ld = body.defaults("dump")
+_ll = {**_ld["lift"], "type": "scissor", "hinge_x": 2300, "cyl_x": 1400, "cyl_min": 600, "cyl_max": 800, "bore": 100, "pressure": 160,
+       "mech": dict(_fa["mech"])}
+_lv = {"name": "รถทดสอบ", "wheelbase": 3000, "body_x0": 1300, "kerb_front": 1000, "kerb_rear": 700, "crew_kg": 150, "kit_kg": 120,
+       "track": 1500, "floor_h": 950}
+
+
+def _lrun(lift=None, veh=_lv, **kw):
+    return body.analyze({**_ld, "mesh": 120, "lift": _ll if lift is None else lift, "vehicle": veh, **kw}, detail=False, bounds=False)
+
+
+_l0 = _lrun()
+_lt, _lf, _lx, _ls = _l0["lift_through"], _l0["lift_through"]["force"], _l0["lift_through"]["axle"], _l0["lift_through"]["side"]
+_lrule = next(r_["value"] for r_ in _l0["rules"] if r_.get("key") == "cyl_thrust_lift")
+ok("แรงตลอดช่วงยก: ค่าที่ 0° ตรงกับแถวเกณฑ์แรงกระบอกตอนเริ่มยก และไล่ถึงมุมยกสุดจากการวิเคราะห์ระยะชัก",
+   abs(_lf["start"]["thrust"] / _lrule - 1) < 1e-3 and _lf["start"]["deg"] == 0 and _lt["end_by"] == "stroke"
+   and abs(_lt["end"] - _l0["hoist_stroke"]["end"]) < 0.06 and _lt["key"] == "lift" and abs(_lt["factor"] - 1.2) < 1e-9,
+   f'{_lf["start"]["thrust"]:.1f} {_lrule:.1f} end={_lt["end"]:.2f}')
+# งานเสมือน: แรงกระบอก × ระยะที่กระบอกยืด = โมเมนต์ของน้ำหนัก × มุมที่หมุน (ตรวจอิสระจากสมการสมดุลของกลไก)
+_ms = _l0["mass"]
+_lm = body.lift_masses(_l0["spec"], next(c_ for c_ in _l0["cases"] if c_["key"] == "lift"), _ms["body_kg"], _ms["cg_x"], _ms["cg_z"])
+_m0 = _lm["m0"] * 1.2
+_mb = (_lm["body"]["kg"] * _lm["body"]["b"] + _lm["pay"]["kg"] * _lm["pay"]["b"]) * 1.2
+_hf = body.hoist_force(_ll, _m0, _mb, (_lm["body"]["kg"] + _lm["pay"]["kg"]) * 1.2)
+_vw = []
+for _i in (100, 300, 600, 900):
+    _a, _b = _hf["rows"][_i - 1], _hf["rows"][_i + 1]
+    _vw.append(_hf["rows"][_i]["mom"] * _m59.radians(_b["deg"] - _a["deg"]) / (_b["len"] - _a["len"]) / _hf["rows"][_i]["thrust"])
+ok("แรงตลอดช่วงยก: แรงกระบอกทุกมุมตรงกับหลักงานเสมือน (โมเมนต์ของน้ำหนัก × มุมที่หมุน = แรงกระบอก × ระยะที่ยืด) ภายใน 1 %",
+   all(abs(x_ - 1) < 0.01 for x_ in _vw), " ".join(f"{x_:.4f}" for x_ in _vw))
+_r30 = _hf["rows"][600]
+ok("แรงตลอดช่วงยก: โมเมนต์ของน้ำหนักรอบบานพับ = M₀·cos θ − Σ(W·ความสูงเหนือบานพับ)·sin θ และสมดุลแรงของกระบะครบ (แรงที่หูยก + แรงที่บานพับ = น้ำหนัก)",
+   abs(_r30["deg"] - 30) < 1e-6 and abs(_r30["mom"] - (_m0 * _m59.cos(_m59.radians(30)) - _mb * _m59.sin(_m59.radians(30)))) < 1e-6 * _m0
+   and abs(_m59.hypot(_r30["hx"], _hf["w"] - _r30["hz"]) - _r30["top"]) < 1e-6 * _r30["top"] and abs(_m59.hypot(_r30["hx"], _r30["hz"]) - _r30["hinge"]) < 1e-9)
+_area = _m59.pi / 4 * 100 ** 2
+_lr = _lf["tab"]
+ok("แรงตลอดช่วงยก: ตารางทุก 5° จบที่มุมยกสุด · ความดัน = แรง ÷ พื้นที่ลูกสูบ · % เทียบกับแรงที่กระบอกดันได้",
+   [round(q_["deg"]) for q_ in _lr[:4]] == [0, 5, 10, 15] and _lr[-1].get("end") is True and abs(_lr[-1]["deg"] - _lf["curve"][-1][0]) < 0.06
+   and abs(_lr[-1]["deg"] - _lt["end"]) < 0.06 and all(abs(q_["bar"] - q_["thrust"] * 9.81 / _area * 10) < 1e-6 * abs(q_["bar"]) for q_ in _lr)
+   and all(abs(q_["pct"] - 100 * q_["thrust"] / _lf["cap"]) < 1e-9 for q_ in _lr) and abs(_lf["cap"] - body.hoist_cap(_ll)) < 1e-9
+   and len(_lf["curve"]) > 20, f'{len(_lr)} แถว · {len(_lf["curve"])} จุดกราฟ')
+_l1 = _lrun(lift={**_ll, "bore": 125, "pressure": 180})["lift_through"]
+ok("แรงตลอดช่วงยก: แรงที่ต้องใช้เกินแรงที่กระบอกดันได้ = เตือนพร้อมช่วงมุม · กระบอกใหญ่พอ = ไม่เตือน",
+   [w_["k"] for w_ in _lt["warn"]] == ["stall"] and _lf["stall"]["from"] == 0 and 5 < _lf["stall"]["to"] < 20 and "บาร์" in _lt["warn"][0]["t"]
+   and _l1["warn"] == [] and _l1["force"]["stall"] is None and abs(_l1["force"]["start"]["thrust"] - _lf["start"]["thrust"]) < 1e-6,
+   f'{_lf["stall"]}')
+# ของบรรทุกสูง + กระบอกยาว: จุดศูนย์ถ่วงข้ามบานพับก่อนยกสุด → แรงกระบอกกลับทิศ (ต้องรั้ง) และเตือน
+_l2r = _lrun(lift={**_ll, "load_cg_h": 1500, "cyl_max": 900, "bore": 125, "pressure": 180})
+_l2 = _l2r["lift_through"]
+_ov = _l2["force"]["over_deg"]
+ok("แรงตลอดช่วงยก: กรอกความสูงจุดศูนย์ถ่วงของของบรรทุกแล้วใช้ค่านั้น · จุดศูนย์ถ่วงข้ามบานพับก่อนยกสุด = แรงกระบอกกลับทิศหลังมุมนั้นและเตือน",
+   _l2["load"]["src"] == "given" and _l2["load"]["cg_h"] == 1500 and _lt["load"]["src"] == "sides" and abs(_lt["load"]["cg_h"] - 0.5 * _ld["sides"]["h"]) < 1e-9
+   and _ov is not None and 30 < _ov < _l2["end"] and all((q_["thrust"] > 0) == (q_["deg"] < _ov) for q_ in _l2["force"]["tab"])
+   and "over" in [w_["k"] for w_ in _l2["warn"]] and _lf["over_deg"] is None, f'over={_ov}')
+ok("แรงตลอดช่วงยก: ความสูงของของบรรทุกไม่เปลี่ยนแถวเกณฑ์และผลตัดสิน (เป็นข้อมูลและคำเตือนเท่านั้น)",
+   not any("lift_through" in str(r_.get("key")) for r_ in _l0["rules"])
+   and [(r_.get("key"), r_.get("status")) for r_ in _lrun(lift={**_ll, "load_cg_h": 1500})["rules"]] == [(r_.get("key"), r_.get("status")) for r_ in _l0["rules"]])
+# น้ำหนักลงเพลาระหว่างเท
+_al = body.axle_loads(_lv, _ms["body_kg"], _ms["cg_x"], _lt["load"]["kg"], _lt["load"]["x"])
+ok("น้ำหนักลงเพลาตอนเท: ที่ 0° ตรงกับน้ำหนักลงเพลาตอนวางราบ · ทุกมุมหน้า + หลัง = น้ำหนักรวม · เพลาหน้าเบาลงเรื่อย ๆ เมื่อยกสูงขึ้น",
+   abs(_lx["tab"][0]["front"] - _al["front"]) < 0.01 and abs(_lx["tab"][0]["rear"] - _al["rear"]) < 0.01 and abs(_lx["total"] - _al["total"]) < 1e-6
+   and all(abs(q_["front"] + q_["rear"] - _lx["total"]) < 1e-6 for q_ in _lx["tab"]) and all(a_["front"] > b_["front"] for a_, b_ in zip(_lx["tab"], _lx["tab"][1:]))
+   and _lx["liftoff"] is None and abs(_lx["front_min"]["front"] - _lx["tab"][-1]["front"]) < 1e-9 and abs(_lx["tab"][-1]["deg"] - _lt["end"]) < 1e-9,
+   f'{_lx["tab"][0]["front"]:.1f}/{_lx["tab"][0]["rear"]:.1f} → {_lx["tab"][-1]["front"]:.1f}')
+# ตรวจด้วยมือ: บานพับอยู่เหนือเพลาหลังพอดี ของหนัก 1,000 กก. — ที่ 45° จุดศูนย์ถ่วง (หน้า 500 สูง 500) อยู่เหนือบานพับ = ลงเพลาหลังทั้งหมด
+_hv = {"wheelbase": 3000, "body_x0": 1000, "kerb_front": 1000, "kerb_rear": 800}
+_hm = {"hinge_x": 2000, "body": {"kg": 0.0, "a": 0.0, "b": 0.0}, "pay": {"kg": 1000.0, "a": 500.0, "b": 500.0}}
+_ha = body.tip_axles(_hv, _hm, [0.0, 45.0])
+_hb = body.tip_axles(_hv, {**_hm, "pay": {"kg": 1000.0, "a": 3000.0, "b": 0.0}}, [0.0])
+ok("น้ำหนักลงเพลาตอนเท: ตรวจด้วยมือ — จุดศูนย์ถ่วงอยู่เหนือบานพับที่ตรงกับเพลาหลัง = ของลงเพลาหลังทั้งหมด · จุดศูนย์ถ่วงตรงเพลาหน้า = ลงเพลาหน้าทั้งหมด",
+   abs(_ha["rows"][1]["rear"] - 1800) < 1e-6 and abs(_ha["rows"][1]["front"] - 1000) < 1e-6 and abs(_ha["rows"][0]["rear"] - (800 + 1000 * 2500 / 3000)) < 1e-6
+   and abs(_hb["rows"][0]["front"] - 2000) < 1e-6 and abs(_hb["rows"][0]["rear"] - 800) < 1e-6)
+_hk = body.tip_axles(_hv, {**_hm, "pay": {"kg": 1000.0, "a": _hm["hinge_x"] - _ha["back"]["x"], "b": 500.0}}, [45.0])
+ok("น้ำหนักลงเพลาตอนเท: ตำแหน่งของของบรรทุกที่ทำให้หน้ารถลอย ณ มุมยกสุด — วางของตรงนั้นแล้วน้ำหนักลงเพลาหน้าเป็นศูนย์จริง",
+   abs(_hk["rows"][0]["front"]) < 1e-6 and _ha["back"]["x"] > _ha["back"]["now_x"] and abs(_ha["back"]["now_x"] - 1500) < 1e-9, f'x={_ha["back"]["x"]:.1f}')
+_l3 = _lrun(veh={**_lv, "body_x0": 2600, "kerb_front": 700, "gawr_r": 2000})["lift_through"]
+_x3 = _l3["axle"]
+ok("น้ำหนักลงเพลาตอนเท: กระบะยื่นท้ายมาก = หน้ารถลอยก่อนยกสุด → เตือนพร้อมมุม · ค่าสูงสุด/ต่ำสุดหยุดที่มุมนั้น (ไม่รายงานน้ำหนักติดลบ) · เตือนเกินพิกัดเพลาหลังที่กรอก",
+   _x3["liftoff"] is not None and 5 < _x3["liftoff"] < _l3["end"] and _x3["front_min"]["front"] == 0 and abs(_x3["rear_max"]["rear"] - _x3["total"]) < 1e-9
+   and abs(_x3["rear_max"]["deg"] - _x3["liftoff"]) < 1e-9 and {"liftoff", "rear"} <= {w_["k"] for w_ in _l3["warn"]} and _x3["tab"][-1]["front"] < 0
+   and "back" not in {w_["k"] for w_ in _l3["warn"]}, f'liftoff={_x3["liftoff"]:.2f}')
+# เสถียรภาพด้านข้าง (รถแข็ง)
+_fx = 1000 + 700 + 150 + 120
+_zh = 950 - 150
+_h0 = (_fx * 0.7 * 950 + _lm["body"]["kg"] * (_zh + _lm["body"]["b"]) + _lm["pay"]["kg"] * (_zh + _lm["pay"]["b"])) / _lx["total"]
+ok("เสถียรภาพตอนเท: ความสูงจุดศูนย์ถ่วงรวมตอนวางราบตรงกับคิดมือ · สูงขึ้นเมื่อยก · มุมเอียงข้างที่รถเริ่มล้ม = atan(ครึ่งระยะล้อ ÷ ความสูงจุดศูนย์ถ่วง)",
+   abs(_ls["start"]["cg_h"] - _h0) < 1e-6 and _ls["end"]["cg_h"] > _ls["start"]["cg_h"] + 100 and _ls["end"]["tip_deg"] < _ls["start"]["tip_deg"]
+   and all(abs(q_["tip_deg"] - _m59.degrees(_m59.atan2(750, q_["cg_h"]))) < 1e-9 for q_ in _ls["rows"]) and len(_ls["rows"]) == len(_lx["tab"]),
+   f'{_ls["start"]["cg_h"]:.1f} → {_ls["end"]["cg_h"]:.1f} มม.')
+_l4 = _lrun(veh={**_lv, "cg_h": 800})["lift_through"]["side"]
+ok("เสถียรภาพตอนเท: ไม่กรอกความสูงจุดศูนย์ถ่วงของรถเปล่า = ใช้ค่าสมมติของโปรแกรมและบอกว่าเป็นค่าสมมติ · กรอกแล้วใช้ค่าที่กรอก",
+   _ls["kerb_cg_src"] == "assumed" and abs(_ls["kerb_cg_h"] - body.KERB_CG_FRAC * 950) < 1e-9 and _l4["kerb_cg_src"] == "given" and _l4["kerb_cg_h"] == 800
+   and _l4["start"]["cg_h"] > _ls["start"]["cg_h"])
+_l5 = _lrun(veh={k_: v_ for k_, v_ in _lv.items() if k_ not in ("track", "floor_h")})["lift_through"]
+_l6 = _lrun(veh=None)["lift_through"]
+ok("แรงตลอดช่วงยก/เสถียรภาพ: ข้อมูลรถไม่ครบ = ไม่เดาค่า บอกว่าต้องกรอกอะไร (ไม่มีรถ = ไม่มีน้ำหนักลงเพลา · ไม่มีระยะล้อ/ความสูงพื้น = ไม่มีเสถียรภาพด้านข้าง)",
+   _l5["side"] is None and _l5["axle"] is not None and [n_["k"] for n_ in _l5["need"]] == ["side"] and _l5["need"][0]["p"] == "vehicle.track"
+   and _l6["axle"] is None and _l6["side"] is None and [n_["k"] for n_ in _l6["need"]] == ["vehicle"] and _l6["force"] is not None and _lt["need"] == [])
+_l7 = _lrun(lift=dict(_ld["lift"]))["lift_through"]
+_l8 = _lrun(lift={**_ld["lift"], "tilt_stop": 40})["lift_through"]
+ok("แรงตลอดช่วงยก: ชุดยกที่ไม่ได้กรอกกลไกแบบกรรไกร = ไม่มีแรงของชุดยกตามมุม แต่ยังมีน้ำหนักลงเพลา · ไม่รู้มุมยกสุด = ใช้มุมตัวอย่างและบอกว่าเป็นตัวอย่าง",
+   _l7["force"] is None and _l7["axle"] is not None and _l7["end_by"] is None and _l7["end"] == body.TIP_END_DEF and _l8["end_by"] == "stop" and _l8["end"] == 40
+   and body.lift_through({"kind": "flat"}, [], 0.0, 0.0, 0.0) is None)
+_lj = _json.dumps(_l2, allow_nan=False)
+ok("แรงตลอดช่วงยก/เสถียรภาพ: ผลส่งเป็น JSON ได้ ขนาดพอประมาณ และข้อความเตือนไม่ตัดสินผ่าน/ไม่ผ่าน ไม่อ้างว่าปลอดภัยหรือรับรอง",
+   1000 < len(_lj) < 40000 and not any(w_ in x_["t"] for r_ in (_lt, _l2, _l3) for x_ in r_["warn"] for w_ in ("ผ่าน", "อนุมัติ", "พร้อมผลิต", "ปลอดภัย", "รับรอง")),
+   f"{len(_lj)} ไบต์")
+ok("แรงตลอดช่วงยก/เสถียรภาพ: สมมติฐานของผลบอกขอบเขต (สถิต พื้นราบ ของไม่ไหลออก รถแข็ง ไม่ใช่การรับรองว่าเทบนพื้นเอียงได้)",
+   any(a_["k"] == "lift_through" and "พื้นราบ" in a_["t"] and "ไม่ไหลออก" in a_["t"] and "รถแข็ง" in a_["t"] and "ไม่ใช่การรับรอง" in a_["t"] for a_ in _l0["assumptions"]))
+_lh, _lh3, _lh6 = _rep._lift_through_html(_lt), _rep._lift_through_html(_l3), _rep._lift_through_html(_l6)
+ok("แรงตลอดช่วงยก/เสถียรภาพ: รายงานคำนวณมีตารางแรงและตารางน้ำหนักลงเพลา บอกว่าไม่รวมในผลตัดสิน · หน้ารถลอย = ไม่พิมพ์น้ำหนักติดลบ · ไม่มีรถ = บอกว่ายังไม่ได้คิด",
+   _lh.count("<table>") == 2 and "ไม่รวมในผลตัดสิน" in _lh and "แรงที่บานพับ (กก.)" in _lh and "ค่าสมมติของโปรแกรม" in _lh and "คำเตือน:" in _lh
+   and "หน้ารถลอยแล้ว" in _lh3 and "หน้ารถลอยแล้ว" not in _lh and "-" not in "".join(_lh3.split("<table>")[2].split("</td>")[1:4])
+   and _lh6.count("<table>") == 1 and "ยังไม่ได้คิด:" in _lh6 and _rep._lift_through_html(None) == "" and "lift_through" not in _lh)
+for _k, _bad, _word in (("lift", {"load_cg_h": 9000}, "ความสูงจุดศูนย์ถ่วงของของบรรทุก"), ("vehicle", {"track": 100}, "ระยะกึ่งกลางล้อ"),
+                        ("vehicle", {"floor_h": 50}, "ความสูงท้องพื้นกระบะ"), ("vehicle", {"cg_h": 9000}, "ความสูงจุดศูนย์ถ่วงของรถเปล่า")):
+    try:
+        body.normalize({**_ld, "lift": {**_ll, **(_bad if _k == "lift" else {})}, "vehicle": {**_lv, **(_bad if _k == "vehicle" else {})}})
+        _msg = ""
+    except ValueError as _e:
+        _msg = str(_e)
+    ok(f"แรงตลอดช่วงยก/เสถียรภาพ: ค่าที่กรอกเกินช่วง ({list(_bad)[0]}) ถูกปฏิเสธพร้อมชื่อช่องภาษาไทย", _word in _msg, _msg[:60])
+from rrs_cae import fea_docs as _fd59   # noqa: E402
+ok("แรงตลอดช่วงยก/เสถียรภาพ: ตารางเทียบฉบับมีชื่อไทยของช่องใหม่ทั้งสี่",
+   all("มม." in _fd59.label(k_) for k_ in ("lift.load_cg_h", "vehicle.track", "vehicle.floor_h", "vehicle.cg_h")))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

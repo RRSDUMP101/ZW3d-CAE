@@ -906,6 +906,282 @@ def _hoist_fit_lines(ft: dict, ht: dict, cmax) -> list:
             L.append({"k": "move", "t": "คงกระบอกที่กรอก → ไม่มีที่ให้เลื่อนชุดยก (ชุดยกยาวเกือบเต็มช่วงจากหน้าพื้นถึงบานพับ)"})
     return L
 
+# ---------------------------------------------------------------- รุ่น 2.59: แรงของชุดยกตลอดช่วงยก · น้ำหนักลงเพลาและเสถียรภาพตอนเท
+# เดิมแรงของชุดยกคิดเฉพาะตอนเริ่มยก (กระบะวางราบ) — รุ่นนี้ไล่ทุกมุมจนยกสุด: สมดุลของกลไกที่ท่าจริงของแต่ละมุม
+# (ตำแหน่งหัวเข่า/ปลายก้านจาก hoist_travel) กับโมเมนต์ของน้ำหนักรอบบานพับที่เปลี่ยนตามมุม
+#   โมเมนต์ของน้ำหนักรอบบานพับ = Σ W·(a·cos θ − b·sin θ)   a = ระยะแนวนอนจากบานพับถึงจุดศูนย์ถ่วงตอนวางราบ · b = ความสูงเหนือบานพับ
+# คิดแบบของบรรทุกยังอยู่ครบไม่ไหลออก (ค่าสูงสุดที่เป็นไปได้ของช่วงปลาย) · ไม่คิดแรงเสียดทานของสลักและน้ำหนักของชุดยกเอง
+# เป็นข้อมูลและคำเตือน ไม่ใช่แถวเกณฑ์ผ่าน/ไม่ผ่าน
+HOIST_FORCE_STEP = 5.0      # องศา: ระยะห่างของแถวในตารางแรงตลอดช่วงยก
+HOIST_PEAK_TOL = 1.02       # แรงกระบอกสูงสุดมากกว่าตอนเริ่มยกเกินเท่านี้ = เตือนว่าจุดหนักสุดไม่ได้อยู่ตอนเริ่มยก
+LOAD_CG_FRAC = 0.5          # ไม่ได้กรอกความสูงจุดศูนย์ถ่วงของของบรรทุก: ครึ่งหนึ่งของความสูงฝาข้าง (ของเต็มเสมอขอบ)
+KERB_CG_FRAC = 0.7          # ไม่ได้กรอกความสูงจุดศูนย์ถ่วงของรถเปล่า: สมมติ 0.7 เท่าของความสูงท้องพื้นกระบะจากพื้นดิน
+
+
+def hoist_force(lift: dict, m0: float, mb: float, w: float, end: float | None = None) -> dict | None:
+    """แรงของชุดยกแบบกรรไกรตลอดช่วงยก (รุ่น 2.59)
+
+    m0 = โมเมนต์ของน้ำหนักที่ยกรอบบานพับตอนวางราบ (กก.·มม. = แรงยกแนวดิ่งที่หูยก × ระยะหูยกถึงบานพับ)
+    mb = Σ น้ำหนัก × ความสูงของจุดศูนย์ถ่วงเหนือสลักบานพับ (กก.·มม.) · w = น้ำหนักที่ยกรวม (กก.) — ทั้งสามคูณตัวคูณตอนยกมาแล้ว
+    end = มุมยกสุดที่จะไล่ถึง (None = ถึงขีดของชุดแขน หรือสุดช่วงที่โปรแกรมไล่มุม)
+    คืน rows ทุกขั้นมุมของ hoist_travel: thrust = แรงกระบอก · arm = แรงในแขนล่าง (+ อัด) · top = แรงที่สลักหูยก
+    · hinge = แรงที่บานพับ (hx แนวนอน · hz แนวดิ่ง) หน่วย กก. รวมสองข้าง · None ถ้าไม่ใช่ชุดยกแบบกรรไกรที่กรอกสลักครบ
+    """
+    ht = hoist_travel(lift, table=True)
+    if not ht or m0 <= 0:
+        return None
+    mc = lift["mech"]
+    C0 = (float(lift["cyl_x"]), -float(mc["top_d"]))
+    H = (float(lift["hinge_x"]), -float(mc["hinge_d"]))
+    D = (float(mc["base_x"]), -float(mc["base_d"]))
+    sgn = -1.0 if C0[0] < H[0] else 1.0
+    cr = lambda a, b: a[0] * b[1] - a[1] * b[0]
+    top_deg = ht["tab"][-1][0]
+    end = top_deg if end is None else min(float(end), top_deg)
+    rows = []
+    for deg, A, B, ln_ in ht["tab"]:
+        if deg > end + 1e-9:
+            break
+        th = sgn * math.radians(deg)
+        cs, sn = math.cos(th), math.sin(th)
+        C = (H[0] + cs * (C0[0] - H[0]) - sn * (C0[1] - H[1]), H[1] + sn * (C0[0] - H[0]) + cs * (C0[1] - H[1]))
+        la, lb = math.hypot(A[0] - D[0], A[1] - D[1]), math.hypot(B[0] - D[0], B[1] - D[1])
+        ua, ub = ((A[0] - D[0]) / la, (A[1] - D[1]) / la), ((B[0] - D[0]) / lb, (B[1] - D[1]) / lb)
+        den = cr((C[0] - A[0], C[1] - A[1]), ua)
+        if abs(den) < 1e-6:
+            break                                          # แขนล่างกับแผ่นแขนบนเหยียดตรง: แรงไม่จำกัด (ขีดของชุดแขน)
+        k = cr((B[0] - C[0], B[1] - C[1]), ub) / den
+        f = (k * ua[0] + ub[0], k * ua[1] + ub[1])
+        tau = cr((C[0] - H[0], C[1] - H[1]), f)            # โมเมนต์รอบบานพับ ต่อแรงกระบอก 1 หน่วย (มม.)
+        if abs(tau) < 1e-6:
+            break                                          # กระบอกดันแล้วไม่มีโมเมนต์ยก: แรงไม่จำกัด (ขีดของชุดแขน)
+        a_deg = math.radians(deg)
+        mom = m0 * math.cos(a_deg) - mb * math.sin(a_deg)  # โมเมนต์ของน้ำหนักรอบบานพับที่มุมนี้ (+ = ต้านการยก)
+        P = sgn * mom / tau
+        fx, fz = f[0] * P, f[1] * P
+        rows.append({"deg": deg, "len": ln_, "mom": mom, "thrust": P, "arm": k * P, "top": math.hypot(fx, fz),
+                     "hx": -fx, "hz": w - fz, "hinge": math.hypot(fx, w - fz)})
+    if not rows:
+        return None
+    over = math.degrees(math.atan2(m0, mb)) if mb > 0 else None     # มุมที่จุดศูนย์ถ่วงรวมอยู่เหนือบานพับพอดี
+    pos = [r for r in rows if r["mom"] > 0] or rows[:1]
+    return {"rows": rows, "end": rows[-1]["deg"], "start": rows[0], "peak": max(pos, key=lambda r: r["thrust"]),
+            "hinge_peak": max(rows, key=lambda r: r["hinge"]), "top_peak": max(pos, key=lambda r: r["top"]),
+            "over_deg": over if over is not None and over <= rows[-1]["deg"] + 1e-9 else None, "over_at": over,
+            "m0": m0, "mb": mb, "w": w}
+
+
+def lift_masses(s: dict, c: dict, body_kg: float, cg_x: float, cg_z: float) -> dict | None:
+    """น้ำหนักที่หมุนไปกับกระบะตอนยก ของกรณีเริ่มยก c: กระบะ + ของบรรทุก — ตำแหน่งวัดจากสลักบานพับ (a ไปทางหน้า · b ขึ้นบน)
+
+    ตำแหน่งตามยาวของของบรรทุกได้จากสมดุลโมเมนต์ของโมเดล (แรงยกแนวดิ่งที่หูยก × ระยะถึงบานพับ = โมเมนต์ของน้ำหนักทั้งหมด)
+    ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น = ช่อง lift.load_cg_h · ไม่กรอก = ครึ่งความสูงฝาข้าง (ของเต็มเสมอขอบ)
+    """
+    lift = s.get("lift") or {}
+    mc = lift.get("mech") or {}
+    if lift.get("hinge_x") in (None, "") or lift.get("cyl_x") in (None, ""):
+        return None
+    hx, cx, hd = float(lift["hinge_x"]), float(lift["cyl_x"]), float(mc.get("hinge_d") or 0)     # ไม่มีกลไก: ถือว่าบานพับอยู่ระดับท้องพื้น
+    rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก")
+    pay = float(c.get("payload_kg") or 0)
+    if rz <= 0 or hx <= cx:
+        return None
+    m0 = rz * (hx - cx)                                    # กก.·มม. (ยังไม่คูณตัวคูณตอนยก)
+    a_b = hx - cg_x
+    a_p = (m0 - body_kg * a_b) / pay if pay > 0 else 0.0
+    side_h = float((s.get("sides") or {}).get("h") or 0)
+    if lift.get("load_cg_h") not in (None, ""):
+        h_p, src = float(lift["load_cg_h"]), "given"
+    else:
+        h_p, src = LOAD_CG_FRAC * side_h, ("sides" if side_h > 0 else "floor")
+    return {"m0": m0, "rz": rz, "factor": float(c.get("factor") or 1.0), "hinge_x": hx,
+            "body": {"kg": body_kg, "a": a_b, "b": cg_z + hd}, "pay": {"kg": pay, "a": a_p, "b": h_p + hd},
+            "load_cg_h": h_p, "load_cg_src": src, "case": c.get("title", ""), "key": c.get("key", "")}
+
+
+def tip_axles(v: dict, lm: dict, degs: list) -> dict | None:
+    """น้ำหนักลงเพลาหน้า/หลังของรถระหว่างเท (สถิต พื้นราบ) ที่มุมยกแต่ละค่า — กระบะและของบรรทุกหมุนรอบบานพับ ของไม่ไหลออก"""
+    if not vehicle_ready(v) or not lm:
+        return None
+    wb, x0 = float(v["wheelbase"]), float(v["body_x0"])
+    xh = x0 + lm["hinge_x"]                                # บานพับ วัดจากเพลาหน้า
+    fixed = [(float(v.get("crew_kg") or 0), float(v.get("crew_x") or 0.35 * wb)),
+             (float(v.get("kit_kg") or 0), float(v.get("kit_x") or xh - lm["body"]["a"]))]
+    kf, kr = float(v["kerb_front"]), float(v["kerb_rear"])
+    mov = [lm["body"], lm["pay"]]
+    total = kf + kr + sum(k for k, _ in fixed) + sum(q["kg"] for q in mov)
+
+    def at(deg, pay_a=None):
+        t = math.radians(deg)
+        rear = kr + sum(k * x / wb for k, x in fixed)
+        for q in mov:
+            a = pay_a if (pay_a is not None and q is lm["pay"]) else q["a"]
+            rear += q["kg"] * (xh - (a * math.cos(t) - q["b"] * math.sin(t))) / wb
+        return total - rear, rear
+
+    rows = [{"deg": d, "front": at(d)[0], "rear": at(d)[1]} for d in degs]
+    out = {"rows": rows, "total": total, "front0": rows[0]["front"], "front_min": min(rows, key=lambda r: r["front"]),
+           "rear_max": max(rows, key=lambda r: r["rear"]), "liftoff": None, "back": None}
+    for p, q in zip(rows, rows[1:]):                       # มุมแรกที่น้ำหนักลงเพลาหน้าเป็นศูนย์ (หน้ารถเริ่มลอย)
+        if p["front"] > 0 >= q["front"]:
+            out["liftoff"] = p["deg"] + (q["deg"] - p["deg"]) * p["front"] / (p["front"] - q["front"])
+            break
+    if rows[0]["front"] <= 0:
+        out["liftoff"] = 0.0                               # หน้ารถลอยตั้งแต่กระบะยังวางราบ
+    if out["liftoff"] is not None:                         # เลยมุมนี้รถไม่อยู่ในสมดุลแล้ว: ค่าสูงสุด/ต่ำสุดคือ ณ มุมที่หน้ารถลอย
+        edge = {"deg": out["liftoff"], "front": 0.0, "rear": total}
+        out["front_min"], out["rear_max"] = edge, edge
+    # ที่มุมยกสุด: ของบรรทุกทั้งหมดต้องเลื่อนไปอยู่ตรงไหน (ตามยาวของพื้น) หน้ารถจึงเริ่มลอย — น้ำหนักลงเพลาหน้าเป็นเส้นตรงกับตำแหน่งนี้
+    pay, end = lm["pay"], degs[-1]
+    if pay["kg"] > 0:
+        f1, f2 = at(end, pay["a"])[0], at(end, pay["a"] - 1000.0)[0]
+        if abs(f1 - f2) > 1e-9:
+            a_star = pay["a"] - 1000.0 * f1 / (f1 - f2)    # a ที่น้ำหนักลงเพลาหน้า = 0
+            out["back"] = {"x": lm["hinge_x"] - a_star, "deg": end, "now_x": lm["hinge_x"] - pay["a"]}
+    return out
+
+
+def tip_side(v: dict, lm: dict, hinge_d: float, degs: list) -> dict | None:
+    """ความสูงจุดศูนย์ถ่วงรวมของรถระหว่างเท และมุมเอียงข้างที่รถเริ่มล้มแบบรถแข็ง (ไม่คิดการยุบของแหนบและยาง)
+
+    ต้องกรอกระยะกึ่งกลางล้อซ้าย–ขวา (vehicle.track) และความสูงท้องพื้นกระบะจากพื้นดิน (vehicle.floor_h)
+    """
+    if not vehicle_ready(v) or not lm or v.get("track") in (None, "") or v.get("floor_h") in (None, ""):
+        return None
+    track, fh = float(v["track"]), float(v["floor_h"])
+    if v.get("cg_h") not in (None, ""):
+        ch, src = float(v["cg_h"]), "given"
+    else:
+        ch, src = KERB_CG_FRAC * fh, "assumed"
+    fixed_kg = float(v["kerb_front"]) + float(v["kerb_rear"]) + float(v.get("crew_kg") or 0) + float(v.get("kit_kg") or 0)
+    zh = fh - hinge_d                                      # ความสูงสลักบานพับจากพื้นดิน
+    mov = [lm["body"], lm["pay"]]
+    total = fixed_kg + sum(q["kg"] for q in mov)
+    rows = []
+    for d in degs:
+        t = math.radians(d)
+        h = (fixed_kg * ch + sum(q["kg"] * (zh + q["a"] * math.sin(t) + q["b"] * math.cos(t)) for q in mov)) / total
+        rows.append({"deg": d, "cg_h": h, "tip_deg": math.degrees(math.atan2(track / 2.0, h))})
+    return {"rows": rows, "track": track, "floor_h": fh, "kerb_cg_h": ch, "kerb_cg_src": src, "start": rows[0], "end": rows[-1]}
+
+
+TIP_END_DEF = 45.0          # องศา: ยังไม่รู้มุมยกสุด (ไม่มีกลไก/ความยาวกระบอก/ตัวหยุด/มุมที่ต้องการ) — ใช้มุมนี้เป็นตัวอย่าง
+
+
+def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float) -> dict | None:
+    """รุ่น 2.59: แรงของชุดยกตลอดช่วงยก + น้ำหนักลงเพลาและเสถียรภาพตอนเท — ของกรณีเริ่มยกที่แรงยกที่หูยกมากที่สุด
+
+    เป็นข้อมูลและคำเตือน (warn) ไม่ใช่แถวเกณฑ์ · force = None ถ้าไม่ใช่ชุดยกแบบกรรไกรที่กรอกสลักครบ
+    · axle = None ถ้ายังไม่ได้กรอกข้อมูลรถ · side = None ถ้ายังไม่ได้กรอกระยะล้อซ้าย–ขวาและความสูงท้องพื้น (need บอกว่าต้องกรอกอะไร)
+    """
+    if s.get("kind") != "dump":
+        return None
+    lift = s.get("lift") or {}
+    best = None
+    for c in cases:
+        if c.get("key") in ("lift", "lift_rear", "pallet_lift"):
+            rz = sum(r["kg"] for r in c["reactions"] if r["label"] == "หัวกระบอก")
+            if rz > 0 and (best is None or rz * c["factor"] > best[0]):
+                best = (rz * c["factor"], c)
+    if not best:
+        return None
+    lm = lift_masses(s, best[1], body_kg, cg_x, cg_z)
+    if not lm:
+        return None
+    f, hd = lm["factor"], float((lift.get("mech") or {}).get("hinge_d") or 0)
+    num = lambda k: float(lift[k]) if lift.get(k) not in (None, "") else None
+    ht = hoist_travel(lift) if hoist_unit(lift) else None
+    if ht and ht["tilt"] is not None:
+        end, end_by = ht["tilt"], ht["by"]
+    elif ht and ht["lim_deg"] is not None:
+        end, end_by = ht["lim_deg"], "linkage"
+    elif num("tilt_stop"):
+        end, end_by = num("tilt_stop"), "stop"
+    elif num("tilt_want"):
+        end, end_by = num("tilt_want"), "want"
+    else:
+        end, end_by = TIP_END_DEF, None
+    end = min(float(end), HOIST_SWEEP)
+    out = {"case": lm["case"], "key": lm["key"], "factor": f, "end": end, "end_by": end_by,
+           "load": {"kg": lm["pay"]["kg"], "x": lm["hinge_x"] - lm["pay"]["a"], "cg_h": lm["load_cg_h"], "src": lm["load_cg_src"]},
+           "body": {"kg": lm["body"]["kg"], "x": lm["hinge_x"] - lm["body"]["a"], "cg_h": lm["body"]["b"] - hd},
+           "force": None, "axle": None, "side": None, "need": [], "warn": []}
+    W = out["warn"].append
+    step = HOIST_FORCE_STEP
+    marks = lambda e: [i * step for i in range(int(e / step + 1e-9) + 1)] + ([e] if e - int(e / step + 1e-9) * step > 1e-6 else [])
+    # ---- แรงของชุดยกตลอดช่วงยก (ชุดยกแบบกรรไกรที่กรอกสลักครบ)
+    if ht:
+        m0 = lm["m0"] * f
+        mb = (lm["body"]["kg"] * lm["body"]["b"] + lm["pay"]["kg"] * lm["pay"]["b"]) * f
+        hf = hoist_force(lift, m0, mb, (lm["body"]["kg"] + lm["pay"]["kg"]) * f, end)
+        if hf:
+            cap, bore = hoist_cap(lift), float(lift.get("bore") or 0)
+            n_c = max(1, int(float(lift.get("cyl_n") or 1)))
+            area = n_c * math.pi / 4 * bore ** 2 if bore > 0 else None
+
+            def row(r, **kw):
+                q = {k: r[k] for k in ("deg", "len", "thrust", "arm", "top", "hinge", "hx", "hz")}
+                q["bar"] = r["thrust"] * (G / 1000.0) / area * 10.0 if area else None
+                q["pct"] = 100.0 * r["thrust"] / cap if cap else None
+                return {**q, **kw}
+
+            rows, want = hf["rows"], marks(hf["end"])
+            pick = lambda d: rows[min(int(round(d / HOIST_STEP)), len(rows) - 1)]
+            tab = [row(pick(d), **({"end": True} if i == len(want) - 1 else {})) for i, d in enumerate(want)]
+            fo = {"tab": tab, "start": row(hf["start"]), "peak": row(hf["peak"]), "hinge_peak": row(hf["hinge_peak"]),
+                  "top_peak": row(hf["top_peak"]), "over_deg": hf["over_deg"], "over_at": hf["over_at"], "cap": cap,
+                  "pressure": num("pressure"), "bore": bore or None, "cyl_n": n_c, "stall": None,
+                  "curve": [[r["deg"], round(r["thrust"], 1)] for r in rows[::max(1, int(round(1.0 / HOIST_STEP)))] + [rows[-1]]]}
+            st, pk = fo["start"], fo["peak"]
+            if pk["deg"] > 1.0 and pk["thrust"] > HOIST_PEAK_TOL * st["thrust"]:
+                W({"k": "peak", "t": f"แรงกระบอกสูงสุดไม่ได้อยู่ตอนเริ่มยก: สูงสุด {pk['thrust']:,.0f} กก. ที่มุมยก {pk['deg']:.0f}° "
+                                     f"(มากกว่าตอนเริ่มยก {100 * (pk['thrust'] / st['thrust'] - 1):.0f} %) — แถวแรงกระบอกตอนเริ่มยกในตารางเกณฑ์ไม่ได้ครอบคลุมจุดนี้"})
+            if cap:
+                ov = [r["deg"] for r in rows if r["thrust"] > cap]
+                if ov:
+                    fo["stall"] = {"from": ov[0], "to": ov[-1]}
+                    W({"k": "stall", "t": f"แรงที่ต้องใช้เกินแรงดันของกระบอกในช่วงมุมยก {ov[0]:.0f}°–{ov[-1]:.0f}° "
+                                          f"(ต้องใช้สูงสุด {pk['thrust']:,.0f} กก." + (f" = {pk['bar']:,.0f} บาร์" if pk["bar"] else "")
+                                          + f" ที่ {pk['deg']:.0f}° · กระบอกดันได้ {cap:,.0f} กก. ที่ {num('pressure'):g} บาร์) — คิดแบบของบรรทุกยังอยู่ครบไม่ไหลออก"})
+            if hf["over_deg"] is not None:
+                W({"k": "over", "t": f"ที่มุมยก {hf['over_deg']:.0f}° จุดศูนย์ถ่วงรวมของกระบะและของบรรทุกอยู่เหนือบานพับพอดี — เลยจากนี้ถ้าของยังไม่ไหลออก "
+                                     "น้ำหนักจะพากระบะหงายต่อเอง กระบอกต้องรั้งไว้ (กระบอกทางเดียวรั้งไม่ได้) ตรวจตัวหยุดมุมยกหรือโซ่รั้ง"})
+            out["force"] = fo
+    # ---- น้ำหนักลงเพลาระหว่างเท และเสถียรภาพ (ต้องมีข้อมูลรถ)
+    v = s.get("vehicle")
+    degs = marks(end)
+    if not vehicle_ready(v):
+        out["need"].append({"k": "vehicle", "p": "vehicle.wheelbase",
+                            "t": "กรอกข้อมูลรถ (ฐานล้อ · ระยะเพลาหน้าถึงหน้ากระบะ · น้ำหนักรถเปล่าลงเพลาหน้า/หลัง) เพื่อคิดน้ำหนักลงเพลาระหว่างเท"})
+        return out
+    ta = tip_axles(v, lm, degs)
+    if ta:
+        L = float(s["L"])
+        gr = float(v["gawr_r"]) if v.get("gawr_r") else None
+        ax = {"tab": [{**r, "front_pct": 100.0 * r["front"] / ta["total"]} for r in ta["rows"]], "total": ta["total"],
+              "front0": ta["front0"], "front_min": ta["front_min"], "rear_max": ta["rear_max"], "liftoff": ta["liftoff"],
+              "back": None, "gawr_r": gr, "L": L}
+        if ta["back"]:
+            bx = ta["back"]["x"]
+            ax["back"] = {"x": bx, "in_bed": bool(ta["back"]["now_x"] < bx < L), "now_x": ta["back"]["now_x"]}
+        if ta["liftoff"] is not None:
+            W({"k": "liftoff", "t": f"หน้ารถเริ่มลอยที่มุมยก {ta['liftoff']:.0f}° (น้ำหนักลงเพลาหน้าเป็นศูนย์ คิดแบบสถิต ของบรรทุกยังอยู่ครบ) — "
+                                    "ลดระยะยื่นท้ายของกระบะ เลื่อนกระบะ/บานพับไปข้างหน้า หรือจำกัดมุมยก"})
+        elif ax["back"] and ax["back"]["in_bed"]:
+            W({"k": "back", "t": f"ที่มุมยกสุด {end:.0f}° ถ้าของบรรทุกทั้งหมดไปกองอยู่หลังตำแหน่ง {ax['back']['x']:,.0f} มม. จากหน้ากระบะ "
+                                 f"(ท้ายกระบะอยู่ที่ {L:,.0f} มม.) หน้ารถจะลอย — ระวังของติดค้างท้ายกระบะหรือฝาท้ายไม่เปิด"})
+        if gr and ta["rear_max"]["rear"] > gr:
+            W({"k": "rear", "t": f"น้ำหนักลงเพลาหลังระหว่างเทสูงสุด {ta['rear_max']['rear']:,.0f} กก. ที่มุมยก {ta['rear_max']['deg']:.0f}° "
+                                 f"มากกว่าพิกัดเพลาหลังที่กรอก {gr:,.0f} กก. (พิกัดเพลาเป็นค่าสำหรับวิ่งบนถนน — ถามผู้ผลิตรถสำหรับตอนจอดเท)"})
+        out["axle"] = ax
+    ts = tip_side(v, lm, hd, degs)
+    if ts:
+        out["side"] = ts
+    else:
+        out["need"].append({"k": "side", "p": "vehicle.track",
+                            "t": "กรอกระยะกึ่งกลางล้อซ้าย–ขวา และความสูงท้องพื้นกระบะจากพื้นดิน (หัวข้อรถที่ติดตั้ง) เพื่อคิดความสูงจุดศูนย์ถ่วงและมุมเอียงข้างตอนเท"})
+    return out
+
 
 def hoist_parts(lift: dict) -> tuple[dict, list]:
     """ขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ (ค่าที่กรอกใน lift.parts ทับค่าตั้งต้น) และรายชื่อช่องที่ยังเป็นค่าตั้งต้น"""
@@ -1719,6 +1995,11 @@ def normalize(spec: dict) -> dict:
         if rd_ is not None and s["lift"].get("bore") not in (None, "") and rd_ >= float(s["lift"]["bore"]):
             raise ValueError(f"Ø ก้านกระบอก ({rd_:g} มม.) ต้องเล็กกว่าขนาดลูกสูบ ({float(s['lift']['bore']):g} มม.)")
         _num(s, "lift.tilt_want", "มุมยกที่ต้องการ", lo=1, hi=89, unit="°")
+        _num(s, "lift.load_cg_h", "ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้นกระบะ", lo=0, hi=3000, unit="มม.")   # รุ่น 2.59
+        if isinstance(s.get("vehicle"), dict):             # รุ่น 2.59: ข้อมูลรถสำหรับเสถียรภาพตอนเท (ไม่บังคับ)
+            _num(s, "vehicle.track", "ระยะกึ่งกลางล้อซ้าย–ขวา", lo=800, hi=2600, unit="มม.")
+            _num(s, "vehicle.floor_h", "ความสูงท้องพื้นกระบะจากพื้นดิน", lo=300, hi=2000, unit="มม.")
+            _num(s, "vehicle.cg_h", "ความสูงจุดศูนย์ถ่วงของรถเปล่าจากพื้นดิน", lo=200, hi=2500, unit="มม.")
         _num(s, "lift.pump_lpm", "อัตราไหลของปั๊มไฮดรอลิก", lo=0, lo_open=True, unit="ลิตร/นาที")
         cn_ = s["lift"].get("cyl_name")                # รุ่น 2.57: ชื่อ/รุ่นของกระบอก (ข้อความ ไม่ใช้คำนวณ)
         if cn_ is None or str(cn_).strip() == "":
@@ -4215,6 +4496,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         hk = hoist_stroke(s.get("lift") or {})   # รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ข้อมูลและคำเตือน)
         if hk:
             out["hoist_stroke"] = hk
+        lt = lift_through(s, cases_out, body_kg, float(cg[0]), float(cg[2]))   # รุ่น 2.59: แรงตลอดช่วงยก · น้ำหนักลงเพลาตอนเท
+        if lt:
+            out["lift_through"] = lt
         hw = []                                  # ผลตรวจกำลัง/การชนของชุดยก (2.46): แยกจากคำเตือนช่วงยก — ไม่เปลี่ยนคำตอบเรื่องยกดั้มพ์
         pv_all, dfl_all = hoist_parts(s.get("lift") or {})
         if dfl_all and hoist_unit(s.get("lift") or {}):   # ช่องที่ต้องกรอกเพิ่ม: ผลตรวจกำลัง/การชนของชุดยกยังใช้ค่าตั้งต้นของโปรแกรม
@@ -4374,14 +4658,20 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
         out.append({"k": "asbuilt", "t": t})
     if kind == "dump" and hoist_unit(s.get("lift") or {}):
         out.append({"k": "hoist", "t": "แรงในชุดยกคิดตอนเริ่มยก (กระบะวางราบ) จากตำแหน่งสลักที่กรอก: แขนล่างและกระบอกเป็นชิ้นรับแรงสองจุด "
-                                       "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · ช่วงยกสูงขึ้นแรงกระบอกเปลี่ยนตามมุม "
-                                       "(รุ่นนี้คิดเฉพาะตอนเริ่มยก) · กำลังของสลัก แผ่นแขนบน แขนล่าง และหูยก ตรวจด้วยสูตรมืออย่างง่ายจากขนาดที่กรอก "
+                                       "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · แถวเกณฑ์และการตรวจกำลังของชิ้นส่วนคิดที่ตอนเริ่มยก "
+                                       "(แรงที่มุมอื่นดูหัวข้อ \"แรงตลอดช่วงยก\" เป็นข้อมูล) · กำลังของสลัก แผ่นแขนบน แขนล่าง และหูยก ตรวจด้วยสูตรมืออย่างง่ายจากขนาดที่กรอก "
                                        "(ช่องที่ไม่ได้กรอกใช้ค่าตั้งต้นของโปรแกรม) เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน · ยังไม่ได้ตรวจรอยเชื่อม "
                                        "ความล้า เฟรมล่าง หูบนเฟรมล่าง และสลักบานพับ"})
         out.append({"k": "hoist_clash", "t": "การชนระหว่างยกตรวจในภาพด้านข้าง ทุก 0.5° จากวางราบถึงมุมยกสุด: กระบอก แผ่นแขนบน แขนล่าง เทียบกับท้องแผ่นพื้น "
                                              "คานขวาง กระดูกพื้น คานยาว คานปิดหัว/ท้ายที่อยู่ในแนวความกว้างของชุดยก และคานขวางของเฟรมล่างที่กรอกไว้ "
                                              "· รูปชิ้นส่วนเป็นรูปทั่วไปจากตำแหน่งสลักและขนาดที่กรอก ไม่ใช่รูปจริง และไม่รู้ตำแหน่งตามขวางของแต่ละชิ้น "
                                              "— เป็นคำเตือนให้ตรวจกับของจริง ไม่รวมในผลตัดสิน · ไม่ได้ตรวจสายไฮดรอลิก บังโคลน ถัง และชิ้นส่วนของรถ"})
+        out.append({"k": "lift_through", "t": "แรงตลอดช่วงยกและน้ำหนักลงเพลาตอนเทคิดแบบสถิต รถจอดบนพื้นราบและแน่น ของบรรทุกยังอยู่ครบ"
+                                              "ไม่ไหลออกตลอดช่วงยก (ค่าสูงสุดที่เป็นไปได้ของช่วงปลาย — เมื่อของเริ่มไหลแรงจะลดเร็วกว่านี้) "
+                                              "· ไม่คิดแรงเสียดทานของสลัก น้ำหนักของชุดยกเอง แรงกระแทกตอนของหลุดจากกระบะ ลม "
+                                              "ของหนักเยื้องซ้าย–ขวา และการยุบของแหนบ/ยาง · มุมเอียงข้างที่รถเริ่มล้มคิดแบบรถแข็ง "
+                                              "รถจริงล้มที่มุมน้อยกว่านี้ — เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน "
+                                              "และไม่ใช่การรับรองว่าเทบนพื้นเอียงได้"})
         if hoist_unit(s.get("lift") or {}):
             out.append({"k": "hoist_stroke", "t": "ระยะชักของกระบอกคิดจากระยะสลักโคนกระบอกถึงสลักปลายก้านที่แต่ละมุมยก ตามตำแหน่งสลักที่กรอก "
                                                   "(ชิ้นส่วนถือว่าแข็ง ไม่คิดระยะคลอนของสลัก) · ปริมาตรน้ำมันไม่รวมสายและวาล์ว · เวลายกคิดจากอัตราไหลของปั๊มที่กรอก "
