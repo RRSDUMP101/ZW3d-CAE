@@ -883,6 +883,74 @@ try:
        done["state"] < done.get("run", 1e18) and done["state"] - t0 < 2.0,
        f"state {done['state'] - t0:.2f} วินาที · คำนวณเสร็จหลังจากนั้น {done.get('run', 0) - done['state']:.1f} วินาที")
 
+    # ---- รุ่น 2.57: คลังชุดยก คลังกระบอก และไฟล์งาน (ส่งออก/นำเข้าเป็นไฟล์เดียว)
+    print("\n[2.57] คลังชุดยก คลังกระบอก และไฟล์งาน")
+    KN, CN = "ชุดยกทดสอบ API 2.57", "กระบอกทดสอบ API 2.57"
+    lb0 = call("/api/fea/lib")
+    ok("คลัง: อ่านคลังชุดยกและคลังกระบอกได้", isinstance(lb0.get("kits"), list) and isinstance(lb0.get("cyls"), list))
+    dsp = call("/api/fea/defaults?kind=dump")["spec"]
+    klift = {**dsp["lift"], "type": "scissor", "hinge_x": 1700, "cyl_x": 800,
+             "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42},
+             "parts": {"pin_d": 35}, "rated_kg": 3000}
+    code, msg = bad_post("/api/fea/lib", {"kind": "kit", "name": " ", "lift": klift})
+    ok("คลังชุดยก: ไม่ตั้งชื่อ = ตอบ 400 พร้อมเหตุผล", code == 400 and "ตั้งชื่อ" in msg, f"{code} {msg[:50]}")
+    code, msg = bad_post("/api/fea/lib", {"kind": "kit", "name": KN, "lift": {**klift, "mech": {"top_d": 40}}})
+    ok("คลังชุดยก: สลักยังกรอกไม่ครบ = ตอบ 400 บอกว่าต้องกรอกอะไร", code == 400 and "สลัก" in msg, f"{code} {msg[:50]}")
+    code, msg = bad_post("/api/fea/lib", {"kind": "อื่น", "name": "x"})
+    ok("คลัง: ชนิดรายการที่ไม่รู้จัก = ตอบ 400", code == 400 and "ไม่รู้จัก" in msg, f"{code} {msg[:50]}")
+    sv = long_post("/api/fea/lib", {"kind": "kit", "name": KN, "lift": klift})
+    kit = next(it for it in sv["kits"] if it["name"] == KN)
+    ok("คลังชุดยก: บันทึกจากคันที่กรอกสลักครบ → เก็บระยะสลักของชุดแขน ตำแหน่งติดตั้งอ้างอิง ชิ้นส่วน และพิกัด",
+       sv["saved"] == KN and sv["replaced"] is False and abs(kit["kit"]["ac"] - 610) < 0.01 and abs(kit["ref"]["base_dx"] - 180) < 1e-6
+       and kit["parts"] == {"pin_d": 35} and abs(kit["rated_kg"] - 3000) < 1e-6, str(kit)[:100])
+    sv2 = long_post("/api/fea/lib", {"kind": "kit", "name": KN.upper(), "lift": {**klift, "rated_kg": 3500}})
+    ok("คลังชุดยก: ชื่อซ้ำ (ไม่สนตัวพิมพ์) = แทนรายการเดิม ไม่เพิ่มแถว",
+       sv2["replaced"] is True and sum(1 for it in sv2["kits"] if it["name"].lower() == KN.lower()) == 1 and len(sv2["kits"]) == len(sv["kits"]))
+    long_post("/api/fea/lib", {"kind": "kit", "name": KN, "lift": klift})
+    cy = long_post("/api/fea/lib", {"kind": "cyl", "name": CN, "item": {"bore": 100, "rod": 60, "pressure": 160, "min": 600, "stroke": 413}})
+    c1 = next(it for it in cy["cyls"] if it["name"] == CN)
+    ok("คลังกระบอก: บันทึกได้ และคิดความยาวยืดสุดจากหดสุด + ระยะชัก", abs(c1["max"] - 1013) < 1e-6 and abs(c1["bore"] - 100) < 1e-9, str(c1))
+    cy2 = long_post("/api/fea/lib", {"kind": "cyl", "lift": {"cyl_name": CN + " ข", "bore": 90, "cyl_rod": 50, "cyl_min": 580, "cyl_max": 980}})
+    c2 = next(it for it in cy2["cyls"] if it["name"] == CN + " ข")
+    ok("คลังกระบอก: บันทึกจากค่าชุดยกในฟอร์มก็ได้ (ชื่อมาจากช่องชื่อ/รุ่นของกระบอก)", abs(c2["stroke"] - 400) < 1e-6 and abs(c2["rod"] - 50) < 1e-9, str(c2))
+    code, msg = bad_post("/api/fea/lib", {"kind": "cyl", "name": "x", "item": {"bore": 50, "rod": 60}})
+    ok("คลังกระบอก: ก้านใหญ่กว่าลูกสูบ = ตอบ 400", code == 400 and "ก้าน" in msg, f"{code} {msg[:50]}")
+    ok("คลัง: รายการที่บันทึกยังอยู่เมื่ออ่านใหม่", any(it["name"] == KN for it in call("/api/fea/lib")["kits"]) and any(it["name"] == CN for it in call("/api/fea/lib")["cyls"]))
+    js = {**dsp, "name": "งานทดสอบไฟล์งาน 2.57", "mesh": 150, "customer": "ลูกค้าทดสอบ",
+          "lift": {**dsp["lift"], "type": "scissor", "hinge_x": 1800, "cyl_x": 900, "kit": kit["kit"], "cyl_name": CN, "bore": 100, "cyl_rod": 60,
+                   "cyl_min": 600, "cyl_stroke": 413, "mech": {"top_d": 40, "hinge_d": 150, "base_x": 1080, "base_d": 160}}}
+    ex = long_post("/api/fea/jobfile/export", {"spec": {**js, "id": 77, "rev": 3}})
+    jf = ex["file"]
+    ok("ไฟล์งาน: ส่งออกได้ไฟล์เดียว มีรุ่นโปรแกรม ชนิดแบบ เกรดเหล็กที่ใช้ และค่าของแบบที่ตรวจแล้ว (ไม่พารหัสทะเบียนของเครื่องต้นทางไป)",
+       ex["filename"].endswith(".rrsjob.json") and jf["format"] == "rrs-cae-job" and jf["app"] == call("/api/state")["version"] and jf["kind"] == "dump"
+       and "SS400" in jf["materials"] and not ({"id", "rev", "materials", "cad"} & set(jf["spec"])) and jf["name"] == js["name"], ex["filename"])
+    jm = jf["spec"]["lift"]["mech"]
+    ok("ชุดยกจากคลัง: ติดตั้งถอยหลัง 100 มม. → สลักหัวเข่าและสลักปลายก้านที่โปรแกรมคิดให้ย้ายตาม 100 มม.",
+       abs(jm["knee_x"] - 300) < 0.05 and abs(jm["knee_d"] - 150) < 0.05 and abs(jm["rod_x"] - 480) < 0.05 and abs(jm["rod_d"] - 42) < 0.05, str(jm))
+    im = long_post("/api/fea/jobfile/import", {"file": json.loads(json.dumps(jf))})
+    ok("ไฟล์งาน: นำเข้ากลับได้ค่าเดิมครบ (ชุดยกจากคลัง ชื่อกระบอก ตำแหน่งสลัก ลูกค้า) และยังไม่ผูกกับทะเบียน",
+       im["spec"]["lift"]["kit"]["name"] == KN and im["spec"]["lift"]["cyl_name"] == CN and im["spec"]["lift"]["mech"] == jm
+       and im["spec"].get("customer") == "ลูกค้าทดสอบ" and im["name"] == js["name"] and "id" not in im["spec"] and im["app"] == jf["app"])
+    jr = long_post("/api/fea/run", {"spec": im["spec"], "detail": False})
+    ok("ไฟล์งาน: แบบที่นำเข้าวิเคราะห์ได้ทันที และผลระยะชักบอกชื่อชุดยก/กระบอกที่ใช้คิด",
+       jr["status"] in ("pass", "marginal", "fail") and jr["hoist_stroke"]["kit_name"] == KN and jr["hoist_stroke"]["cyl_name"] == CN, jr["status"])
+    for badf, word in (({"a": 1}, "ไม่ใช่ไฟล์งาน"), ({**jf, "format_v": 99}, "รุ่นใหม่กว่า"), ({**jf, "spec": {**jf["spec"], "v": 999}}, "รุ่นใหม่กว่า"),
+                       ({**jf, "spec": {**jf["spec"], "floor": {**jf["spec"]["floor"], "mat": "เกรดที่ไม่มี"}}}, "เกรดเหล็ก"),
+                       ({**jf, "spec": {**jf["spec"], "L": -5}}, "ไม่ผ่านการตรวจ"), ({**jf, "spec": {**jf["spec"], "kind": "boat"}}, "ชนิดของแบบ")):
+        code, msg = bad_post("/api/fea/jobfile/import", {"file": badf})
+        ok(f"ไฟล์งานที่ใช้ไม่ได้ ({word}): ตอบ 400 ภาษาไทย ไม่ใช่ 500", code == 400 and word in msg, f"{code} {msg[:60]}")
+    code, msg = bad_post("/api/fea/jobfile/export", {"spec": {**js, "lift": {**js["lift"], "mech": {**js["lift"]["mech"], "base_x": 3000}}}})
+    ok("ไฟล์งาน: แบบที่ยังมีค่าผิดส่งออกไม่ได้ บอกให้แก้ในฟอร์มก่อน", code == 400 and "ส่งออกไม่ได้" in msg and "ติดตั้งที่ตำแหน่งนี้ไม่ได้" in msg, f"{code} {msg[:60]}")
+    try:
+        call("/api/fea/lib?kind=kit&name=" + urllib.parse.quote("ไม่มีชื่อนี้"), "DELETE")
+        ok("คลัง: ลบรายการที่ไม่มี = ตอบ 400", False)
+    except urllib.error.HTTPError as e:
+        ok("คลัง: ลบรายการที่ไม่มี = ตอบ 400", e.code == 400)
+    call("/api/fea/lib?kind=cyl&name=" + urllib.parse.quote(CN + " ข"), "DELETE")
+    call("/api/fea/lib?kind=cyl&name=" + urllib.parse.quote(CN), "DELETE")
+    lb1 = call("/api/fea/lib?kind=kit&name=" + urllib.parse.quote(KN), "DELETE")
+    ok("คลัง: ลบรายการทดสอบออกแล้วคลังกลับเป็นเหมือนก่อนทดสอบ", lb1 == lb0, f'{len(lb1["kits"])} ชุดยก · {len(lb1["cyls"])} กระบอก')
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

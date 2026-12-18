@@ -448,6 +448,144 @@ def fea_capacity(con, spec: dict, db=None, progress=None) -> dict:
     return assist.capacity(full, progress=progress)
 
 
+# ------------------------------------------------------------ รุ่น 2.57: คลังชุดยก · คลังกระบอก · ไฟล์งาน
+LIB_KEY = "fea_lib"
+LIB_KINDS = {"kit": "kits", "cyl": "cyls"}
+JOBFILE = "rrs-cae-job"
+JOBFILE_V = 1
+
+
+def fea_lib(con) -> dict:
+    """คลังชุดยกและคลังกระบอกของเครื่องนี้ (เก็บในตาราง setting — สำรอง/กู้คืนไปพร้อมฐานข้อมูล)"""
+    import json
+    raw = repo.setting_get(con, LIB_KEY, "")
+    try:
+        d = json.loads(raw) if raw else {}
+    except ValueError:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    return {v: [it for it in (d.get(v) or []) if isinstance(it, dict) and it.get("name")] for v in LIB_KINDS.values()}
+
+
+def _lib_store(con, lib: dict) -> dict:
+    import json
+    for v in LIB_KINDS.values():
+        lib[v] = sorted(lib.get(v) or [], key=lambda it: str(it["name"]).lower())
+    repo.setting_set(con, LIB_KEY, json.dumps(lib, ensure_ascii=False))
+    con.commit()
+    return fea_lib(con)
+
+
+def fea_lib_save(con, data: dict) -> dict:
+    """บันทึกชุดยกหรือกระบอกของคันบนจอเข้าคลัง (ชื่อซ้ำ = แทนรายการเดิม) — data: kind · name · lift (ค่าชุดยกจากฟอร์ม)"""
+    body = _fea_body()
+    kind = (data or {}).get("kind")
+    if kind not in LIB_KINDS:
+        raise ValueError("คลัง: ไม่รู้จักชนิดรายการ (ใช้ kit = ชุดยก · cyl = กระบอก)")
+    lift = data.get("lift") if isinstance(data.get("lift"), dict) else {}
+    if kind == "kit":
+        item = body.kit_item_from(lift, data.get("name"))
+    else:
+        src = data.get("item") if isinstance(data.get("item"), dict) else {k: lift.get(p) for k, p in body.CYL_TO_LIFT.items()}
+        item = body.cyl_item_clean(src, data.get("name") if data.get("name") is not None else lift.get("cyl_name"))
+    lib = fea_lib(con)
+    rows = [it for it in lib[LIB_KINDS[kind]] if str(it["name"]).strip().lower() != item["name"].lower()]
+    replaced = len(rows) != len(lib[LIB_KINDS[kind]])
+    lib[LIB_KINDS[kind]] = rows + [item]
+    return {**_lib_store(con, lib), "saved": item["name"], "replaced": replaced}
+
+
+def fea_lib_delete(con, kind: str, name: str) -> dict:
+    if kind not in LIB_KINDS:
+        raise ValueError("คลัง: ไม่รู้จักชนิดรายการ (ใช้ kit = ชุดยก · cyl = กระบอก)")
+    lib = fea_lib(con)
+    key = str(name or "").strip().lower()
+    rows = [it for it in lib[LIB_KINDS[kind]] if str(it["name"]).strip().lower() != key]
+    if len(rows) == len(lib[LIB_KINDS[kind]]):
+        raise ValueError(f"คลัง: ไม่พบรายการชื่อ \"{name}\"")
+    lib[LIB_KINDS[kind]] = rows
+    return _lib_store(con, lib)
+
+
+def _mats_used(v, out: set) -> set:
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k in ("mat", "pin_mat") and isinstance(x, str) and x:
+                out.add(x)
+            else:
+                _mats_used(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _mats_used(x, out)
+    return out
+
+
+def fea_jobfile_export(con, spec: dict) -> dict:
+    """ไฟล์งาน: แบบบนจอเป็นไฟล์เดียว ส่งให้เครื่องอื่นเปิดได้ (ไม่มีผลคำนวณ ภาพแบบ ZW3D รูปถ่าย หรือผลวัด — เครื่องปลายทางวิเคราะห์เอง)"""
+    import copy
+    import datetime
+    import re
+    from . import __version__
+    from .fea.specver import SPEC_VERSION
+    body = _fea_body()
+    mats = fea_materials(con)
+    src = {k: v for k, v in (spec or {}).items() if k not in ("materials", "cad", "id", "rev")}
+    try:
+        norm = body.normalize({**copy.deepcopy(src), "materials": mats})
+    except (ValueError, KeyError, TypeError) as ex:
+        raise ValueError(f"ส่งออกไม่ได้ — แบบนี้ยังมีค่าที่ผิด แก้ในฟอร์มก่อน: {ex}") from None
+    for k in ("materials", "cad", "id", "rev"):
+        norm.pop(k, None)
+    norm["v"] = SPEC_VERSION
+    name = str(norm.get("name") or "").strip() or "งานไม่มีชื่อ"
+    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._")[:60] or "rrs_job"
+    used = sorted(_mats_used(norm, set()))
+    return {"filename": f"{safe}.rrsjob.json",
+            "file": {"format": JOBFILE, "format_v": JOBFILE_V, "app": __version__,
+                     "exported": datetime.datetime.now().isoformat(timespec="seconds"), "name": name, "kind": norm.get("kind"),
+                     "cad_file": ((spec or {}).get("cad") or {}).get("file") or "",
+                     "materials": {m: mats[m] for m in used if m in mats}, "spec": norm}}
+
+
+def fea_jobfile_import(con, data) -> dict:
+    """อ่านไฟล์งานจากเครื่องอื่น → ค่าแบบที่ผ่านการตรวจของโปรแกรมรุ่นนี้ (ยังไม่บันทึกลงทะเบียน ผู้ใช้วิเคราะห์และบันทึกเอง)"""
+    import copy
+    from .fea.specver import SPEC_VERSION, migrate_saved, version_of
+    body = _fea_body()
+    if not isinstance(data, dict) or data.get("format") != JOBFILE or not isinstance(data.get("spec"), dict):
+        raise ValueError("ไฟล์นี้ไม่ใช่ไฟล์งานของ RRS CAE — ใช้ไฟล์ .rrsjob.json ที่ได้จากปุ่ม \"ส่งออกงาน\"")
+    try:
+        fv = int(data.get("format_v") or 0)
+    except (TypeError, ValueError):
+        fv = 0
+    spec = copy.deepcopy(data["spec"])
+    app = str(data.get("app") or "")
+    if fv > JOBFILE_V or version_of(spec) > SPEC_VERSION:
+        raise ValueError(f"ไฟล์งานนี้สร้างจากโปรแกรมรุ่นใหม่กว่าเครื่องนี้ (รุ่น {app or 'ไม่ทราบ'}) — อัปเดตโปรแกรมบนเครื่องนี้ก่อนแล้วนำเข้าใหม่")
+    if spec.get("kind") not in ("dump", "flat", "trailer"):
+        raise ValueError("ไฟล์งานนี้ไม่มีชนิดของแบบ (กระบะดั้มพ์ / พื้นเรียบ / หางลาก) — ไฟล์อาจเสียหรือถูกแก้ด้วยมือ")
+    spec = migrate_saved(spec)
+    for k in ("materials", "cad", "id", "rev"):
+        spec.pop(k, None)
+    mats = fea_materials(con)
+    miss = sorted(m for m in _mats_used(spec, set()) if m not in mats)
+    if miss:
+        fm = data.get("materials") if isinstance(data.get("materials"), dict) else {}
+        txt = ", ".join(f"{m}" + (f" (จุดคราก {fm[m].get('fy'):g} MPa)" if isinstance(fm.get(m), dict) and fm[m].get("fy") else "") for m in miss)
+        raise ValueError(f"นำเข้าไม่ได้ — เครื่องนี้ยังไม่มีเกรดเหล็กที่แบบนี้ใช้: {txt} · เพิ่มเกรดนี้ในหน้า \"ใบเซอร์ / วัสดุ\" ของเครื่องนี้ก่อน แล้วนำเข้าใหม่")
+    try:
+        norm = body.normalize({**spec, "materials": mats})
+    except (ValueError, KeyError, TypeError) as ex:
+        raise ValueError(f"นำเข้าไม่ได้ — ค่าในไฟล์ไม่ผ่านการตรวจของโปรแกรมรุ่นนี้: {ex}") from None
+    norm.pop("materials", None)
+    notes = []
+    if data.get("cad_file"):
+        notes.append(f"ภาพแบบจาก ZW3D ({data['cad_file']}) ไม่ได้ติดมากับไฟล์งาน — ผลคำนวณไม่เปลี่ยน แต่ภาพ 3 มิติจะเป็นภาพจากโมเดลคำนวณ")
+    return {"spec": norm, "name": norm.get("name") or data.get("name") or "", "app": app,
+            "exported": str(data.get("exported") or ""), "notes": notes}
+
+
 def fea_stock(con) -> dict:
     """เหล็กที่มีในสต็อกสำหรับผู้ช่วยแก้แบบ: ค่าที่ผู้ใช้บันทึกไว้ หรือค่าตั้งต้น + ความหนาแผ่นจากทะเบียนใบเซอร์"""
     import json

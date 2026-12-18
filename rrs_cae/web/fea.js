@@ -69,6 +69,12 @@ const FEA = (() => {
     await loadDefaults((cur && cur.spec && cur.spec.kind) || "dump", !(cur && cur.spec));
     if (cur && cur.spec) { st.spec = cur.spec; st.id = cur.id || null; st.dirty = true; st.touched = cur.touched !== false; }
     await loadModels();
+    await loadLib();
+  }
+  // รุ่น 2.57: คลังชุดยกและคลังกระบอกของเครื่องนี้ (โหลดไม่ได้ = คลังว่าง ฟอร์มยังใช้ได้ตามปกติ)
+  async function loadLib() {
+    try { const r = await get("/api/fea/lib"); st.lib = { kits: r.kits || [], cyls: r.cyls || [] }; }
+    catch (e) { st.lib = st.lib || { kits: [], cyls: [] }; }
   }
   /* ก่อนเปิดแบบอื่นทับแบบบนจอ: ถ้ามีค่าที่ยังไม่ได้บันทึก ต้องถามก่อน — คืน true = ไปต่อได้ */
   async function leaveOk(what) {
@@ -927,7 +933,8 @@ const FEA = (() => {
       const li = [];
       const cylTxt = [k.bore ? `Ø${n0(k.bore)}` : "", k.rod ? `ก้าน Ø${n0(k.rod)}` : "", k.min != null ? `หดสุด ${n0(k.min)}` : "", k.stroke != null ? `ระยะชัก ${n0(k.stroke)}` : "",
         k.max != null ? `ยืดสุด ${n0(k.max)} มม.` : ""].filter(Boolean).join(" · ");
-      li.push(`<b>กระบอกที่ใช้คิด:</b> ${cylTxt || "ยังไม่ได้กรอกข้อมูลกระบอก"}`);
+      li.push(`<b>กระบอกที่ใช้คิด:</b> ${k.cyl_name ? `<b data-hk-cyl>${esc(k.cyl_name)}</b> — ` : ""}${cylTxt || "ยังไม่ได้กรอกข้อมูลกระบอก"}`
+        + (k.kit_name ? ` · <b>ชุดยก:</b> <span data-hk-kit>${esc(k.kit_name)}</span> (จากคลัง · สลักหัวเข่าและปลายก้านคิดจากตำแหน่งติดตั้งของคันนี้)` : ""));
       if (k.verdict) li.push(`<span data-hk-verdict="${k.limit}"><b>${k.limit === "stroke" || k.limit === "none" ? "" : "สำคัญ: "}</b>${k.verdict}</span>`);
       li.push(`ระยะสลักของกระบอกตอนกระบะวางราบ <b>${n0(k.flat)} มม.</b>` + (k.min != null ? (k.pre >= -3
         ? ` — กระบอกหดสุด ${n0(k.min)} มม. ใส่ได้ ก้านยืดอยู่แล้ว ${n0(Math.max(0, k.pre))} มม.` : ` — กระบอกหดสุด ${n0(k.min)} มม. <b>ยาวเกิน ${n0(-k.pre)} มม. ใส่ไม่ได้</b>`)
@@ -2197,6 +2204,54 @@ const FEA = (() => {
     log(`ปรับเทียบ${x.label}: ${x.value} (ผลวัด ${x.no})`, "o");
     go(false);
   }
+  /* ---------------- รุ่น 2.57: ส่งออก/นำเข้างานเป็นไฟล์เดียว (ย้ายงานข้ามเครื่อง) ----------------
+   * ไฟล์งานมีเฉพาะค่าของแบบ (ที่ผ่านการตรวจแล้ว) — ไม่มีผลคำนวณ ภาพแบบ ZW3D หรือรูปถ่าย · เครื่องปลายทางคำนวณเองด้วยรุ่นของตัวเอง */
+  const JOB_EXT = /\.rrsjob(\.json)?$/i;
+  async function jobExport(id) {
+    if (st.busy) return;
+    try {
+      let spec = st.spec;
+      if (id) spec = (await get(`/api/fea/model?id=${id}`)).spec;        // จากทะเบียนแบบ: ฉบับล่าสุดที่บันทึกไว้
+      else if (!spec || !(await takeForm())) return;
+      else spec = st.spec;
+      const r = await post("/api/fea/jobfile/export", { spec });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(r.file, null, 1)], { type: "application/json" })); a.download = r.filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      st.jobOut = r.filename;
+      toast(`ส่งออกงานแล้ว: ${r.filename}`, 5000);
+      log(`ส่งออกงาน "${r.file.name}" เป็นไฟล์ ${r.filename} — ส่งไฟล์นี้ให้เครื่องอื่น แล้วกด "นำเข้างาน" ที่เครื่องนั้น (ไฟล์มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย)`, "o");
+    } catch (e) { toast(e.message, 8000); log(`ส่งออกงาน: ${e.message}`, "e"); }
+  }
+  function jobImportPick() {
+    let inp = $("#feaJobFile");
+    if (!inp) {
+      inp = document.createElement("input");
+      inp.type = "file"; inp.id = "feaJobFile"; inp.hidden = true; inp.accept = ".json,.rrsjob";
+      document.body.appendChild(inp);
+    }
+    inp.value = "";
+    inp.onchange = () => { if (inp.files[0]) jobImport(inp.files[0]); };
+    inp.click();
+  }
+  async function jobImport(file) {
+    const bad = "ไฟล์นี้ไม่ใช่ไฟล์งานของ RRS CAE — ใช้ไฟล์ .rrsjob.json ที่ได้จากปุ่ม \"ส่งออกงาน\"";
+    let data = null;
+    try { if (file.size <= 5e6) data = JSON.parse(await file.text()); } catch (e) { data = null; }
+    if (!data || typeof data !== "object" || data.format !== "rrs-cae-job") { toast(bad, 8000); log(`นำเข้างาน (${file.name}): ${bad}`, "e"); return false; }
+    if (st.busy || !(await leaveOk("นำเข้างานจากไฟล์"))) return false;
+    try {
+      const r = await post("/api/fea/jobfile/import", { file: data });
+      if (formBody()) closeCmd();
+      st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = true;
+      st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
+      log(`นำเข้างาน "${r.name || KIND[r.spec.kind]}" จากไฟล์ ${file.name}${r.app ? ` (ส่งออกจากรุ่น ${r.app}${r.exported ? ` เมื่อ ${String(r.exported).replace("T", " ")}` : ""})` : ""} — ตรวจค่าในฟอร์ม กด ✓ เพื่อวิเคราะห์ แล้วกด "บันทึกผล" เพื่อเก็บลงทะเบียนแบบของเครื่องนี้`, "o");
+      (r.notes || []).forEach(t => log(t, "w"));
+      openDoc("fea"); openCmd("feaspec");
+      return true;
+    } catch (e) { toast(e.message, 9000); log(`นำเข้างาน (${file.name}): ${e.message}`, "e"); return false; }
+  }
+
   /* ---------------- นำเข้าไฟล์แบบจาก ZW3D (STEP) ---------------- */
   const STEP_EXT = /\.(stp|step)$/i, Z3_EXT = /\.(z3\w*|vx)$/i, IGS_EXT = /\.(igs|iges)$/i;
   const isCad = name => STEP_EXT.test(name) || Z3_EXT.test(name) || IGS_EXT.test(name);
@@ -2353,7 +2408,7 @@ const FEA = (() => {
     if (s.edge) row("คานขอบ", [["sec", "ข้าง"], ["front", "หน้า"], ["rear", "ท้าย"]].filter(([k]) => s.edge[k]).map(([k, t]) => `${t} ${sc(s.edge[k])}`).join(" · "));
     if (s.front) row("ฝาหน้า", `สูง ${n0(s.front.h)} มม. หนา ${s.front.t} มม.`);
     if (s.kind === "dump" && s.sides) row("ฝาข้าง", `สูง ${n0(s.sides.h)} มม. หนา ${s.sides.t} มม.${s.sides.structural === false ? ` · เปิดได้ ไม่คิดให้ช่วยรับแรง${s.sides.kg != null ? ` (น้ำหนักจากแบบ ${n0(s.sides.kg)} กก. วางที่ขอบพื้น)` : ""}` : ""}`);
-    if (s.kind === "dump" && s.lift) row("ชุดยก", `บานพับท้ายที่ ${n0(s.lift.hinge_x)} มม. · ${s.lift.type === "scissor" ? "จุดยกของชุดยก (แบบกรรไกร/คานงัด)" : "หัวกระบอก"}ที่ ${n0(s.lift.cyl_x)} มม.`
+    if (s.kind === "dump" && s.lift) row("ชุดยก", `บานพับท้ายที่ ${n0(s.lift.hinge_x)} มม. · ${s.lift.type === "scissor" ? "จุดยกของชุดยก (แบบกรรไกร/คานงัด)" : "หัวกระบอก"}ที่ ${n0(s.lift.cyl_x)} มม.${s.lift.kit && s.lift.kit.name ? ` · ชุดยกจากคลัง: ${esc(s.lift.kit.name)}` : ""}${s.lift.cyl_name ? ` · กระบอก: ${esc(s.lift.cyl_name)}` : ""}`
       + ((s.lift.cyl_y || []).length > 1 ? ` แรงยกเข้าโครงที่ ±${n0(Math.abs(s.lift.cyl_y[0]))} มม. จากแนวกลาง` : ""));
     if (s.kind === "dump" && s.sub) row("เฟรมล่าง", `กระบะนั่งบนเฟรมล่างช่วง ${n0(s.sub.x0)}–${n0(s.sub.x1)} มม.`
       + (n.mass && n.mass.sub_kg ? ` · เฟรมล่างและชุดยกในแบบ ${f(n.mass.sub_kg, 1)} กก. ไม่นับเป็นน้ำหนักกระบะ (ใส่ไว้ในข้อมูลรถ) · ยังไม่ตรวจกำลัง` : ""));
@@ -2488,6 +2543,8 @@ const FEA = (() => {
       { name: "เอกสาร", btns: [
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
         { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
+        { label: "ส่งออกงาน", icon: "export", ic: "green", tip: "ส่งออกแบบบนจอเป็นไฟล์เดียว (.rrsjob.json) เพื่อส่งให้เครื่องอื่นเปิดต่อ — มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย", run: jobExport },
+        { label: "นำเข้างาน", icon: "import", ic: "steel", tip: "เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — โปรแกรมตรวจค่าแล้วเปิดในฟอร์ม ยังไม่บันทึกจนกว่าจะกด บันทึกผล", run: jobImportPick },
         { label: "คู่มือ", icon: "help", ic: "blue", tip: "วิธีใช้ วิธีอ่านผล และสิ่งที่โปรแกรมไม่ได้ตรวจ (F1)", run: () => openHelp() }] },
     ],
   };
@@ -2544,6 +2601,18 @@ const FEA = (() => {
   const SPAN_TXT = { full: "เต็มความกว้างพื้น", in: "ระหว่างคานยาว", out: "คานยื่นจากคานยาวถึงขอบพื้น ซ้าย-ขวา" };
   const LIFT_TYPE = { cyl: "กระบอกดันตรง", scissor: "ชุดยกแบบกรรไกร/คานงัดใต้พื้น" };
   const specSig = o => JSON.stringify(o, (_k, v) => (v === null || v === "" ? undefined : v));
+
+  // รุ่น 2.57: ตัวเลือกของคลังชุดยก/คลังกระบอก · own = แบบนี้มีชุดยกฝังอยู่ (อาจไม่มีในคลังของเครื่องนี้ เช่น งานที่นำเข้าจากเครื่องอื่น)
+  const libRows = kind => ((st.lib || {})[kind === "kit" ? "kits" : "cyls"]) || [];
+  const libLabel = (kind, it) => kind === "kit"
+    ? `${it.name} · แขนล่าง ${n0((it.kit || {}).low)} · แผ่นแขนบน ${n0((it.kit || {}).ac)} มม.${it.rated_kg ? ` · พิกัด ${n0(it.rated_kg)} กก.` : ""}`
+    : `${it.name}${it.bore ? ` · Ø${n0(it.bore)}${it.rod ? `/${n0(it.rod)}` : ""}` : ""}${it.min != null ? ` · หดสุด ${n0(it.min)}` : ""}${it.stroke != null ? ` · ชัก ${n0(it.stroke)}` : ""}`;
+  function libOpts(kind, cur, own = false) {
+    const rows = libRows(kind), has = !!cur && rows.some(it => it.name === cur);
+    return `<option value="">${kind === "kit" ? "— ไม่ใช้ชุดยกจากคลัง (กรอกตำแหน่งสลักเองทุกจุด) —" : rows.length ? "— เลือกกระบอกจากคลัง —" : "— คลังกระบอกยังว่าง —"}</option>`
+      + (own && !has ? `<option value="__own__" selected>${esc(cur || "ชุดยกไม่มีชื่อ")} (อยู่ในแบบนี้ · ไม่มีในคลังของเครื่องนี้)</option>` : "")
+      + rows.map(it => `<option value="${esc(it.name)}" ${it.name === cur ? "selected" : ""}>${esc(libLabel(kind, it))}</option>`).join("");
+  }
 
   /* ------------------------------ ฟอร์ม ------------------------------ */
   function form() {
@@ -2649,6 +2718,13 @@ const FEA = (() => {
       h += sec("ชุดยกดั้มพ์",
         fld("แบบชุดยก", `<select data-p="lift.type" data-t="txt">${Object.entries(LIFT_TYPE).map(([v, w]) =>
           `<option value="${v}" ${(gp(s, "lift.type") || "cyl") === v ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>`)
+        + fld("ชุดยกจากคลัง (ชุดยกรุ่นเดียวกันที่ติดตั้งหลายคัน — เลือกแล้วกรอกแค่ตำแหน่งติดตั้งของคันนี้)",
+          `<div class="lib-row"><select data-lib-pick="kit">${libOpts("kit", (gp(s, "lift.kit") || {}).name, !!gp(s, "lift.kit"))}</select>
+            <button type="button" class="btn sm ghost" data-lib-del="kit" title="ลบชุดยกที่เลือกออกจากคลังของเครื่องนี้ (แบบที่ใช้ชุดยกนี้อยู่ไม่เปลี่ยน)">ลบจากคลัง</button></div>
+          <div class="lib-row"><input type="text" data-lib-name="kit" value="${esc((gp(s, "lift.kit") || {}).name || "")}" placeholder="ตั้งชื่อชุดยก เช่น ชุดยก 3 ตัน">
+            <button type="button" class="btn sm" data-lib-save="kit" title="เก็บระยะสลักของชุดแขน ขนาดชิ้นส่วน และพิกัดของชุดยกคันนี้เข้าคลัง เพื่อใช้กับคันอื่น">บันทึกชุดยกของคันนี้เข้าคลัง</button></div>
+          <input type="hidden" data-p="lift.kit" data-t="json" value="${esc(gp(s, "lift.kit") ? JSON.stringify(gp(s, "lift.kit")) : "")}">
+          <small class="lib-note" data-lib-note="kit"></small>`, "full")
         + fld("บานพับท้าย ห่างจากหน้า", N("lift.hinge_x", "mm", 10))
         + fld("หัวกระบอก ห่างจากหน้า", N("lift.cyl_x", "mm", 10))
         + fld("ตำแหน่งกระบอกตามขวาง", Ls("lift.cyl_y"))
@@ -2676,6 +2752,13 @@ const FEA = (() => {
       h += sec("กระบอกไฮดรอลิกของคันนี้: ลูกสูบ ก้าน ระยะชัก ความดัน (กรอกตามแบบของกระบอกที่ติดตั้ง)",
         `<p class="cmd-note">กรอกตามแบบของกระบอกที่ติดตั้งในคันนี้ (แต่ละคันอาจใช้กระบอกต่างรุ่นกัน) · ความยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน
           (ในแบบกระบอกมักเขียน Min / Max) · <b>กรอก 2 ใน 3 ช่อง</b> ของ หดสุด · ระยะชัก · ยืดสุด โปรแกรมคิดช่องที่เหลือให้ · เว้นว่างได้ทุกช่อง</p>`
+        + fld("กระบอกจากคลัง (เลือกแล้วโปรแกรมเติมช่องของกระบอกให้)",
+          `<div class="lib-row"><select data-lib-pick="cyl">${libOpts("cyl", gp(s, "lift.cyl_name"))}</select>
+            <button type="button" class="btn sm ghost" data-lib-del="cyl" title="ลบกระบอกที่เลือกออกจากคลังของเครื่องนี้">ลบจากคลัง</button></div>
+          <small class="lib-note" data-lib-note="cyl"></small>`, "full")
+        + fld("ชื่อ/รุ่นของกระบอก (แสดงในผล · ใช้เป็นชื่อในคลัง)",
+          `<div class="lib-row">${T("lift.cyl_name", "เช่น Ø100 ชัก 413")}
+            <button type="button" class="btn sm" data-lib-save="cyl" title="เก็บลูกสูบ ก้าน ความดัน หดสุด ระยะชัก ยืดสุด ของกระบอกนี้เข้าคลัง เพื่อใช้กับคันอื่น">บันทึกกระบอกนี้เข้าคลัง</button></div>`, "full")
         + fld("ขนาดลูกสูบกระบอก (Bore · Ø ใน)", N("lift.bore", "mm"))
         + fld("Ø ก้านกระบอก (Rod)", N("lift.cyl_rod", "mm"))
         + fld("ความดันใช้งานของชุดไฮดรอลิก (Work Pressure · 16 MPa = 160 bar)", N("lift.pressure", "bar"))
@@ -2845,7 +2928,14 @@ const FEA = (() => {
         }
         setp(s, p, r.v);
       } else if (t === "bool") setp(s, p, el.checked);
-      else if (t === "list") {
+      else if (t === "json") {                                    // รุ่น 2.57: ชุดยกจากคลัง (lift.kit) เก็บเป็นก้อนในช่องซ่อน
+        let v = null;
+        if (el.value.trim()) {
+          try { v = JSON.parse(el.value); }
+          catch (e) { errs.push([$('[data-lib-pick="kit"]', body) || el, "ข้อมูลชุดยกจากคลังเสีย — เลือกชุดยกจากคลังใหม่"]); return; }
+        }
+        setp(s, p, v);
+      } else if (t === "list") {
         const r = readList(el, body);
         if (r.err) { errs.push([el, r.err]); return; }
         setp(s, p, r.v.length ? r.v : null);
@@ -3095,6 +3185,149 @@ const FEA = (() => {
     draw(); box.hidden = false;
   }
 
+  /* รุ่น 2.57: คลังชุดยก และคลังกระบอก ในฟอร์ม
+   * ชุดยก: เลือกจากคลัง = เก็บขนาดประจำตัวของชุดยกไว้ในแบบ (lift.kit) ผู้ใช้กรอกเฉพาะตำแหน่งติดตั้งของคันนี้
+   * สลักหัวเข่าและสลักปลายก้านกระบอก โปรแกรม (ฝั่งคำนวณ) คิดให้ตอนกด ✓ · กระบอก: เลือกจากคลัง = เติมช่องของกระบอก */
+  function libWire(body) {
+    const q = p => $(`[data-p="${p}"]`, body);
+    const setv = (p, v) => {
+      const el = q(p); if (!el) return;
+      el.value = v == null ? "" : Array.isArray(v) ? v.join("  ") : String(v);
+      fldMsg(el, ""); el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const numOf = p => { const el = q(p), r = el ? pnum(el.value) : { empty: true }; return r.err || r.empty ? null : r.v; };
+    const KNEE = ["lift.mech.knee_x", "lift.mech.knee_d", "lift.mech.rod_x", "lift.mech.rod_d"];
+    const PLACE = ["lift.cyl_x", "lift.mech.top_d", "lift.mech.base_x", "lift.mech.base_d"];
+    const kSel = $('[data-lib-pick="kit"]', body), kIn = q("lift.kit"), kName = $('[data-lib-name="kit"]', body), kNote = $('[data-lib-note="kit"]', body);
+    const cSel = $('[data-lib-pick="cyl"]', body), cName = q("lift.cyl_name"), cNote = $('[data-lib-note="cyl"]', body);
+    const say = (el, msg, bad) => { if (el) { el.textContent = msg; el.classList.toggle("bad", !!bad); } };
+    if (kSel && kIn) {
+      const kitCur = () => { try { return kIn.value.trim() ? JSON.parse(kIn.value) : null; } catch (e) { return null; } };
+      const lock = () => {
+        const kit = kitCur();
+        KNEE.forEach(p => { const el = q(p); if (el) { el.readOnly = !!kit; el.classList.toggle("lib-ro", !!kit); el.placeholder = kit ? "คิดให้ตอนกด ✓" : ""; } });
+        if (kNote) {
+          kNote.classList.remove("bad");
+          kNote.innerHTML = kit ? `ใช้ชุดยก <b>${esc(kit.name || "ไม่มีชื่อ")}</b> — แขนล่าง ${n0(kit.low)} · แผ่นแขนบน: หัวเข่า–หูยก ${n0(kit.ac)} · หัวเข่า–ปลายก้าน ${n0(kit.ab)} · ปลายก้าน–หูยก ${n0(kit.bc)} มม.
+            <br><b>กรอกเฉพาะตำแหน่งติดตั้งของคันนี้:</b> หัวกระบอก (หูยก) ห่างจากหน้า · สลักหูยกต่ำกว่าท้องพื้น · จุดหมุนบนเฟรมล่าง (ในหัวข้อ "กลไกชุดยกแบบกรรไกร") — สลักหัวเข่าและสลักปลายก้านกระบอก โปรแกรมคิดให้ตอนกด ✓`
+            : libRows("kit").length ? "" : "คลังชุดยกยังว่าง — กรอกตำแหน่งสลักของชุดยกคันนี้ให้ครบ ตั้งชื่อ แล้วกด \"บันทึกชุดยกของคันนี้เข้าคลัง\" คันต่อไปที่ใช้ชุดยกรุ่นเดียวกันจะเลือกจากคลังได้";
+        }
+      };
+      const redraw = () => { const kit = kitCur(); kSel.innerHTML = libOpts("kit", kit ? kit.name : "", !!kit); };
+      lock();
+      // ย้ายตำแหน่งติดตั้งขณะใช้ชุดยกจากคลัง: ค่าสลักหัวเข่า/ปลายก้านที่แสดงอยู่เป็นของตำแหน่งเดิม — ล้างไว้ให้โปรแกรมคิดใหม่
+      PLACE.forEach(p => { const el = q(p); if (el) el.addEventListener("input", e => { if (e.isTrusted && kitCur()) KNEE.forEach(k => { const x = q(k); if (x) x.value = ""; }); }); });
+      kSel.onchange = () => {
+        if (kSel.value === "__own__") return;
+        if (!kSel.value) { kIn.value = ""; lock(); return; }
+        const it = libRows("kit").find(x => x.name === kSel.value);
+        if (!it) return;
+        kIn.value = JSON.stringify(it.kit);
+        const ty = q("lift.type");
+        if (ty && ty.value !== "scissor") { ty.value = "scissor"; ty.dispatchEvent(new Event("change", { bubbles: true })); }
+        const ref = it.ref || {}, cx = numOf("lift.cyl_x");
+        const fill = (p, v) => {                          // เติมเฉพาะช่องที่ยังว่าง จากคันที่บันทึกชุดยกนี้เข้าคลัง — พื้นเหลือง = ต้องตรวจกับคันนี้
+          const el = q(p);
+          if (!el || el.value.trim() || v == null || !isFinite(v)) return;
+          setv(p, Math.round(v * 100) / 100);
+          const b = el.closest(".fld"); if (b) { b.classList.add("assume"); b.title = "เติมจากคันที่บันทึกชุดยกนี้เข้าคลัง — ตรวจกับคันนี้ก่อนใช้ผล"; }
+        };
+        fill("lift.mech.top_d", ref.top_d); fill("lift.mech.base_d", ref.base_d);
+        if (cx != null && ref.base_dx != null) fill("lift.mech.base_x", cx + ref.base_dx);
+        Object.entries(it.parts || {}).forEach(([k, v]) => setv(`lift.parts.${k}`, v));
+        if (it.rated_kg) setv("lift.rated_kg", it.rated_kg);
+        KNEE.forEach(p => setv(p, ""));
+        if (kName) kName.value = it.name;
+        lock();
+        const d = (q("lift.mech.top_d") || kSel).closest("details"); if (d) d.open = true;
+      };
+      const kSave = $('[data-lib-save="kit"]', body);
+      if (kSave) kSave.onclick = async () => {
+        const nm = (kName ? kName.value : "").trim();
+        if (!nm) { say(kNote, "ตั้งชื่อชุดยกในช่องด้านซ้ายก่อนบันทึกเข้าคลัง", true); if (kName) kName.focus(); return; }
+        if (libRows("kit").some(x => x.name.toLowerCase() === nm.toLowerCase())) {
+          const a = await ask({ title: "มีชุดยกชื่อนี้ในคลังแล้ว", text: `บันทึกทับ "${nm}" ในคลังด้วยค่าชุดยกของคันบนจอ — แบบที่บันทึกไว้แล้วซึ่งใช้ชุดยกนี้ไม่เปลี่ยน`,
+            buttons: [["ok", "บันทึกทับ", "primary"], ["", "ยกเลิก"]] });
+          if (a !== "ok") return;
+        }
+        try {
+          const r = await post("/api/fea/lib", { kind: "kit", name: nm, lift: libLift(body) });
+          st.lib = { kits: r.kits || [], cyls: r.cyls || [] }; redraw(); lock();
+          say(kNote, `บันทึกชุดยก "${r.saved}" เข้าคลังแล้ว — คันอื่นที่ใช้ชุดยกรุ่นนี้ เลือกจากช่อง "ชุดยกจากคลัง" แล้วกรอกแค่ตำแหน่งติดตั้ง`);
+          toast(`บันทึกชุดยก "${r.saved}" เข้าคลังแล้ว`); log(`คลังชุดยก: ${r.replaced ? "บันทึกทับ" : "เพิ่ม"} "${r.saved}"`, "o");
+        } catch (e) { say(kNote, e.message, true); toast(e.message, 8000); }
+      };
+      const kDel = $('[data-lib-del="kit"]', body);
+      if (kDel) kDel.onclick = async () => {
+        const it = libRows("kit").find(x => x.name === kSel.value);
+        if (!it) { say(kNote, "เลือกชุดยกในคลังที่จะลบก่อน", true); return; }
+        const a = await ask({ title: "ลบชุดยกออกจากคลัง", text: `ลบ "${it.name}" ออกจากคลังของเครื่องนี้ — แบบที่ใช้ชุดยกนี้อยู่ (รวมแบบบนจอ) ยังเก็บขนาดของชุดยกไว้ในตัวแบบ จึงไม่เปลี่ยน`,
+          buttons: [["ok", "ลบจากคลัง", "primary"], ["", "ยกเลิก"]] });
+        if (a !== "ok") return;
+        try {
+          const r = await del(`/api/fea/lib?kind=kit&name=${encodeURIComponent(it.name)}`);
+          st.lib = { kits: r.kits || [], cyls: r.cyls || [] }; redraw(); lock();
+          toast(`ลบชุดยก "${it.name}" ออกจากคลังแล้ว`); log(`คลังชุดยก: ลบ "${it.name}"`, "w");
+        } catch (e) { say(kNote, e.message, true); toast(e.message, 8000); }
+      };
+    }
+    if (cSel) {
+      const CF = { bore: "lift.bore", rod: "lift.cyl_rod", pressure: "lift.pressure", min: "lift.cyl_min", stroke: "lift.cyl_stroke", max: "lift.cyl_max" };
+      const redraw = () => { cSel.innerHTML = libOpts("cyl", cName ? cName.value.trim() : ""); };
+      if (!libRows("cyl").length) say(cNote, "คลังกระบอกยังว่าง — กรอกข้อมูลกระบอกด้านล่าง ตั้งชื่อ/รุ่น แล้วกด \"บันทึกกระบอกนี้เข้าคลัง\" คันต่อไปเลือกจากคลังได้");
+      cSel.onchange = () => {
+        const it = libRows("cyl").find(x => x.name === cSel.value);
+        if (!it) return;
+        Object.entries(CF).forEach(([k, p]) => { if (k !== "pressure" || it[k] != null) setv(p, it[k] ?? ""); });   // ความดันเป็นของชุดไฮดรอลิก: รายการที่ไม่ได้เก็บไว้ = คงค่าเดิม
+        if (cName) { cName.value = it.name; fldMsg(cName, ""); }
+        say(cNote, `เติมข้อมูลกระบอก "${it.name}" จากคลังแล้ว${it.pressure == null ? " (ความดันใช้งานคงค่าเดิมของคันนี้)" : ""} — กด ✓ เพื่อวิเคราะห์ด้วยกระบอกนี้`);
+      };
+      const cSave = $('[data-lib-save="cyl"]', body);
+      if (cSave) cSave.onclick = async () => {
+        const nm = (cName ? cName.value : "").trim();
+        if (!nm) { if (cName) { fldMsg(cName, "ตั้งชื่อ/รุ่นของกระบอกก่อนบันทึกเข้าคลัง"); cName.focus(); } return; }
+        const item = {}; let err = "";
+        Object.entries(CF).forEach(([k, p]) => { const el = q(p), r = el ? pnum(el.value) : { empty: true }; if (r.err) { err = err || r.err; fldMsg(el, r.err); } else if (!r.empty) item[k] = r.v; });
+        if (err) { say(cNote, "แก้ช่องของกระบอกที่ยังอ่านค่าไม่ได้ก่อนบันทึกเข้าคลัง", true); return; }
+        if (libRows("cyl").some(x => x.name.toLowerCase() === nm.toLowerCase())) {
+          const a = await ask({ title: "มีกระบอกชื่อนี้ในคลังแล้ว", text: `บันทึกทับ "${nm}" ในคลังด้วยค่ากระบอกบนจอ`, buttons: [["ok", "บันทึกทับ", "primary"], ["", "ยกเลิก"]] });
+          if (a !== "ok") return;
+        }
+        try {
+          const r = await post("/api/fea/lib", { kind: "cyl", name: nm, item });
+          st.lib = { kits: r.kits || [], cyls: r.cyls || [] }; redraw();
+          say(cNote, `บันทึกกระบอก "${r.saved}" เข้าคลังแล้ว`);
+          toast(`บันทึกกระบอก "${r.saved}" เข้าคลังแล้ว`); log(`คลังกระบอก: ${r.replaced ? "บันทึกทับ" : "เพิ่ม"} "${r.saved}"`, "o");
+        } catch (e) { say(cNote, e.message, true); toast(e.message, 8000); }
+      };
+      const cDel = $('[data-lib-del="cyl"]', body);
+      if (cDel) cDel.onclick = async () => {
+        const it = libRows("cyl").find(x => x.name === cSel.value);
+        if (!it) { say(cNote, "เลือกกระบอกในคลังที่จะลบก่อน", true); return; }
+        const a = await ask({ title: "ลบกระบอกออกจากคลัง", text: `ลบ "${it.name}" ออกจากคลังของเครื่องนี้ — ค่ากระบอกที่กรอกในแบบต่าง ๆ ไม่เปลี่ยน`, buttons: [["ok", "ลบจากคลัง", "primary"], ["", "ยกเลิก"]] });
+        if (a !== "ok") return;
+        try {
+          const r = await del(`/api/fea/lib?kind=cyl&name=${encodeURIComponent(it.name)}`);
+          st.lib = { kits: r.kits || [], cyls: r.cyls || [] }; redraw();
+          say(cNote, `ลบกระบอก "${it.name}" ออกจากคลังแล้ว`); log(`คลังกระบอก: ลบ "${it.name}"`, "w");
+        } catch (e) { say(cNote, e.message, true); toast(e.message, 8000); }
+      };
+    }
+  }
+  // ค่าชุดยกตามที่เห็นในฟอร์มตอนนี้ (ยังไม่ต้องกด ✓) — ใช้ตอนบันทึกชุดยกเข้าคลัง · ช่องที่อ่านไม่ได้ = ว่าง ให้ฝั่งคำนวณบอกว่าขาดอะไร
+  function libLift(body) {
+    const lf = JSON.parse(JSON.stringify((st.spec && st.spec.lift) || {}));
+    $$('[data-p^="lift."]', body).forEach(el => {
+      const p = el.dataset.p.slice(5), t = el.dataset.t; let v;
+      if (t === "num") { const r = pnum(el.value); v = r.err || r.empty ? null : r.v; }
+      else if (t === "list") { const r = readList(el, body); v = r.err || !r.v.length ? null : r.v; }
+      else if (t === "json") { try { v = el.value.trim() ? JSON.parse(el.value) : null; } catch (e) { v = null; } }
+      else v = el.value.trim() || null;
+      setp(lf, p, v);
+    });
+    return lf;
+  }
+
   const cmds = {
     feaspec: {
       title: "ขนาดและโครงสร้าง", icon: "mesh", ic: "steel",
@@ -3115,7 +3348,9 @@ const FEA = (() => {
         $$("[data-t=list]", body).forEach(el => { echo(el); el.addEventListener("input", () => echo(el)); });
         {   // รุ่น 2.48: กระบอก — กรอก 2 ใน 3 ช่อง (หดสุด · ระยะชัก · ยืดสุด) โปรแกรมคิดช่องที่เหลือให้
           const cq = k => $(`[data-p="lift.cyl_${k}"]`, body), cv = el => { const r = el && pnum(el.value); return r && !r.err && !r.empty ? r.v : null; };
-          const put = (el, x) => { if (el && x > 0) { el.value = String(Math.round(x * 100) / 100); fldMsg(el, ""); } };
+          // ช่องที่โปรแกรมคิดให้: ทำเครื่องหมายไว้ (สีต่าง) — คลิกเข้าช่องแล้วเลือกทั้งค่าให้ พิมพ์ทับได้ทันที ไม่ไปต่อท้ายค่าที่คิดให้ (รุ่น 2.57)
+          const put = (el, x) => { if (el && x > 0) { el.value = String(Math.round(x * 100) / 100); fldMsg(el, ""); el.dataset.auto = "1"; el.classList.add("auto-val"); el.title = "โปรแกรมคิดให้จากอีกสองช่อง — พิมพ์ทับได้"; } };
+          const unauto = el => { delete el.dataset.auto; el.classList.remove("auto-val"); el.removeAttribute("title"); };
           const cm = cq("min"), cs = cq("stroke"), cx = cq("max");
           if (cm && cs && cx) {                             // คงสองช่องที่ผู้ใช้แก้ล่าสุด แล้วคิดช่องที่สาม (รุ่น 2.55: ไม่เขียนทับช่องที่เพิ่งพิมพ์)
             const F = { min: cm, stroke: cs, max: cx }; let last = [];
@@ -3130,9 +3365,14 @@ const FEA = (() => {
               else if (tgt === "stroke" && a != null && b != null) put(cs, b - a);
               else if (tgt === "min" && b != null && k != null) put(cm, b - k);
             };
-            Object.entries(F).forEach(([nm, el]) => el.addEventListener("change", () => calc(nm)));
+            Object.entries(F).forEach(([nm, el]) => {
+              el.addEventListener("change", () => calc(nm));
+              el.addEventListener("input", e => { if (e.isTrusted) unauto(el); });
+              el.addEventListener("focus", () => { if (el.dataset.auto) setTimeout(() => { if (document.activeElement === el && el.dataset.auto) el.select(); }, 0); });
+            });
           }
         }
+        libWire(body);
         const ped =$("[data-pal-ed]", body);
         if (ped) palInit(ped, body);
         const xi = $("[data-extras]", body);
@@ -4531,10 +4771,12 @@ const FEA = (() => {
         <a class="btn sm ghost" href="/api/fea/report?id=${m.id}" target="_blank">รายงาน</a>
         <button class="btn sm ghost ${st.revOpen === m.id ? "on" : ""}" data-fea-revs="${m.id}" title="ฉบับที่เคยบันทึกทั้งหมดของแบบนี้: เปิดดู พิมพ์รายงาน หรือเทียบกับฉบับล่าสุด">ประวัติ (${m.rev})</button>
         <button class="btn sm ghost" data-fea-copy="${m.id}" title="เปิดค่าของแบบนี้เป็นแบบใหม่ ไม่แตะแบบเดิม">ทำสำเนา</button>
+        <button class="btn sm ghost" data-fea-job="${m.id}" title="ส่งออกแบบนี้เป็นไฟล์งานไฟล์เดียว (.rrsjob.json) ส่งให้เครื่องอื่นเปิดต่อได้">ส่งออก</button>
         <button class="btn sm ghost" data-fea-del="${m.id}">ลบ</button></td></tr>
       ${st.revOpen === m.id ? `<tr class="revs"><td colspan="9">${revsHtml(m)}</td></tr>` : ""}`).join("");
     return `<div class="pg-head"><div><h2>ทะเบียนแบบที่วิเคราะห์แล้ว</h2>
-      <p>หนึ่งแถว = หนึ่งแบบกระบะ × รุ่นย่อย · ใช้ตอบว่าแบบนี้ผ่านการคำนวณหรือยังก่อนปล่อยงานผลิต</p></div></div>
+      <p>หนึ่งแถว = หนึ่งแบบกระบะ × รุ่นย่อย · ใช้ตอบว่าแบบนี้ผ่านการคำนวณหรือยังก่อนปล่อยงานผลิต</p></div>
+      <div class="fea-btns"><button class="btn ghost" data-fea="jobpick" title="เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — เปิดในฟอร์มก่อน ยังไม่บันทึกจนกว่าจะกด บันทึกผล">${icon("import")}นำเข้างานจากไฟล์</button></div></div>
       ${rows ? `<div class="scroll"><table class="fea-tbl"><thead><tr><th>แบบ</th><th>ชนิด</th><th class="num">บรรทุก (กก.)</th><th class="num">โครง (กก.)</th>
         <th class="num">SF ต่ำสุด</th><th>ผล</th><th>เลขรายงาน</th><th>วิเคราะห์ล่าสุด</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<div class="empty">ยังไม่มีแบบที่บันทึก — วิเคราะห์แล้วกด "บันทึกผล"</div>`}${cmpHtml()}`;
@@ -4548,7 +4790,7 @@ const FEA = (() => {
                    measrow: () => { measRead(); const e = st.meas.edit; e.points.push(mpBlank(e.points.length)); renderDocs(); },
                    meassave: measSave, measclose: () => { if (st.meas && st.meas.edit) st.meas.edit = null; else st.meas = null; renderDocs(); },
                    measapply: measApply, measfy: measFy, abapply: abApply,
-                   imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
+                   jobpick: jobImportPick, jobout: () => jobExport(), imppick: importPick, impclose: () => { st.imp = null; renderDocs(); }, impapply: () => importApply(false),
                    impedit: () => importApply(true), cmprun: cmpRun, workprint: workPrint, savecopy: saveCopy,
                    impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
                    impflip: () => importAgain({ flip: !st.imp.info.flip }),
@@ -4581,7 +4823,7 @@ const FEA = (() => {
     $$("[data-fea-impkind]", pg).forEach(b => b.onclick = () => importAgain({ kind: b.dataset.feaImpkind, flip: false }));
     // ลากไฟล์แบบมาวางที่ใดก็ได้ในหน้านี้
     pg.ondragover = e => { if ([...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); };
-    pg.ondrop = e => { const fl = e.dataTransfer.files[0]; if (fl && isCad(fl.name)) { e.preventDefault(); importFile(fl); } };
+    pg.ondrop = e => { const fl = e.dataTransfer.files[0]; if (fl && isCad(fl.name)) { e.preventDefault(); importFile(fl); } else if (fl && JOB_EXT.test(fl.name)) { e.preventDefault(); jobImport(fl); } };
     $$("[data-fea-open]", pg).forEach(b => b.onclick = () => openModel(+b.dataset.feaOpen));
     $$("[data-fea-del]", pg).forEach(b => b.onclick = () => removeModel(+b.dataset.feaDel));
     $$("[data-fea-revs]", pg).forEach(b => b.onclick = async () => {
@@ -4592,6 +4834,7 @@ const FEA = (() => {
     });
     $$("[data-fea-openrev]", pg).forEach(b => b.onclick = () => { const [id, rev] = b.dataset.feaOpenrev.split(":").map(Number); openModel(id, rev); });
     $$("[data-fea-copy]", pg).forEach(b => b.onclick = () => copyModel(+b.dataset.feaCopy));
+    $$("[data-fea-job]", pg).forEach(b => b.onclick = () => jobExport(+b.dataset.feaJob));
     $$("[data-fea-cmp]", pg).forEach(b => b.onclick = () => { st.cmpSel = b.dataset.feaCmp.split("|"); cmpRun(); });
     $$("[data-fea-cmpsel]", pg).forEach(el => el.onchange = () => { st.cmpSel[+el.dataset.feaCmpsel] = el.value; st.cmp = null; });
     const ib = $("[data-fea-impbase]", pg);
@@ -4671,5 +4914,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, _draw: draw, _proj: () => proj, _dlg: dlgOpen };
+  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen };
 })();

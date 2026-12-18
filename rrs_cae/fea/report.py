@@ -180,6 +180,10 @@ def _hoist_stroke_html(k) -> str:
           + (f' · เหลือ {k["left"]:,.0f} มม.' if k.get("left") is not None else "")]
     if k.get("verdict"):
         li.insert(0, k["verdict"].replace("<b>", "").replace("</b>", ""))
+    if k.get("cyl_name") or k.get("kit_name"):          # รุ่น 2.57: ชื่อกระบอก/ชุดยกจากคลังที่ใช้คิด
+        li.insert(0, " · ".join(t for t in (f'กระบอก: {k["cyl_name"]}' if k.get("cyl_name") else "",
+                                           f'ชุดยกจากคลัง: {k["kit_name"]} (สลักหัวเข่าและสลักปลายก้านกระบอกคิดจากตำแหน่งติดตั้งของคันนี้)'
+                                           if k.get("kit_name") else "") if t))
     w = k.get("want")
     if w and w.get("len") is not None:
         li.append(f'มุมยกที่ต้องการ {w["deg"]:g}°: กระบอกต้องยืดถึง {w["len"]:,.0f} มม. (ระยะชัก {w["stroke"]:,.0f} มม. {ref})'

@@ -1,6 +1,6 @@
 // ทดสอบหน้าจอจริงในเบราว์เซอร์ กับโปรแกรมที่เปิดอยู่ (ใช้ใน CI บน Windows กับ RRS_CAE.exe ที่ติดตั้งแล้ว และ Microsoft Edge)
 // ใช้: node ui_smoke.js <url> <โฟลเดอร์เก็บภาพ> [ช่องเบราว์เซอร์ เช่น msedge]
-// ต้องมี playwright หรือ playwright-core ใน NODE_PATH · ไม่แก้ข้อมูลที่บันทึกไว้ (ไม่กดบันทึกแบบ)
+// ต้องมี playwright หรือ playwright-core ใน NODE_PATH · ไม่แก้ข้อมูลที่บันทึกไว้ (ไม่กดบันทึกแบบ · รายการทดสอบที่บันทึกเข้าคลังชุดยก/กระบอกถูกลบออกตอนจบ)
 let pw;
 try { pw = require('playwright'); } catch (e) { pw = require('playwright-core'); }
 const fs = require('fs');
@@ -273,6 +273,84 @@ const [url, out, channel] = process.argv.slice(2);
     && hz.sim && hz.simBtn === true, { kept, ...hz });
   ok('ฟอร์มดั้มพ์: พิกัดน้ำหนักบรรทุกของชุดยกยังอยู่เมื่อเปิดฟอร์มอีกครั้ง · ลบช่อง = ไม่เทียบข้อนี้',
     keptRated === '3000' && hz.rated == null && hz.ratedRows === 0, { keptRated, rated: hz.rated, rows: hz.ratedRows });
+  // รุ่น 2.57: คลังชุดยก/คลังกระบอก และส่งออก-นำเข้างานเป็นไฟล์เดียว (รายการทดสอบที่บันทึกเข้าคลังถูกลบออกตอนจบ)
+  {
+    const KN = 'ชุดยกทดสอบหน้าจอ 2.57', CN = 'กระบอกทดสอบหน้าจอ 2.57';
+    const opn = sel => p.evaluate(s => { const q = document.querySelector(s).closest('details'); if (q) q.open = true; }, sel);
+    const yes = async v => { await p.waitForSelector('dialog.ask', { timeout: 15000 }); await p.click(`dialog.ask [data-v="${v}"]`); await p.waitForTimeout(400); };
+    await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
+    await p.waitForSelector('#cmdBody [data-lib-pick="kit"]', { state: 'attached', timeout: 15000 });
+    for (const k of ['lift.mech.base_x', 'lift.bore', 'lift.rated_kg', 'lift.hinge_x']) await opn(`#cmdBody [data-p="${k}"]`);
+    // ช่องที่โปรแกรมคิดให้ (ยืดสุด = หดสุด + ระยะชักเดิม): คลิกเข้าช่องแล้วพิมพ์ = พิมพ์ทับ ไม่ต่อท้ายค่าที่คิดให้ และช่องที่เหลือถูกคิดใหม่
+    const cq = k => `#cmdBody [data-p="lift.cyl_${k}"]`;
+    await p.fill(cq('stroke'), '1500'); await p.fill(cq('min'), ''); await p.fill(cq('max'), '');
+    await p.click(cq('min')); await p.keyboard.type('600'); await p.click(cq('max')); await p.waitForTimeout(400);
+    const au1 = await p.evaluate(() => { const e = document.querySelector('#cmdBody [data-p="lift.cyl_max"]'); return { v: e.value, auto: e.dataset.auto === '1' }; });
+    await p.keyboard.type('1013'); await p.click('#cmdBody [data-p="lift.cyl_rod"]'); await p.waitForTimeout(400);
+    const au2 = await p.evaluate(() => ['min', 'stroke', 'max'].map(k => document.querySelector(`#cmdBody [data-p="lift.cyl_${k}"]`).value));
+    ok('ฟอร์มกระบอก: ช่องที่โปรแกรมคิดให้ คลิกเข้าไปพิมพ์ = พิมพ์ทับ (ไม่ต่อท้ายค่าที่คิดให้) และช่องที่เหลือถูกคิดใหม่',
+      au1.v === '2100' && au1.auto && au2.join() === '600,413,1013', { au1, au2 });
+    await p.fill('#cmdBody [data-p="lift.cyl_stroke"]', '');         // ระยะชักเดิมค้างในฟอร์ม: ล้างก่อน ไม่ให้โปรแกรมคิดยืดสุดจากค่าเก่าระหว่างกรอก
+    for (const [k, v] of Object.entries(mech)) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+    await p.evaluate(() => document.querySelector('#cmdBody [data-p="lift.cyl_max"]').dispatchEvent(new Event('change', { bubbles: true })));
+    const cx0 = +(await p.inputValue('#cmdBody [data-p="lift.cyl_x"]')), hx0 = +(await p.inputValue('#cmdBody [data-p="lift.hinge_x"]'));
+    const n0 = await p.evaluate(() => ({ k: FEA.st.lib.kits.length, c: FEA.st.lib.cyls.length }));
+    await p.fill('#cmdBody [data-lib-name="kit"]', KN); await p.click('#cmdBody [data-lib-save="kit"]');
+    await p.waitForFunction(n => FEA.st.lib.kits.length === n + 1, n0.k, { timeout: 20000 });
+    await p.fill('#cmdBody [data-p="lift.cyl_name"]', CN); await p.click('#cmdBody [data-lib-save="cyl"]');
+    await p.waitForFunction(n => FEA.st.lib.cyls.length === n + 1, n0.c, { timeout: 20000 });
+    const lb = await p.evaluate(([a, b]) => ({ kit: FEA.st.lib.kits.find(x => x.name === a), cyl: FEA.st.lib.cyls.find(x => x.name === b),
+      opt: [...document.querySelectorAll('#cmdBody [data-lib-pick="kit"] option')].some(o => o.value === a), copt: [...document.querySelectorAll('#cmdBody [data-lib-pick="cyl"] option')].some(o => o.value === b) }), [KN, CN]);
+    ok('คลังชุดยก/กระบอก: บันทึกชุดยกและกระบอกของคันบนจอเข้าคลังได้ และขึ้นในรายการให้เลือกทันที',
+      !!lb.kit && lb.kit.kit.low > 100 && lb.kit.ref.base_dx === mech['lift.mech.base_x'] - cx0 && !!lb.cyl && lb.cyl.bore === 100 && lb.cyl.max === 2000 && lb.opt && lb.copt, lb);
+    // เลือกชุดยกจากคลัง แล้วติดตั้งถอยหลัง 100 มม. — สลักหัวเข่า/ปลายก้านต้องถูกคิดให้และย้ายตาม
+    await p.selectOption('#cmdBody [data-lib-pick="kit"]', KN);
+    const pk57 = await p.evaluate(() => { const q = k => document.querySelector(`#cmdBody [data-p="${k}"]`);
+      return { kit: q('lift.kit').value.length > 10, knee: q('lift.mech.knee_x').value, ro: q('lift.mech.knee_x').readOnly, note: document.querySelector('#cmdBody [data-lib-note="kit"]').textContent }; });
+    await p.fill('#cmdBody [data-p="lift.cyl_x"]', String(cx0 + 100)); await p.fill('#cmdBody [data-p="lift.hinge_x"]', String(hx0 + 100));
+    await p.fill('#cmdBody [data-p="lift.mech.base_x"]', String(mech['lift.mech.base_x'] + 100));
+    for (const k of ['lift.bore', 'lift.cyl_min', 'lift.cyl_stroke', 'lift.cyl_max']) await p.fill(`#cmdBody [data-p="${k}"]`, '');
+    await p.selectOption('#cmdBody [data-lib-pick="cyl"]', CN);
+    const cy57 = await p.evaluate(() => Object.fromEntries(['bore', 'cyl_min', 'cyl_stroke', 'cyl_max', 'cyl_name'].map(k => [k, document.querySelector(`#cmdBody [data-p="lift.${k}"]`).value])));
+    ok('คลังชุดยก: เลือกชุดยกจากคลังแล้ว ช่องสลักหัวเข่า/ปลายก้านถูกล็อกให้โปรแกรมคิด และบอกว่าต้องกรอกเฉพาะตำแหน่งติดตั้ง',
+      pk57.kit && pk57.knee === '' && pk57.ro === true && pk57.note.includes('ตำแหน่งติดตั้ง'), pk57);
+    ok('คลังกระบอก: เลือกกระบอกจากคลังแล้วช่องของกระบอกถูกเติมให้ครบ', cy57.bore === '100' && cy57.cyl_min === '500' && cy57.cyl_stroke === '1500' && cy57.cyl_max === '2000' && cy57.cyl_name === CN, cy57);
+    await p.screenshot({ path: `${out}/9_lib_form.png` });
+    await p.click('#cmdOk'); await idle();
+    const rn57 = await p.evaluate(() => ({ m: FEA.st.spec.lift.mech, kit: (FEA.st.spec.lift.kit || {}).name, hk: FEA.st.res.hoist_stroke || {}, shown: [!!document.querySelector('[data-hk-cyl]'), !!document.querySelector('[data-hk-kit]')] }));
+    ok('คลังชุดยก: วิเคราะห์แล้วสลักหัวเข่าและสลักปลายก้านย้ายตามตำแหน่งติดตั้ง (ถอยหลัง 100 มม.) และหน้าผลบอกชื่อชุดยก/กระบอกที่ใช้คิด',
+      rn57.kit === KN && Math.abs(rn57.m.knee_x - (mech['lift.mech.knee_x'] + 100)) < 0.05 && Math.abs(rn57.m.knee_d - mech['lift.mech.knee_d']) < 0.05
+      && Math.abs(rn57.m.rod_x - (mech['lift.mech.rod_x'] + 100)) < 0.05 && Math.abs(rn57.m.rod_d - mech['lift.mech.rod_d']) < 0.05
+      && rn57.hk.kit_name === KN && rn57.hk.cyl_name === CN && rn57.shown[0] && rn57.shown[1], { m: rn57.m, kit: rn57.kit, shown: rn57.shown });
+    // ส่งออกงานเป็นไฟล์เดียว → เริ่มแบบอื่น → นำเข้ากลับ
+    const [dl57] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.evaluate(() => FEA.jobExport())]);
+    const fp57 = `${out}/smoke_job.rrsjob.json`; await dl57.saveAs(fp57);
+    const job57 = JSON.parse(fs.readFileSync(fp57, 'utf8'));
+    ok('ส่งออกงาน: ได้ไฟล์งานไฟล์เดียว มีรุ่นโปรแกรม ชนิดแบบ และค่าของแบบ (รวมชุดยกจากคลัง)',
+      job57.format === 'rrs-cae-job' && job57.app === state.version && job57.kind === 'dump' && job57.spec.lift.kit.name === KN && job57.spec.id === undefined, { app: job57.app, name: job57.name });
+    await p.click('.rbtn:has-text("พื้นเรียบ")'); await yes('drop'); await p.waitForFunction(() => FEA.st.spec.kind === 'flat', null, { timeout: 20000 }); await p.waitForTimeout(800);
+    const [fc57] = await Promise.all([p.waitForEvent('filechooser', { timeout: 20000 }), p.evaluate(() => FEA.jobImportPick())]);
+    await fc57.setFiles(fp57);
+    await p.waitForFunction(() => !!document.querySelector('dialog.ask') || (FEA.st.spec.kind === 'dump' && !!FEA.st.spec.lift.kit), null, { timeout: 20000 });
+    if (await p.locator('dialog.ask').count()) await yes('drop');
+    await p.waitForFunction(() => FEA.st.spec.kind === 'dump' && !!FEA.st.spec.lift.kit, null, { timeout: 20000 });
+    await p.waitForSelector('#cmdBody [data-lib-pick="kit"]', { state: 'attached', timeout: 15000 });
+    const im57 = await p.evaluate(() => { const q = k => document.querySelector(`#cmdBody [data-p="${k}"]`);
+      return { id: FEA.st.id, res: FEA.st.res == null, kit: FEA.st.spec.lift.kit.name, sel: document.querySelector('#cmdBody [data-lib-pick="kit"]').value, knee: +q('lift.mech.knee_x').value, ro: q('lift.mech.knee_x').readOnly, cyl: q('lift.cyl_name').value }; });
+    ok('นำเข้างาน: เปิดไฟล์งานกลับมาในฟอร์มได้ค่าเดิม เป็นแบบใหม่ที่ยังไม่บันทึกลงทะเบียน',
+      im57.id === null && im57.res && im57.kit === KN && im57.sel === KN && Math.abs(im57.knee - (mech['lift.mech.knee_x'] + 100)) < 0.05 && im57.ro && im57.cyl === CN, im57);
+    // ลบรายการทดสอบออกจากคลัง — แบบบนจอยังเก็บขนาดของชุดยกไว้ในตัวแบบ
+    for (const k of ['lift.bore', 'lift.hinge_x']) await opn(`#cmdBody [data-p="${k}"]`);
+    await p.click('#cmdBody [data-lib-del="kit"]'); await yes('ok'); await p.waitForFunction(n => FEA.st.lib.kits.length === n, n0.k, { timeout: 20000 });
+    await p.selectOption('#cmdBody [data-lib-pick="cyl"]', CN);
+    await p.click('#cmdBody [data-lib-del="cyl"]'); await yes('ok'); await p.waitForFunction(n => FEA.st.lib.cyls.length === n, n0.c, { timeout: 20000 });
+    const dl2 = await p.evaluate(() => ({ sel: document.querySelector('#cmdBody [data-lib-pick="kit"]').value, kit: document.querySelector('#cmdBody [data-p="lift.kit"]').value.length > 10 }));
+    ok('คลังชุดยก/กระบอก: ลบรายการออกจากคลังได้ โดยแบบบนจอยังเก็บขนาดของชุดยกไว้ในตัวแบบ', dl2.sel === '__own__' && dl2.kit, dl2);
+    await p.selectOption('#cmdBody [data-lib-pick="kit"]', '');
+    await p.fill('#cmdBody [data-p="mesh"]', '120'); await p.click('#cmdOk'); await idle();
+    const un57 = await p.evaluate(() => ({ kit: FEA.st.spec.lift.kit, knee: FEA.st.spec.lift.mech.knee_x, st: FEA.st.res.status }));
+    ok('คลังชุดยก: ปลดชุดยกจากคลังแล้วค่าสลักที่คิดไว้ยังอยู่ให้แก้เองต่อได้', un57.kit === undefined && Math.abs(un57.knee - (mech['lift.mech.knee_x'] + 100)) < 0.05 && !!un57.st, un57);
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

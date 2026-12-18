@@ -107,6 +107,188 @@ def hoist_unit(lift: dict) -> dict | None:
             "arm_len": ln(sub(A, D)), "upper_len": ln(sub(C, A))}
 
 
+# ---------------------------------------------------------------- รุ่น 2.57: คลังชุดยก และคลังกระบอก
+# ชุดยกแบบกรรไกรชุดเดียวกันถูกติดตั้งบนกระบะหลายขนาด: สิ่งที่เป็นของ "ชุดยก" คือระยะระหว่างสลักของชิ้นแข็ง
+# (แขนล่าง และแผ่นแขนบน) ส่วนสิ่งที่เป็นของ "คัน" คือตำแหน่งที่ติดตั้ง — สลักหูยกบนกระบะ และจุดหมุนบนเฟรมล่าง
+# เก็บขนาดประจำตัวของชุดยกไว้ใน lift.kit แล้วให้ normalize คิดสลักหัวเข่าและสลักปลายก้านกระบอกจากตำแหน่งติดตั้ง
+KIT_DIMS = (("low", "แขนล่าง: จุดหมุนบนเฟรมล่างถึงสลักหัวเข่า"), ("ac", "แผ่นแขนบน: สลักหัวเข่าถึงสลักหูยก"),
+            ("ab", "แผ่นแขนบน: สลักหัวเข่าถึงสลักปลายก้านกระบอก"), ("bc", "แผ่นแขนบน: สลักปลายก้านกระบอกถึงสลักหูยก"))
+KIT_PLACE = (("top_d", "สลักหูยกของกระบะ ต่ำกว่าท้องพื้น"), ("base_x", "จุดหมุนบนเฟรมล่าง ห่างจากหน้า"),
+             ("base_d", "จุดหมุนบนเฟรมล่าง ต่ำกว่าท้องพื้น"))
+CYL_ITEM = (("bore", "ขนาดลูกสูบ"), ("rod", "Ø ก้าน"), ("pressure", "ความดันใช้งาน"), ("min", "ความยาวหดสุด"),
+            ("stroke", "ระยะชัก"), ("max", "ความยาวยืดสุด"))
+CYL_TO_LIFT = {"bore": "bore", "rod": "cyl_rod", "pressure": "pressure", "min": "cyl_min", "stroke": "cyl_stroke", "max": "cyl_max"}
+
+
+def hoist_kit_of(lift: dict) -> dict | None:
+    """ขนาดประจำตัวของชุดยกแบบกรรไกร จากตำแหน่งสลักของคันที่กรอกครบ (ไม่ขึ้นกับว่าติดตั้งบนกระบะคันไหน)
+
+    low = แขนล่าง (จุดหมุนบนเฟรมล่าง–หัวเข่า) · ac, ab, bc = ระยะสลักสามจุดบนแผ่นแขนบน (หัวเข่า A · ปลายก้าน B · หูยก C)
+    sa = หัวเข่าอยู่ด้านไหนของเส้น จุดหมุนบนเฟรมล่าง→หูยก · sb = ปลายก้านอยู่ด้านไหนของเส้น หัวเข่า→หูยก (+1 = ซ้ายมือ)
+    คืน None ถ้าไม่ใช่ชุดยกแบบกรรไกรหรือยังกรอกสลักไม่ครบ
+    """
+    mc = lift.get("mech")
+    if lift.get("type") != "scissor" or not isinstance(mc, dict) or lift.get("cyl_x") in (None, "") \
+            or any(mc.get(k) in (None, "") for k in ("top_d", "base_x", "base_d", "knee_x", "knee_d", "rod_x", "rod_d")):
+        return None
+    C = (float(lift["cyl_x"]), -float(mc["top_d"]))
+    D = (float(mc["base_x"]), -float(mc["base_d"]))
+    A = (float(mc["knee_x"]), -float(mc["knee_d"]))
+    B = (float(mc["rod_x"]), -float(mc["rod_d"]))
+    d = lambda a, b: math.hypot(a[0] - b[0], a[1] - b[1])
+    cr = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    return {"low": round(d(D, A), 3), "ac": round(d(A, C), 3), "ab": round(d(A, B), 3), "bc": round(d(B, C), 3),
+            "sa": 1 if cr(D, C, A) >= 0 else -1, "sb": 1 if cr(A, C, B) >= 0 else -1}
+
+
+def hoist_kit_clean(kit) -> dict:
+    """ตรวจและจัดรูปขนาดประจำตัวของชุดยก (lift.kit) — ผิด = ValueError ภาษาไทย"""
+    if not isinstance(kit, dict):
+        raise ValueError("ชุดยกจากคลัง: ข้อมูลไม่ถูกรูปแบบ — เลือกชุดยกจากคลังใหม่ หรือปลดชุดยกจากคลังแล้วกรอกสลักเอง")
+    out = {}
+    nm = str(kit.get("name") or "").strip()
+    if nm:
+        out["name"] = nm[:80]
+    for k, t in KIT_DIMS:
+        try:
+            v = float(kit.get(k))
+        except (TypeError, ValueError):
+            raise ValueError(f"ชุดยกจากคลัง: ไม่มีขนาด \"{t}\" — บันทึกชุดยกเข้าคลังใหม่จากคันที่กรอกสลักครบ") from None
+        if not (math.isfinite(v) and 20.0 <= v <= 5000.0):
+            raise ValueError(f"ชุดยกจากคลัง: ขนาด \"{t}\" = {v:g} มม. อยู่นอกช่วงที่ใช้ได้ (20–5,000 มม.)")
+        out[k] = v
+    if out["ab"] + out["bc"] < out["ac"] - 1e-6 or abs(out["ab"] - out["bc"]) > out["ac"] + 1e-6:
+        raise ValueError("ชุดยกจากคลัง: ระยะสลักสามจุดบนแผ่นแขนบน (หัวเข่า · ปลายก้าน · หูยก) ต่อกันเป็นรูปสามเหลี่ยมไม่ได้ "
+                         f"({out['ab']:,.0f} · {out['bc']:,.0f} · {out['ac']:,.0f} มม.)")
+    for k in ("sa", "sb"):
+        out[k] = -1 if kit.get(k) in (-1, -1.0, "-1") else 1
+    return out
+
+
+def hoist_kit_place(kit: dict, C: tuple, D: tuple) -> tuple:
+    """ตำแหน่งสลักหัวเข่า A และสลักปลายก้านกระบอก B ตอนกระบะวางราบ เมื่อติดตั้งชุดยก kit
+    โดยสลักหูยกอยู่ที่ C และจุดหมุนบนเฟรมล่างอยู่ที่ D (ระนาบด้านข้าง x = จากหน้า · z = ลงล่างเป็นลบ)"""
+    low, ac, ab, bc = (float(kit[k]) for k in ("low", "ac", "ab", "bc"))
+    dx, dz = C[0] - D[0], C[1] - D[1]
+    d = math.hypot(dx, dz)
+    nm = f' "{kit["name"]}"' if kit.get("name") else ""
+    if d > low + ac - 1e-6 or d < abs(low - ac) + 1e-6:
+        raise ValueError(f"ชุดยกจากคลัง{nm}: ติดตั้งที่ตำแหน่งนี้ไม่ได้ — สลักหูยกกับจุดหมุนบนเฟรมล่างห่างกัน {d:,.0f} มม. "
+                         f"แต่แขนของชุดยกนี้ต่อถึงกันได้เมื่อสองจุดนี้ห่างกัน {abs(low - ac):,.0f}–{low + ac:,.0f} มม. "
+                         f"(แขนล่าง {low:,.0f} · แผ่นแขนบน {ac:,.0f} มม.) — ตรวจตำแหน่งหูยกและจุดหมุนบนเฟรมล่าง")
+    a = (low * low - ac * ac + d * d) / (2 * d)
+    h = math.sqrt(max(low * low - a * a, 0.0))
+    A = (D[0] + a * dx / d - kit["sa"] * h * dz / d, D[1] + a * dz / d + kit["sa"] * h * dx / d)
+    ex, ez = (C[0] - A[0]) / ac, (C[1] - A[1]) / ac
+    a2 = (ab * ab - bc * bc + ac * ac) / (2 * ac)
+    h2 = math.sqrt(max(ab * ab - a2 * a2, 0.0))
+    B = (A[0] + a2 * ex - kit["sb"] * h2 * ez, A[1] + a2 * ez + kit["sb"] * h2 * ex)
+    return A, B
+
+
+def _hoist_kit_apply(s: dict) -> None:
+    """lift.kit (ชุดยกจากคลัง): คิดสลักหัวเข่าและสลักปลายก้านกระบอกจากตำแหน่งติดตั้งของคันนี้ แล้วเขียนลง lift.mech"""
+    lf = s["lift"]
+    if lf.get("kit") in (None, "", {}):
+        lf.pop("kit", None)
+        return
+    kit = lf["kit"] = hoist_kit_clean(lf["kit"])
+    nm = f' "{kit["name"]}"' if kit.get("name") else ""
+    if lf.get("type") != "scissor":
+        raise ValueError(f"ชุดยกจากคลัง{nm} ใช้ได้กับแบบชุดยก \"{LIFT_TYPE['scissor']}\" เท่านั้น — เปลี่ยนแบบชุดยก หรือปลดชุดยกจากคลังออก")
+    mc = lf.get("mech")
+    if not isinstance(mc, dict):
+        mc = lf["mech"] = {}
+    miss = [t for k, t in KIT_PLACE if mc.get(k) in (None, "")]
+    if miss:
+        raise ValueError(f"ชุดยกจากคลัง{nm}: ยังไม่ได้กรอกตำแหน่งติดตั้งของคันนี้ — " + " · ".join(miss))
+    try:
+        C = (float(lf["cyl_x"]), -float(mc["top_d"]))
+        D = (float(mc["base_x"]), -float(mc["base_d"]))
+    except (TypeError, ValueError):
+        raise ValueError(f"ชุดยกจากคลัง{nm}: ตำแหน่งติดตั้งต้องเป็นตัวเลข (มม.)") from None
+    A, B = hoist_kit_place(kit, C, D)
+    mc["knee_x"], mc["knee_d"], mc["rod_x"], mc["rod_d"] = round(A[0], 2), round(-A[1], 2), round(B[0], 2), round(-B[1], 2)
+
+
+def cyl_item_clean(item, name=None) -> dict:
+    """ตรวจรายการกระบอกสำหรับคลังกระบอก: ชื่อ + ลูกสูบ ก้าน ความดัน หดสุด ระยะชัก ยืดสุด (กรอก 2 ใน 3 ของความยาว)"""
+    if not isinstance(item, dict):
+        raise ValueError("คลังกระบอก: ข้อมูลไม่ถูกรูปแบบ")
+    nm = str(name if name is not None else item.get("name") or "").strip()
+    if not nm:
+        raise ValueError("คลังกระบอก: ต้องตั้งชื่อ/รุ่นของกระบอกก่อนบันทึก (เช่น \"Ø100 ชัก 413\")")
+    out = {"name": nm[:80]}
+    for k, t in CYL_ITEM:
+        v = item.get(k)
+        if v in (None, ""):
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"คลังกระบอก: {t} ต้องเป็นตัวเลข (กรอกไว้ '{v}')") from None
+        if not (math.isfinite(v) and v > 0):
+            raise ValueError(f"คลังกระบอก: {t} ต้องมากกว่า 0")
+        out[k] = v
+    if len(out) == 1:
+        raise ValueError("คลังกระบอก: ยังไม่ได้กรอกข้อมูลกระบอกสักช่อง — กรอกขนาดลูกสูบหรือความยาวกระบอกก่อนบันทึก")
+    if "rod" in out and "bore" in out and out["rod"] >= out["bore"]:
+        raise ValueError(f"คลังกระบอก: Ø ก้าน ({out['rod']:g} มม.) ต้องเล็กกว่าขนาดลูกสูบ ({out['bore']:g} มม.)")
+    c0, ck, c1 = out.get("min"), out.get("stroke"), out.get("max")
+    if c0 is not None and c1 is not None:
+        if c1 <= c0:
+            raise ValueError(f"คลังกระบอก: ความยาวยืดสุด ({c1:g} มม.) ต้องมากกว่าความยาวหดสุด ({c0:g} มม.)")
+        if ck is not None and abs(c1 - c0 - ck) > 1.0:
+            raise ValueError(f"คลังกระบอก: ข้อมูลไม่ตรงกัน — ยืดสุด {c1:g} − หดสุด {c0:g} = {c1 - c0:g} มม. แต่ระยะชักที่กรอก {ck:g} มม.")
+        out["stroke"] = c1 - c0
+    elif ck is not None and c0 is not None:
+        out["max"] = c0 + ck
+    elif ck is not None and c1 is not None:
+        if c1 - ck <= 0:
+            raise ValueError(f"คลังกระบอก: ระยะชัก ({ck:g} มม.) ต้องน้อยกว่าความยาวยืดสุด ({c1:g} มม.)")
+        out["min"] = c1 - ck
+    note = str(item.get("note") or "").strip()
+    if note:
+        out["note"] = note[:200]
+    return out
+
+
+def kit_item_from(lift: dict, name: str) -> dict:
+    """รายการชุดยกสำหรับคลัง จากค่าชุดยกของคันที่กรอกสลักครบ: ขนาดประจำตัว + ตำแหน่งติดตั้งอ้างอิง + ขนาดชิ้นส่วน + พิกัด"""
+    nm = str(name or "").strip()
+    if not nm:
+        raise ValueError("คลังชุดยก: ต้องตั้งชื่อ/รุ่นของชุดยกก่อนบันทึก (เช่น \"ชุดยก 3 ตัน\")")
+    if not isinstance(lift, dict) or lift.get("type") != "scissor":
+        raise ValueError(f"คลังชุดยก: บันทึกได้เฉพาะแบบชุดยก \"{LIFT_TYPE['scissor']}\"")
+    if lift.get("kit") not in (None, "", {}):            # คันที่ใช้ชุดยกจากคลังอยู่แล้ว: คิดสลักหัวเข่า/ปลายก้านจากตำแหน่งติดตั้งก่อน
+        lift = {**lift, "mech": dict(lift.get("mech") or {})}
+        _hoist_kit_apply({"lift": lift})
+    try:
+        kit = hoist_kit_of(lift)
+    except (TypeError, ValueError):
+        kit = None
+    if not kit:
+        raise ValueError("คลังชุดยก: กรอกตำแหน่งสลักของชุดยกให้ครบก่อนบันทึก — หัวกระบอก (หูยก) · สลักหูยกต่ำกว่าท้องพื้น · "
+                         "จุดหมุนบนเฟรมล่าง · สลักหัวเข่า · สลักปลายก้านกระบอก")
+    kit = hoist_kit_clean({**kit, "name": nm})
+    mc = lift["mech"]
+    out = {"name": kit["name"], "kit": kit,
+           "ref": {"top_d": float(mc["top_d"]), "base_dx": float(mc["base_x"]) - float(lift["cyl_x"]), "base_d": float(mc["base_d"])}}
+    pt = lift.get("parts")
+    if isinstance(pt, dict):
+        keep = {k: v for k, v in pt.items() if not k.startswith("sub_cross") and v not in (None, "", [])}
+        if keep:
+            _hoist_parts_check({"L": 1e4, "W": 1e4, "lift": {"parts": dict(keep)}})      # ผิด = บอกช่องที่ผิดก่อนเก็บเข้าคลัง
+            out["parts"] = keep
+    try:
+        rk = float(lift.get("rated_kg") or 0)
+    except (TypeError, ValueError):
+        rk = 0.0
+    if rk > 0:
+        out["rated_kg"] = rk
+    return out
+
+
 HOIST_STEP = 0.05       # องศา: ความละเอียดของการไล่มุมยก (กลไกชุดยก)
 HOIST_SWEEP = 85.0      # องศา: ไล่มุมยกถึงเท่านี้ — ชุดแขนที่ยังไม่ถึงขีดก่อนมุมนี้ถือว่าไม่มีขีดในช่วงใช้งาน
 HOIST_NEAR = 0.10       # กระบอกสุดระยะชัก/ตัวหยุด ในช่วงสุดท้าย 10 % ของระยะยืดที่ชุดแขนรับได้ = ใกล้ขีด (ตำแหน่งสลักคลาดเล็กน้อยอาจกลับผล)
@@ -440,6 +622,10 @@ def hoist_stroke(lift: dict) -> dict | None:
         elif w["why"] == "stop":
             out["warn_k"].append("want")
             out["warn"].append(f"ต้องการมุมยก {want:g}° แต่ตัวหยุดมุมยกที่กรอกไว้หยุดที่ {ht['stop']:g}°")
+    if lift.get("cyl_name"):                              # รุ่น 2.57: ชื่อกระบอก/ชุดยกจากคลัง (แสดงผลเท่านั้น)
+        out["cyl_name"] = str(lift["cyl_name"])
+    if isinstance(lift.get("kit"), dict) and lift["kit"].get("name"):
+        out["kit_name"] = str(lift["kit"]["name"])
     # รุ่น 2.55: บอกตรง ๆ ว่าอะไรจำกัดมุมยก และเปลี่ยนกระบอกแล้วอะไรจะเปลี่ยน (ผู้ใช้เปลี่ยนกระบอกแล้วเห็นว่ามุมยกสุดไม่เปลี่ยน)
     lim_t = {"straight": "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง", "contact": "กระบอกแตะเพลาหัวเข่า",
              "dead": "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"}.get(ht["lim_by"], "")
@@ -1345,6 +1531,12 @@ def normalize(spec: dict) -> dict:
             raise ValueError(f"Ø ก้านกระบอก ({rd_:g} มม.) ต้องเล็กกว่าขนาดลูกสูบ ({float(s['lift']['bore']):g} มม.)")
         _num(s, "lift.tilt_want", "มุมยกที่ต้องการ", lo=1, hi=89, unit="°")
         _num(s, "lift.pump_lpm", "อัตราไหลของปั๊มไฮดรอลิก", lo=0, lo_open=True, unit="ลิตร/นาที")
+        cn_ = s["lift"].get("cyl_name")                # รุ่น 2.57: ชื่อ/รุ่นของกระบอก (ข้อความ ไม่ใช้คำนวณ)
+        if cn_ is None or str(cn_).strip() == "":
+            s["lift"].pop("cyl_name", None)
+        else:
+            s["lift"]["cyl_name"] = str(cn_).strip()[:80]
+        _hoist_kit_apply(s)                          # รุ่น 2.57: ชุดยกจากคลัง → คิดสลักหัวเข่าและปลายก้านจากตำแหน่งติดตั้ง
         mc = s["lift"].get("mech")
         if mc is not None:
             if not isinstance(mc, dict):

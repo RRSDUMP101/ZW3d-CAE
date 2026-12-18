@@ -4126,6 +4126,83 @@ _ue = body.hoist_stroke({**_ul, "cyl_max": 5000, "tilt_stop": 45})
 ok("ตัวจำกัดมุมยก: กรณีหามุมยกสุดไม่ได้ พอกรอกมุมของตัวหยุด = ได้มุมยกสุดตามตัวหยุด และคำเตือนหายไป",
    _ue["limit"] == "stop" and abs(_ue["end"] - 45) < 0.06 and not _ue["warn"], str(_ue["limit"]) + " " + str(_ue["end"]))
 
+# ---- รุ่น 2.57: คลังชุดยก (ขนาดประจำตัวของชุดยก + ตำแหน่งติดตั้งของคัน) และคลังกระบอก
+print("\n[2.57] คลังชุดยก และคลังกระบอก")
+_k0 = body.hoist_kit_of(_ul)
+ok("คลังชุดยก: ขนาดประจำตัวของชุดยกมาจากระยะระหว่างสลัก (แขนล่าง และสามจุดบนแผ่นแขนบน)",
+   _k0 is not None and abs(_k0["low"] - math.hypot(780, 10)) < 0.01 and abs(_k0["ac"] - math.hypot(600, 110)) < 0.01
+   and abs(_k0["ab"] - math.hypot(180, 108)) < 0.01 and abs(_k0["bc"] - math.hypot(420, 2)) < 0.01 and _k0["sa"] in (1, -1) and _k0["sb"] in (1, -1), str(_k0))
+ok("คลังชุดยก: กระบอกดันตรง หรือสลักยังกรอกไม่ครบ = ไม่มีขนาดประจำตัว",
+   body.hoist_kit_of({**_ul, "type": "cyl"}) is None and body.hoist_kit_of({**_ul, "mech": {"top_d": 40}}) is None)
+_ka, _kb = body.hoist_kit_place(_k0, (800.0, -40.0), (980.0, -160.0))
+ok("คลังชุดยก: ติดตั้งที่ตำแหน่งเดิม → ได้สลักหัวเข่าและสลักปลายก้านกระบอกตำแหน่งเดิม",
+   abs(_ka[0] - 200) < 0.01 and abs(_ka[1] + 150) < 0.01 and abs(_kb[0] - 380) < 0.01 and abs(_kb[1] + 42) < 0.01, f"{_ka} {_kb}")
+_kc, _kd = body.hoist_kit_place(_k0, (930.0, -55.0), (1110.0, -175.0))
+ok("คลังชุดยก: ย้ายทั้งชุดไปติดตั้งที่อื่น (ถอยหลัง 130 ต่ำลง 15 มม.) → สลักทุกจุดย้ายตามเท่ากัน",
+   abs(_kc[0] - 330) < 0.01 and abs(_kc[1] + 165) < 0.01 and abs(_kd[0] - 510) < 0.01 and abs(_kd[1] + 57) < 0.01, f"{_kc} {_kd}")
+_kn = body.normalize({**body.defaults("dump"), "lift": {**body.defaults("dump")["lift"], "type": "scissor", "hinge_x": 1800, "cyl_x": 900,
+                                                        "kit": {**_k0, "name": "  ชุดยกทดสอบ  "}, "cyl_name": "  กระบอกทดสอบ ",
+                                                        "mech": {"top_d": 40, "hinge_d": 150, "base_x": 1080, "base_d": 160, "knee_x": 5, "rod_x": 7}}})
+_km = _kn["lift"]["mech"]
+ok("คลังชุดยก: แบบที่ใช้ชุดยกจากคลัง — โปรแกรมคิดสลักหัวเข่าและสลักปลายก้านจากตำแหน่งติดตั้งของคัน (ทับค่าที่กรอกค้างไว้)",
+   abs(_km["knee_x"] - 300) < 0.02 and abs(_km["knee_d"] - 150) < 0.02 and abs(_km["rod_x"] - 480) < 0.02 and abs(_km["rod_d"] - 42) < 0.02
+   and _kn["lift"]["kit"]["name"] == "ชุดยกทดสอบ" and _kn["lift"]["cyl_name"] == "กระบอกทดสอบ", str(_km))
+_kn2 = body.normalize(_json.loads(_json.dumps(_kn)))
+ok("คลังชุดยก: ตรวจค่าซ้ำแล้วได้ค่าเดิม (บันทึกแล้วเปิดใหม่ไม่เลื่อน)", _kn2["lift"]["mech"] == _km and _kn2["lift"]["kit"] == _kn["lift"]["kit"])
+_kt1, _kt2 = body.hoist_travel(_kn["lift"]), body.hoist_travel({**_ul, "hinge_x": 1800, "cyl_x": 900, "mech": {**_ul["mech"], "base_x": 1080, "knee_x": 300, "rod_x": 480}})
+ok("คลังชุดยก: ผลช่วงยกของแบบที่ใช้ชุดยกจากคลัง = ผลของแบบที่กรอกสลักเองที่ตำแหน่งเดียวกัน",
+   abs(_kt1["flat"] - _kt2["flat"]) < 0.05 and (_kt1["lim_deg"] is None) == (_kt2["lim_deg"] is None)
+   and (_kt1["lim_deg"] is None or abs(_kt1["lim_deg"] - _kt2["lim_deg"]) < 0.11), f'{_kt1["flat"]:.2f} {_kt2["flat"]:.2f}')
+_khs = body.hoist_stroke({**_kn["lift"], "cyl_min": 500, "cyl_max": 900})
+ok("คลังชุดยก/กระบอก: ผลวิเคราะห์ระยะชักบอกชื่อชุดยกและชื่อกระบอกที่ใช้คิด",
+   _khs["kit_name"] == "ชุดยกทดสอบ" and _khs["cyl_name"] == "กระบอกทดสอบ" and "kit_name" not in body.hoist_stroke({**_ul, "cyl_max": 5000}))
+
+
+def _kerr(fn, *a):
+    try:
+        fn(*a)
+        return ""
+    except ValueError as ex:
+        return str(ex)
+
+
+_kdef = body.defaults("dump")
+_ke1 = _kerr(body.normalize, {**_kdef, "lift": {**_kdef["lift"], "type": "scissor", "cyl_x": 900, "kit": _k0, "mech": {"top_d": 40, "base_x": 3000, "base_d": 160}}})
+_ke2 = _kerr(body.normalize, {**_kdef, "lift": {**_kdef["lift"], "type": "scissor", "cyl_x": 900, "kit": _k0, "mech": {"top_d": 40}}})
+_ke3 = _kerr(body.normalize, {**_kdef, "lift": {**_kdef["lift"], "type": "cyl", "kit": _k0}})
+_ke4 = _kerr(body.normalize, {**_kdef, "lift": {**_kdef["lift"], "type": "scissor", "kit": {"low": 700, "ac": 600, "ab": 100, "bc": 100}}})
+ok("คลังชุดยก: ตำแหน่งติดตั้งที่แขนต่อกันไม่ถึง · ยังไม่กรอกตำแหน่งติดตั้ง · ใช้กับกระบอกดันตรง · ขนาดต่อเป็นสามเหลี่ยมไม่ได้ = แจ้งเป็นภาษาไทย",
+   "ติดตั้งที่ตำแหน่งนี้ไม่ได้" in _ke1 and "ยังไม่ได้กรอกตำแหน่งติดตั้ง" in _ke2 and "จุดหมุนบนเฟรมล่าง" in _ke2 and "เท่านั้น" in _ke3
+   and "สามเหลี่ยมไม่ได้" in _ke4, " | ".join(x[:40] for x in (_ke1, _ke2, _ke3, _ke4)))
+_kx = body.normalize({**_kdef, "lift": {**_kdef["lift"], "kit": None, "cyl_name": "  "}})
+ok("คลังชุดยก: ไม่ได้เลือกชุดยกจากคลัง และชื่อกระบอกว่าง = ไม่เก็บช่องนี้ในแบบ", "kit" not in _kx["lift"] and "cyl_name" not in _kx["lift"])
+_ki = body.kit_item_from({**_ul, "parts": {"pin_d": 35, "plate_t": 12, "sub_cross_x": [900]}, "rated_kg": 3000}, " ชุดยก 3 ตัน ")
+ok("คลังชุดยก: รายการที่เก็บเข้าคลัง = ชื่อ ขนาดประจำตัว ตำแหน่งติดตั้งอ้างอิง ชิ้นส่วนของชุดยก (ไม่เอาคานของเฟรมล่าง) และพิกัด",
+   _ki["name"] == "ชุดยก 3 ตัน" and _ki["kit"]["name"] == "ชุดยก 3 ตัน" and abs(_ki["kit"]["ac"] - _k0["ac"]) < 1e-6
+   and _ki["ref"] == {"top_d": 40.0, "base_dx": 180.0, "base_d": 160.0} and _ki["parts"] == {"pin_d": 35, "plate_t": 12} and _ki["rated_kg"] == 3000.0, str(_ki)[:120])
+_ki2 = body.kit_item_from(_kn["lift"], "สำเนา")
+ok("คลังชุดยก: บันทึกเข้าคลังจากคันที่ใช้ชุดยกจากคลังอยู่แล้วก็ได้ (ขนาดเดิม · ตำแหน่งอ้างอิงเป็นของคันนี้)",
+   abs(_ki2["kit"]["low"] - _k0["low"]) < 0.01 and abs(_ki2["ref"]["base_dx"] - 180) < 1e-6 and _ki2["kit"]["name"] == "สำเนา")
+ok("คลังชุดยก: ไม่ตั้งชื่อ · สลักไม่ครบ · ไม่ใช่ชุดยกแบบกรรไกร = ไม่ให้บันทึก บอกเหตุผล",
+   "ตั้งชื่อ" in _kerr(body.kit_item_from, _ul, " ") and "ให้ครบ" in _kerr(body.kit_item_from, {**_ul, "mech": {"top_d": 40}}, "ก")
+   and "เฉพาะ" in _kerr(body.kit_item_from, {**_ul, "type": "cyl"}, "ก"))
+_kc1 = body.cyl_item_clean({"bore": 100, "rod": "60", "pressure": 160, "min": 600, "stroke": 413, "note": "ทดสอบ"}, " Ø100 ชัก 413 ")
+_kc2 = body.cyl_item_clean({"name": "ข", "max": 1000, "stroke": 400})
+ok("คลังกระบอก: กรอก 2 ใน 3 ของ หดสุด · ระยะชัก · ยืดสุด → คิดช่องที่เหลือให้ · ชื่อตัดช่องว่างหัวท้าย",
+   _kc1["name"] == "Ø100 ชัก 413" and abs(_kc1["max"] - 1013) < 1e-9 and _kc1["rod"] == 60.0 and _kc1["note"] == "ทดสอบ" and abs(_kc2["min"] - 600) < 1e-9, str(_kc1))
+ok("คลังกระบอก: ไม่ตั้งชื่อ · ก้านไม่เล็กกว่าลูกสูบ · ยืดสุดไม่มากกว่าหดสุด · สามช่องไม่ตรงกัน · ไม่มีข้อมูลสักช่อง = ไม่ให้บันทึก",
+   "ตั้งชื่อ" in _kerr(body.cyl_item_clean, {"bore": 100}, "") and "เล็กกว่า" in _kerr(body.cyl_item_clean, {"bore": 50, "rod": 50}, "ก")
+   and "มากกว่า" in _kerr(body.cyl_item_clean, {"min": 900, "max": 800}, "ก") and "ไม่ตรงกัน" in _kerr(body.cyl_item_clean, {"min": 600, "max": 1000, "stroke": 300}, "ก")
+   and "สักช่อง" in _kerr(body.cyl_item_clean, {}, "ก") and "ตัวเลข" in _kerr(body.cyl_item_clean, {"bore": "ร้อย"}, "ก"))
+ok("คลังกระบอก: ชื่อช่องของรายการกระบอกจับคู่กับช่องของชุดยกในแบบครบ 6 ช่อง",
+   set(body.CYL_TO_LIFT) == {k_ for k_, _t in body.CYL_ITEM} and set(body.CYL_TO_LIFT.values()) == {"bore", "cyl_rod", "pressure", "cyl_min", "cyl_stroke", "cyl_max"})
+from rrs_cae.fea import report as _rep57
+_kh = _rep57._hoist_stroke_html(_khs)
+ok("คลังชุดยก/กระบอก: รายงานคำนวณบอกชื่อกระบอกและชื่อชุดยกจากคลัง", "กระบอก: กระบอกทดสอบ" in _kh and "ชุดยกจากคลัง: ชุดยกทดสอบ" in _kh)
+from rrs_cae import fea_docs as _fd57
+ok("คลังชุดยก/กระบอก: ตารางเทียบฉบับมีชื่อไทยของช่องใหม่ (ไม่โชว์ชื่อช่องภาษาโปรแกรม)",
+   "ชื่อ/รุ่นของกระบอก" in _fd57.label("lift.cyl_name") and "แขนล่าง" in _fd57.label("lift.kit.low") and "ชุดยกจากคลัง" in _fd57.label("lift.kit.name"))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

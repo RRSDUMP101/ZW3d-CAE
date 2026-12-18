@@ -570,6 +570,26 @@ def api_fea_stock_save(_q, body):
     return _fea_error(lambda: service.fea_stock_save(CON, body or {}))
 
 
+def api_fea_lib(_q, _b):
+    return _fea_error(lambda: service.fea_lib(CON))
+
+
+def api_fea_lib_save(_q, body):
+    return _fea_error(lambda: service.fea_lib_save(CON, body or {}))
+
+
+def api_fea_lib_delete(q, _b):
+    return _fea_error(lambda: service.fea_lib_delete(CON, q.get("kind", [""])[0], q.get("name", [""])[0]))
+
+
+def api_fea_jobfile_export(_q, body):
+    return _fea_error(lambda: service.fea_jobfile_export(CON, (body or {}).get("spec") or {}))
+
+
+def api_fea_jobfile_import(_q, body):
+    return _fea_error(lambda: service.fea_jobfile_import(CON, (body or {}).get("file")))
+
+
 def api_fea_inp(_q, body):
     return _fea_error(lambda: service.fea_inp(CON, body.get("spec") or {}, body.get("case") or ""))
 
@@ -831,6 +851,11 @@ ROUTES = {
     ("POST", "/api/fea/import/again"): api_fea_import_again,
     ("GET", "/api/fea/stock"): api_fea_stock,
     ("POST", "/api/fea/stock"): api_fea_stock_save,
+    ("GET", "/api/fea/lib"): api_fea_lib,
+    ("POST", "/api/fea/lib"): api_fea_lib_save,
+    ("DELETE", "/api/fea/lib"): api_fea_lib_delete,
+    ("POST", "/api/fea/jobfile/export"): api_fea_jobfile_export,
+    ("POST", "/api/fea/jobfile/import"): api_fea_jobfile_import,
     ("POST", "/api/fea/inp"): api_fea_inp,
     ("POST", "/api/fea/ccx"): api_fea_ccx,
     ("GET", "/api/fea/ccx"): api_fea_ccx_status,

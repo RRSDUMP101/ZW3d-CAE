@@ -653,6 +653,13 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 /* ฟอร์ม FEA: ช่องที่อ่านค่าไม่ได้ · ช่องค่าตั้งต้นที่ยังไม่ได้ยืนยัน · รายการที่ยังไม่ได้ตรวจ */
 .fld input.bad,.fld textarea.bad{border-color:var(--fail);box-shadow:0 0 0 1px var(--fail);background:var(--fail-soft)}
 .fld-err{grid-column:1 / -1;display:block;font-size:11.5px;line-height:1.35;color:var(--fail)}
+/* รุ่น 2.57: แถวคลังชุดยก/คลังกระบอกในฟอร์ม */
+.lib-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 4px}
+.lib-row select,.lib-row input[type=text]{flex:1 1 200px;min-width:0}
+.lib-note{display:block;font-size:11.5px;line-height:1.45;color:var(--ink-2)}
+.lib-note.bad{color:var(--fail);font-weight:600}
+input.lib-ro{background:var(--surface-2);color:var(--ink-2)}
+input.auto-val{color:var(--accent)}
 .fld.assume{background:var(--amber-soft);box-shadow:0 0 0 3px var(--amber-soft);border-radius:2px}
 .assume-bar{margin:0 0 8px}
 .assume-bar ul,.warnbar.pend ul{margin:4px 0 6px 18px;padding:0}
