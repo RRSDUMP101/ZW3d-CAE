@@ -430,6 +430,30 @@ const [url, out, channel] = process.argv.slice(2);
     ok('เสถียรภาพตอนเท: ไม่ได้กรอกระยะล้อ = ไม่เดาค่า ไม่มีมุมเอียงข้าง และมีปุ่มพาไปช่องที่ต้องกรอก',
       nd59.side === null && nd59.need === 'side' && nd59.btn && nd59.acols === 4 && fc59 === 'vehicle.track', { nd59, fc59 });
   }
+  // รุ่น 2.60: บานพับท้าย · จุดหมุนบนเฟรมล่าง · ข้อมูลรอยเชื่อม (ฟอร์มยังเปิดอยู่จากข้อก่อน)
+  {
+    await p.waitForSelector('#cmdBody [data-p="lift.parts.hinge_pin_d"]', { state: 'attached', timeout: 15000 });
+    await p.evaluate(() => { const q = document.querySelector('#cmdBody [data-p="lift.parts.hinge_pin_d"]').closest('details'); if (q) q.open = true; });
+    const ph60 = await p.evaluate(() => document.querySelector('#cmdBody [data-p="lift.parts.weld_allow"]').placeholder);
+    for (const [k, v] of Object.entries({ 'lift.parts.hinge_pin_d': 32, 'lift.parts.lug_weld': 600 })) await p.fill(`#cmdBody [data-p="${k}"]`, String(v));
+    await p.click('#cmdOk'); await idle();
+    const h60 = await p.evaluate(() => { const r = FEA.st.res, g = k => r.rules.find(q => q.key === k), w = g('weld_lug'), hp = g('hinge_s_pin');
+      return { keys: r.rules.map(q => String(q.key)).filter(k => /^(hinge_s_|base_s_|weld_)/.test(k)).sort().join(), old: r.rules.filter(q => String(q.key).startsWith('hoist_s_')).length,
+        info: r.rules.filter(q => /^(hinge_s_|base_s_|weld_)/.test(String(q.key))).every(q => q.status === 'info' && !q.limit),
+        hp: hp ? { v: hp.value, u: hp.u, dfl: (hp.defaults || []).join(), where: hp.where } : null, w: w ? { unit: w.unit, v: w.value, throat: w.weld.throat, where: w.where } : null,
+        todo: (r.hoist_todo || []).map(q => q.k), btn: !!document.querySelector('[data-hoist-todo] [data-fea-fix^="lift.parts."]'),
+        tbl: [...document.querySelectorAll('.fea-tbl tr')].filter(t => t.textContent.includes('สลักบานพับท้าย') || t.textContent.includes('รอยเชื่อมหูยก')).length }; });
+    ok('บานพับท้าย/จุดหมุนบนเฟรมล่าง: ตารางข้อกำหนดมีแถวข้อมูลกำลังของสลักและหูบานพับ กับหูจุดหมุน จากแรงสูงสุดตลอดช่วงยก (ไม่มีเกณฑ์ ไม่ตัดสิน) และแถวเดิมยังครบ',
+      h60.keys === 'base_s_lug,hinge_s_lug,hinge_s_pin,weld_lug' && h60.old === 5 && h60.info && h60.hp && h60.hp.v > 0 && h60.hp.u > 0 && !h60.hp.dfl.includes('hinge_pin_d')
+      && h60.hp.where.includes('แรงสูงสุดตลอดช่วงยก') && h60.hp.where.includes('ไม่รวมในผลตัดสิน') && !h60.todo.includes('hinge_pin_d') && h60.todo.includes('hinge_t') && h60.tbl >= 2,
+      { ...h60, hp: h60.hp && { ...h60.hp, where: undefined }, w: undefined });
+    ok('รอยเชื่อม: กรอกความยาวรอยเชื่อมแล้วได้แรงต่อความยาว (นิวตัน/มม.) เป็นข้อมูล · ยังไม่กรอกค่าที่ยอมให้ = ไม่บอกขนาดรอยเชื่อม และช่องค่าที่ยอมให้ไม่มีค่าตั้งต้น',
+      h60.w && h60.w.unit === 'นิวตัน/มม.' && h60.w.v > 0 && h60.w.throat === null && h60.w.where.includes('ให้วิศวกรกำหนด') && h60.w.where.includes('ไม่ใช่ผลตรวจรอยเชื่อม')
+      && ph60.includes('ไม่มีค่าตั้งต้น'), { w: h60.w && { ...h60.w, where: undefined }, ph60 });
+    await p.evaluate(() => document.querySelector('[data-hoist-todo] [data-fea-fix]').click()); await p.waitForTimeout(1200);
+    const fc60 = await p.evaluate(() => document.activeElement && document.activeElement.dataset.p);
+    ok('ชุดยก — ต้องกรอกเพิ่ม: มีปุ่มพาไปช่องกรอกขนาดชิ้นส่วนของชุดยก', h60.btn && String(fc60 || '').startsWith('lift.parts.'), { fc60 });
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

@@ -253,6 +253,10 @@ def cyl_item_clean(item, name=None) -> dict:
     return out
 
 
+# รุ่น 2.60: ค่าที่เป็นของคันนั้น ไม่ใช่ของชุดยก — ไม่เก็บลงคลังชุดยก (ความยาวรอยเชื่อม ค่าที่ยอมให้ของรอยเชื่อม ช่วงคานรับจุดหมุน)
+KIT_PARTS_SKIP = ("weld_allow", "lug_weld", "hinge_weld", "base_weld", "base_span")
+
+
 def kit_item_from(lift: dict, name: str) -> dict:
     """รายการชุดยกสำหรับคลัง จากค่าชุดยกของคันที่กรอกสลักครบ: ขนาดประจำตัว + ตำแหน่งติดตั้งอ้างอิง + ขนาดชิ้นส่วน + พิกัด"""
     nm = str(name or "").strip()
@@ -276,7 +280,7 @@ def kit_item_from(lift: dict, name: str) -> dict:
            "ref": {"top_d": float(mc["top_d"]), "base_dx": float(mc["base_x"]) - float(lift["cyl_x"]), "base_d": float(mc["base_d"])}}
     pt = lift.get("parts")
     if isinstance(pt, dict):
-        keep = {k: v for k, v in pt.items() if not k.startswith("sub_cross") and v not in (None, "", [])}
+        keep = {k: v for k, v in pt.items() if not k.startswith("sub_cross") and k not in KIT_PARTS_SKIP and v not in (None, "", [])}
         if keep:
             _hoist_parts_check({"L": 1e4, "W": 1e4, "lift": {"parts": dict(keep)}})      # ผิด = บอกช่องที่ผิดก่อนเก็บเข้าคลัง
             out["parts"] = keep
@@ -710,12 +714,27 @@ HOIST_PARTS = (("pin_d", "Ø สลักของชุดยก (หูยก 
                ("knee_through", "เพลาหัวเข่าเป็นเพลายาวพาดข้ามแนวกระบอก (yes / no)", ""),
                ("sub_cross_x", "คานขวางของเฟรมล่างใต้ชุดยก: ระยะจากหน้า", "มม."),
                ("sub_cross_sec", "หน้าตัดคานขวางของเฟรมล่าง", ""),
-               ("sub_cross_d", "หลังคานขวางของเฟรมล่าง ต่ำกว่าท้องพื้น", "มม."))
+               ("sub_cross_d", "หลังคานขวางของเฟรมล่าง ต่ำกว่าท้องพื้น", "มม."),
+               # รุ่น 2.60: บานพับท้าย · จุดหมุนบนเฟรมล่าง · รอยเชื่อม
+               ("hinge_pin_d", "Ø สลักบานพับท้าย", "มม."),
+               ("hinge_n", "จำนวนบานพับท้าย", "ชุด"),
+               ("hinge_t", "ความหนารวมของหูบานพับด้านที่บางกว่า ต่อบานพับหนึ่งชุด", "มม."),
+               ("hinge_w", "ความกว้างหูบานพับตรงรูสลัก", "มม."),
+               ("base_t", "ความหนาหูจุดหมุนบนเฟรมล่าง ต่อแผ่น", "มม."),
+               ("base_n", "จำนวนแผ่นหูจุดหมุนบนเฟรมล่าง", "แผ่น"),
+               ("base_sec", "หน้าตัดคานที่รับจุดหมุนของชุดยกบนเฟรมล่าง", ""),
+               ("base_span", "ช่วงของคานที่รับจุดหมุน (ระหว่างคานยาวของเฟรมล่าง)", "มม."),
+               ("weld_allow", "ความเค้นเฉือนที่ยอมให้ของรอยเชื่อม (วิศวกรกำหนด)", "MPa"),
+               ("lug_weld", "ความยาวรอยเชื่อมรวมของหูยกกับโครงพื้น", "มม."),
+               ("hinge_weld", "ความยาวรอยเชื่อมรวมของหูบานพับ ต่อบานพับหนึ่งชุด (ด้านที่สั้นกว่า)", "มม."),
+               ("base_weld", "ความยาวรอยเชื่อมรวมของหูจุดหมุนบนเฟรมล่าง", "มม."))
 HOIST_PART_LABEL = {k: nm for k, nm, _ in HOIST_PARTS}
 # ช่องที่ต้องกรอกจากของจริงจึงจะใช้ผลได้ (ไม่รวมจำนวนชิ้นและช่องที่ไม่บังคับ)
-HOIST_PART_NEED = ("pin_d", "pin_mat", "plate_t", "plate_e", "arm_sec", "lug_t", "lug_w", "mat", "cyl_od", "width")
+HOIST_PART_NEED = ("pin_d", "pin_mat", "plate_t", "plate_e", "arm_sec", "lug_t", "lug_w", "mat", "cyl_od", "width",
+                   "hinge_pin_d", "hinge_t", "hinge_w", "base_t")
 HOIST_PART_DEF = {"pin_d": 40.0, "pin_mat": "SS400", "plate_t": 10.0, "plate_n": 2, "arm_sec": "box 50x30x3.2", "arm_n": 2,
-                  "lug_t": 12.0, "lug_n": 2, "mat": "SS400", "width": 400.0, "sub_cross_sec": "box 75x45x3.2"}
+                  "lug_t": 12.0, "lug_n": 2, "mat": "SS400", "width": 400.0, "sub_cross_sec": "box 75x45x3.2",
+                  "hinge_pin_d": 30.0, "hinge_n": 2, "hinge_t": 12.0, "base_t": 10.0, "base_n": 2}
 HOIST_BUCKLE_SF = 3.0   # แขนล่างรับแรงอัด: แรงอัดต้องไม่เกินแรงโก่งออยเลอร์ (ปลายหมุนสองข้าง) หารค่านี้ — เกณฑ์ของโปรแกรมเอง
 HOIST_CLASH_PEN = 5.0   # มม.: ภาพด้านข้างของชิ้นส่วนทับกันลึกเกินเท่านี้ = แจ้งว่าชน (รูปชิ้นส่วนเป็นรูปทั่วไป จึงเผื่อไว้)
 HOIST_CLASH_NEAR = 10.0  # มม.: ห่างกันไม่ถึงเท่านี้ = แจ้งว่าชิด (ข้อมูล)
@@ -960,13 +979,14 @@ def hoist_force(lift: dict, m0: float, mb: float, w: float, end: float | None = 
         P = sgn * mom / tau
         fx, fz = f[0] * P, f[1] * P
         rows.append({"deg": deg, "len": ln_, "mom": mom, "thrust": P, "arm": k * P, "top": math.hypot(fx, fz),
-                     "hx": -fx, "hz": w - fz, "hinge": math.hypot(fx, w - fz)})
+                     "hx": -fx, "hz": w - fz, "hinge": math.hypot(fx, w - fz), "fx": fx, "fz": fz})
     if not rows:
         return None
     over = math.degrees(math.atan2(m0, mb)) if mb > 0 else None     # มุมที่จุดศูนย์ถ่วงรวมอยู่เหนือบานพับพอดี
     pos = [r for r in rows if r["mom"] > 0] or rows[:1]
     return {"rows": rows, "end": rows[-1]["deg"], "start": rows[0], "peak": max(pos, key=lambda r: r["thrust"]),
             "hinge_peak": max(rows, key=lambda r: r["hinge"]), "top_peak": max(pos, key=lambda r: r["top"]),
+            "arm_peak": max(rows, key=lambda r: abs(r["arm"])),
             "over_deg": over if over is not None and over <= rows[-1]["deg"] + 1e-9 else None, "over_at": over,
             "m0": m0, "mb": mb, "w": w}
 
@@ -1120,7 +1140,7 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
             area = n_c * math.pi / 4 * bore ** 2 if bore > 0 else None
 
             def row(r, **kw):
-                q = {k: r[k] for k in ("deg", "len", "thrust", "arm", "top", "hinge", "hx", "hz")}
+                q = {k: r[k] for k in ("deg", "len", "thrust", "arm", "top", "hinge", "hx", "hz", "fx", "fz")}
                 q["bar"] = r["thrust"] * (G / 1000.0) / area * 10.0 if area else None
                 q["pct"] = 100.0 * r["thrust"] / cap if cap else None
                 return {**q, **kw}
@@ -1129,7 +1149,7 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
             pick = lambda d: rows[min(int(round(d / HOIST_STEP)), len(rows) - 1)]
             tab = [row(pick(d), **({"end": True} if i == len(want) - 1 else {})) for i, d in enumerate(want)]
             fo = {"tab": tab, "start": row(hf["start"]), "peak": row(hf["peak"]), "hinge_peak": row(hf["hinge_peak"]),
-                  "top_peak": row(hf["top_peak"]), "over_deg": hf["over_deg"], "over_at": hf["over_at"], "cap": cap,
+                  "top_peak": row(hf["top_peak"]), "arm_peak": row(hf["arm_peak"]), "over_deg": hf["over_deg"], "over_at": hf["over_at"], "cap": cap,
                   "pressure": num("pressure"), "bore": bore or None, "cyl_n": n_c, "stall": None,
                   "curve": [[r["deg"], round(r["thrust"], 1)] for r in rows[::max(1, int(round(1.0 / HOIST_STEP)))] + [rows[-1]]]}
             st, pk = fo["start"], fo["peak"]
@@ -1183,6 +1203,138 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
     return out
 
 
+# ---------------------------------------------------------------- รุ่น 2.60: บานพับท้าย · จุดหมุนบนเฟรมล่าง · ข้อมูลรอยเชื่อม
+# ต่อจากการตรวจกำลังของชุดยก (2.46) ซึ่งหยุดที่สลักและแผ่นของชุดยกเอง: แรงทั้งหมดลงไปที่บานพับท้ายและจุดหมุนบนเฟรมล่าง
+# ใช้แรงสูงสุดตลอดช่วงยก (lift_through รุ่น 2.59) ไม่ใช่เฉพาะตอนเริ่มยก · สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่ใช่แถวเกณฑ์
+WELD_LEG = 1.0 / math.sqrt(2.0)     # คอรอยเชื่อมฉาก = ขา × 0.707
+
+
+def hinge_strength(lift: dict, hinge_kg: float, sf: float) -> list:
+    """สลักและหูของบานพับท้าย รับแรงลัพธ์ที่บานพับ hinge_kg (กก. รวมทุกบานพับ คูณตัวคูณตอนยกแล้ว)
+
+    ถือว่าบานพับทุกชุดแบ่งแรงเท่ากัน · สลักรับแรงเฉือนสองหน้าตัด · หูด้านที่บางกว่ารับแรงกดที่รูและแรงดึงที่หน้าตัดผ่านรู
+    """
+    if hinge_kg <= 0:
+        return []
+    v, _ = hoist_parts(lift)
+    g = G / 1000.0
+    n, d, t, w = v["hinge_n"], v["hinge_pin_d"], v["hinge_t"], v["hinge_w"]
+    F = hinge_kg * g / n                                   # นิวตัน ต่อบานพับหนึ่งชุด
+    fy, fyp = MATERIALS[v["mat"]][3], MATERIALS[v["pin_mat"]][3]
+    tag = f"บานพับ {n} ชุด แบ่งแรงเท่ากัน ชุดละ {F / g:,.0f} กก."
+    rows = [{"k": "hinge_s_pin", "what": "แรงเฉือนในสลักบานพับท้าย", "value": F / (2 * math.pi / 4 * d * d), "allow": 0.577 * fyp / sf,
+             "at": "สลักบานพับ", "note": f"{tag} · สลัก Ø{d:g} มม. {v['pin_mat']} รับแรงเฉือนสองหน้าตัด · ยอมให้ 0.577·fy/{sf:g}"}]
+    parts = [("แรงกดที่รูสลัก", F / (t * d)), ("แรงดึงที่หน้าตัดผ่านรู", F / (t * (w - d)))]
+    nm, val = max(parts, key=lambda q: q[1])
+    rows.append({"k": "hinge_s_lug", "what": "หูบานพับท้าย", "value": val, "allow": fy / sf, "at": nm,
+                 "note": " · ".join(f"{a} {b:,.0f}" for a, b in parts) + f" MPa · {tag} · หูด้านที่บางกว่า หนารวม {t:g} มม. กว้าง {w:g} มม. "
+                         f"{v['mat']} · ยอมให้ fy/{sf:g} · ทิศของแรงเปลี่ยนตามมุมยก จึงคิดหน้าตัดผ่านรูรับแรงทั้งหมด"})
+    for r in rows:
+        r["u"] = r["value"] / r["allow"]
+    return rows
+
+
+def base_strength(s: dict, top_kg: float, fx_kg: float, fz_kg: float, thrust_kg: float, arm_kg: float, sf: float) -> list:
+    """หูและคานที่รับจุดหมุนของชุดยกบนเฟรมล่าง (โคนกระบอก + โคนแขนล่าง)
+
+    top_kg = แรงลัพธ์ที่ลงจุดหมุน (เท่ากับแรงที่สลักหูยก) · fx_kg, fz_kg = องค์ประกอบแนวนอน/แนวดิ่ง · thrust_kg, arm_kg = แรงกระบอก/แรงแขนล่าง
+    คานรับจุดหมุน: คานช่วงเดียวพาดระหว่างคานยาวของเฟรมล่าง แรงลงสองจุดที่ขอบความกว้างของชุดยก รับแรงดัดสองแกน
+    """
+    lift = s.get("lift") or {}
+    v, _ = hoist_parts(lift)
+    if top_kg <= 0:
+        return []
+    g = G / 1000.0
+    fy = MATERIALS[v["mat"]][3]
+    d, nt = v["pin_d"], v["base_n"] * v["base_t"]
+    P, N = abs(thrust_kg) * g, abs(arm_kg) * g
+    parts = [("รูสลักโคนกระบอก", P / (nt * d)), ("รูสลักโคนแขนล่าง", N / (nt * d))]
+    nm, val = max(parts, key=lambda q: q[1])
+    rows = [{"k": "base_s_lug", "what": "แรงกดที่รูสลักของหูจุดหมุนบนเฟรมล่าง", "value": val, "allow": fy / sf, "at": nm,
+             "note": " · ".join(f"{a} {b:,.0f}" for a, b in parts) + f" MPa · หู {v['base_n']} แผ่น หนา {v['base_t']:g} มม. {v['mat']} "
+                     f"· แรง ÷ (Ø สลัก {d:g} × ความหนารวม) · ยอมให้ fy/{sf:g}"}]
+    span = v.get("base_span") or float((s.get("rails") or {}).get("spacing") or 0)
+    if not v.get("base_sec"):                              # หน้าตัดคานนี้ต่างกันมากในแต่ละแบบ: ไม่มีค่าตั้งต้น ไม่กรอก = ไม่ตรวจ และบอกไว้
+        rows[0]["note"] += " · ยังไม่ได้กรอกหน้าตัดคานที่รับจุดหมุน จึงยังไม่ได้ตรวจแรงดัดของคานนั้น"
+        span = 0.0
+    sec = sx.parse(v["base_sec"]) if v.get("base_sec") else None
+    wk = min(v["width"], span) if span > 0 else 0.0
+    a = (span - wk) / 2.0
+    if span > 0 and a > 1.0:
+        mv, mh = abs(fz_kg) * g / 2.0 * a, abs(fx_kg) * g / 2.0 * a          # นิวตัน·มม. รอบแกนนอน / แกนตั้ง
+        parts = [("ดัดจากแรงแนวดิ่ง", mv / sec.Zy), ("ดัดจากแรงแนวนอน", mh / sec.Zz)]
+        rows.append({"k": "base_s_beam", "what": "แรงดัดในคานที่รับจุดหมุนของชุดยกบนเฟรมล่าง", "value": parts[0][1] + parts[1][1],
+                     "allow": fy / sf, "at": "ใต้หูจุดหมุน",
+                     "note": " + ".join(f"{p_} {q_:,.0f}" for p_, q_ in parts) + f" MPa · คาน {sec.name} ช่วง {span:,.0f} มม. (ระหว่างคานยาวของเฟรมล่าง) "
+                             f"แรงลงสองจุดห่างปลาย {a:,.0f} มม. (ชุดยกกว้าง {wk:,.0f}) · กดลง {abs(fz_kg):,.0f} กก. แนวนอน {abs(fx_kg):,.0f} กก. "
+                             f"· ถือว่าปลายคานหมุนได้ (เชื่อมแข็งจริงโมเมนต์กลางคานจะน้อยกว่านี้) ไม่คิดแรงบิดจากความสูงของหู · ยอมให้ fy/{sf:g}"})
+    for r in rows:
+        r["u"] = r["value"] / r["allow"]
+    return rows
+
+
+def weld_info(lift: dict, top_kg: float, hinge_kg: float) -> list:
+    """ข้อมูลรอยเชื่อมของหูยก หูบานพับ และหูจุดหมุนบนเฟรมล่าง — แรงเฉือนเฉลี่ยต่อความยาวรอยเชื่อม (นิวตัน/มม.)
+
+    และขนาดรอยเชื่อมที่ต้องใช้ ถ้าวิศวกรกรอกความเค้นเฉือนที่ยอมให้ของรอยเชื่อม (lift.parts.weld_allow) — โปรแกรมไม่มีค่าตั้งต้นให้
+    เป็นข้อมูลให้วิศวกรพิจารณา ไม่ใช่ผลตรวจ: ไม่คิดแรงเยื้องศูนย์/โมเมนต์ในกลุ่มรอยเชื่อม คุณภาพรอยเชื่อม และความล้า
+    """
+    v, _ = hoist_parts(lift)
+    g = G / 1000.0
+    tau = v.get("weld_allow")
+    out = []
+    for k, nm, kg, each in (("lug_weld", "หูยกของกระบะกับโครงพื้น", top_kg, ""),
+                            ("hinge_weld", "หูบานพับท้าย", hinge_kg / v["hinge_n"], f" ต่อบานพับหนึ่งชุด ({v['hinge_n']} ชุด แบ่งแรงเท่ากัน)"),
+                            ("base_weld", "หูจุดหมุนของชุดยกบนเฟรมล่าง", top_kg, "")):
+        ln = v.get(k)
+        if not ln or kg <= 0:
+            continue
+        q = kg * g / ln                                    # นิวตัน/มม.
+        row = {"k": "weld_" + k.split("_")[0], "what": f"รอยเชื่อม{nm}: แรงต่อความยาวรอยเชื่อม", "value": q, "len": ln, "kg": kg,
+               "throat": None, "leg": None, "allow": tau}
+        txt = f"แรง {kg:,.0f} กก.{each} ÷ รอยเชื่อมยาวรวม {ln:,.0f} มม."
+        if tau:
+            row["throat"] = q / tau
+            row["leg"] = row["throat"] / WELD_LEG
+            txt += (f" · ที่ค่าที่ยอมให้ {tau:g} MPa (ค่าที่กรอก) คอรอยเชื่อมต้องไม่น้อยกว่า {row['throat']:.1f} มม. "
+                    f"= รอยเชื่อมฉากขา {row['leg']:.1f} มม. ตลอดความยาว (ค่าต่ำสุดจากแรงเฉือนเฉลี่ยเท่านั้น — ขนาดจริงมักต้องใหญ่กว่านี้)")
+        else:
+            txt += " · ยังไม่ได้กรอกความเค้นเฉือนที่ยอมให้ของรอยเชื่อม — ให้วิศวกรกำหนด (โปรแกรมไม่มีค่าตั้งต้น) จึงยังไม่บอกขนาดรอยเชื่อม"
+        row["note"] = (txt + " · คิดแรงเฉือนเฉลี่ยทั้งแนว ไม่คิดแรงเยื้องศูนย์/โมเมนต์ในกลุ่มรอยเชื่อม คุณภาพรอยเชื่อม และความล้า "
+                             "— ข้อมูลให้วิศวกรพิจารณา ไม่ใช่ผลตรวจรอยเชื่อม")
+        out.append(row)
+    return out
+
+
+def hoist_extra_rows(s: dict, lt: dict | None, sf: float) -> list:
+    """แถวข้อมูลของรุ่น 2.60 (บานพับ · จุดหมุนบนเฟรมล่าง · รอยเชื่อม) จากแรงสูงสุดตลอดช่วงยก — แทรกต่อจากแถวกำลังของชุดยก"""
+    fo = (lt or {}).get("force")
+    if not fo:
+        return []
+    lift = s.get("lift") or {}
+    v, dfl = hoist_parts(lift)
+    hp, tp, pk, ak = fo["hinge_peak"], fo["top_peak"], fo["peak"], fo["arm_peak"]
+    tag = f"กรณี{lt['case']} · แรงสูงสุดตลอดช่วงยก (ถึง {lt['end']:.0f}°) รวมสองข้าง"
+    rows = []
+    mk = lambda q, unit, where, **kw: rows.append(
+        {"case": "rules", "part": "rule", "label": RULE_LABEL, "what": q["what"], "value": float(q["value"]), "limit": 0.0, "unit": unit,
+         "util": 0.0, "status": "info", "kind": "rule", "lower": None, "key": q["k"], "where": where, **kw})
+    used = {"hinge_s_pin": ("hinge_pin_d", "pin_mat"), "hinge_s_lug": ("hinge_t", "hinge_w", "mat"),
+            "base_s_lug": ("base_t", "pin_d", "mat"), "base_s_beam": ("width", "mat")}
+    strength = ([(q, f"แรงที่บานพับ {hp['hinge']:,.0f} กก. ที่มุมยก {hp['deg']:.0f}°") for q in hinge_strength(lift, hp["hinge"], sf)]
+                + [(q, f"แรงลงจุดหมุน {tp['top']:,.0f} กก. ที่มุมยก {tp['deg']:.0f}°")
+                   for q in base_strength(s, tp["top"], tp["fx"], tp["fz"], pk["thrust"], ak["arm"], sf)])
+    for q, frc in strength:
+        mine = [HOIST_PART_LABEL[k] for k in used[q["k"]] if k in dfl]
+        mk(q, "MPa", f"ใช้ไป {q['u'] * 100:,.0f} % ของค่าที่ยอมให้ {q['allow']:,.0f} MPa ({q['at']}) · {frc} · {tag} · {q['note']}"
+                     + (" · ยังใช้ค่าตั้งต้น: " + " / ".join(mine) if mine else "")
+                     + " — สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน",
+           u=float(q["u"]), allow=float(q["allow"]), at=q["at"], defaults=[k for k in used[q["k"]] if k in dfl])
+    for q in weld_info(lift, tp["top"], hp["hinge"]):
+        mk(q, "นิวตัน/มม.", f"{q['note']} · {tag}", weld={"len": q["len"], "kg": q["kg"], "allow": q["allow"], "throat": q["throat"], "leg": q["leg"]})
+    return rows
+
+
 def hoist_parts(lift: dict) -> tuple[dict, list]:
     """ขนาดชิ้นส่วนของชุดยกที่ใช้คำนวณ (ค่าที่กรอกใน lift.parts ทับค่าตั้งต้น) และรายชื่อช่องที่ยังเป็นค่าตั้งต้น"""
     src = lift.get("parts") if isinstance(lift.get("parts"), dict) else {}
@@ -1190,10 +1342,11 @@ def hoist_parts(lift: dict) -> tuple[dict, list]:
     v = dict(HOIST_PART_DEF)
     for k, _, _ in HOIST_PARTS:
         if has(k):
-            v[k] = src[k] if k in ("pin_mat", "mat", "arm_sec", "sub_cross_sec", "knee_through") else (
+            v[k] = src[k] if k in ("pin_mat", "mat", "arm_sec", "sub_cross_sec", "knee_through", "base_sec") else (
                 [float(x) for x in src[k]] if k == "sub_cross_x" else float(src[k]))
-    for k in ("plate_n", "arm_n", "lug_n"):
+    for k in ("plate_n", "arm_n", "lug_n", "hinge_n", "base_n"):
         v[k] = max(1, int(round(float(v[k]))))
+    v.setdefault("hinge_w", 2.0 * v["hinge_pin_d"])
     v.setdefault("pin_rod_d", v["pin_d"])
     v.setdefault("plate_e", 0.75 * max(v["pin_d"], v["pin_rod_d"]))
     v.setdefault("lug_w", 2.0 * v["pin_d"])
@@ -1229,7 +1382,7 @@ def _hoist_parts_check(s: dict) -> None:
         elif k == "knee_through":
             if pt[k] not in ("yes", "no"):
                 raise ValueError(f"{nm} ต้องเป็น yes หรือ no (กรอกไว้ '{pt[k]}')")
-        elif k in ("arm_sec", "sub_cross_sec"):
+        elif k in ("arm_sec", "sub_cross_sec", "base_sec"):
             try:
                 sx.parse(pt[k])
             except Exception as ex:
@@ -1242,18 +1395,24 @@ def _hoist_parts_check(s: dict) -> None:
             if any(not math.isfinite(x) or x < -500 or x > L + 500 for x in xs):
                 raise ValueError(f"{nm}ต้องอยู่ในช่วง -500–{L + 500:,.0f} มม.")
             pt[k] = xs
-        elif k in ("plate_n", "arm_n", "lug_n"):
+        elif k in ("plate_n", "arm_n", "lug_n", "hinge_n", "base_n"):
             _num(s, f"lift.parts.{k}", nm, lo=1, hi=8, unit=unit)
-        elif k == "width":
+        elif k in ("width", "base_span"):
             _num(s, f"lift.parts.{k}", nm, lo=50, hi=float(s["W"]), unit=unit)
+        elif k == "weld_allow":
+            _num(s, f"lift.parts.{k}", nm, lo=10, hi=400, unit=unit)
+        elif k in ("lug_weld", "hinge_weld", "base_weld"):
+            _num(s, f"lift.parts.{k}", nm, lo=10, hi=20000, unit=unit)
         elif k == "sub_cross_d":
             _num(s, f"lift.parts.{k}", nm, lo=0, hi=1500, unit=unit)
         else:
-            _num(s, f"lift.parts.{k}", nm, lo=(10 if k == "cyl_od" else 2), hi=(600 if k in ("cyl_od", "lug_w", "plate_e") else 200),
+            _num(s, f"lift.parts.{k}", nm, lo=(10 if k == "cyl_od" else 2), hi=(600 if k in ("cyl_od", "lug_w", "plate_e", "hinge_w") else 200),
                  unit=unit)
     v, _ = hoist_parts(lift)
     if v["lug_w"] <= v["pin_d"]:
         raise ValueError(f"ความกว้างหูยกตรงรูสลัก ({v['lug_w']:g} มม.) ต้องมากกว่า Ø สลัก ({v['pin_d']:g} มม.)")
+    if v["hinge_w"] <= v["hinge_pin_d"]:
+        raise ValueError(f"ความกว้างหูบานพับตรงรูสลัก ({v['hinge_w']:g} มม.) ต้องมากกว่า Ø สลักบานพับ ({v['hinge_pin_d']:g} มม.)")
     if 2 * v["plate_e"] <= max(v["pin_d"], v["pin_rod_d"]):
         raise ValueError(f"ระยะจากศูนย์รูสลักถึงขอบแผ่นแขนบน ({v['plate_e']:g} มม.) ต้องมากกว่าครึ่งหนึ่งของ Ø สลัก "
                          f"({max(v['pin_d'], v['pin_rod_d']):g} มม.)")
@@ -4499,6 +4658,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         lt = lift_through(s, cases_out, body_kg, float(cg[0]), float(cg[2]))   # รุ่น 2.59: แรงตลอดช่วงยก · น้ำหนักลงเพลาตอนเท
         if lt:
             out["lift_through"] = lt
+            ex = hoist_extra_rows(s, lt, float({**LIMITS, **(s.get("limits") or {})}["sf"]))   # รุ่น 2.60: บานพับ · จุดหมุนล่าง · รอยเชื่อม
+            if ex:
+                at = max((i for i, r in enumerate(out["rules"]) if str(r.get("key") or "").startswith("hoist_s_")), default=len(out["rules"]) - 1)
+                out["rules"][at + 1:at + 1] = ex
         hw = []                                  # ผลตรวจกำลัง/การชนของชุดยก (2.46): แยกจากคำเตือนช่วงยก — ไม่เปลี่ยนคำตอบเรื่องยกดั้มพ์
         pv_all, dfl_all = hoist_parts(s.get("lift") or {})
         if dfl_all and hoist_unit(s.get("lift") or {}):   # ช่องที่ต้องกรอกเพิ่ม: ผลตรวจกำลัง/การชนของชุดยกยังใช้ค่าตั้งต้นของโปรแกรม
@@ -4506,9 +4669,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         dtx = (f" · ขนาดชิ้นส่วนของชุดยกยังเป็นค่าตั้งต้นของโปรแกรม {len(dfl_all)} ช่อง — กรอกค่าจริงในหัวข้อ \"ขนาดชิ้นส่วนของชุดยก\" "
                "แล้ววิเคราะห์ใหม่") if dfl_all else ""
         for r in out["rules"]:
-            if str(r.get("key") or "").startswith("hoist_s_") and r.get("u", 0) > 1.0:
+            if str(r.get("key") or "").startswith(("hoist_s_", "hinge_s_", "base_s_")) and r.get("u", 0) > 1.0:
+                frm = "แรงตอนเริ่มยก" if str(r["key"]).startswith("hoist_s_") else "แรงสูงสุดตลอดช่วงยก"
                 hw.append({"k": "strength", "t": f"{r['what']}: {r['value']:,.0f} MPa เกินค่าที่ยอมให้ {r['allow']:,.0f} MPa "
-                                                 f"(ใช้ไป {r['u'] * 100:,.0f} % · {r['at']}) — สูตรมืออย่างง่ายจากแรงตอนเริ่มยก" + dtx})
+                                                 f"(ใช้ไป {r['u'] * 100:,.0f} % · {r['at']}) — สูตรมืออย่างง่ายจาก{frm}" + dtx})
         hits = ((out.get("hoist") or {}).get("clash") or {}).get("hits", [])
         if hits:
             hw.append({"k": "clash", "t": f"ตรวจการชนระหว่างยก พบภาพด้านข้างของชิ้นส่วนทับกัน {len(hits)} คู่: "
@@ -4661,7 +4825,9 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
                                        "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · แถวเกณฑ์และการตรวจกำลังของชิ้นส่วนคิดที่ตอนเริ่มยก "
                                        "(แรงที่มุมอื่นดูหัวข้อ \"แรงตลอดช่วงยก\" เป็นข้อมูล) · กำลังของสลัก แผ่นแขนบน แขนล่าง และหูยก ตรวจด้วยสูตรมืออย่างง่ายจากขนาดที่กรอก "
                                        "(ช่องที่ไม่ได้กรอกใช้ค่าตั้งต้นของโปรแกรม) เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน · ยังไม่ได้ตรวจรอยเชื่อม "
-                                       "ความล้า เฟรมล่าง หูบนเฟรมล่าง และสลักบานพับ"})
+                                       "ความล้า คานยาวของเฟรมล่าง และที่ยึดเฟรมล่างกับแชสซี · สลัก/หูบานพับและหู/คานรับจุดหมุนบนเฟรมล่าง "
+                                       "ตรวจด้วยสูตรมืออย่างง่ายจากแรงสูงสุดตลอดช่วงยก (ข้อมูลและคำเตือน) · รอยเชื่อมมีเฉพาะข้อมูลแรงต่อความยาว "
+                                       "เมื่อกรอกความยาวรอยเชื่อม ไม่ใช่ผลตรวจรอยเชื่อม"})
         out.append({"k": "hoist_clash", "t": "การชนระหว่างยกตรวจในภาพด้านข้าง ทุก 0.5° จากวางราบถึงมุมยกสุด: กระบอก แผ่นแขนบน แขนล่าง เทียบกับท้องแผ่นพื้น "
                                              "คานขวาง กระดูกพื้น คานยาว คานปิดหัว/ท้ายที่อยู่ในแนวความกว้างของชุดยก และคานขวางของเฟรมล่างที่กรอกไว้ "
                                              "· รูปชิ้นส่วนเป็นรูปทั่วไปจากตำแหน่งสลักและขนาดที่กรอก ไม่ใช่รูปจริง และไม่รู้ตำแหน่งตามขวางของแต่ละชิ้น "
@@ -5022,7 +5188,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                        "— โมเดลโครงกระบะคิดเฉพาะแรงแนวดิ่ง", "hoist_top")
             info("แรงลงจุดหมุนของชุดยกบนเฟรมล่าง", hu["top"] * rzf,
                  tag + f" · กดลง {fz:,.0f} กก. · แนวนอน {abs(fx):,.0f} กก. · สลักโคนกระบอกรับ {th:,.0f} กก. สลักโคนแขนล่างรับ {abs(arm):,.0f} กก. "
-                       "— ยังไม่ได้ตรวจกำลังของเฟรมล่างและหูบนเฟรมล่าง", "hoist_base")
+                       "— กำลังของหูและคานรับจุดหมุนดูแถวข้อมูลถัดไป (จากแรงสูงสุดตลอดช่วงยก) · ยังไม่ได้ตรวจคานยาวของเฟรมล่างและที่ยึดกับแชสซี", "hoist_base")
             # รุ่น 2.46: กำลังของสลัก แผ่นแขนบน แขนล่าง หูยก ตอนเริ่มยก — เป็นข้อมูล/คำเตือน ไม่รวมในผลตัดสิน (ขนาดชิ้นส่วนที่ไม่ได้กรอกเป็นค่าตั้งต้น)
             hsx = hoist_strength(lift, rzf, float({**LIMITS, **(s.get("limits") or {})}["sf"]), cap)
             for q in (hsx or {}).get("rows", []):
