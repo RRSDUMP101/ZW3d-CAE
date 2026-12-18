@@ -2107,6 +2107,7 @@ const FEA = (() => {
     h += measPhotosHtml(S);
     if (S.edit) h += measForm(S.edit, M);
     else h += `<div class="row"><button class="btn" data-fea="measnew">+ เพิ่มผลวัด</button>
+      ${st.id ? `<a class="btn ghost" href="/api/fea/testsheet?id=${st.id}" target="_blank" data-testsheet title="กระดาษหน้างานของฉบับล่าสุดที่บันทึกไว้: ช่องจดค่าที่อ่านได้ (ชั่งน้ำหนัก · มุมยกสุดและแรงดันของดั้มพ์ · ระยะยุบหนึ่งจุด) พร้อมค่าที่โปรแกรมคาด — ไม่มีช่องตัดสิน กรอกกลับที่นี่แล้วโปรแกรมเทียบให้">พิมพ์ใบบันทึกทดสอบคันแรก</a>` : ""}
       <button class="btn ghost" data-fea="measfy" title="เทียบกำลังครากที่ใช้คำนวณกับใบเซอร์ในทะเบียน">ตรวจกำลังครากจากใบเซอร์</button>
       <button class="btn ghost" data-fea="measclose">ปิด</button>
       <a href="#" data-help-open="measure" title="ขั้นตอนวัด เครื่องมือ การเลือก &quot;เทียบกับ&quot; และเกณฑ์ยอมรับ">วิธีวัดของจริง</a>
@@ -2117,7 +2118,7 @@ const FEA = (() => {
     if (S.cmp) h += measCmpHtml(S.cmp, M);
     h += measCalHtml(S.cal);
     h += abHtml(M);
-    return h + `<p class="note">เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก.
+    return h + `<p class="note">เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก. · มุมยกสุดของดั้มพ์ ±2° (เกณฑ์ของโปรแกรมเอง) · น้ำหนักลงเพลาของรถที่ติดตั้งกระบะเป็นข้อมูล ไม่ตัดสิน
       · ปรับเทียบได้ทีละเรื่องในช่วงที่เป็นไปได้จริงเท่านั้น ถ้าเกินช่วง โปรแกรมจะไม่ปรับและแจ้ง "แบบกับของจริงไม่ตรงกัน ให้ตรวจ"</p></div>`;
   }
   /* ---------------- รูปถ่ายประกอบผลวัด (2.13 ขั้น 3) ----------------
@@ -5089,6 +5090,7 @@ const FEA = (() => {
         <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
           <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}&rev=${v.rev}" target="_blank">เอกสารผลิต</a>
+          <a class="btn sm ghost" href="/api/fea/testsheet?id=${m.id}&rev=${v.rev}" target="_blank" title="ใบจดค่าที่อ่านได้จากคันแรก พร้อมค่าที่โปรแกรมคาดของฉบับนี้">ใบทดสอบคันแรก</a>
           ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
             <button class="btn sm ghost" data-fea-cmp="${m.id}:${v.rev}|${m.id}:${m.rev}">เทียบกับฉบับล่าสุด</button>` : ""}</td></tr>`).join("")}</tbody></table>
       <p class="note">ทุกครั้งที่กด "บันทึกผล" โปรแกรมเก็บเป็นฉบับใหม่ ฉบับเก่าไม่ถูกเขียนทับ · เปิดฉบับเก่าแล้วบันทึก = ฉบับใหม่ที่ใช้ค่าของฉบับเก่า${rows.length < m.rev ? ` · ฉบับที่บันทึกด้วยโปรแกรมก่อนรุ่น 2.10 เก็บไว้เฉพาะฉบับสุดท้าย` : ""}</p>`;

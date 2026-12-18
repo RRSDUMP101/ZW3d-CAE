@@ -1040,6 +1040,38 @@ try:
     long_post("/api/fea/withdraw", {"id": m61, "by": "วิศวกร ทดสอบ", "note": "จบการทดสอบ ลบแบบทดสอบ"})
     code, _b, _ct = raw_get("/api/fea/pack?id=99999999")
     ok("เอกสารส่งฝ่ายผลิตของแบบที่ไม่มี = 404 ไม่ใช่ 500", code == 404, str(code))
+    print("\n[2.62] ใบบันทึกทดสอบคันแรก และชนิดการวัดของดั้มพ์ / กระบะบนรถ")
+    code, ts_b, ts_ct = raw_get(f"/api/fea/testsheet?id={ex61['id']}")
+    ts_ex = ts_b.decode("utf-8")
+    ok("ใบบันทึกทดสอบคันแรก (ดั้มพ์ ค่าตัวอย่าง): เปิดเป็นหน้า HTML มีหัวข้อชุดยก แถบเตือนค่าตัวอย่าง และไม่มีคำว่าผ่าน",
+       code == 200 and ts_ct.startswith("text/html") and "ใบบันทึกทดสอบคันแรก" in ts_ex and "ชุดยกดั้มพ์</h2>" in ts_ex
+       and "ค่าตัวอย่างของโปรแกรม" in ts_ex and 'class="band stop"' in ts_ex and "ผ่าน" not in ts_ex and "ไม่มีช่องตัดสิน" in ts_ex, f"{code} {ts_ct}")
+    ts1 = call(f"/api/fea/testsheet?id={m61}&rev=1", raw=True).decode("utf-8")
+    ts2 = call(f"/api/fea/testsheet?id={m61}", raw=True).decode("utf-8")
+    ok("ใบบันทึกทดสอบคันแรก (พื้นเรียบ): ฉบับเก่าบอกว่าไม่ใช่ฉบับล่าสุด · ฉบับล่าสุดไม่มีคำเตือนนั้น · อ้างเลขรายงานของฉบับ · ไม่มีหัวข้อชุดยก",
+       "ไม่ใช่ฉบับล่าสุด (ล่าสุดคือ R2)" in ts1 and "-R1" in ts1 and "ไม่ใช่ฉบับล่าสุด" not in ts2 and "-R2" in ts2
+       and "ชุดยกดั้มพ์</h2>" not in ts2 and "ยังไม่เคยชั่ง" in ts2 and "จุดอ้างอิงของเกจ" in ts2 and "ผ่าน" not in ts2)
+    code, _b, _ct = raw_get("/api/fea/testsheet?id=99999999")
+    ok("ใบบันทึกทดสอบคันแรกของแบบที่ไม่มี = 404 ไม่ใช่ 500", code == 404, str(code))
+    ok("เอกสารส่งฝ่ายผลิต: มีลิงก์ไปใบบันทึกทดสอบคันแรกของฉบับเดียวกัน",
+       f"/api/fea/testsheet?id={m61}&rev=1" in call(f"/api/fea/pack?id={m61}&rev=1", raw=True).decode("utf-8"))
+    ml62 = call(f"/api/fea/measures?id={ex61['id']}")
+    ok("ผลวัดจริง: ชนิดการวัดมีมุมยกสุดของดั้มพ์ และชั่งเพลาหน้า / หลัง / ทั้งคัน ของรถ",
+       all(k in ml62["types"] for k in ("tilt_max", "weigh_front", "weigh_rear", "weigh_vehicle")) and "ตอนเริ่มยก" in ml62["types"]["cyl_pressure"]["label"],
+       str(sorted(ml62["types"]))[:120])
+    code, msg = bad_post("/api/fea/measure", {"model_id": ex61["id"], "rec": {"date": td61, "type": "tilt_max", "points": [{"name": "T", "values": [120]}]}})
+    ok("ผลวัดจริง: มุมยกสุด 120° ถูกปฏิเสธ (400) เป็นภาษาไทย", code == 400 and "มุมยก" in msg, f"{code} {msg[:60]}")
+    sm62 = long_post("/api/fea/measure", {"model_id": ex61["id"], "rec": {"date": td61, "type": "tilt_max", "serial_no": "D-API-62", "points": [
+        {"name": "T", "type": "tilt_max", "values": [46]}, {"name": "R", "type": "weigh_rear", "values": [1500]}]}})
+    cm62 = long_post("/api/fea/measure/compare", {"id": sm62["measure"]["id"]})
+    rw62 = {r["name"]: r for r in cm62["rows"]}
+    ok("ผลวัดจริง: แบบที่ยังไม่กรอกชุดยกแบบกรรไกรและข้อมูลรถ — มุมยกสุดและน้ำหนักลงเพลาเป็นแถวข้อมูลพร้อมเหตุผล ไม่ตัดสิน",
+       rw62["T"]["status"] == "info" and rw62["R"]["status"] == "info" and rw62["R"]["model"] is None and "ข้อมูลรถ" in (rw62["R"].get("note") or "")
+       and cm62["status"] not in ("pass", "fail"), cm62["status"])
+    rp62 = call(f"/api/fea/report?id={ex61['id']}", raw=True).decode("utf-8")
+    ok("รายงาน: ผลวัดที่ยังไม่มีแถวตัดสินได้ ตราเป็นกรอบเทา (ไม่ใช่เขียว)", 'data-stamp="info"' in rp62 and 'data-stamp="pass"' not in rp62)
+    call(f"/api/fea/measure?id={sm62['measure']['id']}", "DELETE")
+    ok("ลบผลวัดทดสอบของ 2.62 แล้ว", call(f"/api/fea/measures?id={ex61['id']}")["measures"] == [])
     for i_ in (m61, ex61["id"]):
         urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={i_}", method="DELETE"), timeout=10).read()
     ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",

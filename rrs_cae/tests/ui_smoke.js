@@ -471,6 +471,18 @@ const [url, out, channel] = process.argv.slice(2);
     const c0 = await p.evaluate(() => { const c = document.querySelector('[data-rdy]'); return { st: c && c.dataset.rdy, appr: !!document.querySelector('[data-rdy-act] [data-fea="appr"]'), cls: c ? c.className : '' }; });
     ok('การ์ดสถานะงานของฉบับที่บันทึกแล้วและผ่านการคำนวณ: มีปุ่ม "บันทึกการรับรองฉบับนี้" และยังไม่ขึ้นว่ารับรองแล้ว · ทะเบียนมีปุ่มเอกสารผลิต',
       s61.ready && s61.ready.state === 'open' && c0.st === 'open' && c0.appr && !c0.cls.includes('approved') && pk0 === 1, { ...c0, pk0, state: s61.ready && s61.ready.state });
+    // รุ่น 2.62: หน้าผลวัดจริงมีปุ่มพิมพ์ใบบันทึกทดสอบคันแรก และชนิดการวัดของดั้มพ์ / กระบะบนรถ (ไม่บันทึกอะไร)
+    await p.locator('button[data-fea="meas"]').first().click(); await p.waitForSelector('.panel.meas', { timeout: 15000 });
+    const ts62 = await p.evaluate(() => { const a = document.querySelector('.panel.meas [data-testsheet]'); return a ? a.getAttribute('href') : ''; });
+    await p.locator('.panel.meas [data-fea="measnew"]').first().click(); await p.waitForSelector('[data-meas-form] select[data-m="type"]', { timeout: 15000 });
+    const ty62 = await p.evaluate(() => [...document.querySelectorAll('[data-meas-form] select[data-m="type"] option')].map(o => o.value + '=' + o.textContent).join('|'));
+    const sh62 = (await jf(`/api/fea/testsheet?id=${s61.id}`)).t;
+    ok('ผลวัดจริง (2.62): ปุ่ม "พิมพ์ใบบันทึกทดสอบคันแรก" ชี้ไปใบของแบบนี้ · ชนิดการวัดมีมุมยกสุดและชั่งเพลาของรถ · ใบไม่มีช่องตัดสิน',
+      ts62 === `/api/fea/testsheet?id=${s61.id}` && ty62.includes('tilt_max=มุมยกสุด') && ty62.includes('weigh_front=') && ty62.includes('weigh_vehicle=')
+      && sh62.includes('ใบบันทึกทดสอบคันแรก') && sh62.includes('ไม่มีช่องตัดสิน') && !sh62.includes('ผ่าน'), { ts62, ty: ty62.slice(0, 160), len: sh62.length });
+    await p.evaluate(() => { FEA.st.touched = false; FEA.st.dirty = false; });
+    await p.click('.rbtn:has-text("ทะเบียนแบบ")'); await p.waitForSelector(`[data-fea-open="${s61.id}"]`, { timeout: 15000 });
+    await p.click(`[data-fea-open="${s61.id}"]`); await idle();
     await p.click('[data-rdy-act] [data-fea="appr"]'); await p.waitForSelector('dialog.appr');
     await p.click('dialog.appr [data-appr-ok]'); await p.waitForTimeout(300);
     const e1 = await p.locator('dialog.appr [data-appr-err]').innerText();

@@ -768,8 +768,22 @@ def fea_pack_html(mid: int, rev: int = 0) -> str:
     return pack.html(r["summary"], {
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
-        "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"],
+        "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"], "id": mid,
         "approval": service.fea_approval(CON, mid), "old_method": service.fea_old_method(r["summary"])}, steel, err)
+
+
+def fea_testsheet_html(mid: int, rev: int = 0) -> str:
+    """ใบบันทึกทดสอบคันแรกของฉบับที่บันทึกไว้ (รุ่น 2.62) — ค่าที่โปรแกรมคาดมาจากผลที่เก็บกับฉบับ ไม่คำนวณใหม่"""
+    from .fea import testsheet
+    row = repo.fea_model_get(CON, mid)
+    r = repo.fea_rev_get(CON, mid, rev or row["rev"]) if row else None
+    if not r or not r.get("summary"):
+        raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
+    sp = r["spec"] or {}
+    return _fea_error(lambda: testsheet.html(r["summary"], {
+        "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
+        "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
+        "customer": sp.get("customer"), "rev": r["rev"], "latest": row["rev"]}))
 
 
 def api_vehicles(_q, _b):
@@ -1030,6 +1044,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/pack":
             with LOCK:
                 page = fea_pack_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/testsheet":
+            with LOCK:
+                page = fea_testsheet_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 

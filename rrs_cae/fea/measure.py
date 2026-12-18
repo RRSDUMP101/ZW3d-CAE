@@ -34,7 +34,12 @@ TYPES = {
     "level": {"label": "ระดับ (กล้องระดับ/เลเซอร์)", "unit": "มม."},
     "strain": {"label": "ความเครียด (Strain gauge)", "unit": "µε"},
     "thickness": {"label": "ความหนาเหล็ก", "unit": "มม."},
-    "cyl_pressure": {"label": "แรงดันกระบอกยก", "unit": "บาร์"},
+    "cyl_pressure": {"label": "แรงดันกระบอกยก (ตอนเริ่มยก)", "unit": "บาร์"},
+    # รุ่น 2.62: ผลวัดของกระบะดั้มพ์และกระบะบนรถ — มุมยกสุดจริง · น้ำหนักลงเพลาของรถทั้งคัน
+    "tilt_max": {"label": "มุมยกสุดของกระบะดั้มพ์", "unit": "°"},
+    "weigh_front": {"label": "ชั่งเพลาหน้าของรถ (รถ + กระบะ)", "unit": "กก."},
+    "weigh_rear": {"label": "ชั่งเพลาหลังของรถ (รถ + กระบะ)", "unit": "กก."},
+    "weigh_vehicle": {"label": "ชั่งรถทั้งคัน (รถ + กระบะ)", "unit": "กก."},
     "accel": {"label": "ความเร่งแนวดิ่งขณะวิ่ง (99 %)", "unit": "g"},
 }
 REFS = {
@@ -54,7 +59,10 @@ MEMBERS = {"floor": "แผ่นพื้น", "cross": "คานขวาง"
 # เกณฑ์ยอมรับ (แผน D6): (สัดส่วน, ค่าต่ำสุดที่ยอมคลาด) — ค่าต่ำสุดกันค่าที่วัดได้น้อยมากจนร้อยละไม่มีความหมาย
 TOL = {"defl": (0.15, 0.3), "level": (0.15, 0.5), "strain": (0.15, 20.0), "strain_plate": (0.20, 20.0),
        "weigh_total": (0.02, 2.0), "weigh_axle": (0.02, 2.0), "weigh_ball": (0.0, 10.0),
-       "thickness": (0.05, 0.05), "cyl_pressure": (0.15, 2.0)}
+       "thickness": (0.05, 0.05), "cyl_pressure": (0.15, 2.0),
+       "tilt_max": (0.0, 2.0)}          # มุมยกสุด ±2° — เกณฑ์ของโปรแกรมเอง (กลไกในแบบไม่คิดระยะคลอนของสลัก)
+TRUCK_W = {"weigh_front": "front", "weigh_rear": "rear", "weigh_vehicle": "total"}   # ชั่งรถทั้งคัน: ข้อมูล ไม่ตัดสิน (น้ำหนักรถเปล่าเป็นค่าที่กรอก)
+TILT_BY = {"stroke": "กระบอกสุดระยะชัก", "stop": "ตัวหยุดมุมยกที่กรอกไว้", "linkage": "ชุดแขนถึงขีดก่อน"}
 NEED_XY = ("defl", "level", "strain")
 K_BOUNDS = (200.0, 2.0e5)            # นิวตัน/มม. ต่อจุดยึด: ยาง/แผ่นรองนิ่มสุด – เหล็กขันแน่น (เกินนี้ = ยึดแน่น)
 DF_BOUNDS = (1.0, 3.0)
@@ -192,6 +200,10 @@ def clean(rec: dict, spec: dict) -> dict:
                              "— ใส่ทีละขั้นให้ครบ หรือใส่ค่าเดียวที่วางของครบ")
         if pt == "thickness" and min(vals) <= 0:
             raise ValueError(f"{tag}ความหนาต้องมากกว่า 0")
+        if pt == "tilt_max" and not all(0 < v <= 90 for v in vals):
+            raise ValueError(f"{tag}มุมยกสุดต้องเป็นองศา มากกว่า 0 ไม่เกิน 90 (มุมของพื้นกระบะเทียบกับตอนวางราบ)")
+        if pt in TRUCK_W and min(vals) <= 0:
+            raise ValueError(f"{tag}น้ำหนักที่ชั่งได้ต้องมากกว่า 0 กก.")
         q["values"] = vals
         un = p.get("unload")
         q["unload"] = None if un in (None, "") else _numv(un, tag + "ค่าหลังเอาของออก")
@@ -305,6 +317,7 @@ class _Eval:
         self.u0, self.u1 = ctx["r0"]["u"], ctx["r1"]["u"]
         self._f: dict = {}
         self.labels = meta["sup"][ctx["sup"]]["labels"]
+        self.loads: list = []                       # ของทดสอบที่วางตอนวัด (compare ใส่ให้) — ใช้คิดน้ำหนักลงเพลาของรถ
         self.beams_by = {}
         for k, b in enumerate(m.beams):
             if not b.rigid:
@@ -563,6 +576,27 @@ class _Eval:
         un = float(self.s.get("unsprung_kg") or 0) if self.s["kind"] == "trailer" else 0.0
         return t0 + k * (t1 - t0) + un
 
+    def truck_axles(self, k):
+        """น้ำหนักลงเพลาหน้า/หลังของรถที่ติดตั้งกระบะ ณ ขั้นการวางของ k (รุ่น 2.62)
+
+        = น้ำหนักรถเปล่าลงเพลาที่กรอกในข้อมูลรถ + กระบะตามโมเดล (น้ำหนักและศูนย์ถ่วง) + เฟรมล่าง/อุปกรณ์ที่กรอก + ของทดสอบ
+        คิดว่าไม่มีคนบนรถตอนชั่ง · คืน (ผล, "") หรือ (None, เหตุผล)"""
+        s = self.s
+        if s["kind"] == "trailer":
+            return None, 'ชั่งเพลาหน้า/หลังของรถใช้กับกระบะที่ติดตั้งบนรถ — หางลากใช้ "ชั่งแรงกดลูกบอล" กับ "ชั่งน้ำหนักลงชุดเพลา"'
+        v = s.get("vehicle")
+        if not body.vehicle_ready(v):
+            return None, ('ยังไม่ได้กรอกข้อมูลรถ (ฐานล้อ · ระยะเพลาหน้าถึงหน้ากระบะ · น้ำหนักรถเปล่าลงเพลาหน้า/หลัง) '
+                          'ในหัวข้อ "รถที่ติดตั้ง" จึงเทียบน้ำหนักลงเพลาไม่ได้')
+        _, cg = self.c["m"].mass_cg()
+        body_kg = self.total_kg(0.0)
+        all_kg = sum(float(q["kg"]) for q in self.loads)
+        lx = sum(float(q["kg"]) * float(q["x"]) for q in self.loads) / all_kg if all_kg > 0 else float(s["L"]) / 2
+        ax = body.axle_loads({**v, "crew_kg": 0}, body_kg, float(cg[0]), all_kg * k, lx)
+        if not ax:
+            return None, "คำนวณน้ำหนักลงเพลาจากข้อมูลรถที่กรอกไม่ได้"
+        return {**ax, "body_kg": body_kg, "cg_x": float(cg[0]), "load_kg": all_kg * k}, ""
+
     def reac_kg(self, label, k):
         out = []
         for r in (self.c["r0"], self.c["r1"]):
@@ -601,6 +635,17 @@ def _model(ev: _Eval, p: dict, k: float) -> tuple[dict | None, str]:
         if hu:        # ชุดยกแบบกรรไกรที่กรอกตำแหน่งสลัก (2.38): แรงกระบอกจากกลไก ไม่ใช่แรงยกแนวดิ่ง ÷ sin มุม
             kgf = ev.reac_kg(CYL, k) * hu["thrust"] / max(1, int(float(s["lift"].get("cyl_n") or 1)))
         v = kgf * G / 1000 / (math.pi / 4 * p["bore"] ** 2) * 10.0          # บาร์ (1 MPa = 10 บาร์)
+    elif typ in TRUCK_W:
+        ax, why = ev.truck_axles(k)
+        if ax is None:
+            return None, why
+        v = float(ax[TRUCK_W[typ]])
+    elif typ == "tilt_max":
+        ht = body.hoist_travel(s["lift"]) if s["kind"] == "dump" and s.get("lift") else None
+        if not ht or ht.get("tilt") is None:
+            return None, ("มุมยกสุดเทียบได้เมื่อชุดยกเป็นแบบกรรไกรที่กรอกตำแหน่งสลักครบ และกรอกความยาวกระบอกยืดสุด "
+                          "(หรือมุมที่ตัวหยุดจำกัดไว้) — กรอกในหัวข้อชุดยกดั้มพ์ก่อน")
+        v = float(ht["tilt"])
     elif typ == "thickness":
         v = nominal_t(s, p["member"])
         if v is None:
@@ -681,6 +726,7 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None, over: dict | None = 
     rec = clean(rec, spec)
     ctx = ctx or _run(spec, rec, over)
     ev = _Eval(ctx, spec)
+    ev.loads = rec["loads"]
     s = ev.s
     ev2 = None
     if _box_range_on(s):
@@ -757,6 +803,23 @@ def compare(spec: dict, rec: dict, ctx: dict | None = None, over: dict | None = 
                     f"ทิศเกจ {p['dir']:g}° ไม่ตรงแนว{row['member_label'] or 'คาน'} (คานวางที่ {ang:.0f}° จากแนวยาวรถ) "
                     "— เกจบนคานโปรแกรมเทียบได้เฉพาะความเครียดตามแนวคาน จึงไม่ตัดสินจุดนี้ ให้ติดเกจตามแนวคาน "
                     f"แล้วกรอกทิศ {ang:.0f}° หรือเว้นว่าง")
+        if typ in TRUCK_W:
+            # ชั่งรถทั้งคัน: น้ำหนักรถเปล่าเป็นค่าที่ผู้ใช้กรอก (คู่มือรถ/ใบชั่งรถเปล่า) น้ำมันและอุปกรณ์บนรถต่างกันได้ — แสดงส่วนต่าง ไม่ตัดสิน
+            ax, _why = ev.truck_axles(1.0)
+            v_ = s["vehicle"]
+            row.update(status="info", err_in_unit=True, tol="ไม่ตัดสิน")
+            row["note"] = (f"โปรแกรมคิดจาก: รถเปล่าที่กรอก หน้า {float(v_['kerb_front']):,.0f} + หลัง {float(v_['kerb_rear']):,.0f} กก. "
+                           f"+ กระบะตามโมเดล {ax['body_kg']:,.0f} กก. (ศูนย์ถ่วงห่างหน้ากระบะ {ax['cg_x']:,.0f} มม.)"
+                           + (f" + เฟรมล่าง/อุปกรณ์ที่กรอก {float(v_.get('kit_kg') or 0):,.0f} กก." if float(v_.get("kit_kg") or 0) else "")
+                           + (f" + ของทดสอบ {ax['load_kg']:,.0f} กก." if ax["load_kg"] else "")
+                           + " · คิดว่าไม่มีคนบนรถตอนชั่ง — ไม่ตัดสินผ่าน/ไม่ผ่าน: น้ำหนักรถเปล่าเป็นค่าที่กรอก น้ำมันและอุปกรณ์บนรถต่างกันได้ "
+                             "ถ้าต่างมาก ให้ตรวจข้อมูลรถ และน้ำหนักส่วนที่ไม่อยู่ในโมเดล")
+        if typ == "tilt_max":
+            ht_ = body.hoist_travel(s["lift"])
+            row["note"] = (f"มุมยกสุดจากกลไกในแบบ {lin:.1f}° — หยุดเพราะ{TILT_BY.get(ht_['by'], '')} · คิดจากตำแหน่งสลักและความยาวกระบอกที่กรอก "
+                           "ไม่คิดระยะคลอนของสลักและการยุบของช่วงล่าง · วัดมุมของพื้นกระบะเทียบกับตอนวางราบ (รถจอดเอียงให้หักมุมตอนวางราบออก) "
+                           "· เกณฑ์ ±2° เป็นเกณฑ์ของโปรแกรมเอง"
+                           + ("" if j["status"] == "pass" else " — ต่างเกินเกณฑ์: ตรวจตำแหน่งสลัก ความยาวกระบอก และตัวหยุดมุมยกกับของจริง"))
         if typ == "accel":
             row["note"] = (f"ตัวคูณแรงกระแทกจากการวัด 1 + {meas:g} = {1 + meas:.2f} · ที่ใช้คำนวณ {s['df']:g}"
                            + ("" if j["status"] == "pass" else " — ต่ำกว่าที่วัดได้ ให้ปรับเทียบ"))

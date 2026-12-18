@@ -216,6 +216,8 @@ def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "") -> 
         body2 = f'<p class="warn2">สร้างรายการเหล็กของฉบับนี้ไม่ได้ — {e(steel_err or "ไม่ทราบสาเหตุ")}</p>'
     page2 = ('<div class="pb"></div>' + head.format(title="รายการเหล็กโครงหลัก (ยังไม่ครบทั้งคัน)")
              + (f'<div class="band stop"><b>ห้ามใช้ผลิต</b> — {e(" / ".join(stopped))}</div>' if stopped else "") + body2 + foot)
+    sheet = (f' &nbsp; <a href="/api/fea/testsheet?id={int(meta["id"])}&rev={int(meta.get("rev") or 0)}">ใบบันทึกทดสอบคันแรกของฉบับนี้ ▶</a>'
+             if meta.get("id") else "")
     return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
 <title>{e(meta.get("report_no") or "ชุดเอกสารส่งฝ่ายผลิต")} — ชุดเอกสารส่งฝ่ายผลิต — {e(summary.get("name") or "")}</title>
 <style>
@@ -236,7 +238,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 @media print{{body{{margin:0 auto}}}}
 @media print{{.noprint{{display:none}}}}
 </style></head><body>
-<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
+<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>{sheet}</p>
 {page1}
 {page2}
 </body></html>'''

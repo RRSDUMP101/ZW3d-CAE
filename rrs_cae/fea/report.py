@@ -499,10 +499,13 @@ def html(res: dict, meta: dict | None = None) -> str:
     if meas:
         measured = (f'<h2>{sec_n}. ผลวัดจริงเทียบกับโมเดล</h2><p class="note">ค่าโปรแกรมคิดจากกรณี "ทดสอบจริง": ไม่คูณตัวคูณ '
                     'จุดรองรับและของที่วางตามที่ทดสอบ · เกจตั้งศูนย์ก่อนวางของ จึงเทียบเฉพาะส่วนที่เพิ่มจากของที่วาง · '
-                    'เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก.</p>'
+                    'เกณฑ์ยอมรับ: ระยะยุบ ±15 % · ความเครียด ±15 % (แผ่นพื้น ±20 %) · น้ำหนัก ±2 % · แรงกดลูกบอล ±10 กก. · '
+                    'มุมยกสุดของดั้มพ์ ±2° (เกณฑ์ของโปรแกรมเอง) · น้ำหนักลงเพลาของรถที่ติดตั้งกระบะ = ข้อมูล ไม่ตัดสิน</p>'
                     + _measures(meas))
         sec_n += 1
-        stamp = ('<div class="stamp">ตรวจเทียบกับการวัดจริง ' + " · ".join(
+        _stc = "fail" if any(m.get("status") == "fail" for m in meas) else "" if any(m.get("status") == "pass" for m in meas) else "info"
+        stamp = (f'<div class="stamp {_stc}" data-stamp="{_stc or "pass"}">' + ("ผลวัดจริงมีจุดที่ไม่ผ่านเกณฑ์ยอมรับ — " if _stc == "fail" else "")
+                 + 'ตรวจเทียบกับการวัดจริง ' + " · ".join(
             f'เลขที่ {e(m.get("no", ""))} วันที่ {e(str(m.get("date") or ""))} ({ST.get(m.get("status"), "")})' for m in meas) + '</div>')
     cal = [c for c in res.get("calib") or []]
     if cal or res.get("asbuilt"):
@@ -574,6 +577,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .verdict.marginal{{background:#fbefd9;border-color:#b06d06}}
 .basis{{font-size:11.5px;padding:5px 12px;margin:-4px 0 8px;border-left:5px solid #6b7480;background:#f1f3f6}}
 .stamp{{display:inline-block;margin:8px 0 0;padding:4px 10px;border:2px solid #1d5c3c;color:#1d5c3c;font-weight:600;border-radius:3px}}
+.stamp.fail{{border-color:#a32020;color:#a32020}} .stamp.info{{border-color:#5b6470;color:#3d4550}}
 .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}}
 .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
 .figs{{display:grid;grid-template-columns:1fr 1fr;gap:8px}} .figs figure{{margin:0;border:1px solid #c3cad3;break-inside:avoid}}

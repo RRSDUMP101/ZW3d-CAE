@@ -4578,6 +4578,119 @@ with tempfile.TemporaryDirectory() as _tmp61:
        and _sv61.fea_model_delete(_c61, _mid61)["ok"] and _c61.execute("SELECT COUNT(*) FROM fea_event").fetchone()[0] == 0)
     _c61.close()
 
+# ---- รุ่น 2.62: ใบบันทึกทดสอบคันแรก · ชนิดการวัดของดั้มพ์ (มุมยกสุด) และกระบะบนรถ (น้ำหนักลงเพลา) · ตราผลวัดในรายงาน
+print("\n[2.62] ใบบันทึกทดสอบคันแรก และผลวัดจริงของดั้มพ์ / กระบะบนรถ")
+from rrs_cae.fea import testsheet as _ts   # noqa: E402
+_l62 = {"type": "scissor", "hinge_x": 2300, "cyl_x": 1400, "bore": 125, "cyl_rod": 60, "pressure": 180, "cyl_min": 600, "cyl_max": 800,
+        "mech": {"top_d": 40, "hinge_d": 150, "base_x": 1580, "base_d": 160, "knee_x": 800, "knee_d": 150, "rod_x": 980, "rod_d": 42}}
+_d62 = body.defaults("dump")
+_v62 = {"wheelbase": 3000, "body_x0": 1100, "kerb_front": 1050, "kerb_rear": 850, "kit_kg": 120}
+_sp62 = {**_d62, "mesh": 150, "lift": {**_d62["lift"], **_l62}, "vehicle": _v62}
+_tilt62 = float(body.hoist_travel(_sp62["lift"])["tilt"])
+
+
+def _cmp62(sp_, pts_, loads_=None):
+    c_ = ms.compare(sp_, {"date": "2026-12-01", "type": pts_[0]["type"], "points": pts_, "loads": loads_ or []})
+    return c_, {r_["name"]: r_ for r_ in c_["rows"]}
+
+
+_c62, _r62 = _cmp62(_sp62, [{"name": "T", "type": "tilt_max", "values": [round(_tilt62 - 1.5, 1)]}])
+ok("มุมยกสุด: วัดได้ต่างจากกลไกในแบบ 1.5° = ผ่าน (±2° เกณฑ์ของโปรแกรมเอง) และหมายเหตุบอกว่าหยุดเพราะอะไร",
+   _r62["T"]["status"] == "pass" and abs(_r62["T"]["model"] - _tilt62) < 0.01 and _r62["T"]["unit"] == "°"
+   and "เกณฑ์ของโปรแกรมเอง" in _r62["T"]["note"] and "หยุดเพราะ" in _r62["T"]["note"], f'{_r62["T"]["model"]:.2f}')
+_c62f, _r62f = _cmp62(_sp62, [{"name": "T", "type": "tilt_max", "values": [round(_tilt62 - 3.5, 1)]}])
+ok("มุมยกสุด: ต่าง 3.5° = ไม่ผ่าน ทั้งชุดไม่ผ่าน และบอกให้ตรวจตำแหน่งสลัก ความยาวกระบอก ตัวหยุด",
+   _r62f["T"]["status"] == "fail" and _c62f["status"] == "fail" and "ตรวจตำแหน่งสลัก" in _r62f["T"]["note"], _c62f["status"])
+_c62d, _r62d = _cmp62({**_d62, "mesh": 150}, [{"name": "T", "type": "tilt_max", "values": [45]}])
+ok("มุมยกสุด: ชุดยกที่ยังไม่มีมุมยกสุดให้เทียบ = แถวข้อมูลพร้อมเหตุผล ไม่ตัดสิน",
+   _r62d["T"]["status"] == "info" and _r62d["T"]["model"] is None and len(_r62d["T"].get("note") or "") > 10, str(_r62d["T"].get("note"))[:80])
+
+
+def _bad62(rec_):
+    try:
+        ms.clean({"date": "2026-12-01", **rec_}, _sp62)
+        return ""
+    except ValueError as ex_:
+        return str(ex_)
+
+
+ok("มุมยกสุด 120° และน้ำหนักชั่ง 0 กก. ถูกปฏิเสธเป็นภาษาไทย",
+   "มุมยก" in _bad62({"type": "tilt_max", "points": [{"name": "T", "values": [120]}]})
+   and _bad62({"type": "weigh_rear", "points": [{"name": "R", "values": [0]}]}) != "")
+_pt62 = [{"name": "F", "type": "weigh_front", "values": [1100]}, {"name": "R", "type": "weigh_rear", "values": [1200]},
+         {"name": "V", "type": "weigh_vehicle", "values": [2300]}]
+_c62w, _r62w = _cmp62(_sp62, _pt62)
+_an62 = body.analyze(_sp62, detail=False, bounds=False)
+ok("ชั่งเพลาของรถ: แถวเป็นข้อมูล ไม่ตัดสิน (ทั้งชุดไม่ขึ้นว่าผ่าน/ไม่ผ่าน) แสดงส่วนต่างเป็นกิโลกรัม",
+   all(_r62w[k_]["status"] == "info" and _r62w[k_]["tol"] == "ไม่ตัดสิน" and _r62w[k_]["err_in_unit"] and "ไม่ตัดสินผ่าน/ไม่ผ่าน" in _r62w[k_]["note"]
+       for k_ in "FRV") and _c62w["status"] not in ("pass", "fail"), _c62w["status"])
+ok("ชั่งเพลาของรถ: หน้า + หลัง = ทั้งคัน = รถเปล่าที่กรอก + เฟรมล่าง + กระบะตามโมเดล (ไม่มีคนบนรถ)",
+   abs(_r62w["F"]["model"] + _r62w["R"]["model"] - _r62w["V"]["model"]) < 0.5
+   and abs(_r62w["V"]["model"] - (1050 + 850 + 120 + _an62["mass"]["body_kg"])) < 0.02 * _an62["mass"]["body_kg"] + 1,
+   f'{_r62w["F"]["model"]:.1f} + {_r62w["R"]["model"]:.1f} = {_r62w["V"]["model"]:.1f}')
+_c62l, _r62l = _cmp62(_sp62, _pt62, [{"kg": 1000, "x": 1250, "y": 0, "a": 800, "b": 800}])
+ok("ชั่งเพลาของรถพร้อมของทดสอบ 1,000 กก.: ทั้งคันเพิ่ม 1,000 กก. และเพลาหลังรับมากขึ้น",
+   abs(_r62l["V"]["model"] - _r62w["V"]["model"] - 1000) < 1 and _r62l["R"]["model"] > _r62w["R"]["model"] + 400, f'{_r62l["R"]["model"]:.0f}')
+_c62n, _r62n = _cmp62({**_sp62, "vehicle": None}, _pt62[:1])
+_c62t, _r62t = _cmp62({**body.defaults("trailer"), "mesh": 150}, _pt62[:1])
+ok("ชั่งเพลาของรถ: ยังไม่กรอกข้อมูลรถ / เป็นหางลาก = แถวข้อมูลบอกเหตุผล ไม่มีค่าของโปรแกรม",
+   _r62n["F"]["status"] == "info" and _r62n["F"]["model"] is None and "ข้อมูลรถ" in (_r62n["F"].get("note") or "")
+   and _r62t["F"]["status"] == "info" and _r62t["F"]["model"] is None and len(_r62t["F"].get("note") or "") > 5,
+   str(_r62n["F"].get("note"))[:60] + " | " + str(_r62t["F"].get("note"))[:60])
+
+# ใบบันทึกทดสอบคันแรก
+_ex62 = _ts.expected(_an62)
+ok("ใบทดสอบ (ดั้มพ์): ค่าที่คาดของมุมยกสุดและน้ำหนักลงเพลาตรงกับที่หน้าผลวัดจริงใช้เทียบ",
+   _ex62["tilt"] and abs(_ex62["tilt"]["deg"] - _tilt62) < 0.01 and _ex62["axle"]
+   and abs(_ex62["axle"]["total"] - _r62w["V"]["model"]) < 1 and abs(_ex62["axle"]["front"] - _r62w["F"]["model"]) < 1,
+   f'{_ex62["axle"]["total"]:.1f} เทียบ {_r62w["V"]["model"]:.1f}' if _ex62["axle"] else "ไม่มี")
+_an62d = body.analyze({**_d62, "mesh": 150}, detail=False, bounds=False)
+_ex62d = _ts.expected(_an62d)
+ok("ใบทดสอบ (ดั้มพ์ ยังไม่กรอกชุดยกแบบกรรไกรและข้อมูลรถ): ไม่มีค่าที่คาด มีเหตุผลแทน",
+   _ex62d["tilt"] is None and _ex62d["tilt_why"] and _ex62d["axle"] is None and _ex62d["axle_why"])
+_an62t = body.analyze({**body.defaults("trailer"), "mesh": 150}, detail=False, bounds=False)
+_an62f = body.analyze({**body.defaults("flat"), "mesh": 150}, detail=False, bounds=False)
+_ex62t = _ts.expected(_an62t)
+ok("ใบทดสอบ (หางลาก): มีแรงกดลูกบอลหางเปล่าและน้ำหนักทั้งคัน ไม่มีมุมยก",
+   _ex62t["kind"] == "trailer" and _ex62t["ball_kg"] is not None and _ex62t["scale_kg"] > 0 and _ex62t["tilt"] is None, str(_ex62t["ball_kg"]))
+_m62 = {"report_no": "RRS-FEA-0062-R1", "date": "2026-12-18", "rev": 1, "latest": 1, "id": 62}
+_h62 = {k_: _ts.html(a_, _m62) for k_, a_ in (("dump", _an62), ("dump0", _an62d), ("flat", _an62f), ("trailer", _an62t))}
+ok("ใบทดสอบ: ทุกชนิดงานไม่มีคำว่า \"ผ่าน\" — ใช้ \"อ่านได้\" และ \"ตรวจแล้ว\" และบอกว่าไม่มีช่องตัดสิน",
+   all("ผ่าน" not in h_ and "อ่านได้" in h_ and "ตรวจแล้ว" in h_ and "ไม่มีช่องตัดสิน" in h_ for h_ in _h62.values()))
+ok("ใบทดสอบ: รุ่นที่ยังไม่เคยชั่งไม่มีช่วงยอมรับของน้ำหนัก — บอกว่าการชั่งครั้งแรกคือการปรับเทียบครั้งแรก",
+   all("ยังไม่เคยชั่ง" in h_ and "การชั่งครั้งแรกคือการปรับเทียบน้ำหนักครั้งแรก" in h_ and "ปรับเทียบกับใบชั่งแล้ว" not in h_ for h_ in _h62.values()))
+ok("ใบทดสอบ: ระยะยุบให้วิศวกรเลือกจุด มีช่องฐานรองและจุดอ้างอิงของเกจ และไม่พิมพ์ค่าที่คาดของระยะยุบ",
+   all("วิศวกรเลือก" in h_ and "ฐานรองตอนวัด" in h_ and "จุดอ้างอิงของเกจ" in h_ and "ไม่มีค่าที่คาดของระยะยุบ" in h_ for h_ in _h62.values()))
+ok("ใบทดสอบ (ดั้มพ์): มีหัวข้อชุดยก พร้อมมุมยกสุดที่คาดและช่วง ±2° · พื้นเรียบและหางลากไม่มีหัวข้อชุดยก",
+   "ชุดยกดั้มพ์</h2>" in _h62["dump"] and f"{_tilt62:.1f}°" in _h62["dump"] and f"{_tilt62 - 2:.1f}–{_tilt62 + 2:.1f}°" in _h62["dump"]
+   and "ชุดยกดั้มพ์</h2>" in _h62["dump0"] and "ชุดยกดั้มพ์</h2>" not in _h62["flat"] and "ชุดยกดั้มพ์</h2>" not in _h62["trailer"])
+ok("ใบทดสอบ: บอกชนิดที่ต้องเลือกตอนกรอกกลับตรงกับชื่อชนิดในหน้าผลวัดจริง",
+   all(ms.TYPES[k_]["label"] in _h62["dump"] for k_ in ("tilt_max", "weigh_front", "weigh_rear", "weigh_vehicle"))
+   and ms.TYPES["weigh_ball"]["label"] in _h62["trailer"] and ms.TYPES["weigh_total"]["label"] in _h62["trailer"])
+_h62o = _ts.html({**_an62f, "status": "fail", "example": True}, {**_m62, "rev": 1, "latest": 2})
+ok("ใบทดสอบ: ค่าตัวอย่าง / ไม่ใช่ฉบับล่าสุด / ผลยังไม่อยู่ในเกณฑ์ = แถบเตือนหัวใบ (ไม่ใช้คำว่าผ่าน)",
+   _h62o.count('class="band stop"') == 3 and "ไม่ใช่ฉบับล่าสุด (ล่าสุดคือ R2)" in _h62o and "ค่าตัวอย่างของโปรแกรม" in _h62o
+   and "ยังไม่อยู่ในเกณฑ์" in _h62o and "ผ่าน" not in _h62o and _h62["flat"].count('class="band stop"') == (1 if _an62f["status"] == "fail" else 0))
+_wl62 = ms.weigh_calibrate({**body.defaults("trailer"), "mesh": 150}, {"total": 1300, "date": "2026-12-01"})
+_an62w = body.analyze(_wl62["spec"], detail=False, bounds=False)
+_h62w = _ts.html(_an62w, _m62)
+ok("ใบทดสอบ: รุ่นที่ปรับเทียบกับใบชั่งแล้วพิมพ์ช่วงที่คาดของน้ำหนัก ±2 % (ลูกบอล ±10 กก.)",
+   _wl62["ok"] and _ts.expected(_an62w)["weighed"] and "ปรับเทียบกับใบชั่งแล้ว" in _h62w and "ช่วงที่คาด" in _h62w and "±10 กก." in _h62w
+   and "ยังไม่เคยชั่ง" not in _h62w and "ผ่าน" not in _h62w)
+ok("ใบทดสอบ: ท้ายใบบอกสิ่งที่โปรแกรมไม่ได้ตรวจ และไม่ใช่ใบรับรอง",
+   all(_ts.NOT_CHECKED in h_ for h_ in _h62.values()) and "ไม่ใช่ใบรับรอง" in _ts.NOT_CHECKED)
+ok("เอกสารส่งฝ่ายผลิต: มีลิงก์ไปใบบันทึกทดสอบคันแรกของฉบับเดียวกัน",
+   "/api/fea/testsheet?id=62&rev=1" in _pk.html(_an62f, _m62, None) and "/api/fea/testsheet" not in _pk.html(_an62f, {**_m62, "id": None}, None))
+
+# รายงาน: ตราผลวัดจริงไม่เขียวเมื่อผลวัดไม่ผ่าน
+_st62 = {s_: rp.html(_ctr, {"rev": 1, "latest": 1, "report_no": "T-62", "date": "2026-12-02", "measures": [{**_c10, "status": s_}]}) for s_ in ("pass", "fail", "info")}
+ok("รายงาน: ตราผลวัดจริง — ผ่าน = ปกติ · มีชุดที่ไม่ผ่าน = กรอบแดงขึ้นต้นว่ามีจุดที่ไม่ผ่านเกณฑ์ · ยังไม่มีชุดที่ตัดสินได้ = เทา",
+   'data-stamp="pass"' in _st62["pass"] and "ผลวัดจริงมีจุดที่ไม่ผ่านเกณฑ์ยอมรับ" not in _st62["pass"]
+   and 'data-stamp="fail"' in _st62["fail"] and "ผลวัดจริงมีจุดที่ไม่ผ่านเกณฑ์ยอมรับ — ตรวจเทียบกับการวัดจริง เลขที่" in _st62["fail"]
+   and 'data-stamp="info"' in _st62["info"] and all("ตรวจเทียบกับการวัดจริง เลขที่ RRS-M-0003" in h_ for h_ in _st62.values()))
+ok("รายงาน: หมายเหตุเกณฑ์ยอมรับบอกมุมยกสุด ±2° ว่าเป็นเกณฑ์ของโปรแกรมเอง และน้ำหนักลงเพลาของรถไม่ตัดสิน",
+   "มุมยกสุดของดั้มพ์ ±2° (เกณฑ์ของโปรแกรมเอง)" in _st62["pass"] and "ข้อมูล ไม่ตัดสิน" in _st62["pass"])
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)
