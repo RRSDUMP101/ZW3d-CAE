@@ -543,6 +543,18 @@ def html(res: dict, meta: dict | None = None) -> str:
         stale = (f'<div class="verdict marginal"><b>รายงานนี้เป็นฉบับเก่า (R{meta["rev"]})</b> — แบบนี้มีฉบับล่าสุดคือ '
                  f'R{meta["latest"]} ตรวจว่าใช้ฉบับที่ถูกต้องก่อนส่งผลิต</div>')
     who = "".join(f"<br>{k} <b>{e(str(meta[m]))}</b>" for m, k in (("customer", "ลูกค้า"), ("so_no", "เลขที่งาน / SO")) if meta.get(m))
+    # รุ่น 2.61: การรับรองมาจากบันทึกผู้รับรอง (ชื่อที่พิมพ์) เท่านั้น — พิมพ์เทียบกับฉบับของรายงานนี้
+    ap = meta.get("approval") or None
+    ap_here = bool(ap and ap.get("rev") == meta.get("rev"))
+    approved = ""
+    if ap_here:
+        approved = (f'<div class="verdict pass" data-approval><b>รับรองแล้ว · ฉบับ R{ap["rev"]} · โดย {e(ap["by"])} · วันที่ {e(ap["date"])}</b>'
+                    + (f'<br>เหตุผล/หมายเหตุของผู้รับรอง: {e(ap["note"])}' if ap.get("note") else "")
+                    + '<br><span class="note">มาจากบันทึกผู้รับรองในโปรแกรม (ชื่อที่พิมพ์ ไม่ใช่ลายมือชื่อ) — หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ</span></div>')
+    elif ap:
+        approved = (f'<div class="verdict marginal" data-approval><b>ฉบับที่รับรองคือ R{ap["rev"]}</b> (โดย {e(ap["by"])} วันที่ {e(ap["date"])}) '
+                    f'— รายงานฉบับนี้ (R{meta.get("rev")}) ยังไม่ได้รับรอง</div>')
+    signer = ("<br>" + e(ap["by"]) + "<br><span class=\"note\">ชื่อจากบันทึกผู้รับรอง " + e(ap["date"]) + "</span>") if ap_here else ""
     return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
 <title>{e(meta.get("report_no", "รายงานคำนวณ"))} — {e(res["name"])}</title>
 <style>
@@ -573,7 +585,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
 <div class="head"><div><h1>รายงานคำนวณโครงสร้าง{' <span class="t fail">ค่าตัวอย่าง</span>' if example else ""}</h1><div>{e(res["name"])}{who}</div></div>
 <div style="text-align:right">เลขที่ <b>{e(meta.get("report_no", "—"))}</b><br>วันที่ {e(meta.get("date", "—"))}</div></div>
-{stamp}{stale}{_old_banner(res)}
+{stamp}{stale}{approved}{_old_banner(res)}
 <div class="verdict {res["status"]}"><b>ผลรวม: {ST[res["status"]]}{" — ยังตรวจไม่ครบ" if res.get("pending") and res["status"] != "fail" else ""}</b><br>{sf_txt}<br>{worst}</div>
 {basis}
 {notes}
@@ -600,5 +612,5 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <h2>{sec_n}. ข้อจำกัดของการวิเคราะห์</h2>
 {_limits(res)}
 {history}
-<div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง</div></div>
+<div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง{signer}</div></div>
 </body></html>'''

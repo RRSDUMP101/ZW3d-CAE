@@ -454,6 +454,60 @@ const [url, out, channel] = process.argv.slice(2);
     const fc60 = await p.evaluate(() => document.activeElement && document.activeElement.dataset.p);
     ok('ชุดยก — ต้องกรอกเพิ่ม: มีปุ่มพาไปช่องกรอกขนาดชิ้นส่วนของชุดยก', h60.btn && String(fc60 || '').startsWith('lift.parts.'), { fc60 });
   }
+  // รุ่น 2.61: บันทึกผู้รับรองผูกกับฉบับ · ป้ายในทะเบียน · เอกสารส่งฝ่ายผลิต (สร้างแบบทดสอบผ่าน API แล้วลบคืนเมื่อจบ)
+  {
+    if (await p.$('#cmdX')) { await p.click('#cmdX'); await p.waitForTimeout(500); }
+    const jf = (u, o) => p.evaluate(async ([u, o]) => { const r = await fetch(u, o ? { method: o.m || 'POST', headers: { 'Content-Type': 'application/json' }, body: o.b ? JSON.stringify(o.b) : undefined } : undefined);
+      const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { /* หน้า HTML */ } return { s: r.status, j, t: j ? '' : t }; }, [u, o]);
+    const n0 = (await jf('/api/fea/models')).j.models.length;
+    const d61 = (await jf('/api/fea/defaults?kind=flat')).j.spec;
+    d61.assumed = (d61.assumed || []).filter(a => a.k !== 'example');
+    Object.assign(d61, { name: 'ทดสอบหน้าจอ 2.61', mesh: 150, stage: 'new', payload_kg: 250 });
+    const s61 = (await jf('/api/fea/run', { b: { spec: d61, save: true, detail: false } })).j;
+    await p.evaluate(() => { FEA.st.touched = false; FEA.st.dirty = false; });
+    await p.click('.rbtn:has-text("ทะเบียนแบบ")'); await p.waitForSelector(`[data-fea-open="${s61.id}"]`, { timeout: 15000 });
+    const pk0 = await p.locator(`[data-fea-pack="${s61.id}"]`).count();
+    await p.click(`[data-fea-open="${s61.id}"]`); await idle();
+    const c0 = await p.evaluate(() => { const c = document.querySelector('[data-rdy]'); return { st: c && c.dataset.rdy, appr: !!document.querySelector('[data-rdy-act] [data-fea="appr"]'), cls: c ? c.className : '' }; });
+    ok('การ์ดสถานะงานของฉบับที่บันทึกแล้วและผ่านการคำนวณ: มีปุ่ม "บันทึกการรับรองฉบับนี้" และยังไม่ขึ้นว่ารับรองแล้ว · ทะเบียนมีปุ่มเอกสารผลิต',
+      s61.ready && s61.ready.state === 'open' && c0.st === 'open' && c0.appr && !c0.cls.includes('approved') && pk0 === 1, { ...c0, pk0, state: s61.ready && s61.ready.state });
+    await p.click('[data-rdy-act] [data-fea="appr"]'); await p.waitForSelector('dialog.appr');
+    await p.click('dialog.appr [data-appr-ok]'); await p.waitForTimeout(300);
+    const e1 = await p.locator('dialog.appr [data-appr-err]').innerText();
+    await p.fill('dialog.appr [data-appr-by]', 'วิศวกร ทดสอบ');
+    await p.click('dialog.appr [data-appr-ok]'); await p.waitForTimeout(300);
+    const e2 = await p.locator('dialog.appr [data-appr-err]').innerText();
+    const dlg = await p.locator('dialog.appr').innerText();
+    ok('หน้าต่างบันทึกการรับรอง: ไม่กรอกชื่อ หรือมีเรื่องค้างแต่ไม่ให้เหตุผล = เตือนในหน้าต่าง ไม่ส่งคำสั่ง · บอกว่าชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ',
+      e1.includes('ชื่อผู้รับรอง') && e2.includes('เรื่องค้าง') && dlg.includes('ไม่ใช่ลายมือชื่อ') && dlg.includes('แก้หรือลบไม่ได้'), { e1, e2 });
+    await p.fill('dialog.appr [data-appr-note]', 'ตรวจเรื่องค้างกับของจริงแล้ว');
+    await p.click('dialog.appr [data-appr-ok]'); await p.waitForSelector('dialog.appr', { state: 'detached', timeout: 15000 }); await p.waitForTimeout(900);
+    const c1 = await p.evaluate(() => { const c = document.querySelector('[data-rdy]'); return { st: c.dataset.rdy, cls: c.className, head: c.querySelector('[data-rdy-head]').innerText,
+      acts: [...c.querySelectorAll('[data-rdy-act] [data-fea]')].map(x => x.dataset.fea).join(), line: (c.querySelector('[data-rdy-appr]') || {}).innerText || '' }; });
+    ok('รับรองแล้ว: การ์ดขึ้น "รับรองแล้ว · ฉบับ R1 · โดย … · วันที่ …" จากบันทึก — ปุ่มหลักเป็นเอกสารส่งฝ่ายผลิต มีปุ่มถอนการรับรอง และยังบอกผลคำนวณกับเรื่องค้าง',
+      c1.st === 'open' && c1.cls.includes('approved') && c1.head.includes('รับรองแล้ว · ฉบับ R1 · โดย วิศวกร ทดสอบ') && c1.acts.startsWith('pack') && c1.acts.includes('unappr')
+      && c1.line.includes('เรื่องค้าง') && c1.line.includes('ไม่ใช่ลายมือชื่อ'), c1);
+    const pg = (await jf(`/api/fea/pack?id=${s61.id}`)).t;
+    ok('เอกสารส่งฝ่ายผลิต: ใบสรุปผลขึ้นแถบรับรองแล้วพร้อมชื่อ · มีรายการเหล็กโครงหลัก · ไม่เรียกว่าใบเบิกเหล็ก และไม่มีคำว่าพร้อมผลิต',
+      pg.includes('รับรองแล้ว · ฉบับ R1') && pg.includes('วิศวกร ทดสอบ') && pg.includes('รายการเหล็กโครงหลัก') && pg.includes('สิ่งที่โปรแกรมไม่ได้ตรวจ') && !pg.includes('ใบเบิกเหล็ก') && !pg.includes('พร้อมผลิต'), pg.length);
+    await p.click('.rbtn:has-text("ทะเบียนแบบ")'); await p.waitForSelector('[data-appr-tag="current"]', { timeout: 15000 });
+    const tg = await p.locator('[data-appr-tag="current"]').first().innerText();
+    await p.click(`[data-fea-revs="${s61.id}"]`); await p.waitForSelector('[data-appr-log]:not([data-appr-log="0"])', { timeout: 15000 });
+    const lg = await p.locator('[data-appr-log]').innerText();
+    await p.click(`[data-fea-del="${s61.id}"]`); await p.waitForTimeout(600);
+    const still = (await jf('/api/fea/models')).j.models.some(m => m.id === s61.id);
+    ok('ทะเบียนแบบ: ป้าย "รับรองแล้ว R1" · ประวัติมีบันทึกการรับรอง · กดลบแบบที่รับรองแล้วไม่ถูกลบ',
+      tg.includes('รับรองแล้ว R1') && lg.includes('วิศวกร ทดสอบ') && lg.includes('รับรองทั้งที่ยังมีเรื่องค้าง') && still, { tg, still });
+    await p.click(`[data-fea-open="${s61.id}"]`); await idle();
+    await p.click('[data-rdy-act] [data-fea="unappr"]'); await p.waitForSelector('dialog.appr');
+    await p.fill('dialog.appr [data-appr-by]', 'วิศวกร ทดสอบ'); await p.fill('dialog.appr [data-appr-note]', 'จบการทดสอบหน้าจอ');
+    await p.click('dialog.appr [data-appr-ok]'); await p.waitForSelector('dialog.appr', { state: 'detached', timeout: 15000 }); await p.waitForTimeout(900);
+    const c2 = await p.evaluate(() => { const c = document.querySelector('[data-rdy]'); return { cls: c.className, appr: !!document.querySelector('[data-rdy-act] [data-fea="appr"]') }; });
+    const del = await jf(`/api/fea/model?id=${s61.id}`, { m: 'DELETE' });
+    const n1 = (await jf('/api/fea/models')).j.models.length;
+    await p.evaluate(() => { FEA.st.id = null; FEA.st.touched = false; });
+    ok('ถอนการรับรอง (ชื่อ + เหตุผล): การ์ดกลับเป็นยังไม่ได้รับรอง · ลบแบบทดสอบได้ ทะเบียนกลับเท่าเดิม', !c2.cls.includes('approved') && c2.appr && del.s === 200 && n1 === n0, { ...c2, del: del.s, n0, n1 });
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

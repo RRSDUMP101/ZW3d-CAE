@@ -625,6 +625,7 @@ def api_fea_model(q, _b):
         old = _fea_error(lambda: fea_docs.rev_get(CON, row["id"], rev))
         row.update(name=old["name"], spec=old["spec"], status=old["status"], summary=old["summary"], opened_rev=rev)
     row["report_no"] = service.fea_report_no(row["id"], rev or row["rev"])
+    row["approval"] = service.fea_approval(CON, row["id"])
     return row
 
 
@@ -651,7 +652,20 @@ def api_fea_images(_q, body):
 
 
 def api_fea_model_delete(q, _b):
-    return service.fea_model_delete(CON, _id(q.get("id", ["0"])[0]))
+    return _fea_error(lambda: service.fea_model_delete(CON, _id(q.get("id", ["0"])[0])))
+
+
+def api_fea_events(q, _b):
+    """บันทึกผู้รับรองของแบบ (รุ่น 2.61): เหตุการณ์ทั้งหมด ใหม่ก่อน และการรับรองที่มีผลอยู่"""
+    return _fea_error(lambda: service.fea_events(CON, _id(q.get("id", ["0"])[0])))
+
+
+def api_fea_approve(_q, body):
+    return _fea_error(lambda: service.fea_approve(CON, body or {}))
+
+
+def api_fea_withdraw(_q, body):
+    return _fea_error(lambda: service.fea_withdraw(CON, body or {}))
 
 
 def _id(v, what="แบบ") -> int:
@@ -732,7 +746,30 @@ def fea_report_html(mid: int, rev: int = 0) -> str:
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
         "customer": sp.get("customer"), "by": sp.get("by"), "images": r["images"],
-        "rev": r["rev"], "latest": row["rev"], "history": fea_docs.revs(CON, mid)})
+        "rev": r["rev"], "latest": row["rev"], "history": fea_docs.revs(CON, mid),
+        "approval": service.fea_approval(CON, mid)})
+
+
+def fea_pack_html(mid: int, rev: int = 0) -> str:
+    """ชุดเอกสารส่งฝ่ายผลิต (รุ่น 2.61) ของฉบับล่าสุด หรือฉบับที่ระบุ — พิมพ์จากผลที่เก็บไว้กับฉบับ ไม่คำนวณใหม่
+
+    รายการเหล็กไล่จากโมเดลของค่าแบบฉบับนั้น (สร้างโมเดลอย่างเดียว ไม่ได้แก้สมการ) — สร้างไม่ได้ = พิมพ์เหตุไว้แทน"""
+    from .fea import pack
+    row = repo.fea_model_get(CON, mid)
+    r = repo.fea_rev_get(CON, mid, rev or row["rev"]) if row else None
+    if not r or not r.get("summary"):
+        raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
+    sp = r["spec"] or {}
+    steel, err = None, ""
+    try:
+        steel = pack.steel_list({**sp, "materials": service.fea_materials(CON)})
+    except Exception as ex:                    # ฉบับเก่าที่ค่าแบบใช้ไม่ได้กับโปรแกรมรุ่นนี้: เอกสารยังพิมพ์ได้ บอกเหตุไว้
+        err = _fea_msg(ex)
+    return pack.html(r["summary"], {
+        "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
+        "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
+        "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"],
+        "approval": service.fea_approval(CON, mid), "old_method": service.fea_old_method(r["summary"])}, steel, err)
 
 
 def api_vehicles(_q, _b):
@@ -864,6 +901,9 @@ ROUTES = {
     ("GET", "/api/fea/model"): api_fea_model,
     ("DELETE", "/api/fea/model"): api_fea_model_delete,
     ("GET", "/api/fea/revs"): api_fea_revs,
+    ("GET", "/api/fea/events"): api_fea_events,
+    ("POST", "/api/fea/approve"): api_fea_approve,
+    ("POST", "/api/fea/withdraw"): api_fea_withdraw,
     ("POST", "/api/fea/compare"): api_fea_compare,
     ("POST", "/api/fea/import/carry"): api_fea_carry,
     ("POST", "/api/fea/images"): api_fea_images,
@@ -893,6 +933,7 @@ ROUTES = {
 FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
               api_fea_advise, api_fea_proposal}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore,
+             api_fea_approve, api_fea_withdraw,
              api_fea_measure_photo_add, api_fea_measure_photo_caption}
 MAX_BACKUP = 2 * 1024 ** 3
 
@@ -983,6 +1024,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/report":
             with LOCK:
                 page = fea_report_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/pack":
+            with LOCK:
+                page = fea_pack_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 

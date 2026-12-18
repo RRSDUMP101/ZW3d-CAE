@@ -1034,6 +1034,21 @@ a{color:var(--accent)}
 .bal-sk .seg button:last-child{border-right:0}
 .bal-sk .seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
 
+/* ---- รุ่น 2.61: สถานะ "รับรองแล้ว" (มาจากบันทึกการรับรองเท่านั้น) · หน้าต่างบันทึก/ถอนการรับรอง ---- */
+.rdy.approved{border-left-color:var(--pass);background:var(--pass-soft);box-shadow:inset 0 0 0 2px var(--pass)}
+.rdy.approved .rdy-mark{background:var(--pass);box-shadow:0 0 0 2px var(--surface-2,#fff),0 0 0 4px var(--pass)}
+.rdy > .rdy-appr{flex:1 1 100%;min-width:0;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.rdy-appr.other{color:var(--ink);border:1px dashed var(--amber);background:var(--amber-soft);border-radius:4px;padding:5px 8px}
+.rdy-appr small{font-size:11.5px}
+.tag.appr{background:var(--pass);color:#fff}
+.appr-h{margin:2px 0 6px;font-size:13px}
+dialog.ask.appr{max-width:min(520px,calc(100vw - 32px))}
+dialog.ask.appr .appr-f{display:block;font-size:12.5px;font-weight:600;margin:0 0 10px}
+dialog.ask.appr .appr-f input,dialog.ask.appr .appr-f textarea{display:block;width:100%;box-sizing:border-box;margin-top:3px;font:inherit;font-weight:400;padding:6px 8px;
+  border:1px solid var(--line-2);border-radius:4px;background:var(--surface-2,#fff);color:var(--ink)}
+dialog.ask.appr .note{font-size:11.5px;margin-bottom:12px}
+.appr-err{color:var(--fail);font-weight:600;font-size:12.5px;margin:0 0 10px}
+
 /* ---- การ์ดสถานะงาน (2.20): คำตอบเดียว + ปุ่มไปต่อปุ่มเดียว + ที่มาของเกณฑ์ ---- */
 .rdy{margin-top:10px;border:1px solid var(--line-2);border-left:6px solid var(--ink-3,#6b7480);background:var(--surface-2,#fff);border-radius:0 4px 4px 0;padding:8px 12px;
   display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}

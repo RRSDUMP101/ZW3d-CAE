@@ -493,6 +493,7 @@ def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
 
 def fea_model_delete(con, mid: int) -> None:
     con.execute("DELETE FROM fea_measure WHERE model_id=?", (mid,))
+    con.execute("DELETE FROM fea_event WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_rev WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_model WHERE id=?", (mid,))
 
@@ -521,6 +522,19 @@ def fea_rev_images(con, mid: int, rev: int, images: list) -> bool:
     cur = con.execute("UPDATE fea_rev SET images=? WHERE model_id=? AND rev=?",
                       (json.dumps(images, ensure_ascii=False) if images else None, mid, rev))
     return cur.rowcount > 0
+
+
+# ------------------------------------------- บันทึกเหตุการณ์ของแบบ (2.61)
+def fea_event_add(con, mid: int, rev: int, typ: str, by: str, date: str, note: str | None = None, state: str | None = None) -> int:
+    """เพิ่มแถวอย่างเดียว — ไม่มีฟังก์ชันแก้หรือลบทีละแถว"""
+    return con.execute("INSERT INTO fea_event (model_id,rev,type,by_name,date,note,state,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                       (mid, rev, typ, by, date, note or None, state, now())).lastrowid
+
+
+def fea_events(con, mid: int | None = None) -> list[dict]:
+    """เหตุการณ์เรียงตามลำดับที่บันทึก (เก่าก่อน) — ของแบบเดียว หรือทุกแบบ"""
+    q = "SELECT * FROM fea_event" + (" WHERE model_id=?" if mid else "") + " ORDER BY id"
+    return [dict(r) for r in con.execute(q, (mid,) if mid else ())]
 
 
 # -------------------------------------------------------- measurements

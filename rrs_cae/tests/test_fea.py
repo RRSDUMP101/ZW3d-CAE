@@ -4499,6 +4499,85 @@ _ld60 = _lrun(lift={**_ld["lift"], "type": "cyl"}, veh=None)
 ok("ชุดยกแบบกระบอกดันตรง (ไม่มีกลไกกรรไกร) = ไม่มีแถวบานพับ/จุดหมุน/รอยเชื่อม และคำนวณได้ตามเดิม",
    not any(str(r_.get("key") or "").startswith(("hinge_s_", "base_s_", "weld_")) for r_ in _ld60["rules"]))
 
+# ---- รุ่น 2.61: รายการเหล็กโครงหลักของชุดเอกสารส่งฝ่ายผลิต · บันทึกผู้รับรองผูกกับฉบับ
+print("\n[2.61] เอกสารส่งฝ่ายผลิต และบันทึกผู้รับรอง")
+from rrs_cae.fea import pack as _pk    # noqa: E402
+from rrs_cae import service as _sv61   # noqa: E402
+for _k61 in ("flat", "dump", "trailer"):
+    _sp61 = {**body.defaults(_k61), "mesh": 150}
+    _st61 = _pk.steel_list(_sp61)
+    _m61, _ = body.build(_sp61)
+    ok(f"รายการเหล็ก ({_k61}): น้ำหนักเหล็กเส้น + แผ่นในรายการ = น้ำหนักเหล็กของโมเดล (ไม่มีชิ้นหายหรือนับซ้ำ)",
+       _st61["bars"] and _st61["plates"] and abs(_st61["bar_kg"] + _st61["plate_kg"] - _st61["model_kg"]) < 0.02 * _st61["model_kg"] + 0.5,
+       f'{_st61["bar_kg"]:.1f} + {_st61["plate_kg"]:.1f} เทียบ {_st61["model_kg"]:.1f} กก.')
+    ok(f"รายการเหล็ก ({_k61}): ทุกแถวมีชื่อชิ้นส่วน หน้าตัด จำนวนท่อน ความยาว (มม.) และน้ำหนักเป็นบวก · ไม่มีตัวต่อแข็ง แชสซี หรือจุดยึด",
+       all(r_["label"] and r_["sec"] and r_["qty"] >= 1 and r_["len"] > 0 and r_["kg"] > 0 and r_["group"] not in _pk.SKIP_GROUPS for r_ in _st61["bars"])
+       and all(r_["t"] > 0 and r_["area_m2"] > 0 and r_["kg"] > 0 for r_ in _st61["plates"]), str(len(_st61["bars"])))
+_spf = {**body.defaults("flat"), "mesh": 150}
+_stf = _pk.steel_list(_spf)
+_xm = [r_ for r_ in _stf["bars"] if r_["group"] == "cross"]
+ok("รายการเหล็ก: คานขวางของพื้นเรียบนับเป็นท่อนเต็มความกว้าง ไม่ใช่ชิ้นย่อยของ Mesh",
+   _xm and all(abs(r_["len"] - _xm[0]["len"]) < 2 for r_ in _xm) and _xm[0]["len"] > 0.8 * _spf["W"] and sum(r_["qty"] for r_ in _xm) < 40
+   and all(r_["axis"] == "ตามขวาง" for r_ in _xm), f'{sum(r_["qty"] for r_ in _xm)} ท่อน ยาว {_xm[0]["len"] if _xm else 0:.0f} มม.')
+_stf2 = _pk.steel_list({**_spf, "mesh": 90})
+ok("รายการเหล็ก: ไม่ขึ้นกับความละเอียด Mesh (จำนวนท่อนและความยาวคานขวางเท่าเดิม)",
+   sum(r_["qty"] for r_ in _stf2["bars"] if r_["group"] == "cross") == sum(r_["qty"] for r_ in _xm)
+   and abs([r_ for r_ in _stf2["bars"] if r_["group"] == "cross"][0]["len"] - _xm[0]["len"]) < 2)
+with tempfile.TemporaryDirectory() as _tmp61:
+    from rrs_cae.db import repo as _repo61
+    _c61 = _repo61.connect(Path(_tmp61, "t.db"))
+    _repo61.init(_c61)
+    _real = {**_spf, "assumed": [a_ for a_ in _spf.get("assumed") or [] if a_.get("k") != "example"], "name": "ทดสอบรับรอง 2.61", "stage": "new", "payload_kg": 250}
+    _r1 = _sv61.fea_run(_c61, _real, save=True, detail=False)
+    _mid61 = _r1["id"]
+    _ev0 = _c61.execute("SELECT COUNT(*) FROM fea_event").fetchone()[0]
+
+    def _err61(fn):
+        try:
+            fn()
+            return ""
+        except ValueError as ex_:
+            return str(ex_)
+    _today = _repo61.now()[:10]
+    ok("บันทึกผู้รับรอง: ฐานข้อมูลมีตารางเหตุการณ์ (เพิ่มได้อย่างเดียว) และแบบใหม่ยังไม่มีการรับรอง",
+       _ev0 == 0 and _r1["approval"] is None and _sv61.fea_approval(_c61, _mid61) is None and _r1["ready"]["state"] == "open", _r1["ready"]["state"])
+    ok("รับรองทั้งที่ยังมีเรื่องค้าง: ต้องมีเหตุผล", "เรื่องค้าง" in _err61(lambda: _sv61.fea_approve(_c61, {"id": _mid61, "by": "วิศวกร ก", "date": _today})))
+    _a1 = _sv61.fea_approve(_c61, {"id": _mid61, "by": "  วิศวกร   ก ", "date": _today, "note": "ตรวจเรื่องค้างแล้ว"})
+    ok("รับรอง: เก็บชื่อ (ตัดช่องว่างซ้ำ) วันที่ ฉบับ และสถานะตอนรับรอง — ผลที่เก็บกับฉบับและลายเซ็นผลไม่เปลี่ยน",
+       _a1["approval"]["by"] == "วิศวกร ก" and _a1["approval"]["rev"] == 1 and _a1["approval"]["state"] == "open"
+       and "approval" not in (_repo61.fea_model_get(_c61, _mid61)["summary"] or {})
+       and _sv61.fea_run(_c61, _r1["spec"], mid=_mid61, save=False, detail=False)["saved"] is True)
+    ok("ลบแบบที่รับรองแล้ว: ถูกปฏิเสธ", "ถอนการรับรองก่อน" in _err61(lambda: _sv61.fea_model_delete(_c61, _mid61)))
+    _sm1 = _repo61.fea_model_get(_c61, _mid61)["summary"]
+    _meta = {"report_no": "RRS-FEA-0001-R1", "date": _today, "rev": 1, "latest": 1, "approval": _a1["approval"], "old_method": False}
+    ok("เหตุขวางของเอกสาร: ฉบับที่ผ่านและมีเรื่องค้าง = มีแต่ \"ยังตรวจไม่ครบ\" (รับรองแล้วไม่ขึ้นแถบห้ามใช้ผลิต)",
+       [b_.split(" ")[0] for b_ in _pk.blockers(_sm1, _meta)] == ["ยังตรวจไม่ครบ"] and 'class="band ok"' in _pk.html(_sm1, _meta, _stf)
+       and 'class="band stop"' not in _pk.html(_sm1, _meta, _stf))
+    ok("ฉบับเดียวกันถ้ายังไม่มีบันทึกผู้รับรอง: เรื่องค้างขึ้นแถบ \"ห้ามใช้ผลิต\" และไม่มีช่องลงชื่อ",
+       'class="band stop"' in _pk.html(_sm1, {**_meta, "approval": None}, _stf) and 'class="sign"' not in _pk.html(_sm1, {**_meta, "approval": None}, _stf))
+    _cln = {**_sm1, "ready": {**_sm1["ready"], "items": [i_ for i_ in _sm1["ready"]["items"] if i_["sev"] == "note"]}}
+    _hw = _pk.html(_cln, {**_meta, "approval": None}, _stf)
+    ok("ฉบับที่ผ่านครบไม่มีเรื่องค้างแต่ยังไม่มีบันทึกผู้รับรอง: แถบ \"ยังไม่ได้รับรอง\" (ไม่ใช่รับรองแล้ว) และมีช่องลงชื่อ",
+       _pk.blockers(_cln, _meta) == [] and 'class="band wait"' in _hw and 'class="band ok"' not in _hw and 'class="sign"' in _hw and "พร้อมผลิต" not in _hw)
+    _bad = {**_sm1, "status": "fail", "ready": {**_sm1["ready"], "items": _sm1["ready"]["items"] + [{"k": "x", "sev": "block", "text": "ทดสอบ"}]}}
+    ok("ฉบับที่ไม่ผ่าน / ไม่ใช่ฉบับล่าสุด / รุ่นเก่า: ขึ้นแถบ \"ห้ามใช้ผลิต\" แม้มีบันทึกผู้รับรอง",
+       "ไม่ผ่าน 1 เรื่อง" in _pk.blockers(_bad, _meta) and 'class="band stop"' in _pk.html(_bad, _meta, _stf)
+       and any("ไม่ใช่ฉบับล่าสุด" in b_ for b_ in _pk.blockers(_sm1, {**_meta, "latest": 2}))
+       and any("ก่อน 2.12" in b_ for b_ in _pk.blockers(_sm1, {**_meta, "old_method": True}))
+       and 'class="band stop"' in _pk.html(_sm1, {**_meta, "latest": 2}, _stf))
+    _h61 = _pk.html(_sm1, _meta, None, "ค่าแบบของฉบับนี้ใช้กับโปรแกรมรุ่นนี้ไม่ได้")
+    ok("สร้างรายการเหล็กไม่ได้: เอกสารยังพิมพ์ได้และบอกเหตุ · ทุกหน้าบอกสิ่งที่ไม่ได้ตรวจ",
+       "สร้างรายการเหล็กของฉบับนี้ไม่ได้" in _h61 and _h61.count("สิ่งที่โปรแกรมไม่ได้ตรวจ: รอยเชื่อม") == 2)
+    _r2 = _sv61.fea_run(_c61, {**_r1["spec"], "payload_kg": 240}, mid=_mid61, save=True, detail=False)
+    _ml = [m_ for m_ in _sv61.fea_models(_c61) if m_["id"] == _mid61][0]
+    ok("บันทึกฉบับใหม่: การรับรองยังผูกกับ R1 ไม่ตามมาที่ R2", _r2["rev"] == 2 and _r2["approval"]["rev"] == 1 and _ml["approval"]["current"] is False)
+    ok("ถอนการรับรอง: ต้องมีเหตุผล", "เหตุผลที่ถอนการรับรอง" in _err61(lambda: _sv61.fea_withdraw(_c61, {"id": _mid61, "by": "วิศวกร ก", "note": ""})))
+    _w1 = _sv61.fea_withdraw(_c61, {"id": _mid61, "by": "วิศวกร ก", "note": "แบบเปลี่ยนแล้ว"})
+    ok("ถอนการรับรอง = เพิ่มแถว ไม่ลบแถวเดิม · ถอนแล้วลบแบบได้ และเหตุการณ์ของแบบถูกลบตาม",
+       _w1["approval"] is None and _c61.execute("SELECT COUNT(*) FROM fea_event").fetchone()[0] == 2
+       and _sv61.fea_model_delete(_c61, _mid61)["ok"] and _c61.execute("SELECT COUNT(*) FROM fea_event").fetchone()[0] == 0)
+    _c61.close()
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

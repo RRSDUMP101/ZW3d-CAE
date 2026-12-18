@@ -221,6 +221,22 @@ CREATE TABLE IF NOT EXISTS fea_measure (
 );
 CREATE INDEX IF NOT EXISTS ix_measure_model ON fea_measure(model_id);
 
+-- บันทึกเหตุการณ์ของแบบ (รุ่น 2.61) แบบเพิ่มอย่างเดียว: การรับรองผลิต / ถอนการรับรอง ด้วยชื่อที่พิมพ์ ผูกกับฉบับ
+-- ไม่มีคำสั่งแก้หรือลบทีละแถว (ถอน = เพิ่มแถวใหม่) · ไม่เก็บสถานะรับรองในค่าแบบ (spec) เพราะจะทำให้เลขรายงานเปลี่ยน
+-- โปรแกรมไม่มีระบบผู้ใช้: by_name คือข้อความที่พิมพ์ หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ
+CREATE TABLE IF NOT EXISTS fea_event (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id   INTEGER NOT NULL REFERENCES fea_model(id) ON DELETE CASCADE,
+    rev        INTEGER NOT NULL,
+    type       TEXT NOT NULL,           -- approve | withdraw
+    by_name    TEXT NOT NULL,
+    date       TEXT NOT NULL,           -- วันที่ที่ผู้รับรองระบุ (YYYY-MM-DD)
+    note       TEXT,
+    state      TEXT,                    -- สถานะของการ์ดตอนบันทึก: pass | open
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_event_model ON fea_event(model_id);
+
 -- ค่าตั้งของโปรแกรม (เช่น ตำแหน่งตัวแก้ CalculiX สำหรับตรวจผลซ้ำ)
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,

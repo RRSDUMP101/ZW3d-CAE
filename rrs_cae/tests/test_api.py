@@ -951,6 +951,100 @@ try:
     lb1 = call("/api/fea/lib?kind=kit&name=" + urllib.parse.quote(KN), "DELETE")
     ok("คลัง: ลบรายการทดสอบออกแล้วคลังกลับเป็นเหมือนก่อนทดสอบ", lb1 == lb0, f'{len(lb1["kits"])} ชุดยก · {len(lb1["cyls"])} กระบอก')
 
+    # ---- รุ่น 2.61: บันทึกผู้รับรองผูกกับฉบับ · กันลบแบบที่รับรองแล้ว · เอกสารส่งฝ่ายผลิต
+    print("\n[2.61] บันทึกผู้รับรองผูกกับฉบับ และเอกสารส่งฝ่ายผลิต")
+    asp = call("/api/fea/defaults?kind=flat")["spec"]
+    td61 = time.strftime("%Y-%m-%d")
+    # ค่าตัวอย่างของโปรแกรมมีเครื่องหมายเฉพาะกระบะดั้มพ์ (พื้นเรียบและหางลากยังไม่มี)
+    ex61 = long_post("/api/fea/run", {"spec": {**call("/api/fea/defaults?kind=dump")["spec"], "name": "ทดสอบ API 2.61 (ค่าตัวอย่าง)", "mesh": 120},
+                                      "save": True, "detail": False})
+    code, msg = bad_post("/api/fea/approve", {"id": ex61["id"], "by": "ผู้ทดสอบ", "date": td61})
+    ok("รับรอง: แบบที่ยังเป็นค่าตัวอย่างของโปรแกรม รับรองไม่ได้ (400 พร้อมเหตุผล)", ex61["example"] is True and code == 400 and "ค่าตัวอย่าง" in msg, f"{code} {msg[:60]}")
+    pk_ex = call(f"/api/fea/pack?id={ex61['id']}", raw=True).decode("utf-8")
+    ok("เอกสารส่งฝ่ายผลิตของค่าตัวอย่าง: แถบ \"ห้ามใช้ผลิต\" บอกเหตุ และไม่มีช่องลงชื่อ",
+       "ห้ามใช้ผลิต" in pk_ex and "เป็นค่าตัวอย่างของโปรแกรม" in pk_ex and 'class="sign"' not in pk_ex and "รับรองแล้ว · ฉบับ" not in pk_ex)
+    rsp = {**asp, "assumed": [a for a in asp.get("assumed") or [] if a.get("k") != "example"],
+           "name": "ทดสอบ API 2.61", "mesh": 150, "stage": "new", "payload_kg": 250}
+    r61 = long_post("/api/fea/run", {"spec": rsp, "save": True, "detail": False})
+    m61 = r61["id"]
+    n_open = sum(1 for i in r61["ready"]["items"] if i["sev"] == "open")
+    ok("แบบทดสอบการรับรอง: ไม่ใช่ค่าตัวอย่าง ผลไม่ตก และยังมีเรื่องค้าง (ยังไม่มีการรับรอง)",
+       r61["example"] is False and r61["status"] != "fail" and r61["ready"]["state"] == "open" and n_open >= 1 and r61["approval"] is None,
+       f'{r61["status"]} {r61["ready"]["state"]} ค้าง {n_open}')
+    A61 = {"id": m61, "rev": 1, "by": "วิศวกร ทดสอบ", "date": td61, "note": "ตรวจเรื่องค้างกับของจริงแล้ว"}
+    for patch_, word in (({"by": " "}, "ชื่อผู้รับรอง"), ({"date": "2026-13-40"}, "วันที่รับรองไม่ถูกต้อง"), ({"date": "2999-01-01"}, "อนาคต"),
+                         ({"date": "2001-01-01"}, "ก่อนวันที่บันทึกฉบับนี้"), ({"note": ""}, "เรื่องค้าง"), ({"rev": 7}, "ไม่ใช่ฉบับล่าสุด"), ({"id": "x"}, "เลขที่แบบ")):
+        code, msg = bad_post("/api/fea/approve", {**A61, **patch_})
+        ok(f"รับรอง: ค่าที่ใช้ไม่ได้ ({word}) = ตอบ 400 ภาษาไทย", code == 400 and word in msg, f"{code} {msg[:70]}")
+    tp61 = urllib.request.Request(BASE + "/api/fea/approve", method="POST", headers={"Content-Type": "text/plain"}, data=json.dumps(A61).encode())
+    try:
+        urllib.request.urlopen(tp61, timeout=20).read()
+        code = 200
+    except urllib.error.HTTPError as e:
+        code = e.code
+    ok("รับรองต้องส่งแบบ JSON (กันเว็บอื่นส่งฟอร์มมา) และยังไม่มีบันทึกเกิดขึ้น", code == 415 and call(f"/api/fea/events?id={m61}")["events"] == [], str(code))
+    a61 = long_post("/api/fea/approve", A61)
+    ap61 = a61["approval"] or {}
+    ok("รับรอง: บันทึกชื่อ วันที่ ฉบับ เหตุผล และสถานะตอนรับรอง — ผูกกับเลขรายงานของฉบับ",
+       ap61.get("rev") == 1 and ap61.get("by") == "วิศวกร ทดสอบ" and ap61.get("date") == td61 and ap61.get("state") == "open"
+       and ap61.get("report_no", "").endswith("-R1") and ap61.get("type") == "approve" and len(a61["events"]) == 1, str(ap61)[:120])
+    code, msg = bad_post("/api/fea/approve", A61)
+    ok("รับรองซ้ำฉบับเดิม = ตอบ 400 บอกว่ารับรองไว้แล้วโดยใคร", code == 400 and "รับรองไว้แล้ว" in msg and "วิศวกร ทดสอบ" in msg, f"{code} {msg[:60]}")
+    row61 = next(m for m in call("/api/fea/models")["models"] if m["id"] == m61)
+    ok("ทะเบียนแบบ: บอกฉบับที่รับรองและว่าเป็นฉบับล่าสุด พร้อมสถานะงานของฉบับล่าสุด",
+       (row61.get("approval") or {}).get("rev") == 1 and row61["approval"]["current"] is True and row61.get("ready") == "open", str(row61.get("approval"))[:100])
+    ok("เปิดแบบ และวิเคราะห์โดยไม่บันทึก: ได้การรับรองที่มีผลอยู่กลับมาด้วย",
+       (call(f"/api/fea/model?id={m61}").get("approval") or {}).get("rev") == 1
+       and (long_post("/api/fea/run", {"id": m61, "spec": r61["spec"], "save": False, "detail": False}).get("approval") or {}).get("rev") == 1)
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={m61}", method="DELETE"), timeout=10).read()
+        code, msg = 200, ""
+    except urllib.error.HTTPError as e:
+        code, msg = e.code, json.loads(e.read()).get("error", "")
+    ok("ลบแบบที่รับรองแล้ว = ถูกปฏิเสธ (400) บอกให้ถอนการรับรองก่อน และแบบยังอยู่",
+       code == 400 and "ถอนการรับรองก่อน" in msg and any(m["id"] == m61 for m in call("/api/fea/models")["models"]), f"{code} {msg[:60]}")
+    pk61 = call(f"/api/fea/pack?id={m61}", raw=True).decode("utf-8")
+    ok("เอกสารส่งฝ่ายผลิตของฉบับที่รับรอง: แถบ \"รับรองแล้ว\" ชื่อ วันที่ เหตุผล · บอกว่าชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ · มีช่องลงชื่อ",
+       "รับรองแล้ว · ฉบับ R1" in pk61 and "วิศวกร ทดสอบ" in pk61 and "ตรวจเรื่องค้างกับของจริงแล้ว" in pk61 and "ไม่ใช่ลายมือชื่อ" in pk61
+       and 'class="sign"' in pk61 and 'class="band stop"' not in pk61 and "รับรองทั้งที่ยังมีเรื่องค้าง" in pk61)
+    ok("เอกสารส่งฝ่ายผลิต: มีรายการเหล็กโครงหลักพร้อมช่อง \"ตรวจแล้ว\" · บอกสิ่งที่ไม่ได้ตรวจ · ไม่เรียกตัวเองว่าใบเบิกเหล็ก/ใบอนุมัติผลิต",
+       "รายการเหล็กโครงหลัก (ยังไม่ครบทั้งคัน)" in pk61 and "ตรวจแล้ว" in pk61 and "สิ่งที่โปรแกรมไม่ได้ตรวจ: รอยเชื่อม" in pk61
+       and "ใบเบิกเหล็ก" not in pk61 and "ใบอนุมัติผลิต" not in pk61 and "พร้อมผลิต" not in pk61)
+    rp61 = call(f"/api/fea/report?id={m61}", raw=True).decode("utf-8")
+    ok("รายงานคำนวณของฉบับที่รับรอง: พิมพ์ \"รับรองแล้ว\" พร้อมชื่อและวันที่จากบันทึก", "data-approval" in rp61 and "รับรองแล้ว · ฉบับ R1" in rp61 and "วิศวกร ทดสอบ" in rp61)
+    r61b = long_post("/api/fea/run", {"id": m61, "spec": {**r61["spec"], "payload_kg": 240}, "save": True, "detail": False})
+    row61 = next(m for m in call("/api/fea/models")["models"] if m["id"] == m61)
+    ok("บันทึกฉบับใหม่ทับแบบที่รับรองแล้ว: ฉบับใหม่ยังไม่ได้รับรอง — บันทึกการรับรองเดิมยังผูกกับ R1",
+       r61b["rev"] == 2 and (r61b.get("approval") or {}).get("rev") == 1 and row61["approval"]["current"] is False and row61["rev"] == 2)
+    pk2 = call(f"/api/fea/pack?id={m61}", raw=True).decode("utf-8")
+    pk1 = call(f"/api/fea/pack?id={m61}&rev=1", raw=True).decode("utf-8")
+    ok("เอกสารส่งฝ่ายผลิตของฉบับใหม่ที่ยังไม่ได้รับรอง: \"ห้ามใช้ผลิต\" เพราะยังตรวจไม่ครบ (บอกว่าฉบับที่รับรองคือ R1) · ของ R1: \"ห้ามใช้ผลิต\" เพราะไม่ใช่ฉบับล่าสุด",
+       'class="band stop"' in pk2 and "ยังตรวจไม่ครบ" in pk2 and "ฉบับที่รับรองไว้คือ R1" in pk2 and "รับรองแล้ว · ฉบับ" not in pk2 and 'class="sign"' not in pk2
+       and 'class="band stop"' in pk1 and "ไม่ใช่ฉบับล่าสุด (ล่าสุดคือ R2)" in pk1 and "มีบันทึกผู้รับรองของฉบับนี้" in pk1)
+    rp2 = call(f"/api/fea/report?id={m61}", raw=True).decode("utf-8")
+    ok("รายงานของฉบับใหม่: บอกว่าฉบับที่รับรองคือ R1 และฉบับนี้ยังไม่ได้รับรอง", "ฉบับที่รับรองคือ R1" in rp2 and "รับรองแล้ว · ฉบับ R2" not in rp2)
+    code, msg = bad_post("/api/fea/approve", A61)
+    ok("รับรองฉบับเก่าหลังมีฉบับใหม่ = ตอบ 400 (รับรองได้เฉพาะฉบับล่าสุด)", code == 400 and "ไม่ใช่ฉบับล่าสุด" in msg, f"{code} {msg[:60]}")
+    for patch_, word in (({"by": ""}, "ชื่อผู้ถอนการรับรอง"), ({"note": "สั้น"}, "เหตุผลที่ถอนการรับรอง")):
+        code, msg = bad_post("/api/fea/withdraw", {"id": m61, "by": "วิศวกร ทดสอบ", "note": "แบบเปลี่ยนแล้ว ต้องตรวจใหม่", **patch_})
+        ok(f"ถอนการรับรอง: ต้องพิมพ์ชื่อและเหตุผล ({word}) = ตอบ 400", code == 400 and word in msg, f"{code} {msg[:60]}")
+    w61 = long_post("/api/fea/withdraw", {"id": m61, "by": "วิศวกร ทดสอบ", "note": "แบบเปลี่ยนแล้ว ต้องตรวจใหม่"})
+    ev61 = call(f"/api/fea/events?id={m61}")
+    ok("ถอนการรับรอง: เพิ่มแถวใหม่ (แถวรับรองเดิมยังอยู่) และไม่มีการรับรองที่มีผลอยู่แล้ว",
+       w61["approval"] is None and [x["type"] for x in ev61["events"]] == ["withdraw", "approve"] and ev61["events"][0]["rev"] == 1
+       and ev61["approval"] is None and next(m for m in call("/api/fea/models")["models"] if m["id"] == m61)["approval"] is None)
+    code, msg = bad_post("/api/fea/withdraw", {"id": m61, "by": "วิศวกร ทดสอบ", "note": "ถอนซ้ำอีกครั้ง"})
+    ok("ถอนซ้ำเมื่อไม่มีการรับรองที่มีผลอยู่ = ตอบ 400", code == 400 and "ไม่มีการรับรอง" in msg, f"{code} {msg[:60]}")
+    a62 = long_post("/api/fea/approve", {**A61, "rev": 2})
+    ok("รับรองฉบับล่าสุดใหม่ได้หลังถอน — ประวัติมีสามแถวเรียงใหม่ก่อน", (a62["approval"] or {}).get("rev") == 2 and [x["type"] for x in a62["events"]] == ["approve", "withdraw", "approve"])
+    long_post("/api/fea/withdraw", {"id": m61, "by": "วิศวกร ทดสอบ", "note": "จบการทดสอบ ลบแบบทดสอบ"})
+    code, _b, _ct = raw_get("/api/fea/pack?id=99999999")
+    ok("เอกสารส่งฝ่ายผลิตของแบบที่ไม่มี = 404 ไม่ใช่ 500", code == 404, str(code))
+    for i_ in (m61, ex61["id"]):
+        urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={i_}", method="DELETE"), timeout=10).read()
+    ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",
+       not any(m["id"] in (m61, ex61["id"]) for m in call("/api/fea/models")["models"]) and call(f"/api/fea/events?id={m61}")["events"] == [])
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

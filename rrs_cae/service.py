@@ -233,6 +233,8 @@ def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool) -> dict
         row = repo.fea_model_get(con, mid)
         res["id"], res["rev"], res["saved"] = mid, row["rev"], True
     res["report_no"] = fea_report_no(res["id"], res["rev"])
+    # รุ่น 2.61: การรับรองมาจากบันทึกเท่านั้น — ไม่อยู่ในผลที่เก็บกับฉบับ และไม่อยู่ในลายเซ็นผล
+    res["approval"] = fea_approval(con, res["id"]) if res["id"] else None
     return res
 
 
@@ -386,10 +388,122 @@ def fea_old_method(sm: dict | None) -> bool:
     return bool(sm) and fea_prog_version(sm) < NEW_METHODS
 
 
+# ------------------------------------------------ บันทึกผู้รับรอง ผูกกับฉบับ (รุ่น 2.61)
+EVENT_TYPES = {"approve": "รับรอง", "withdraw": "ถอนการรับรอง"}
+APPROVE_NAME = (2, 80)        # ความยาวชื่อที่พิมพ์
+APPROVE_NOTE_MIN = 5          # เหตุผลขั้นต่ำเมื่อรับรองทั้งที่ยังมีเรื่องค้าง / เมื่อถอนการรับรอง
+
+
+def _event_view(mid: int, ev: dict) -> dict:
+    return {"id": ev["id"], "rev": ev["rev"], "type": ev["type"], "type_label": EVENT_TYPES.get(ev["type"], ev["type"]),
+            "by": ev["by_name"], "date": ev["date"], "note": ev.get("note") or "", "state": ev.get("state") or "",
+            "at": ev["created_at"], "report_no": fea_report_no(mid, ev["rev"])}
+
+
+def _approval_of(mid: int, events: list) -> dict | None:
+    """การรับรองที่มีผลอยู่ = เหตุการณ์ล่าสุดของแบบ ถ้าเป็นการรับรอง (ถอนแล้ว = ไม่มี)"""
+    last = events[-1] if events else None
+    return _event_view(mid, last) if last and last["type"] == "approve" else None
+
+
+def fea_approval(con, mid: int) -> dict | None:
+    return _approval_of(mid, repo.fea_events(con, mid))
+
+
+def fea_events(con, mid: int) -> dict:
+    ev = repo.fea_events(con, mid)
+    return {"events": [_event_view(mid, x) for x in reversed(ev)], "approval": _approval_of(mid, ev)}
+
+
+def _typed(v, label: str, lo: int, hi: int) -> str:
+    t = " ".join(str(v or "").split())
+    if len(t) < lo:
+        raise ValueError(f"{label}: ยังไม่ได้กรอก" if not t else f"{label}สั้นเกินไป (อย่างน้อย {lo} ตัวอักษร)")
+    if len(t) > hi:
+        raise ValueError(f"{label}ยาวเกินไป (ไม่เกิน {hi} ตัวอักษร)")
+    return t
+
+
+def _event_date(v, saved_at: str | None) -> str:
+    from datetime import date, datetime, timedelta
+    try:
+        d = datetime.strptime(str(v or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("วันที่รับรองไม่ถูกต้อง — ใช้รูปแบบ ปี-เดือน-วัน เช่น 2026-12-18") from None
+    if d > date.today() + timedelta(days=1):
+        raise ValueError(f"วันที่รับรอง ({d.isoformat()}) เป็นวันในอนาคต")
+    sv = str(saved_at or "")[:10]
+    if sv and d.isoformat() < sv:
+        raise ValueError(f"วันที่รับรอง ({d.isoformat()}) ก่อนวันที่บันทึกฉบับนี้ ({sv}) — รับรองก่อนมีฉบับไม่ได้")
+    return d.isoformat()
+
+
+def fea_approve(con, data: dict) -> dict:
+    """บันทึกการรับรองของฉบับล่าสุด ด้วยชื่อที่พิมพ์ — เพิ่มแถวในบันทึกเหตุการณ์ ไม่แตะค่าแบบและเลขรายงาน
+
+    รับรองไม่ได้: ยังเป็นค่าตัวอย่าง · ไม่ผ่าน · คำนวณด้วยรุ่นเก่า · ไม่ใช่ฉบับล่าสุด · ฉบับนี้รับรองไว้แล้ว
+    ยังมีเรื่องค้าง: รับรองได้เมื่อผู้รับรองพิมพ์เหตุผล (พิมพ์ในเอกสารส่งฝ่ายผลิตด้วย)
+    โปรแกรมไม่ได้ตัดสินว่า "พร้อมผลิต": บันทึกนี้คือคำของผู้รับรอง หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ"""
+    mid = _int((data or {}).get("id"), "เลขที่แบบ")
+    row = repo.fea_model_get(con, mid)
+    if not row:
+        raise ValueError("ไม่พบแบบนี้ในทะเบียน")
+    rev = int(data.get("rev") or row["rev"])
+    if rev != row["rev"]:
+        raise ValueError(f"รับรองได้เฉพาะฉบับล่าสุดที่บันทึกไว้ (R{row['rev']}) — ฉบับ R{rev} ไม่ใช่ฉบับล่าสุด")
+    sm = row["summary"] or {}
+    rd = sm.get("ready") or {}
+    if not sm or not rd:
+        raise ValueError("ฉบับนี้ยังไม่มีรายการสถานะงาน (ยังไม่ได้วิเคราะห์ หรือบันทึกด้วยโปรแกรมรุ่นก่อน 2.20) — วิเคราะห์และบันทึกใหม่ก่อนรับรอง")
+    if fea_old_method(sm):
+        raise ValueError("ฉบับนี้คำนวณด้วยวิธีของโปรแกรมรุ่นก่อน 2.12 — วิเคราะห์และบันทึกใหม่ก่อนรับรอง")
+    items = rd.get("items") or []
+    state = ready_state(items)
+    if sm.get("example") or state == "nodata":
+        raise ValueError(f"ฉบับ R{rev} ยังรับรองไม่ได้ — ค่าในแบบยังเป็นค่าตัวอย่างของโปรแกรม")
+    if state == "fail" or sm.get("status") == "fail":
+        nb = sum(1 for i in items if i.get("sev") == "block")
+        raise ValueError(f"ฉบับ R{rev} ยังรับรองไม่ได้ — ไม่ผ่าน {nb} เรื่อง (ดูการ์ดสถานะงาน)" if nb else f"ฉบับ R{rev} ยังรับรองไม่ได้ — ผลไม่ผ่าน")
+    ev = repo.fea_events(con, mid)
+    cur = _approval_of(mid, ev)
+    if cur and cur["rev"] == rev:
+        raise ValueError(f"ฉบับ R{rev} รับรองไว้แล้ว โดย {cur['by']} วันที่ {cur['date']} — ถ้าจะเปลี่ยน ให้ถอนการรับรองก่อน")
+    by = _typed(data.get("by"), "ชื่อผู้รับรอง", *APPROVE_NAME)
+    saved_at = (repo.fea_rev_get(con, mid, rev) or {}).get("saved_at")
+    day = _event_date(data.get("date"), saved_at)
+    note = " ".join(str(data.get("note") or "").split())[:500]
+    n_open = sum(1 for i in items if i.get("sev") == "open")
+    if state == "open" and len(note) < APPROVE_NOTE_MIN:
+        raise ValueError(f"ฉบับนี้ยังมีเรื่องค้าง {n_open} เรื่อง — ผู้รับรองต้องพิมพ์เหตุผลที่รับรองทั้งที่ยังค้าง ในช่องเหตุผล/หมายเหตุ")
+    repo.fea_event_add(con, mid, rev, "approve", by, day, note, state)
+    con.commit()
+    return fea_events(con, mid)
+
+
+def fea_withdraw(con, data: dict) -> dict:
+    """ถอนการรับรองที่มีผลอยู่ — เพิ่มแถวใหม่ (แถวรับรองเดิมยังอยู่ในประวัติ) ต้องพิมพ์ชื่อและเหตุผล"""
+    mid = _int((data or {}).get("id"), "เลขที่แบบ")
+    if not repo.fea_model_get(con, mid):
+        raise ValueError("ไม่พบแบบนี้ในทะเบียน")
+    cur = fea_approval(con, mid)
+    if not cur:
+        raise ValueError("แบบนี้ไม่มีการรับรองที่มีผลอยู่ จึงไม่มีอะไรให้ถอน")
+    by = _typed(data.get("by"), "ชื่อผู้ถอนการรับรอง", *APPROVE_NAME)
+    note = _typed(data.get("note"), "เหตุผลที่ถอนการรับรอง", APPROVE_NOTE_MIN, 500)
+    from datetime import date
+    repo.fea_event_add(con, mid, cur["rev"], "withdraw", by, date.today().isoformat(), note, None)
+    con.commit()
+    return fea_events(con, mid)
+
+
 def fea_models(con) -> list[dict]:
     out = []
+    evs = {}
+    for x in repo.fea_events(con):
+        evs.setdefault(x["model_id"], []).append(x)
     for r in repo.fea_models(con):
         sm = r["summary"] or {}
+        ap = _approval_of(r["id"], evs.get(r["id"]) or [])
         out.append({"id": r["id"], "name": r["name"], "kind": r["kind"], "status": r["status"],
                     "rev": r["rev"], "so_no": r["so_no"], "updated_at": r["updated_at"],
                     "customer": r["spec"].get("customer") or "", "cad_file": (r["spec"].get("cad") or {}).get("file") or "",
@@ -399,7 +513,9 @@ def fea_models(con) -> list[dict]:
                     "body_kg": (sm.get("mass") or {}).get("body_kg"),
                     "min_sf": (sm.get("min_sf") or {}).get("value"),
                     "worst": sm.get("worst"), "old_method": fea_old_method(sm),
-                    "program_version": sm.get("program_version")})
+                    "program_version": sm.get("program_version"),
+                    "ready": (sm.get("ready") or {}).get("state"),
+                    "approval": ap and {**ap, "current": ap["rev"] == r["rev"]}})
     return out
 
 
@@ -911,6 +1027,11 @@ def fea_measure_delete(con, meas_id: int) -> dict:
 
 
 def fea_model_delete(con, mid: int) -> dict:
+    ap = fea_approval(con, mid)
+    if ap:                                   # รุ่น 2.61: แบบที่รับรองแล้วลบทิ้งไม่ได้ — ถอนการรับรองก่อน (มีชื่อและเหตุผลในบันทึก)
+        nm = (repo.fea_model_get(con, mid) or {}).get("name") or ""
+        raise ValueError(f'แบบ "{nm}" มีฉบับที่รับรองแล้ว ({ap["report_no"]} โดย {ap["by"]} วันที่ {ap["date"]}) จึงลบไม่ได้ '
+                         "— ถ้าต้องลบจริง ให้ถอนการรับรองก่อน")
     ids = [r["id"] for r in repo.fea_measures(con, mid)]
     repo.fea_model_delete(con, mid)
     con.commit()

@@ -61,7 +61,7 @@ const FEA = (() => {
   async function loadModels() {
     st.models = (await get("/api/fea/models")).models;
     st.revList = (await get("/api/fea/revs")).revs;          // ทุกฉบับของทุกแบบ (ย่อ) สำหรับรายการเลือกเทียบ
-    st.revRows = {}; st.cmp = null; st.cmpSel = null;
+    st.revRows = {}; st.evRows = {}; st.cmp = null; st.cmpSel = null;
   }
   async function init() {
     let cur = null;
@@ -128,8 +128,10 @@ const FEA = (() => {
   }
   async function removeModel(id) {
     const m = st.models.find(x => x.id === id);
-    if (!m || !confirm(`ลบแบบ "${m.name}" ออกจากทะเบียน`)) return;
-    await del(`/api/fea/model?id=${id}`);
+    if (!m) return;
+    if (m.approval) { toast(`แบบ "${m.name}" มีฉบับที่รับรองแล้ว (R${m.approval.rev}) จึงลบไม่ได้ — ถ้าต้องลบจริง ให้เปิดแบบแล้วถอนการรับรองก่อน`, 8000); return; }
+    if (!confirm(`ลบแบบ "${m.name}" ออกจากทะเบียน`)) return;
+    try { await del(`/api/fea/model?id=${id}`); } catch (e) { toast(e.message, 8000); await loadModels(); renderDocs(); return; }
     if (st.id === id) { st.id = null; keep(); }
     await loadModels(); renderDocs();
     log(`ลบแบบ ${m.name}`, "w");
@@ -148,9 +150,20 @@ const FEA = (() => {
     if (!st.spec || st.busy) return false;
     const open = !!formBody();
     if (!(await takeForm())) return false;
+    if (save && !(await saveOverOk())) return false;
     const good = await run(save);
     if (good && open && formBody()) closeCmd();
     return good;
+  }
+  // รุ่น 2.61: แบบที่ฉบับล่าสุดรับรองแล้ว — การบันทึกครั้งใหม่ได้ฉบับใหม่ที่ยังไม่ได้รับรอง จึงถามก่อน
+  const apprOf = () => (st.id && ((st.res && st.res.id === st.id && st.res.approval) || ((st.models || []).find(m => m.id === st.id) || {}).approval)) || null;
+  async function saveOverOk() {
+    const ap = apprOf(), m = (st.models || []).find(x => x.id === st.id);
+    if (!ap || !m || ap.rev !== m.rev) return true;
+    const v = await ask({ title: `แบบนี้รับรองไว้ที่ฉบับ R${ap.rev}`,
+      text: `บันทึกครั้งนี้จะได้ฉบับใหม่ R${m.rev + 1} ที่ยังไม่ได้รับรอง · บันทึกการรับรองของ R${ap.rev} (โดย ${ap.by}) ยังอยู่ แต่เอกสารส่งฝ่ายผลิตของ R${ap.rev} จะขึ้นว่าไม่ใช่ฉบับล่าสุด จนกว่าจะรับรองฉบับใหม่`,
+      buttons: [["", "ยกเลิก"], ["go", `บันทึกเป็นฉบับใหม่ R${m.rev + 1}`, "primary"]] });
+    return v === "go";
   }
   // ผู้ช่วยทุกตัวต้องทำงานกับแบบที่วิเคราะห์แล้วและตรงกับค่าบนจอ
   async function fresh() {
@@ -2646,6 +2659,81 @@ const FEA = (() => {
     } else if (w) w.close();
   }
 
+  /* ---------------- รุ่น 2.61: เอกสารส่งฝ่ายผลิต · บันทึกผู้รับรองผูกกับฉบับ ----------------
+     เอกสารออกจากฉบับที่บันทึกไว้เท่านั้น (ไม่บันทึกให้เอง เพราะการบันทึก = ฉบับใหม่ที่ยังไม่ได้รับรอง)
+     สถานะ "รับรองแล้ว" มาจากบันทึกการรับรองเท่านั้น โปรแกรมไม่ได้ตัดสินเอง · ชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ */
+  async function packOpen() {
+    if (!st.spec || st.busy) return;
+    if (isSaved()) { window.open(`/api/fea/pack?id=${st.id}`, "_blank"); return; }
+    const m = st.id && (st.models || []).find(x => x.id === st.id);
+    if (!m) { toast("ยังไม่มีฉบับที่บันทึก — กด \"บันทึกผล\" ก่อน เอกสารส่งฝ่ายผลิตออกจากฉบับที่บันทึกไว้เท่านั้น", 7000); return; }
+    const v = await ask({ title: "ค่าบนจอยังไม่ได้บันทึก",
+      text: `เอกสารส่งฝ่ายผลิตออกจากฉบับที่บันทึกไว้เท่านั้น — ฉบับล่าสุดของแบบนี้คือ R${m.rev} ซึ่งอาจไม่ตรงกับค่าบนจอ`,
+      buttons: [["", "ยกเลิก"], ["go", `เปิดเอกสารของ R${m.rev}`, "primary"]] });
+    if (v === "go") window.open(`/api/fea/pack?id=${st.id}`, "_blank");
+  }
+  function formDlg({ title, body, ok, send }) {
+    return new Promise(res => {
+      const d = document.createElement("dialog");
+      d.className = "ask appr";
+      d.innerHTML = `<h3>${esc(title)}</h3>${body}<p class="appr-err" data-appr-err hidden></p>
+        <div class="ask-btns"><button class="btn ghost" data-appr-no>ยกเลิก</button><button class="btn" data-appr-ok>${esc(ok)}</button></div>`;
+      document.body.appendChild(d);
+      const done = v => { d.close(); d.remove(); res(v); };
+      const err = $("[data-appr-err]", d), okb = $("[data-appr-ok]", d);
+      $("[data-appr-no]", d).onclick = () => done(null);
+      okb.onclick = async () => {
+        okb.disabled = true;
+        try { done(await send(d)); }
+        catch (x) { err.textContent = x.message; err.hidden = false; okb.disabled = false; }
+      };
+      d.addEventListener("cancel", e => { e.preventDefault(); done(null); });
+      d.showModal();
+    });
+  }
+  const today = () => { const d = new Date(), p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const APPR_NOTE = "ชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ — หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ · บันทึกนี้แก้หรือลบไม่ได้ ถ้าจะเปลี่ยนต้องถอนการรับรอง ซึ่งเพิ่มเป็นแถวใหม่ในประวัติ";
+  async function apprDone(out, text) {
+    if (st.res) st.res.approval = out.approval;
+    await loadModels(); renderDocs();
+    log(text, "o"); toast(text, 5000);
+  }
+  async function approveOpen() {
+    const r = st.res;
+    if (!r || !isSaved()) { toast("บันทึกผลก่อน แล้วจึงบันทึกการรับรองของฉบับนั้น", 5000); return; }
+    const rd = readyNow(r), no = rd ? rd.items.filter(i => i.sev === "open").length : 0, t = today();
+    const out = await formDlg({ title: `บันทึกการรับรอง — ${r.report_no}`, ok: "บันทึกการรับรอง",
+      body: `<p>ผู้รับรองคือผู้ที่ตรวจรายงานฉบับนี้แล้วและรับผิดชอบการใช้ผล · โปรแกรมบันทึกเฉพาะว่าใครรับรองฉบับไหน เมื่อไร</p>
+        <label class="appr-f">ชื่อผู้รับรอง<input data-appr-by maxlength="80" autocomplete="off"></label>
+        <label class="appr-f">วันที่รับรอง<input type="date" data-appr-date value="${t}" max="${t}"></label>
+        <label class="appr-f">${no ? `เหตุผลที่รับรองทั้งที่ยังมีเรื่องค้าง ${no} เรื่อง (ต้องกรอก)` : "หมายเหตุ (ถ้ามี)"}<textarea data-appr-note rows="3" maxlength="500"></textarea></label>
+        <p class="note">${APPR_NOTE}</p>`,
+      send: d => {
+        const by = $("[data-appr-by]", d).value.trim(), date = $("[data-appr-date]", d).value, note = $("[data-appr-note]", d).value.trim();
+        if (by.length < 2) throw new Error("กรอกชื่อผู้รับรอง");
+        if (!date) throw new Error("เลือกวันที่รับรอง");
+        if (date > t) throw new Error("วันที่รับรองเป็นวันในอนาคต");
+        if (no && note.length < 5) throw new Error(`ฉบับนี้ยังมีเรื่องค้าง ${no} เรื่อง — พิมพ์เหตุผลที่รับรองทั้งที่ยังค้าง`);
+        return post("/api/fea/approve", { id: st.id, rev: r.rev, by, date, note });
+      } });
+    if (out) await apprDone(out, `บันทึกการรับรอง ${r.report_no} แล้ว — โดย ${out.approval ? out.approval.by : ""}`);
+  }
+  async function withdrawOpen() {
+    const ap = apprOf();
+    if (!ap) { toast("แบบนี้ไม่มีการรับรองที่มีผลอยู่", 4000); return; }
+    const out = await formDlg({ title: `ถอนการรับรอง — ${ap.report_no}`, ok: "ถอนการรับรอง",
+      body: `<p>การรับรองที่มีผลอยู่: ฉบับ R${ap.rev} โดย ${esc(ap.by)} วันที่ ${esc(ap.date)} · การถอนเพิ่มเป็นแถวใหม่ในประวัติ แถวรับรองเดิมยังอยู่</p>
+        <label class="appr-f">ชื่อผู้ถอนการรับรอง<input data-appr-by maxlength="80" autocomplete="off"></label>
+        <label class="appr-f">เหตุผลที่ถอน (ต้องกรอก)<textarea data-appr-note rows="3" maxlength="500"></textarea></label>`,
+      send: d => {
+        const by = $("[data-appr-by]", d).value.trim(), note = $("[data-appr-note]", d).value.trim();
+        if (by.length < 2) throw new Error("กรอกชื่อผู้ถอนการรับรอง");
+        if (note.length < 5) throw new Error("พิมพ์เหตุผลที่ถอนการรับรอง");
+        return post("/api/fea/withdraw", { id: st.id, by, note });
+      } });
+    if (out) await apprDone(out, `ถอนการรับรอง ${ap.report_no} แล้ว`);
+  }
+
   /* ------------------------------ Ribbon ------------------------------ */
   const mode = m => () => { setMode(m); if (activeDoc === "fea") renderDocs(); else openDoc("fea"); };
   function setMode(m) {
@@ -2679,6 +2767,7 @@ const FEA = (() => {
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "รูปทรงอย่างเดียว", run: mode("none"), on: () => st.view.mode === "none" }] },
       { name: "เอกสาร", btns: [
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
+        { label: "เอกสารส่งผลิต", icon: "sheet", ic: "green", tip: "ชุดเอกสารส่งฝ่ายผลิตของฉบับที่บันทึกไว้: ใบสรุปผลการคำนวณ (บอกว่ารับรองแล้วหรือยัง และเหตุที่ยังใช้ผลิตไม่ได้) + รายการเหล็กโครงหลัก — ไม่ใช่ใบเบิกเหล็ก และไม่ได้ตรวจรอยเชื่อม", run: packOpen },
         { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
         { label: "ส่งออกงาน", icon: "export", ic: "green", tip: "ส่งออกแบบบนจอเป็นไฟล์เดียว (.rrsjob.json) เพื่อส่งให้เครื่องอื่นเปิดต่อ — มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย", run: jobExport },
         { label: "นำเข้างาน", icon: "import", ic: "steel", tip: "เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — โปรแกรมตรวจค่าแล้วเปิดในฟอร์ม ยังไม่บันทึกจนกว่าจะกด บันทึกผล", run: jobImportPick },
@@ -4571,6 +4660,20 @@ const FEA = (() => {
         : o.act === "editat" ? `<button class="btn" data-fea-fix="${esc(o.p[0] || "")}">แก้ค่า: ${esc(o.text.split(" — ")[0].slice(0, 46))} ▶</button>`
         : big(RDY_BTN[o.act] || RDY_BTN.edit);
     } else prim = big(["report", "พิมพ์รายงานให้วิศวกรรับรอง"]);
+    // รุ่น 2.61: "รับรองแล้ว" ขึ้นเมื่อฉบับบนจอ = ฉบับที่มีบันทึกการรับรอง และค่าบนจอตรงกับที่บันทึกไว้เท่านั้น
+    const ap = (r.id && r.id === st.id && r.approval) || null, savedNow = isSaved();
+    const mine = !!(ap && savedNow && ap.rev === r.rev);
+    const canAppr = savedNow && !mine && !r.example && (rd.state === "pass" || rd.state === "open");
+    let apLine = "";
+    if (mine) {
+      apLine = `<div class="rdy-appr" data-rdy-appr="current">ผลคำนวณ: ${head}${ap.note ? ` · หมายเหตุของผู้รับรอง: ${esc(ap.note)}` : ""}<br><small>ชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ — หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ · แก้ค่าแล้วบันทึก = ฉบับใหม่ที่ยังไม่ได้รับรอง</small></div>`;
+      prim = big(["pack", "เอกสารส่งฝ่ายผลิต"]);
+      alt = `<span class="rdy-alt"><button class="btn sm ghost" data-fea="report" ${dis}>รายงานคำนวณ</button> <button class="btn sm ghost" data-fea="unappr" ${dis}>ถอนการรับรอง</button></span>`;
+    } else {
+      if (ap) apLine = `<div class="rdy-appr other" data-rdy-appr="other">ฉบับที่รับรองคือ R${ap.rev} (โดย ${esc(ap.by)} วันที่ ${esc(ap.date)}) — ${savedNow ? `ฉบับบนจอ (R${r.rev})` : "ค่าบนจอ (ยังไม่ได้บันทึก)"} ยังไม่ได้รับรอง
+        <button class="btn sm ghost" data-fea="unappr" ${dis}>ถอนการรับรอง R${ap.rev}</button></div>`;
+      if (canAppr) alt += `<button class="btn sm" data-fea="appr" ${dis} title="บันทึกว่าใครรับรองฉบับนี้ เมื่อไร — ชื่อที่พิมพ์ ไม่ใช่ลายมือชื่อ">บันทึกการรับรองฉบับนี้</button>`;
+    }
     const pend = r.pending || [];
     const btns = i => {
       let h = "";
@@ -4590,10 +4693,10 @@ const FEA = (() => {
     const nn = cnt("note"), nd = cnt("nodata");
     const sum = [nd ? `ค่าตัวอย่าง ${nd} เรื่อง` : "", nb ? `ขวาง ${nb} เรื่อง` : "", no ? `ค้าง ${no} เรื่อง` : "", nn ? `หมายเหตุ ${nn} ข้อ` : ""].filter(Boolean).join(" · ");
     const first = rd.items.find(i => i.sev === "block") || rd.items.find(i => i.sev === "nodata") || rd.items.find(i => i.sev === "open");
-    return `<div class="rdy ${rd.state}" data-rdy="${rd.state}">
-      <div class="rdy-head"><span class="rdy-mark">${{ nodata: "i", fail: "✕", open: "!", pass: "✓" }[rd.state]}</span>
-        <div><b data-rdy-head>${head}</b><small>${KIND[r.kind]}${st.spec.so_no ? ` · SO ${esc(st.spec.so_no)}` : ""} · สถานะงาน: <span data-rdy-stage-now>${rd.stage ? STAGE[rd.stage] : "ยังไม่ได้ระบุ"}</span>${rd.stage ? ` <a href="#" data-rdy-stage="">เปลี่ยน</a>` : ""}</small></div></div>
-      <div class="rdy-act" data-rdy-act>${prim}${alt}</div>
+    return `<div class="rdy ${rd.state}${mine ? " approved" : ""}" data-rdy="${rd.state}">
+      <div class="rdy-head"><span class="rdy-mark">${mine ? "✓" : { nodata: "i", fail: "✕", open: "!", pass: "✓" }[rd.state]}</span>
+        <div><b data-rdy-head>${mine ? `รับรองแล้ว · ฉบับ R${ap.rev} · โดย ${esc(ap.by)} · วันที่ ${esc(ap.date)}` : head}</b><small>${KIND[r.kind]}${st.spec.so_no ? ` · SO ${esc(st.spec.so_no)}` : ""} · สถานะงาน: <span data-rdy-stage-now>${rd.stage ? STAGE[rd.stage] : "ยังไม่ได้ระบุ"}</span>${rd.stage ? ` <a href="#" data-rdy-stage="">เปลี่ยน</a>` : ""}</small></div></div>
+      <div class="rdy-act" data-rdy-act>${prim}${alt}</div>${apLine}
       <details class="rdy-more" data-rdy-more${st.rdyOpen ? " open" : ""}><summary><b>${sum || "รายละเอียด"}</b>${first ? ` <span class="rdy-first">— ${esc(first.text.split(" — ")[0])}</span>` : ""} <span class="rdy-tog"></span></summary>
       ${li ? `<ul class="rdy-list">${li}</ul>` : ""}
       <div class="rdy-foot"><span data-rdy-basis>${esc(rd.basis || "")}</span>
@@ -4970,13 +5073,22 @@ const FEA = (() => {
   const dt = t => esc(String(t || "").slice(0, 16).replace("T", " "));
   // ผลที่บันทึกด้วยโปรแกรมรุ่นก่อน 2.12: ตัวเลขในทะเบียน/ประวัติ/การเทียบเป็นวิธีคิดเดิม (รายงานพิมพ์แถบเดียวกัน)
   const OLDTAG = `<span class="tag warn" title="ผลที่บันทึกนี้คำนวณด้วยโปรแกรมรุ่นก่อน 2.12 ซึ่งวิธีคิดเปลี่ยนแล้ว — SF และผลอาจต่างจากที่คำนวณใหม่ เปิดแบบ กดวิเคราะห์ใหม่ และบันทึก ก่อนใช้อ้างอิง">คำนวณด้วยรุ่นก่อน 2.12 — วิเคราะห์ใหม่</span>`;
+  function eventsHtml(m) {
+    const ev = (st.evRows || {})[m.id] || [];
+    if (!ev.length) return `<p class="note" data-appr-log="0">ยังไม่มีบันทึกการรับรองของแบบนี้ — เปิดแบบ แล้วกด "บันทึกการรับรองฉบับนี้" บนการ์ดสถานะงาน</p>`;
+    return `<h4 class="appr-h">บันทึกการรับรอง</h4><table class="fea-tbl" data-appr-log="${ev.length}"><thead><tr><th>วันที่</th><th>รายการ</th><th>ฉบับ</th><th>ชื่อที่พิมพ์</th><th>เหตุผล / หมายเหตุ</th><th>บันทึกเมื่อ</th></tr></thead><tbody>
+      ${ev.map(x => `<tr><td>${esc(x.date)}</td><td>${x.type === "approve" ? `<span class="tag appr">${esc(x.type_label)}</span>` : `<span class="tag warn">${esc(x.type_label)}</span>`}</td>
+        <td>${esc(x.report_no)}</td><td>${esc(x.by)}</td><td>${esc(x.note || "—")}${x.type === "approve" && x.state === "open" ? " <small>(รับรองทั้งที่ยังมีเรื่องค้าง)</small>" : ""}</td><td>${dt(x.at)}</td></tr>`).join("")}</tbody></table>
+      <p class="note">บันทึกนี้เพิ่มได้อย่างเดียว แก้หรือลบไม่ได้ · ชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ — หลักฐานจริงคือเอกสารที่ลงลายมือชื่อ</p>`;
+  }
   function revsHtml(m) {
     const rows = st.revRows[m.id];
     if (!rows) return `<p class="note">กำลังโหลดประวัติ…</p>`;
-    return `<table class="fea-tbl"><thead><tr><th>เลขรายงาน</th><th>บันทึกเมื่อ</th><th>ผล</th><th class="num">SF ต่ำสุด</th><th class="num">โครง (กก.)</th><th class="num">บรรทุก (กก.)</th><th></th></tr></thead><tbody>
-      ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}${v.old_method ? ` ${OLDTAG}` : ""}</td>
+    return eventsHtml(m) + `<table class="fea-tbl"><thead><tr><th>เลขรายงาน</th><th>บันทึกเมื่อ</th><th>ผล</th><th class="num">SF ต่ำสุด</th><th class="num">โครง (กก.)</th><th class="num">บรรทุก (กก.)</th><th></th></tr></thead><tbody>
+      ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}${m.approval && m.approval.rev === v.rev ? ` <span class="tag appr">รับรองแล้ว</span>` : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}${v.old_method ? ` ${OLDTAG}` : ""}</td>
         <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
+          <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}&rev=${v.rev}" target="_blank">เอกสารผลิต</a>
           ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
             <button class="btn sm ghost" data-fea-cmp="${m.id}:${v.rev}|${m.id}:${m.rev}">เทียบกับฉบับล่าสุด</button>` : ""}</td></tr>`).join("")}</tbody></table>
       <p class="note">ทุกครั้งที่กด "บันทึกผล" โปรแกรมเก็บเป็นฉบับใหม่ ฉบับเก่าไม่ถูกเขียนทับ · เปิดฉบับเก่าแล้วบันทึก = ฉบับใหม่ที่ใช้ค่าของฉบับเก่า${rows.length < m.rev ? ` · ฉบับที่บันทึกด้วยโปรแกรมก่อนรุ่น 2.10 เก็บไว้เฉพาะฉบับสุดท้าย` : ""}</p>`;
@@ -5018,12 +5130,17 @@ const FEA = (() => {
     renderDocs(); showView(".cmp");
   }
 
+  // ป้ายรับรองในทะเบียน: มาจากบันทึกการรับรองเท่านั้น และบอกเสมอว่าเป็นฉบับไหน
+  const apprTag = m => !m.approval ? ""
+    : m.approval.current ? ` <span class="tag appr" data-appr-tag="current" title="โดย ${esc(m.approval.by)} วันที่ ${esc(m.approval.date)} — ชื่อที่พิมพ์ ไม่ใช่ลายมือชื่อ">รับรองแล้ว R${m.approval.rev}</span>`
+    : ` <span class="tag warn" data-appr-tag="old" title="รับรองไว้ที่ R${m.approval.rev} โดย ${esc(m.approval.by)} — หลังจากนั้นมีการบันทึกฉบับใหม่">รับรองที่ R${m.approval.rev} · ฉบับล่าสุด R${m.rev} ยังไม่ได้รับรอง</span>`;
   function docModels() {
     const rows = st.models.map(m => `<tr><td><b>${esc(m.name)}</b>${m.customer ? `<br><small>ลูกค้า ${esc(m.customer)}</small>` : ""}</td><td>${KIND[m.kind] || m.kind}</td>
       <td class="num">${n0(m.payload_kg)}</td><td class="num">${n0(m.body_kg)}</td><td class="num">${m.min_sf ? f(m.min_sf, 2) : "—"}</td>
-      <td>${tag(m.status)}${m.old_method ? ` ${OLDTAG}` : ""}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
+      <td>${tag(m.status)}${apprTag(m)}${m.old_method ? ` ${OLDTAG}` : ""}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
       <td><button class="btn sm" data-fea-open="${m.id}">เปิด</button>
         <a class="btn sm ghost" href="/api/fea/report?id=${m.id}" target="_blank">รายงาน</a>
+        <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}" target="_blank" data-fea-pack="${m.id}" title="ชุดเอกสารส่งฝ่ายผลิตของฉบับล่าสุด: ใบสรุปผล (รับรองแล้วหรือยัง) + รายการเหล็กโครงหลัก">เอกสารผลิต</a>
         <button class="btn sm ghost ${st.revOpen === m.id ? "on" : ""}" data-fea-revs="${m.id}" title="ฉบับที่เคยบันทึกทั้งหมดของแบบนี้: เปิดดู พิมพ์รายงาน หรือเทียบกับฉบับล่าสุด">ประวัติ (${m.rev})</button>
         <button class="btn sm ghost" data-fea-copy="${m.id}" title="เปิดค่าของแบบนี้เป็นแบบใหม่ ไม่แตะแบบเดิม">ทำสำเนา</button>
         <button class="btn sm ghost" data-fea-job="${m.id}" title="ส่งออกแบบนี้เป็นไฟล์งานไฟล์เดียว (.rrsjob.json) ส่งให้เครื่องอื่นเปิดต่อได้">ส่งออก</button>
@@ -5038,7 +5155,7 @@ const FEA = (() => {
   }
 
   function wire(pg) {
-    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), advs: () => adviseStrength("fix"), advsb: () => adviseStrength("info"), retro: () => advise("retrofit"),
+    const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, pack: packOpen, appr: approveOpen, unappr: withdrawOpen, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), advs: () => adviseStrength("fix"), advsb: () => adviseStrength("info"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
                    stockclose: () => { st.stockEdit = false; renderDocs(); },
                    meas: measOpen, measnew: () => { st.meas.edit = measBlank(); st.meas.cal = null; renderDocs(); showView(".meas-form"); },
@@ -5087,7 +5204,10 @@ const FEA = (() => {
       const id = +b.dataset.feaRevs;
       st.revOpen = st.revOpen === id ? 0 : id;
       renderDocs();
-      if (st.revOpen && !st.revRows[id]) { try { st.revRows[id] = (await get(`/api/fea/revs?id=${id}`)).revs; } catch (e) { toast(e.message, 6000); } renderDocs(); }
+      if (st.revOpen && !st.revRows[id]) {
+        try { st.evRows[id] = (await get(`/api/fea/events?id=${id}`)).events; st.revRows[id] = (await get(`/api/fea/revs?id=${id}`)).revs; } catch (e) { toast(e.message, 6000); }
+        renderDocs();
+      }
     });
     $$("[data-fea-openrev]", pg).forEach(b => b.onclick = () => { const [id, rev] = b.dataset.feaOpenrev.split(":").map(Number); openModel(id, rev); });
     $$("[data-fea-copy]", pg).forEach(b => b.onclick = () => copyModel(+b.dataset.feaCopy));
