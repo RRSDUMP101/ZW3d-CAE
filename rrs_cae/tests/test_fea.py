@@ -4203,6 +4203,70 @@ from rrs_cae import fea_docs as _fd57
 ok("คลังชุดยก/กระบอก: ตารางเทียบฉบับมีชื่อไทยของช่องใหม่ (ไม่โชว์ชื่อช่องภาษาโปรแกรม)",
    "ชื่อ/รุ่นของกระบอก" in _fd57.label("lift.cyl_name") and "แขนล่าง" in _fd57.label("lift.kit.low") and "ชุดยกจากคลัง" in _fd57.label("lift.kit.name"))
 
+# ---- รุ่น 2.58: ตัวช่วยจากมุมยกที่ต้องการ (โจทย์กลับด้านของการวิเคราะห์ระยะชัก) — ข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน
+print("\n[2.58] ตัวช่วยจากมุมยกที่ต้องการ")
+_fa = {"type": "scissor", "hinge_x": 2300, "cyl_x": 1400, "cyl_min": 600, "cyl_max": 800, "tilt_want": 50,
+       "mech": {"top_d": 40, "hinge_d": 150, "base_x": 1580, "base_d": 160, "knee_x": 800, "knee_d": 150, "rod_x": 980, "rod_d": 42}}
+ok("ตัวช่วยมุมยก: ไม่ได้กรอกมุมยกที่ต้องการ · ไม่ใช่ชุดยกแบบกรรไกร · สลักยังกรอกไม่ครบ = ไม่มีตัวช่วย",
+   body.hoist_fit({k_: v_ for k_, v_ in _fa.items() if k_ != "tilt_want"}) is None and body.hoist_fit({**_fa, "type": "cyl"}) is None
+   and body.hoist_fit({**_fa, "mech": {"top_d": 40}}) is None)
+_f0 = body.hoist_fit(_fa)
+_ft = body.hoist_travel({**_fa, "cyl_max": _f0["cyl"]["max"]})
+ok("ตัวช่วยมุมยก: ทางเลือกคงตำแหน่งติดตั้ง — กระบอกที่ยืดสุดเท่าที่บอก สุดระยะชักที่มุมที่ต้องการพอดี และบอกว่ากระบอกที่กรอกสั้นไปเท่าไร",
+   _f0["reach"] and not _f0["ok"] and _ft["by"] == "stroke" and abs(_ft["tilt"] - 50) < 0.1 and _f0["cyl"]["max"] > 800
+   and abs(_f0["cyl"]["diff"] - (800 - _f0["cyl"]["max"])) < 1e-6 and abs(_f0["cyl"]["stroke"] - (_f0["cyl"]["max"] - 600)) < 1e-6
+   and "สั้นไป" in _f0["lines"][0]["t"] and "act" not in _f0["lines"][0], f'{_f0["cyl"]["max"]:.2f} {_ft["tilt"]:.3f}')
+_fm = _f0["move"]
+_fs = body.hoist_shift(_fa, _fm["d"])
+_fst = body.hoist_travel(_fs)
+ok("ตัวช่วยมุมยก: ทางเลือกคงกระบอก — กระบอกสั้นไป ต้องเลื่อนชุดยกทั้งชุดเข้าหาบานพับ และเลื่อนตามนั้นแล้วกระบอกสุดระยะชักที่มุมที่ต้องการ",
+   _fm["found"] and 0 < _fm["d"] < _fm["d_hi"] and _fst["by"] == "stroke" and abs(_fst["tilt"] - 50) < 0.3 and abs(_fm["tilt"] - _fst["tilt"]) < 1e-6
+   and _fm["thrust"] > 1.0, f'd={_fm["d"]} tilt={_fst["tilt"]:.3f}')
+ok("ตัวช่วยมุมยก: การเลื่อนชุดยก = สลักหูยก จุดหมุนล่าง หัวเข่า ปลายก้าน เลื่อนเท่ากัน บานพับและระดับของสลักอยู่ที่เดิม",
+   _fs["hinge_x"] == 2300 and abs(_fs["cyl_x"] - 1400 - _fm["d"]) < 1e-9
+   and all(abs(_fs["mech"][k_] - _fa["mech"][k_] - _fm["d"]) < 1e-9 for k_ in ("base_x", "knee_x", "rod_x"))
+   and all(_fs["mech"][k_] == _fa["mech"][k_] for k_ in ("top_d", "hinge_d", "base_d", "knee_d", "rod_d")) and _fa["cyl_x"] == 1400)
+_fl = _f0["lines"][-1]
+ok("ตัวช่วยมุมยก: ทางเลือกเลื่อนชุดยกมีค่าให้ปุ่มเติมลงฟอร์ม (ชื่อช่องของฟอร์ม) ตรงกับตำแหน่งที่เลื่อนแล้ว",
+   [x_["k"] for x_ in _f0["lines"]] == ["cyl", "move"] and _fl["btn"] and set(_fl["act"]) == {"lift.cyl_x", "lift.mech.base_x", "lift.mech.knee_x", "lift.mech.rod_x"}
+   and abs(_fl["act"]["lift.cyl_x"] - _fs["cyl_x"]) < 1e-9 and abs(_fl["act"]["lift.mech.knee_x"] - _fs["mech"]["knee_x"]) < 1e-9
+   and "เข้าหาบานพับ" in _fl["t"], str(_fl["act"]))
+_f1 = body.hoist_fit(_fs)
+ok("ตัวช่วยมุมยก: ตำแหน่งและกระบอกที่ได้มุมยกตรงกับที่ต้องการแล้ว = บอกว่าตรงแล้ว ไม่เสนอทางเลือก (ไม่ชวนขยับทีละมิลลิเมตร)",
+   _f1["ok"] and [x_["k"] for x_ in _f1["lines"]] == ["ok"] and "ตรงกับที่ต้องการแล้ว" in _f1["lines"][0]["t"] and "act" not in _f1["lines"][0])
+_fb = {**_fa, "cyl_max": 900}
+_f2 = body.hoist_fit(_fb)
+_f2t = body.hoist_travel(body.hoist_shift(_fb, _f2["move"]["d"]))
+ok("ตัวช่วยมุมยก: กระบอกยาวเกิน → บอกว่ายาวเกินเท่าไร · เสนอตัวหยุดมุมยก (มีปุ่มเติม) · หรือเลื่อนชุดยกไปทางหน้า แล้วได้มุมที่ต้องการ",
+   [x_["k"] for x_ in _f2["lines"]] == ["cyl", "stop", "move"] and "ยาวเกิน" in _f2["lines"][0]["t"] and _f2["lines"][1]["act"] == {"lift.tilt_stop": 50.0}
+   and _f2["stop"]["else_by"] == "stroke" and _f2["stop"]["else_deg"] > 60 and _f2["move"]["d"] < 0 and "ออกห่างบานพับ" in _f2["lines"][2]["t"]
+   and _f2t["by"] == "stroke" and abs(_f2t["tilt"] - 50) < 0.3 and _f2["move"]["thrust"] < 1.0, f'd={_f2["move"]["d"]} tilt={_f2t["tilt"]:.3f}')
+_f3, _f4 = body.hoist_fit({**_fb, "tilt_stop": 50}), body.hoist_fit({**_fb, "tilt_stop": 40})
+ok("ตัวช่วยมุมยก: มีตัวหยุดที่มุมที่ต้องการแล้ว = บอกว่าตรงแล้ว (ไม่เสนอตัวหยุดซ้ำ) · ตัวหยุดต่ำกว่ามุมที่ต้องการ = บอกให้ย้ายตัวหยุด",
+   _f3["ok"] and [x_["k"] for x_ in _f3["lines"]] == ["ok", "cyl", "move"] and not _f4["ok"] and _f4["lines"][0]["k"] == "stoplow"
+   and _f4["lines"][0]["act"] == {"lift.tilt_stop": 50.0})
+_f5 = body.hoist_fit({**_fa, "tilt_want": 88})
+ok("ตัวช่วยมุมยก: มุมที่ต้องการเกินช่วงที่โปรแกรมไล่มุม = บอกตรง ๆ ว่าช่วยไม่ได้ ไม่เสนอทางเลือกที่ไม่ได้คิดจริง",
+   not _f5["reach"] and [x_["k"] for x_ in _f5["lines"]] == ["reach"] and "act" not in _f5["lines"][0] and _f5["cyl"] is None and _f5["move"] is None)
+_f6 = body.hoist_fit({**_ul, "cyl_min": 600, "cyl_max": 1013, "tilt_want": 50})
+_f7 = body.hoist_fit({**_fa, "cyl_max": 640, "tilt_want": 70})
+ok("ตัวช่วยมุมยก: เลื่อนจนสุดพื้นแล้วยังไม่ได้มุม = บอกว่าขาดด้านไหน (กระบอกยาวเกิน/ระยะชักสั้นเกิน) ไม่มีปุ่มเติมตำแหน่ง",
+   _f6["move"]["found"] is False and _f6["move"]["why"] == "over" and "act" not in _f6["lines"][-1] and "สั้นลง" in _f6["lines"][-1]["t"]
+   and _f7["move"]["found"] is False and _f7["move"]["why"] == "under" and _f7["move"]["best"]["tilt"] < 70 and "act" not in _f7["lines"][-1]
+   and "ระยะชักยาวขึ้น" in _f7["lines"][-1]["t"], f'{_f6["move"].get("why")} {_f7["move"].get("why")}')
+_f8 = body.hoist_fit({k_: v_ for k_, v_ in _fa.items() if k_ not in ("cyl_min", "cyl_max")})
+ok("ตัวช่วยมุมยก: ยังไม่ได้กรอกความยาวกระบอก = บอกความยาวกระบอกที่ต้องใช้ได้ แต่ไม่เสนอเลื่อนชุดยก (ไม่มีกระบอกให้คง)",
+   [x_["k"] for x_ in _f8["lines"]] == ["cyl", "stop"] and _f8["move"] is None and _f8["cyl"]["have"] is None and abs(_f8["cyl"]["max"] - _f0["cyl"]["max"]) < 1e-6)
+_fhs, _fhn = body.hoist_stroke(_fa), body.hoist_stroke({k_: v_ for k_, v_ in _fa.items() if k_ != "tilt_want"})
+ok("ตัวช่วยมุมยก: ผลอยู่ในการวิเคราะห์ระยะชัก (ส่งเป็น JSON ได้) เฉพาะเมื่อกรอกมุมยกที่ต้องการ และคิดซ้ำค่าเดิมใช้ผลที่เก็บไว้",
+   _fhs["fit"]["want"] == 50 and "fit" not in _fhn and len(_json.dumps(_fhs["fit"], allow_nan=False)) > 100 and body.hoist_fit(dict(_fa)) is _f0)
+_fr, _fr1 = _rep._hoist_stroke_html(_fhs), _rep._hoist_stroke_html(body.hoist_stroke(_fs))
+ok("ตัวช่วยมุมยก: รายงานคำนวณมีทางเลือกทุกข้อ พร้อมบอกว่ายังไม่ได้ตรวจการชน ที่ยึด และกำลังที่ตำแหน่งใหม่ (ตรงแล้ว = ไม่มีคำเตือนนั้น)",
+   _fr.count("ตัวช่วยมุมยกที่ต้องการ 50°") == 2 and "ยังไม่ได้ตรวจการชน" in _fr and _fr1.count("ตัวช่วยมุมยกที่ต้องการ 50°") == 1
+   and "ยังไม่ได้ตรวจการชน" not in _fr1)
+ok("ตัวช่วยมุมยก: ข้อความของทางเลือกไม่ตัดสินผ่าน/ไม่ผ่าน และไม่อ้างว่าตำแหน่งใหม่ใช้ได้",
+   not any(w_ in x_["t"] for x_ in _f0["lines"] + _f2["lines"] + _f6["lines"] for w_ in ("ผ่าน", "อนุมัติ", "พร้อมผลิต", "ปลอดภัย", "<b>")))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

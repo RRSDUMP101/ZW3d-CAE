@@ -622,6 +622,9 @@ def hoist_stroke(lift: dict) -> dict | None:
         elif w["why"] == "stop":
             out["warn_k"].append("want")
             out["warn"].append(f"ต้องการมุมยก {want:g}° แต่ตัวหยุดมุมยกที่กรอกไว้หยุดที่ {ht['stop']:g}°")
+    ft = hoist_fit(lift)                                  # รุ่น 2.58: ทางเลือกให้ได้มุมยกที่ต้องการพอดี (ข้อมูลช่วยตัดสินใจ)
+    if ft:
+        out["fit"] = ft
     if lift.get("cyl_name"):                              # รุ่น 2.57: ชื่อกระบอก/ชุดยกจากคลัง (แสดงผลเท่านั้น)
         out["cyl_name"] = str(lift["cyl_name"])
     if isinstance(lift.get("kit"), dict) and lift["kit"].get("name"):
@@ -716,6 +719,192 @@ HOIST_PART_DEF = {"pin_d": 40.0, "pin_mat": "SS400", "plate_t": 10.0, "plate_n":
 HOIST_BUCKLE_SF = 3.0   # แขนล่างรับแรงอัด: แรงอัดต้องไม่เกินแรงโก่งออยเลอร์ (ปลายหมุนสองข้าง) หารค่านี้ — เกณฑ์ของโปรแกรมเอง
 HOIST_CLASH_PEN = 5.0   # มม.: ภาพด้านข้างของชิ้นส่วนทับกันลึกเกินเท่านี้ = แจ้งว่าชน (รูปชิ้นส่วนเป็นรูปทั่วไป จึงเผื่อไว้)
 HOIST_CLASH_NEAR = 10.0  # มม.: ห่างกันไม่ถึงเท่านี้ = แจ้งว่าชิด (ข้อมูล)
+
+
+# ---------------------------------------------------------------- รุ่น 2.58: ตัวช่วยจากมุมยกที่ต้องการ
+# โจทย์กลับด้านของการวิเคราะห์ระยะชัก: ผู้ใช้บอกมุมยกที่ต้องการ (lift.tilt_want) โปรแกรมบอกทางเลือกที่ทำให้ได้มุมนั้นพอดี
+#   (ก) คงตำแหน่งติดตั้ง — กระบอกต้องยืดสุดเท่าไร  (ข) คงตำแหน่งและกระบอก — ต้องมีตัวหยุดมุมยก
+#   (ค) คงกระบอก — เลื่อนชุดยกทั้งชุดไปข้างหน้า/ข้างหลังเท่าไร กระบอกจึงสุดระยะชักที่มุมนั้นพอดี
+# เป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน · ไม่ได้ตรวจว่าตำแหน่งใหม่ชนคานขวางหรือมีที่ยึดบนเฟรมล่างหรือไม่
+HOIST_MOVE_STEP = 20.0      # มม.: ขั้นของการไล่หาตำแหน่งชุดยก
+HOIST_MOVE_GAP = 150.0      # มม.: สลักตัวท้ายสุดของชุดยกต้องอยู่หน้าบานพับอย่างน้อยเท่านี้
+HOIST_FIT_OK = 0.3          # องศา: มุมยกสุดห่างจากมุมที่ต้องการไม่เกินเท่านี้ = ตรงแล้ว ไม่ต้องเสนอทางเลือก
+_HOIST_FIT_CACHE: dict = {}
+
+
+def hoist_shift(lift: dict, d: float) -> dict:
+    """ค่าชุดยกเมื่อเลื่อนชุดยกทั้งชุดตามยาว d มม. (บวก = ไปทางท้าย) — บานพับอยู่ที่เดิม ระดับของสลักทุกจุดเท่าเดิม"""
+    mc = lift["mech"]
+    return {**lift, "cyl_x": float(lift["cyl_x"]) + d,
+            "mech": {**mc, **{k: float(mc[k]) + d for k in ("base_x", "knee_x", "rod_x")}}}
+
+
+def hoist_fit(lift: dict) -> dict | None:
+    """ตัวช่วยจากมุมยกที่ต้องการ (รุ่น 2.58) — คืน None ถ้าไม่ได้กรอกมุมยกที่ต้องการ หรือไม่ใช่ชุดยกแบบกรรไกรที่กรอกสลักครบ
+
+    cyl  = คงตำแหน่งติดตั้ง: ความยาวยืดสุด/ระยะชักที่กระบอกต้องมีเพื่อสุดระยะชักที่มุมที่ต้องการพอดี
+    stop = คงตำแหน่งและกระบอกที่กรอก: ต้องมีตัวหยุดมุมยก (กระบอกที่กรอกยกเลยมุมที่ต้องการ หรือยังไม่ได้กรอกความยาวกระบอก)
+    move = คงกระบอกที่กรอก: ระยะเลื่อนชุดยกทั้งชุดที่ทำให้กระบอกสุดระยะชักที่มุมที่ต้องการพอดี (ต้องกรอกความยาวยืดสุด)
+    """
+    import json
+    if lift.get("tilt_want") in (None, ""):
+        return None
+    key = json.dumps({k: lift.get(k) for k in ("type", "hinge_x", "cyl_x", "mech", "parts", "cyl_min", "cyl_max", "tilt_want", "tilt_stop")},
+                     sort_keys=True, default=str)
+    if key in _HOIST_FIT_CACHE:
+        return _HOIST_FIT_CACHE[key]
+    want = float(lift["tilt_want"])
+    ht = hoist_travel(lift, table=True)
+    if not ht:
+        return None
+    degs, lens = [r[0] for r in ht["tab"]], [r[3] for r in ht["tab"]]
+    flat, cmin, cmax, top = ht["flat"], ht["min"], ht["max"], degs[-1]
+    if cmax is not None and cmax < flat - HOIST_FIT_TOL:
+        cmax = None                                        # กระบอกที่ใส่ไม่ถึง: ไม่ใช้เป็นฐานของทางเลือก (คำเตือนอยู่ที่การวิเคราะห์ระยะชักแล้ว)
+    ref = cmin if cmin is not None and cmin <= flat + HOIST_FIT_TOL else flat
+    out = {"want": want, "reach": want <= top + 1e-9, "top": top, "lim_by": ht["lim_by"], "cyl": None, "stop": None, "move": None,
+           "now": {"deg": ht["tilt"], "by": ht["by"]} if ht["tilt"] is not None else None,
+           "ok": bool(ht["tilt"] is not None and ht["by"] in ("stroke", "stop") and abs(ht["tilt"] - want) <= HOIST_FIT_OK)}
+    if out["reach"]:
+        j = min(int(want / HOIST_STEP), len(lens) - 2)
+        need = lens[j] + (lens[j + 1] - lens[j]) * (want - degs[j]) / HOIST_STEP if len(lens) > 1 else flat
+        out["cyl"] = {"max": need, "stroke": need - ref, "min": ref, "min_le": flat,
+                      "have": cmax, "diff": (cmax - need) if cmax is not None else None}
+        if ht["stop"] is None and (cmax is None or cmax > need + 0.5):
+            out["stop"] = {"deg": want, "else_deg": ht["tilt"], "else_by": ht["by"]}
+    if cmax is not None and want <= HOIST_SWEEP:
+        mc = lift["mech"]
+        xs = [float(lift["cyl_x"])] + [float(mc[k]) for k in ("base_x", "knee_x", "rod_x")]
+        hx = float(lift["hinge_x"])
+        d_lo, d_hi = -min(xs), hx - HOIST_MOVE_GAP - max(xs)
+        base = {k: v for k, v in lift.items() if k != "tilt_stop"}
+
+        def at(d):                                         # มุมที่กระบอกสุดระยะชักเมื่อเลื่อนชุดยก d · inf = กระบอกไม่ใช่ตัวจำกัด (ยกเลยมุมที่ต้องการแน่นอน)
+            try:
+                h = hoist_travel(hoist_shift(base, d))
+            except ValueError:
+                return None, None
+            if not h:
+                return None, None
+            return (h["tilt"] if h["by"] == "stroke" else math.inf), h
+
+        mv = {"d_lo": d_lo, "d_hi": d_hi, "found": False}
+        if d_hi > d_lo:
+            n = max(1, int(math.ceil((d_hi - d_lo) / HOIST_MOVE_STEP)))
+            pts = [(d_lo + (d_hi - d_lo) * i / n) for i in range(n + 1)]
+            if d_lo < 0.0 < d_hi:
+                pts = sorted(set(pts + [0.0]))
+            vals = [(d, at(d)[0]) for d in pts]
+            vals = [(d, v) for d, v in vals if v is not None]
+            cross = [(a, b) for a, b in zip(vals, vals[1:])
+                     if (a[1] - want) * (b[1] - want) <= 0 and not (math.isinf(a[1]) and math.isinf(b[1]))]
+            if cross:
+                (a, va), (b, vb) = min(cross, key=lambda q: min(abs(q[0][0]), abs(q[1][0])))
+                for _ in range(24):
+                    if abs(b - a) < 0.25:
+                        break
+                    m = 0.5 * (a + b)
+                    vm = at(m)[0]
+                    if vm is None:
+                        break
+                    if (va - want) * (vm - want) <= 0:
+                        b, vb = m, vm
+                    else:
+                        a, va = m, vm
+                d = float(round(0.5 * (a + b)))
+                v, h = at(d)
+                if v is not None and not math.isinf(v):
+                    sh = hoist_shift(lift, d)
+                    hu0, hu1 = hoist_unit(lift), hoist_unit(sh)
+                    r0, r1 = hx - float(lift["cyl_x"]), hx - float(sh["cyl_x"])
+                    mv.update({"found": True, "d": d, "tilt": v, "cyl_x": sh["cyl_x"], "gap": r1,
+                               "mech": {k: sh["mech"][k] for k in ("base_x", "knee_x", "rod_x")},
+                               "lim_deg": h["lim_deg"], "near": "near" in h["warn_k"],
+                               "thrust": (hu1["thrust"] / r1) / (hu0["thrust"] / r0) if hu0 and hu1 and r0 > 0 and r1 > 0 else None})
+            if not mv["found"] and vals:
+                # ไม่มีตำแหน่งที่พอดี: บอกว่าขาดด้านไหน และตำแหน่งที่ใกล้ที่สุดได้มุมเท่าไร
+                fin = [(d, v) for d, v in vals if not math.isinf(v)]
+                if all(v > want for _d, v in vals):
+                    mv["why"] = "over"                     # เลื่อนไปหน้าสุดแล้วกระบอกยังยกเลยมุมที่ต้องการ (หรือกระบอกไม่ใช่ตัวจำกัด)
+                    mv["best"] = {"d": vals[0][0], "tilt": None if math.isinf(vals[0][1]) else vals[0][1]}
+                elif all(v < want for _d, v in vals):
+                    mv["why"] = "under"                    # เลื่อนไปท้ายสุดแล้วกระบอกยังยกไม่ถึงมุมที่ต้องการ
+                    mv["best"] = {"d": fin[-1][0], "tilt": fin[-1][1]} if fin else None
+                else:
+                    mv["why"] = "gap"
+        else:
+            mv["why"] = "room"                             # ไม่มีที่ให้เลื่อน (ชุดยกยาวเกือบเต็มช่วงหน้าพื้นถึงบานพับ)
+        out["move"] = mv
+    out["lines"] = _hoist_fit_lines(out, ht, cmax)
+    if len(_HOIST_FIT_CACHE) > 32:
+        _HOIST_FIT_CACHE.clear()
+    _HOIST_FIT_CACHE[key] = out
+    return out
+
+
+def _hoist_fit_lines(ft: dict, ht: dict, cmax) -> list:
+    """ข้อความของทางเลือกแต่ละข้อ (ใช้ทั้งหน้าจอและรายงาน) · act = ค่าที่ปุ่ม "เติมลงฟอร์ม" จะใส่ให้ (ชื่อช่องของฟอร์ม)"""
+    want, L = ft["want"], []
+    now = ft.get("now")
+    if ft.get("ok"):
+        if now["by"] == "stroke":                          # กระบอกสุดระยะชักที่มุมที่ต้องการอยู่แล้ว: ไม่มีอะไรต้องเสนอ
+            return [{"k": "ok", "t": f"ตำแหน่งติดตั้งและกระบอกที่กรอกได้มุมยก {now['deg']:.1f}° ตรงกับที่ต้องการแล้ว (กระบอกสุดระยะชักที่มุมนี้)"}]
+        L.append({"k": "ok", "t": f"ตัวหยุดมุมยกที่กรอกหยุดกระบะที่ {now['deg']:g}° ตรงกับที่ต้องการแล้ว — ทางเลือกข้อถัดไปใช้เมื่ออยากให้กระบอกสุดระยะชักที่มุมนี้เองโดยไม่พึ่งตัวหยุด"})
+    elif now and now["by"] == "stop" and now["deg"] < want - HOIST_FIT_OK:
+        L.append({"k": "stoplow", "t": f"ตัวหยุดมุมยกที่กรอกหยุดกระบะที่ {now['deg']:g}° ต่ำกว่ามุมที่ต้องการ {want:g}° — ต้องย้ายตัวหยุดไปที่ {want:g}° ด้วย",
+                  "act": {"lift.tilt_stop": want}, "btn": f"เติมตัวหยุด {want:g}° ลงฟอร์ม"})
+    lim_txt = {"straight": "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง", "contact": "กระบอกแตะเพลาหัวเข่า",
+               "dead": "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"}.get(ft["lim_by"], "สุดช่วงที่โปรแกรมไล่มุม")
+    if not ft["reach"]:
+        L.append({"k": "reach", "t": (f"ตำแหน่งติดตั้งนี้ยกถึง {want:g}° ไม่ได้ ไม่ว่าจะใช้กระบอกยาวเท่าไร — ชุดแขนไปได้ถึง {ft['top']:.0f}° ({lim_txt}) "
+                                      "ต้องเลื่อนชุดยกเข้าใกล้บานพับ หรือลดมุมยกที่ต้องการ") if ft["lim_by"] in ("straight", "contact", "dead") else
+                  f"โปรแกรมไล่มุมยกถึง {ft['top']:.0f}° เท่านั้น จึงหาทางเลือกสำหรับมุมยก {want:g}° ให้ไม่ได้"})
+    c = ft["cyl"]
+    if c:
+        t = (f"คงตำแหน่งติดตั้งนี้ → ใช้กระบอกที่ยืดสุด {c['max']:,.0f} มม. (สลักถึงสลัก) = ระยะชัก {c['stroke']:,.0f} มม. "
+             f"เมื่อหดสุด {c['min']:,.0f} มม. · หดสุดต้องไม่เกิน {c['min_le']:,.0f} มม. — กระบอกจะสุดระยะชักที่ {want:g}° พอดี")
+        if c["have"] is not None:
+            t += (" · กระบอกที่กรอกพอดีแล้ว" if abs(c["diff"]) <= 0.5 else
+                  f" · กระบอกที่กรอก (ยืดสุด {c['have']:,.0f} มม.) สั้นไป {-c['diff']:,.0f} มม." if c["diff"] < 0 else
+                  f" · กระบอกที่กรอก (ยืดสุด {c['have']:,.0f} มม.) ยาวเกิน {c['diff']:,.0f} มม.")
+        L.append({"k": "cyl", "t": t})
+    sp = ft["stop"]
+    if sp:
+        els = (f"กระบอกที่กรอกจะยกไปถึง {sp['else_deg']:.0f}°" if sp["else_by"] == "stroke" else
+               f"ชุดแขนจะถึงขีดที่ {sp['else_deg']:.0f}° ด้วยแรงดันเต็มของกระบอก" if sp["else_by"] == "linkage" else
+               "โปรแกรมหามุมยกสุดไม่ได้ (กระบอกยาวกว่าที่ชุดแขนใช้ในช่วงที่ไล่มุม)" if cmax is not None else "ยังไม่ได้กรอกความยาวกระบอก จึงไม่รู้ว่ากระบอกหยุดที่มุมไหน")
+        L.append({"k": "stop", "t": f"คงตำแหน่งและกระบอก → ใส่ตัวหยุดมุมยก (โซ่/สลิงจำกัดมุม หรือวาล์วตัดยก) ที่ {want:g}° — ถ้าไม่มีตัวหยุด {els}",
+                  "act": {"lift.tilt_stop": want}, "btn": f"เติมตัวหยุด {want:g}° ลงฟอร์ม"})
+    mv = ft["move"]
+    if mv:
+        if mv.get("found"):
+            d = mv["d"]
+            if abs(d) < 1.0:
+                t = f"คงกระบอกที่กรอก → ตำแหน่งชุดยกปัจจุบันพอดีแล้ว: กระบอกสุดระยะชักที่ {mv['tilt']:.1f}°"
+                act = None
+            else:
+                t = (f"คงกระบอกที่กรอก (ยืดสุด {cmax:,.0f} มม.) → เลื่อนชุดยกทั้งชุดไปทาง{'ท้าย (เข้าหาบานพับ)' if d > 0 else 'หน้า (ออกห่างบานพับ)'} {abs(d):,.0f} มม. "
+                     f"ให้หูยกห่างจากหน้า {mv['cyl_x']:,.0f} มม. (ห่างบานพับ {mv['gap']:,.0f} มม.) — กระบอกจะสุดระยะชักที่ {mv['tilt']:.1f}°")
+                if mv.get("thrust"):
+                    t += f" · แรงกระบอกตอนเริ่มยกประมาณ {mv['thrust']:.2f} เท่าของตำแหน่งเดิม"
+                act = {"lift.cyl_x": mv["cyl_x"], "lift.mech.base_x": mv["mech"]["base_x"], "lift.mech.knee_x": mv["mech"]["knee_x"], "lift.mech.rod_x": mv["mech"]["rod_x"]}
+            if mv.get("near"):
+                t += f" · มุมนี้อยู่ใกล้ขีดของชุดแขน ({mv['lim_deg']:.0f}°) ตรวจกับของจริง"
+            ln = {"k": "move", "t": t}
+            if act:
+                ln.update({"act": act, "btn": "เติมตำแหน่งนี้ลงฟอร์ม"})
+            L.append(ln)
+        elif mv.get("why") == "over":
+            b = mv.get("best") or {}
+            L.append({"k": "move", "t": f"คงกระบอกที่กรอก (ยืดสุด {cmax:,.0f} มม.) → เลื่อนชุดยกไปหน้าสุดเท่าที่พื้นมี ({abs(mv['d_lo']):,.0f} มม.) แล้วกระบอกนี้ยังยกเลย {want:g}° "
+                                        + (f"(ได้ {b['tilt']:.0f}°) " if b.get("tilt") is not None else "") + "— ใช้กระบอกที่สั้นลง หรือใส่ตัวหยุดมุมยก"})
+        elif mv.get("why") == "under":
+            b = mv.get("best") or {}
+            L.append({"k": "move", "t": f"คงกระบอกที่กรอก (ยืดสุด {cmax:,.0f} มม.) → เลื่อนชุดยกเข้าหาบานพับจนสุด ({mv['d_hi']:,.0f} มม.) แล้วกระบอกนี้ยังยกได้"
+                                        + (f"แค่ {b['tilt']:.0f}° " if b.get("tilt") is not None else "ไม่ถึง ") + f"— ต้องใช้กระบอกที่ระยะชักยาวขึ้นจึงจะถึง {want:g}°"})
+        elif mv.get("why") == "room":
+            L.append({"k": "move", "t": "คงกระบอกที่กรอก → ไม่มีที่ให้เลื่อนชุดยก (ชุดยกยาวเกือบเต็มช่วงจากหน้าพื้นถึงบานพับ)"})
+    return L
 
 
 def hoist_parts(lift: dict) -> tuple[dict, list]:

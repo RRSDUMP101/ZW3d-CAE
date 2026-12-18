@@ -351,6 +351,42 @@ const [url, out, channel] = process.argv.slice(2);
     const un57 = await p.evaluate(() => ({ kit: FEA.st.spec.lift.kit, knee: FEA.st.spec.lift.mech.knee_x, st: FEA.st.res.status }));
     ok('คลังชุดยก: ปลดชุดยกจากคลังแล้วค่าสลักที่คิดไว้ยังอยู่ให้แก้เองต่อได้', un57.kit === undefined && Math.abs(un57.knee - (mech['lift.mech.knee_x'] + 100)) < 0.05 && !!un57.st, un57);
   }
+  // รุ่น 2.58: ตัวช่วยมุมยกที่ต้องการ (ทางเลือก + ปุ่มเติมลงฟอร์ม) และภาพช่วยกรอกของชุดยก/กระบอก
+  {
+    const opn = sel => p.evaluate(s => { const q = document.querySelector(s).closest('details'); if (q) q.open = true; }, sel);
+    const ft0 = await p.evaluate(() => { const f = document.querySelector('[data-hk-fit]'), k = FEA.st.res.hoist_stroke || {};
+      return { ks: f ? f.dataset.hkFit.split(',') : [], btn: f ? [...f.querySelectorAll('[data-fit]')].map(b => +b.dataset.fit) : [], want: (k.fit || {}).want,
+        lines: ((k.fit || {}).lines || []).map(l => l.k), note: f ? f.textContent.includes('ยังไม่ได้ตรวจการชน') : false }; });
+    const si = ft0.lines.indexOf('stop');
+    ok('ตัวช่วยมุมยก: หัวข้อวิเคราะห์ระยะชักมีทางเลือกให้ได้มุมยกที่ต้องการ (กระบอกที่ต้องใช้ · ตัวหยุดมุมยก) มีปุ่มเติมลงฟอร์ม และบอกว่ายังไม่ได้ตรวจการชน/ที่ยึด',
+      ft0.want === 30 && ft0.ks.join() === ft0.lines.join() && ft0.lines.includes('cyl') && si >= 0 && ft0.btn.includes(si) && ft0.note, ft0);
+    await p.click(`[data-hk-fit] [data-fit="${si}"]`); await p.waitForTimeout(900);
+    const ap = await p.evaluate(() => { const e = document.querySelector('#cmdBody [data-p="lift.tilt_stop"]');
+      return e ? { v: e.value, mark: e.closest('.fld').classList.contains('assume'), open: e.closest('details').open } : null; });
+    await p.click('#cmdOk'); await idle();
+    const ft1 = await p.evaluate(() => { const k = FEA.st.res.hoist_stroke || {}; return { limit: k.limit, end: k.end, ks: ((k.fit || {}).lines || []).map(l => l.k), stop: FEA.st.spec.lift.tilt_stop }; });
+    ok('ตัวช่วยมุมยก: กดปุ่มเติมลงฟอร์ม → ค่าถูกใส่ในช่อง (พื้นเหลือง รอกด ✓) วิเคราะห์ใหม่แล้วได้มุมยกตามที่ต้องการ และตัวช่วยบอกว่าตรงแล้ว',
+      !!ap && ap.v === '30' && ap.mark && ap.open && ft1.limit === 'stop' && Math.abs(ft1.end - 30) < 0.1 && ft1.ks[0] === 'ok' && ft1.stop === 30, { ap, ft1 });
+    await p.click('[data-fea="edit"]'); await p.waitForTimeout(1200);
+    await p.waitForSelector('#cmdBody [data-hsk]', { state: 'attached', timeout: 15000 });
+    for (const k of ['lift.mech.base_x', 'lift.bore', 'lift.hinge_x']) await opn(`#cmdBody [data-p="${k}"]`);
+    const sk0 = await p.evaluate(() => { const h = document.querySelector('#cmdBody [data-hsk]'), c = document.querySelector('#cmdBody [data-csk]');
+      return { mode: h.dataset.hsk, pts: h.querySelectorAll('svg .sk-pt').length, leg: h.querySelectorAll('.sk-leg [data-pt]').length, cyl: c ? c.textContent : '' }; });
+    ok('ภาพช่วยกรอก: หัวข้อกลไกชุดยกมีภาพด้านข้างที่วาดตามค่าที่กรอก (สลัก 5 จุด) และหัวข้อกระบอกมีภาพวัดความยาวที่แสดงค่าที่กรอก',
+      sk0.mode === 'real' && sk0.pts === 5 && sk0.leg === 5 && sk0.cyl.includes('หดสุด') && sk0.cyl.includes('ยืดสุด') && sk0.cyl.includes('2,000'), sk0);
+    await p.click('#cmdBody [data-hsk] .sk-leg [data-pt="A"]'); await p.waitForTimeout(300);
+    const sk1 = await p.evaluate(() => ({ f: document.activeElement && document.activeElement.dataset.p, on: !!document.querySelector('#cmdBody [data-hsk] svg .sk-pt.on[data-pt="A"]'),
+      dim: !!document.querySelector('#cmdBody [data-hsk] svg .sk-dim') }));
+    await p.fill('#cmdBody [data-p="lift.mech.rod_d"]', '47'); await p.waitForTimeout(300);
+    const sk2 = await p.evaluate(() => ({ f: document.activeElement && document.activeElement.dataset.p, on: (document.querySelector('#cmdBody [data-hsk] svg .sk-pt.on') || { dataset: {} }).dataset.pt,
+      cur: document.querySelector('#cmdBody [data-hsk] .sk-cur').textContent }));
+    await p.fill('#cmdBody [data-p="lift.mech.rod_d"]', String(mech['lift.mech.rod_d']));
+    await p.click('#cmdBody [data-csk] [data-cf="lift.cyl_max"] text'); await p.waitForTimeout(300);
+    const sk3 = await p.evaluate(() => document.activeElement && document.activeElement.dataset.p);
+    ok('ภาพช่วยกรอก: คลิกจุดในภาพ = ไปช่องกรอกของจุดนั้น · อยู่ในช่องไหน จุดนั้นถูกเน้นและภาพวาดใหม่ตามค่าที่พิมพ์ · คลิกตัวเลขในภาพกระบอก = ไปช่องนั้น',
+      sk1.f === 'lift.mech.knee_x' && sk1.on && sk1.dim && sk2.f === 'lift.mech.rod_d' && sk2.on === 'B' && sk2.cur.includes('47') && sk3 === 'lift.cyl_max', { sk1, sk2, sk3 });
+    await p.screenshot({ path: `${out}/10_sketch.png` });
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

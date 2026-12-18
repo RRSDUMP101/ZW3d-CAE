@@ -660,6 +660,31 @@ dialog.ask p{margin:0 0 14px;font-size:13px;line-height:1.6;color:var(--ink-2)}
 .lib-note.bad{color:var(--fail);font-weight:600}
 input.lib-ro{background:var(--surface-2);color:var(--ink-2)}
 input.auto-val{color:var(--accent)}
+/* รุ่น 2.58: ทางเลือกของตัวช่วยมุมยก และภาพช่วยกรอกของชุดยก/กระบอก */
+.hk-fit{margin:6px 0 8px;padding:8px 10px;border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--surface-2);border-radius:3px}
+.hk-fit ol{margin:4px 0 4px 20px;padding:0}
+.hk-fit li{margin:4px 0}
+.hk-fit small{display:block;color:var(--ink-2);font-size:11.5px}
+.hsk{margin:0 0 6px;border:1px solid var(--line-2);border-radius:3px;background:var(--surface);padding:3px 4px}
+.hsk[data-hsk]{position:sticky;top:0;z-index:2}
+.hsk svg{display:block;width:100%;height:auto;max-width:420px;margin:0 auto}
+.hsk .sk-t{font-size:9px;fill:var(--ink-2)}
+.hsk .sk-l{font-size:10px;fill:var(--accent);font-weight:600}
+.hsk .sk-pt{cursor:pointer}
+.hsk .sk-pt circle{fill:var(--surface);stroke:var(--ink);stroke-width:1.5}
+.hsk .sk-pt text{font-size:10px;font-weight:700;fill:var(--ink);pointer-events:none}
+.hsk .sk-pt.on circle{fill:var(--accent);stroke:var(--accent)}
+.hsk .sk-pt.on text{fill:#fff}
+.hsk .sk-dim line{stroke:var(--accent);stroke-width:1;stroke-dasharray:3 2.5}
+.hsk .sk-dim text{font-size:10px;fill:var(--accent);font-weight:600;paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}
+.hsk .sk-cf{cursor:pointer}
+.hsk .sk-eye{fill:var(--surface);stroke:var(--ink);stroke-width:1.5}
+.hsk .sk-barrel{fill:var(--amber-soft);stroke:var(--amber);stroke-width:1.5}
+.hsk .sk-rod{fill:var(--surface-2);stroke:var(--ink-2);stroke-width:1.2}
+.sk-leg{display:flex;flex-wrap:wrap;gap:3px;margin:3px 0 2px}
+.sk-leg button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:0 7px;font-size:11px;line-height:18px;cursor:pointer}
+.sk-leg button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.sk-cur{display:block;font-size:11px;line-height:1.35;color:var(--ink-2)}
 .fld.assume{background:var(--amber-soft);box-shadow:0 0 0 3px var(--amber-soft);border-radius:2px}
 .assume-bar{margin:0 0 8px}
 .assume-bar ul,.warnbar.pend ul{margin:4px 0 6px 18px;padding:0}

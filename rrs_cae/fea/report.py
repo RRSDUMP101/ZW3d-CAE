@@ -196,6 +196,11 @@ def _hoist_stroke_html(k) -> str:
                   + (f' · เวลายกประมาณ {k["up_s"]:.0f} วินาที ที่ปั๊ม {k["pump_lpm"]:g} ลิตร/นาที' if k.get("up_s") is not None else ""))
     if k.get("rod_chk"):
         li.append(f'การโก่งของก้านตอนยืดถึง {k["rod_chk"]["L"]:,.0f} มม. (ประมาณ): {k["rod_chk"]["sf"]:.1f} เท่าของแรงดันกระบอก')
+    ft = k.get("fit")                                   # รุ่น 2.58: ทางเลือกให้ได้มุมยกที่ต้องการ (ข้อมูลช่วยตัดสินใจ)
+    for i, ln in enumerate((ft or {}).get("lines") or []):
+        li.append(f'ตัวช่วยมุมยกที่ต้องการ {ft["want"]:g}° ({i + 1}): {ln["t"]}')
+    if ft and any(ln["k"] in ("cyl", "stop", "move", "stoplow") for ln in ft.get("lines") or []):
+        li.append("ทางเลือกข้างต้นคิดจากตำแหน่งสลักในภาพด้านข้างเท่านั้น — ยังไม่ได้ตรวจการชน ที่ยึดบนเฟรมล่าง และกำลังของชิ้นส่วนที่ตำแหน่งใหม่")
     rows = "".join(f'<tr><td class="r">{q["deg"]:g}°{" (ยกสุด)" if q.get("end") else ""}</td><td class="r">{q["len"]:,.0f}</td>'
                    f'<td class="r">{q["ext"]:,.0f}</td><td class="r">{q["rate"]:.1f}</td></tr>' for q in k["tab"])
     return ('<div class="note"><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ข้อมูลจากตำแหน่งสลักที่กรอก ไม่รวมในผลตัดสิน<ul>'

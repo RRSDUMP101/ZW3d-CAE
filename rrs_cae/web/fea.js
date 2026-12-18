@@ -923,6 +923,32 @@ const FEA = (() => {
   // รุ่น 2.46: สรุปผลตรวจการชนระหว่างยก (res.hoist.clash) ในกล่องภาพจำลอง
     // รุ่น 2.48: วิเคราะห์ระยะชักของกระบอก (ชุดยกแบบกรรไกร) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
   // sim = อยู่ในกล่องภาพจำลองการยก (รุ่น 2.49): เปิดไว้เสมอ แถวของมุมปัจจุบันถูกเน้น และคลิกแถวเพื่อไปที่มุมนั้น
+  // รุ่น 2.58: ทางเลือกให้ได้มุมยกที่ต้องการพอดี (จากฝั่งคำนวณ) — ข้อมูลช่วยตัดสินใจ มีปุ่มเติมค่าลงฟอร์ม
+  function fitHtml(ft) {
+    if (!ft || !ft.lines || !ft.lines.length) return "";
+    const opt = ft.lines.some(l => ["cyl", "stop", "move", "stoplow"].includes(l.k));
+    return `<div class="hk-fit" data-hk-fit="${ft.lines.map(l => l.k).join(",")}"><b>ตัวช่วยมุมยกที่ต้องการ ${ft.want}°${opt ? " — ทางเลือกให้ได้มุมนี้พอดี" : ""}</b>
+      <ol>${ft.lines.map((l, i) => `<li>${esc(l.t)}${l.act ? ` <button class="btn sm ghost" data-fit="${i}">${esc(l.btn)} ▶</button>` : ""}</li>`).join("")}</ol>
+      ${opt ? `<small>ข้อมูลช่วยตัดสินใจ คิดจากตำแหน่งสลักในภาพด้านข้างเท่านั้น — ยังไม่ได้ตรวจการชน ที่ยึดบนเฟรมล่าง และกำลังของชิ้นส่วนที่ตำแหน่งใหม่
+        · กดปุ่มเติมลงฟอร์มแล้วกด ✓ เพื่อวิเคราะห์ใหม่</small>` : ""}</div>`;
+  }
+  function fitApply(i) {
+    const ft = st.res && st.res.hoist_stroke && st.res.hoist_stroke.fit, ln = ft && ft.lines[i];
+    if (!ln || !ln.act) return;
+    const ks = Object.keys(ln.act);
+    editAt(ks[0]);
+    const body = $("#cmdBody");
+    ks.forEach(k => {
+      const el = body && $(`[data-p="${k}"]`, body);
+      if (!el || el.readOnly) return;                     // ช่องที่ล็อก (ใช้ชุดยกจากคลัง): โปรแกรมคิดสลักนั้นจากตำแหน่งติดตั้งเอง
+      el.value = String(Math.round(ln.act[k] * 100) / 100); fldMsg(el, "");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      const b = el.closest(".fld"), d = el.closest("details");
+      if (b) { b.classList.add("assume"); b.title = "เติมจากตัวช่วยมุมยก — กด ✓ เพื่อวิเคราะห์ใหม่ แล้วตรวจการชนและที่ยึดของตำแหน่งใหม่"; }
+      if (d) d.open = true;
+    });
+    toast("เติมค่าจากตัวช่วยมุมยกลงฟอร์มแล้ว (ช่องพื้นเหลือง) — กด ✓ เพื่อวิเคราะห์ใหม่", 7000);
+  }
   function strokeHtml(r, sim) {
       const k = r.hoist_stroke;
       if (!k) return "";
@@ -954,7 +980,7 @@ const FEA = (() => {
       const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""} data-hk-deg="${q.deg}"><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
       return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ${k.limit === "none" ? `ยังไม่ได้กรอกความยาวกระบอก (ชุดแขนไปได้ถึง ${f1(k.end)}°)` : k.limit === "nolimit" ? "หามุมยกสุดไม่ได้ — ดูข้อสำคัญข้างใน"
         : `ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""} · จำกัดโดย${k.limit === "stroke" ? "ระยะชักของกระบอก" : k.limit === "stop" ? "ตัวหยุดมุมยก" : "ชุดแขน"}`}</summary>
-        <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>
+        <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>${fitHtml(k.fit)}
         <p><button class="btn sm" data-fea-fix="lift.cyl_min" data-hk-edit>กรอก/แก้ข้อมูลกระบอกของคันนี้ ▶</button>
           <small> เปิดช่องกรอก Ø ลูกสูบ · Ø ก้าน · หดสุด · ระยะชัก · ยืดสุด · ความดัน · มุมยกที่ต้องการ</small></p>
         <div class="scroll"><table class="fea-tbl"><thead><tr><th class="r">มุมยก</th><th class="r">กระบอกยาว (มม.)</th><th class="r">ระยะชักที่ใช้ (มม.)</th><th class="r">ยืดต่อ 1° (มม.)</th></tr></thead><tbody>${tb}</tbody></table></div>
@@ -1026,6 +1052,7 @@ const FEA = (() => {
       </div>`;
     d.hidden = false;
     $("[data-hs-close]", box).onclick = hsClose;
+    $$("[data-fit]", box).forEach(b => b.onclick = () => { hsClose(); fitApply(+b.dataset.fit); });              // รุ่น 2.58
     $$("[data-fea-fix]", box).forEach(b => b.onclick = () => { hsClose(); editAt(b.dataset.feaFix); });   // รุ่น 2.54: ปุ่มไปช่องกรอกข้อมูลกระบอก
     hsSim = hoistSim(box, H);
     d._sim = hsSim;                                         // ให้ชุดทดสอบหน้าจอถามได้ว่าภาพวาดขึ้นจริง
@@ -2738,7 +2765,7 @@ const FEA = (() => {
       // รุ่น 2.38: กลไกชุดยกแบบกรรไกร — ตำแหน่งสลักตอนกระบะวางราบ → แรงกระบอก แรงแขน แรงลงเฟรมล่างตอนเริ่มยก
       const P2 = (a, b) => `<div class="unit">${N(a)}${N(b, "mm")}</div>`;
       h += sec("กลไกชุดยกแบบกรรไกร: ตำแหน่งสลักและกระบอก (ไม่บังคับ)",
-        `<p class="cmd-note">กรอกตำแหน่งสลักตอนกระบะวางราบ มองจากด้านข้าง: ช่องแรก = ห่างจากขอบหน้าพื้น · ช่องหลัง = ต่ำกว่าท้องแผ่นพื้น (มม.)
+        `<div class="hsk" data-hsk></div><p class="cmd-note">กรอกตำแหน่งสลักตอนกระบะวางราบ มองจากด้านข้าง: ช่องแรก = ห่างจากขอบหน้าพื้น · ช่องหลัง = ต่ำกว่าท้องแผ่นพื้น (มม.)
           · สลักหูยกใช้ระยะจากหน้าในช่อง "หัวกระบอก ห่างจากหน้า" และบานพับใช้ช่อง "บานพับท้าย ห่างจากหน้า" ด้านบน
           · กรอกครบ = โปรแกรมคิดแรงกระบอกที่ต้องใช้ แรงในแขนล่าง แรงที่หูยก และแรงลงเฟรมล่าง ตอนเริ่มยก · เว้นว่างทั้งหมด = ไม่คิด</p>`
         + fld("สลักหูยกของกระบะ ต่ำกว่าท้องพื้น", N("lift.mech.top_d", "mm"))
@@ -2750,7 +2777,7 @@ const FEA = (() => {
           · กำลังของสลัก แผ่นแขนบน แขนล่าง หูยก และการชนระหว่างยก ดูหัวข้อ "ขนาดชิ้นส่วนของชุดยก"</p>`, false);
       // รุ่น 2.48: กระบอกไฮดรอลิกของคันนี้ — แต่ละคันอาจติดตั้งกระบอกต่างรุ่นกัน กรอกตามแบบของกระบอก (drawing) · ใช้วิเคราะห์ระยะชัก
       h += sec("กระบอกไฮดรอลิกของคันนี้: ลูกสูบ ก้าน ระยะชัก ความดัน (กรอกตามแบบของกระบอกที่ติดตั้ง)",
-        `<p class="cmd-note">กรอกตามแบบของกระบอกที่ติดตั้งในคันนี้ (แต่ละคันอาจใช้กระบอกต่างรุ่นกัน) · ความยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน
+        `<div class="hsk" data-csk></div><p class="cmd-note">กรอกตามแบบของกระบอกที่ติดตั้งในคันนี้ (แต่ละคันอาจใช้กระบอกต่างรุ่นกัน) · ความยาว = ระยะศูนย์สลักโคนกระบอกถึงศูนย์สลักปลายก้าน
           (ในแบบกระบอกมักเขียน Min / Max) · <b>กรอก 2 ใน 3 ช่อง</b> ของ หดสุด · ระยะชัก · ยืดสุด โปรแกรมคิดช่องที่เหลือให้ · เว้นว่างได้ทุกช่อง</p>`
         + fld("กระบอกจากคลัง (เลือกแล้วโปรแกรมเติมช่องของกระบอกให้)",
           `<div class="lib-row"><select data-lib-pick="cyl">${libOpts("cyl", gp(s, "lift.cyl_name"))}</select>
@@ -3185,6 +3212,101 @@ const FEA = (() => {
     draw(); box.hidden = false;
   }
 
+  /* รุ่น 2.58: ภาพช่วยกรอก — ภาพด้านข้างของชุดยก (จุดไหนคือช่องไหน) และภาพวัดความยาวกระบอก
+   * วาดตามค่าที่กรอก (กรอกไม่ครบ = ภาพตัวอย่าง) · คลิกจุดในภาพ = ไปช่องของจุดนั้น · คลิกช่อง = จุดในภาพถูกเน้นพร้อมเส้นบอกระยะ
+   * เป็นแผนภาพ ไม่ตามมาตราส่วน (แนวดิ่งขยาย) และเป็นรูปทั่วไป ไม่ใช่รูปชิ้นส่วนจริงของผู้ผลิตรายใด */
+  const SK_PT = {
+    C: { nm: "สลักหูยกของกระบะ (หัวกระบอก)", short: "หูยก", x: "lift.cyl_x", z: "lift.mech.top_d" },
+    H: { nm: "สลักบานพับท้าย", short: "บานพับ", x: "lift.hinge_x", z: "lift.mech.hinge_d" },
+    D: { nm: "จุดหมุนบนเฟรมล่าง (โคนกระบอก + โคนแขนล่าง)", short: "จุดหมุนล่าง", x: "lift.mech.base_x", z: "lift.mech.base_d" },
+    A: { nm: "สลักหัวเข่า (แขนล่างต่อแผ่นแขนบน)", short: "หัวเข่า", x: "lift.mech.knee_x", z: "lift.mech.knee_d" },
+    B: { nm: "สลักปลายก้านกระบอก (บนแผ่นแขนบน)", short: "ปลายก้าน", x: "lift.mech.rod_x", z: "lift.mech.rod_d" } };
+  const SK_EX = { C: [800, 40], H: [1700, 150], D: [980, 160], A: [200, 150], B: [380, 42] };     // ผังตัวอย่างทั่วไป (ไม่ใช่ของชุดยกรุ่นใด)
+  function sketchSvg(P, cur, example) {
+    const W = 300, HT = 150, mx = 16, y0 = 26, yb = HT - 22;
+    const xs = Object.values(P).map(q => q[0]), zs = Object.values(P).map(q => q[1]);
+    const x0 = Math.min(0, ...xs), x1 = Math.max(...xs) + 60, zmax = Math.max(60, ...zs);
+    const sx = (W - 2 * mx) / Math.max(x1 - x0, 1), sz = Math.min(sx * 4, (yb - 16 - y0) / zmax);
+    const r1 = v => Math.round(v * 10) / 10, X = v => r1(mx + (v - x0) * sx), Y = v => r1(y0 + Math.max(v, -20) * sz);
+    const pt = k => `${X(P[k][0])},${Y(P[k][1])}`;
+    const bx = P.D[0] + (P.B[0] - P.D[0]) * 0.62, bz = P.D[1] + (P.B[1] - P.D[1]) * 0.62;        // เสื้อกระบอกยาวราว 62 % ของระยะสลัก
+    let h = `<svg viewBox="0 0 ${W} ${HT}" role="img" aria-label="ภาพด้านข้างของชุดยก">`
+      + `<rect x="${X(0)}" y="${y0 - 5}" width="${r1(X(P.H[0] + 40) - X(0))}" height="5" style="fill:var(--ink-3)" opacity=".6"/>`
+      + `<text x="${X(0)}" y="${y0 - 10}" class="sk-t">หน้า ◀</text><text x="${X(P.H[0] + 40)}" y="${y0 - 10}" class="sk-t" text-anchor="end">▶ ท้าย</text>`
+      + `<text x="${r1((X(0) + X(P.H[0] + 40)) / 2)}" y="${y0 - 10}" class="sk-t" text-anchor="middle">ท้องแผ่นพื้น</text>`
+      + `<line x1="${X(P.H[0])}" y1="${y0}" x2="${X(P.H[0])}" y2="${Y(P.H[1])}" style="stroke:var(--ink-3)" stroke-width="2.5"/>`
+      + `<line x1="${X(P.C[0])}" y1="${y0}" x2="${X(P.C[0])}" y2="${Y(P.C[1])}" style="stroke:var(--ink-3)" stroke-width="2.5"/>`
+      + `<polygon points="${pt("A")} ${pt("B")} ${pt("C")}" style="fill:var(--accent-soft);stroke:var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>`
+      + `<line x1="${X(P.D[0])}" y1="${Y(P.D[1])}" x2="${X(P.A[0])}" y2="${Y(P.A[1])}" style="stroke:var(--ink-2)" stroke-width="3.5" stroke-linecap="round"/>`
+      + `<line x1="${X(P.D[0])}" y1="${Y(P.D[1])}" x2="${X(bx)}" y2="${Y(bz)}" style="stroke:var(--amber)" stroke-width="5.5" stroke-linecap="round"/>`
+      + `<line x1="${X(bx)}" y1="${Y(bz)}" x2="${X(P.B[0])}" y2="${Y(P.B[1])}" style="stroke:var(--amber)" stroke-width="2" stroke-linecap="round"/>`;
+    if (cur && P[cur]) {                                  // เส้นบอกระยะของจุดที่กำลังกรอก: ↔ ห่างจากหน้า · ↕ ต่ำกว่าท้องพื้น (ภาพตัวอย่างไม่แสดงตัวเลข)
+      const px = X(P[cur][0]), py = Y(P[cur][1]), right = px > W * 0.6;
+      h += `<g class="sk-dim"><line x1="${X(0)}" y1="${yb}" x2="${px}" y2="${yb}"/><line x1="${X(0)}" y1="${y0}" x2="${X(0)}" y2="${yb + 3}"/><line x1="${px}" y1="${y0}" x2="${px}" y2="${yb + 3}"/>`
+        + `<text x="${r1((X(0) + px) / 2)}" y="${yb + 13}" text-anchor="middle">↔${example ? "" : " " + n0(P[cur][0])}</text>`
+        + `<text x="${right ? px - 11 : px + 11}" y="${r1(Math.max((y0 + py) / 2 + 4, y0 + 11))}" text-anchor="${right ? "end" : "start"}">↕${example ? "" : " " + n0(P[cur][1])}</text></g>`;
+    }
+    Object.keys(SK_PT).forEach(k => {
+      h += `<g class="sk-pt${cur === k ? " on" : ""}" data-pt="${k}"><title>${esc(SK_PT[k].nm)} — คลิกเพื่อไปช่องกรอก</title><circle cx="${X(P[k][0])}" cy="${Y(P[k][1])}" r="8"/>`
+        + `<text x="${X(P[k][0])}" y="${r1(Y(P[k][1]) + 3.6)}" text-anchor="middle">${k}</text></g>`;
+    });
+    return h + (example ? `<text x="${W - 4}" y="${HT - 3}" class="sk-t" text-anchor="end">ภาพตัวอย่าง</text>` : "") + "</svg>";
+  }
+  function cylSvg(v) {
+    const t = (k, unit = " มม.") => (v[k] != null ? ` ${n0(v[k])}${unit}` : "");
+    const eye = (x, y) => `<circle cx="${x}" cy="${y}" r="6.5" class="sk-eye"/><circle cx="${x}" cy="${y}" r="1.8" style="fill:var(--ink)"/>`;
+    const cyl = (y, xe) => eye(20, y) + `<rect x="27" y="${y - 9}" width="123" height="18" rx="2" class="sk-barrel"/><rect x="150" y="${y - 3.5}" width="${xe - 150 - 6}" height="7" class="sk-rod"/>` + eye(xe, y);
+    const dim = (y, xa, xb, y1, txt, k) => `<g class="sk-dim sk-cf" data-cf="${k}"><line x1="${xa}" y1="${y}" x2="${xb}" y2="${y}"/><line x1="${xa}" y1="${y1}" x2="${xa}" y2="${y + 3}"/><line x1="${xb}" y1="${y1}" x2="${xb}" y2="${y + 3}"/>`
+      + `<text x="${(xa + xb) / 2}" y="${y + 12}" text-anchor="middle">${txt}</text></g>`;
+    return `<svg viewBox="0 0 300 136" role="img" aria-label="ภาพวัดความยาวกระบอก">`
+      + `<text x="4" y="11" class="sk-t">วัดจากศูนย์สลักโคนกระบอก ถึงศูนย์สลักปลายก้าน</text>`
+      + cyl(30, 175) + dim(47, 20, 175, 30, `หดสุด (Min)${t("min")}`, "lift.cyl_min")
+      + dim(47, 175, 270, 30, `ระยะชัก${t("stroke")}`, "lift.cyl_stroke")
+      + cyl(82, 270) + dim(99, 20, 270, 60, `ยืดสุด (Max)${t("max")}`, "lift.cyl_max")
+      + `<g class="sk-cf" data-cf="lift.bore"><text x="20" y="130" class="sk-l">Ø ลูกสูบ (Bore)${t("bore")}</text></g>`
+      + `<g class="sk-cf" data-cf="lift.cyl_rod"><text x="172" y="130" class="sk-l">Ø ก้าน (Rod)${t("rod")}</text></g></svg>`;
+  }
+  function sketchWire(body) {
+    const host = $("[data-hsk]", body), chost = $("[data-csk]", body);
+    const q = p => $(`[data-p="${p}"]`, body);
+    const val = p => { const el = q(p), r = el ? pnum(el.value) : { empty: true }; return r.err || r.empty ? null : r.v; };
+    const go = p => { const el = q(p); if (!el) return; const d = el.closest("details"); if (d) d.open = true; el.scrollIntoView({ block: "center" }); el.focus(); if (el.select) el.select(); };
+    if (host) {
+      let cur = null;
+      const draw = () => {
+        const P = {}; let miss = false;
+        Object.entries(SK_PT).forEach(([k, d]) => { const x = val(d.x), z = val(d.z); if (x == null || z == null) miss = true; else P[k] = [x, z]; });
+        const kq = q("lift.mech.knee_x"), lib = !!(kq && kq.readOnly);              // ใช้ชุดยกจากคลัง: สลัก A, B โปรแกรมวางให้ตอนวิเคราะห์
+        const sane = !miss && P.C[0] < P.H[0] && Object.values(P).every(w => w[0] >= 0 && w[0] <= 20000 && w[1] >= -50 && w[1] <= 3000);
+        host.dataset.hsk = sane ? "real" : "example";
+        host.innerHTML = sketchSvg(sane ? P : SK_EX, cur, !sane)
+          + `<div class="sk-leg">${Object.entries(SK_PT).map(([k, d]) => `<button type="button" data-pt="${k}" class="${cur === k ? "on" : ""}" title="${esc(d.nm)}"><b>${k}</b> ${d.short}</button>`).join("")}</div>`
+          + `<small class="sk-cur">${cur ? `<b>${cur}</b> = ${esc(SK_PT[cur].nm)} · ↔ ห่างจากหน้า${sane ? ` ${n0(P[cur][0])} มม.` : ""} · ↕ ต่ำกว่าท้องพื้น${sane ? ` ${n0(P[cur][1])} มม.` : ""}`
+            : "มองจากด้านข้าง ไม่ตามมาตราส่วน (แนวดิ่งขยาย) · คลิกจุดในภาพเพื่อไปช่องกรอกของจุดนั้น"}${sane ? ""
+            : lib ? " · ภาพตัวอย่าง: ใช้ชุดยกจากคลัง สลัก A และ B โปรแกรมวางให้ตอนวิเคราะห์"
+            : miss ? " · ภาพตัวอย่าง: กรอกครบทุกจุดแล้วภาพจะวาดตามค่าที่กรอก"
+            : " · ภาพตัวอย่าง: ค่าที่กรอกยังวาดไม่ได้ (ตรวจว่าหูยกอยู่หน้าบานพับ และค่าไม่ติดลบ)"}</small>`;
+        $$("[data-pt]", host).forEach(g => g.onclick = () => { cur = g.dataset.pt; go(SK_PT[cur].x); draw(); });
+      };
+      Object.entries(SK_PT).forEach(([k, d]) => [d.x, d.z].forEach(p => {
+        const el = q(p); if (!el) return;
+        el.addEventListener("focus", () => { if (cur !== k) { cur = k; draw(); } });
+        el.addEventListener("input", draw);
+      }));
+      draw();
+    }
+    if (chost) {
+      const CF = { bore: "lift.bore", rod: "lift.cyl_rod", min: "lift.cyl_min", stroke: "lift.cyl_stroke", max: "lift.cyl_max" };
+      const draw = () => {
+        chost.innerHTML = cylSvg(Object.fromEntries(Object.entries(CF).map(([k, p]) => [k, val(p)])));
+        $$("[data-cf]", chost).forEach(g => g.onclick = () => go(g.dataset.cf));
+      };
+      Object.values(CF).forEach(p => { const el = q(p); if (el) { el.addEventListener("input", draw); el.addEventListener("change", () => setTimeout(draw, 0)); } });
+      const cs = $('[data-lib-pick="cyl"]', body); if (cs) cs.addEventListener("change", () => setTimeout(draw, 0));
+      draw();
+    }
+  }
+
   /* รุ่น 2.57: คลังชุดยก และคลังกระบอก ในฟอร์ม
    * ชุดยก: เลือกจากคลัง = เก็บขนาดประจำตัวของชุดยกไว้ในแบบ (lift.kit) ผู้ใช้กรอกเฉพาะตำแหน่งติดตั้งของคันนี้
    * สลักหัวเข่าและสลักปลายก้านกระบอก โปรแกรม (ฝั่งคำนวณ) คิดให้ตอนกด ✓ · กระบอก: เลือกจากคลัง = เติมช่องของกระบอก */
@@ -3373,6 +3495,7 @@ const FEA = (() => {
           }
         }
         libWire(body);
+        sketchWire(body);
         const ped =$("[data-pal-ed]", body);
         if (ped) palInit(ped, body);
         const xi = $("[data-extras]", body);
@@ -4797,6 +4920,7 @@ const FEA = (() => {
                    ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
+    $$("[data-fit]", pg).forEach(b => b.onclick = () => fitApply(+b.dataset.fit));
     $$("[data-rdy-stage]", pg).forEach(b => b.onclick = e => { e.preventDefault(); setStage(b.dataset.rdyStage); });
     $$("[data-rdy-more]", pg).forEach(d => d.ontoggle = () => { if (st.rdyOpen !== d.open) { st.rdyOpen = d.open; fitView(); redraw(); } });
     $$("[data-qa-act]", pg).forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.qaAct === "fix") fixGo(); else propOpen(); });
