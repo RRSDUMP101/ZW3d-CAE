@@ -4691,6 +4691,109 @@ ok("รายงาน: ตราผลวัดจริง — ผ่าน = 
 ok("รายงาน: หมายเหตุเกณฑ์ยอมรับบอกมุมยกสุด ±2° ว่าเป็นเกณฑ์ของโปรแกรมเอง และน้ำหนักลงเพลาของรถไม่ตัดสิน",
    "มุมยกสุดของดั้มพ์ ±2° (เกณฑ์ของโปรแกรมเอง)" in _st62["pass"] and "ข้อมูล ไม่ตัดสิน" in _st62["pass"])
 
+# ---- รุ่น 2.63: ใบสั่งงานช่างของผู้ช่วยแก้แบบ เก็บกับฉบับ พิมพ์ซ้ำได้ อยู่ในเอกสารส่งฝ่ายผลิต
+print("\n[2.63] ใบสั่งงานช่างที่เก็บกับฉบับ")
+from rrs_cae.fea import workorder as _wo   # noqa: E402
+_b63 = {**body.defaults("flat"), "mesh": 150}
+_b63["assumed"] = [a_ for a_ in _b63.get("assumed") or [] if a_.get("k") != "example"]
+_x63 = [float(v_) for v_ in body.normalize(_b63)["cross"]["x"]]
+_xn63 = round((_x63[0] + _x63[1]) / 2)
+_f63 = copy.deepcopy(_b63)
+_f63["cross"] = {**_b63["cross"], "x": sorted(_x63 + [_xn63])}
+_ch63 = [{"part": "คานขวาง", "from": f"{len(_x63)} เส้น", "to": f"{len(_x63) + 1} เส้น", "how": "เพิ่มคานขวาง",
+          "detail": {"what": "เพิ่มคานขวาง 1 เส้น", "where": [f"ที่ระยะ {_xn63} มม. จากขอบหน้าพื้น"], "check": "วัดจากขอบหน้าพื้นถึงกึ่งกลางคาน",
+                     "draw": {"type": "plan", "L": _b63["L"], "W": _b63["W"], "x0": 0, "x1": _b63["L"], "rails": 800,
+                              "old": _x63, "cross": sorted(_x63 + [_xn63]), "new": [_xn63]}}},
+         {"part": "คานยาว <b>", "from": "box 100x50x3", "to": "box 100x50x3 + box 100x50x3",
+          "detail": {"what": "<script>alert(1)</script>เสริมคานยาว", "where": ["ซ้าย-ขวา"], "check": "",
+                     "draw": {"type": "section", "old": [{"kind": "box", "dims": {"b": 50, "h": 100, "t": 3}, "dy": 0, "dz": 0}],
+                              "new": [{"kind": "box", "dims": {"b": 50, "h": 100, "t": 3}, "dy": 0, "dz": 0, "kept": True},
+                                      {"kind": "box\"><x", "dims": {"b": 50, "h": 100, "t": 3, "evil": "<i>"}, "dy": 0, "dz": -100}]}}},
+         {"part": "ชุดเพลา", "from": "2540", "to": "3390", "detail": {"what": "ย้ายชุดเพลา", "draw": {"type": "axle", "L": 5700, "xc": -1500, "a0": 2540, "a1": 3390, "dx": 400, "attach": 300}}}]
+_w63 = {"mode": "retrofit", "focus": "all", "ball": "fix", "changes": _ch63, "notes": ["ยังเหลือ <คันลาก>"], "rule_notes": [], "base": _b63, "fixed": _f63,
+        "from_report": "RRS-FEA-0001-R1", "html": "<b>ไม่เก็บ</b>"}
+_d63 = _wo.build(_w63, _f63)
+_cr63 = [r_ for r_ in _d63["work"]["rows"] if "คานขวาง" in r_["part"]]
+ok("ใบสั่งงานช่าง: รายการตัดเหล็กคิดใหม่ที่เครื่องแม่ข่ายจากแบบก่อนแก้เทียบกับแบบที่บันทึก (คานขวางที่เพิ่ม 1 เส้น บอกตำแหน่ง)",
+   len(_cr63) == 1 and _cr63[0]["qty"] == 1 and f"{_xn63:,}" in _cr63[0]["where"] and _d63["work"]["plan"]["new"] == [_xn63]
+   and _d63["edited"] is False and _d63["mode"] == "retrofit" and _d63["from_report"] == "RRS-FEA-0001-R1", str(_cr63[:1])[:120])
+ok("ใบสั่งงานช่าง: เก็บเฉพาะข้อความและตัวเลข — ไม่เก็บค่าแบบก่อนแก้ HTML หรือคีย์ที่ไม่รู้จัก",
+   set(_d63) == {"v", "mode", "focus", "ball", "rounds", "changes", "notes", "rule_notes", "from_report", "work", "edited"}
+   and "evil" not in _d63["changes"][1]["draw"]["new"][1]["dims"] and _d63["changes"][1]["draw"]["new"][1]["kind"] == "boxx")
+_f63b = copy.deepcopy(_f63)
+_f63b["cross"] = {**_f63["cross"], "x": sorted(_f63["cross"]["x"] + [round((_x63[-2] + _x63[-1]) / 2)])}
+_d63b = _wo.build(_w63, _f63b)
+ok("ใบสั่งงานช่าง: ผู้ใช้แก้แบบต่อหลังใช้คำแนะนำ — รายการตัดเหล็กตามแบบที่บันทึกจริง (2 เส้น) และติดธงว่าแบบถูกแก้ต่อ",
+   _d63b["edited"] is True and sum(r_["qty"] for r_ in _d63b["work"]["rows"] if "คานขวาง" in r_["part"]) == 2)
+
+
+def _err63(fn):
+    try:
+        fn()
+        return ""
+    except ValueError as ex_:
+        return str(ex_)
+
+
+ok("ใบสั่งงานช่าง: ข้อมูลผิดรูป / ไม่มีรายการ / ไม่มีแบบก่อนแก้ / แบบที่บันทึกไม่ต่างจากเดิม / คนละชนิดงาน = ปฏิเสธเป็นภาษาไทย",
+   "ไม่ถูกรูปแบบ" in _err63(lambda: _wo.build("x", _f63)) and "ไม่มีรายการ" in _err63(lambda: _wo.build({**_w63, "changes": []}, _f63))
+   and "ไม่มีค่าแบบก่อนแก้" in _err63(lambda: _wo.build({**_w63, "base": None}, _f63)) and "ไม่มีงานให้สั่ง" in _err63(lambda: _wo.build(_w63, _b63))
+   and "คนละชนิดงาน" in _err63(lambda: _wo.build({**_w63, "base": {**body.defaults("trailer"), "mesh": 150}}, _f63))
+   and "เกิน" in _err63(lambda: _wo.build({**_w63, "changes": _ch63 * 20}, _f63)))
+_hb63 = _wo.body_html(_d63, "flat")
+ok("ใบสั่งงานช่าง (หน้าพิมพ์): ข้อความจากหน้าจอถูก escape ทั้งหมด — ไม่มีแท็กที่ส่งมาหลุดเข้าเอกสาร",
+   "<script>" not in _hb63 and "&lt;script&gt;" in _hb63 and "คานยาว &lt;b&gt;" in _hb63 and "<x" not in _hb63 and "&lt;คันลาก&gt;" in _hb63)
+ok("ใบสั่งงานช่าง (หน้าพิมพ์): มีสิ่งที่ต้องทำ รายการตัดเหล็ก ผังคานขวาง ข้อกำหนดงานเชื่อม ช่อง \"ตรวจแล้ว\" ช่องลงชื่อ และรูปประกอบสามแบบ",
+   all(t_ in _hb63 for t_ in ("1. สิ่งที่ต้องทำ", "2. รายการตัดเหล็ก", "3. ผังตำแหน่งคานขวาง", "4. ข้อกำหนดงานเชื่อม", "ตรวจแล้ว", "ผู้สั่งงาน", "ช่างผู้ทำ",
+                                 "โปรแกรมไม่ได้ตรวจกำลังของรอยเชื่อม", "จากแบบเดิม RRS-FEA-0001-R1", "แบบที่บันทึกของฉบับนี้"))
+   and _hb63.count("<svg") == 4 and "หน้าตัดเดิมและหน้าตัดใหม่" in _hb63 and "ตำแหน่งชุดเพลาเดิมและใหม่" in _hb63 and "แบบถูกแก้ต่อ" not in _hb63,
+   str(_hb63.count("<svg")))
+ok("ใบสั่งงานช่าง (หน้าพิมพ์): แบบที่ถูกแก้ต่อ / ผู้ช่วยความแข็งแรง / หลายรอบ มีคำเตือนของตัวเอง · รูปที่ข้อมูลไม่ครบไม่ทำให้พิมพ์ไม่ได้",
+   "แบบถูกแก้ต่อหลังใช้คำแนะนำ" in _wo.body_html(_d63b, "flat")
+   and "ไม่ได้ตรวจข้อกำหนดน้ำหนัก" in _wo.body_html({**_d63, "focus": "strength"}, "flat") and "รวมคำแนะนำของผู้ช่วย 2 รอบ" in _wo.body_html({**_d63, "rounds": 2}, "flat")
+   and _wo.sketch({"type": "axle", "L": 5}) == "" and _wo.sketch({"type": "section", "old": [], "new": []}) == "" and _wo.sketch(None) == ""
+   and "1. สิ่งที่ต้องทำ" in _wo.body_html({**_d63, "changes": [{**_d63["changes"][0], "draw": {"type": "plan"}}]}, "flat"))
+with tempfile.TemporaryDirectory() as _tmp63:
+    from rrs_cae.db import repo as _repo63
+    from rrs_cae import service as _sv63, fea_docs as _fd63
+    _c63 = _repo63.connect(Path(_tmp63, "t.db"))
+    _repo63.init(_c63)
+    _r63 = _sv63.fea_run(_c63, {**_f63, "name": "ทดสอบใบสั่งงาน 2.63"}, save=True, detail=False, workorder=_w63)
+    _mid63 = _r63["id"]
+    _g63 = _repo63.fea_work_get(_c63, _mid63, 1)
+    ok("บันทึกฉบับพร้อมใบสั่งงานช่าง: เก็บกับฉบับ R1 และผลตอบกลับบอกสรุป",
+       _r63["rev"] == 1 and (_r63.get("workorder") or {}).get("n") == 3 and _g63 and _g63["work"]["plan"]["new"] == [_xn63]
+       and "workorder" not in (_repo63.fea_rev_get(_c63, _mid63, 1)["summary"] or {}), str(_r63.get("workorder")))
+    ok("ใบสั่งงานของฉบับเขียนครั้งเดียว: เขียนซ้ำไม่ทับของเดิม", _repo63.fea_work_add(_c63, _mid63, 1, {"v": 1, "changes": []}) is False
+       and len(_repo63.fea_work_get(_c63, _mid63, 1)["changes"]) == 3)
+    _r63b = _sv63.fea_run(_c63, {**_f63, "name": "ทดสอบใบสั่งงาน 2.63", "payload_kg": _f63["payload_kg"] - 10}, mid=_mid63, save=True, detail=False)
+    _r63c = _sv63.fea_run(_c63, {**_f63, "name": "ทดสอบใบสั่งงาน 2.63"}, mid=_mid63, save=True, detail=False, workorder={**_w63, "base": _f63})
+    _rv63 = {v_["rev"]: v_["work"] for v_ in _fd63.revs(_c63, _mid63)}
+    ok("ฉบับถัดไปที่ไม่ได้มาจากผู้ช่วยไม่มีใบสั่งงานของตัวเอง · ใบที่ข้อมูลใช้ไม่ได้ไม่ทำให้การบันทึกฉบับล้ม แต่บอกเหตุ",
+       _r63b["rev"] == 2 and "workorder" not in _r63b and _rv63 == {1: True, 2: False, 3: False} and _r63c["rev"] == 3 and _r63c["saved"]
+       and "ไม่มีงานให้สั่ง" in (_r63c.get("workorder_err") or "") and _sv63.fea_workorder(_c63, _mid63) is None
+       and _sv63.fea_workorder_last(_c63, _mid63, 3) == 1 and _sv63.fea_workorder_last(_c63, _mid63 + 99) is None, str(_rv63))
+    _m63 = {"report_no": "RRS-FEA-0063-R1", "date": "2026-12-18", "rev": 1, "latest": 3, "id": _mid63, "approval": None}
+    _s63 = _repo63.fea_rev_get(_c63, _mid63, 1)["summary"]
+    _p63 = _pk.html(_s63, _m63, None, "", work=_g63, work_rev=1)
+    ok("เอกสารส่งฝ่ายผลิตของฉบับที่มีใบสั่งงาน: มีหน้าใบสั่งงานช่างพร้อมเลขรายงานและแถบสถานะ และลิงก์ไปใบเดี่ยว",
+       "ใบสั่งงานช่าง — เสริมของที่ผลิตแล้ว" in _p63 and "1. สิ่งที่ต้องทำ" in _p63 and _p63.count("RRS-FEA-0063-R1") >= 3
+       and f"/api/fea/workorder?id={_mid63}&rev=1" in _p63 and _p63.count('class="band stop"') >= 3 and "data-nowork" not in _p63)
+    _p63n = _pk.html(_s63, {**_m63, "rev": 3}, None, "", work=None, work_rev=1)
+    ok("เอกสารส่งฝ่ายผลิตของฉบับที่ไม่มีใบสั่งงาน: บอกว่าไม่มี และชี้ว่าใบล่าสุดอยู่กับฉบับ R1 (เป็นงานของฉบับนั้น)",
+       "data-nowork" in _p63n and "ใบสั่งงานช่างล่าสุดอยู่กับฉบับ R1" in _p63n and "ไม่ใช่ของฉบับนี้" in _p63n and "1. สิ่งที่ต้องทำ" not in _p63n
+       and "ใบสั่งงานช่างล่าสุด" not in _pk.html(_s63, _m63, None, ""))
+    _h63 = _wo.html(_s63, _m63, _g63, _pk.band_short(_s63, _m63))
+    ok("ใบสั่งงานช่างหน้าเดี่ยว: หัวกระดาษมีเลขรายงาน แถบสถานะเดียวกับเอกสารส่งฝ่ายผลิต และท้ายใบบอกสิ่งที่ไม่ได้ตรวจ",
+       "เลขรายงาน <b>RRS-FEA-0063-R1</b>" in _h63 and 'class="band stop"' in _h63 and "ไม่ใช่ฉบับล่าสุด" in _h63 and _wo.NOT_CHECKED in _h63
+       and "พร้อมผลิต" not in _h63 and "อนุมัติ" not in _h63)
+    ok("แถบสถานะสั้น: ฉบับที่รับรองแล้วขึ้น \"รับรองแล้ว\" จากบันทึก · ยังไม่รับรองขึ้น \"ยังไม่ได้รับรอง\"",
+       'class="band ok"' in _pk.band_short({**_s63, "status": "pass", "ready": {"items": []}}, {**_m63, "rev": 3, "approval": {"rev": 3, "by": "ก", "date": "2026-12-18"}})
+       and 'class="band wait"' in _pk.band_short({**_s63, "status": "pass", "ready": {"items": []}}, {**_m63, "rev": 3}))
+    _sv63.fea_model_delete(_c63, _mid63)
+    ok("ลบแบบ: ใบสั่งงานช่างของแบบนั้นถูกลบด้วย", _c63.execute("SELECT COUNT(*) FROM fea_work").fetchone()[0] == 0)
+    _c63.close()
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

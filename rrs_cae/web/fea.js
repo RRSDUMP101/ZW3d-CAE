@@ -56,12 +56,16 @@ const FEA = (() => {
     const r = await get(`/api/fea/defaults?kind=${kind}`);
     st.mats = r.materials; st.vehicles = r.vehicles; st.grades = r.stock_grades || st.grades;
     st.stockList = r.stock || st.stockList;
-    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick(); }
+    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick(); }
   }
   async function loadModels() {
     st.models = (await get("/api/fea/models")).models;
     st.revList = (await get("/api/fea/revs")).revs;          // ทุกฉบับของทุกแบบ (ย่อ) สำหรับรายการเลือกเทียบ
     st.revRows = {}; st.evRows = {}; st.cmp = null; st.cmpSel = null;
+    if (st.revOpen && st.models.some(m => m.id === st.revOpen)) {      // ประวัติที่เปิดค้างอยู่: โหลดใหม่ด้วย ไม่ค้างที่ "กำลังโหลดประวัติ…" หลังบันทึกฉบับใหม่
+      const id = st.revOpen;
+      try { st.evRows[id] = (await get(`/api/fea/events?id=${id}`)).events; st.revRows[id] = (await get(`/api/fea/revs?id=${id}`)).revs; } catch (e) { /* กดเปิดประวัติอีกครั้งได้ */ }
+    }
   }
   async function init() {
     let cur = null;
@@ -98,7 +102,7 @@ const FEA = (() => {
     if ((id !== st.id || rev) && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}${rev ? `&rev=${rev}` : ""}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.cap = st.adv = st.ccx = st.meas = null; keep();
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep();
     unpick();
     if (r.opened_rev) log(`เปิดฉบับเก่า R${r.opened_rev} ของ "${r.name}" (ฉบับล่าสุดคือ R${r.rev}) — ถ้ากดบันทึกผล จะเป็นฉบับใหม่ R${r.rev + 1} โดยฉบับเดิมทุกฉบับยังอยู่ในประวัติ`, "w");
     openDoc("fea");
@@ -110,7 +114,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}`);
     st.spec = { ...r.spec, name: `${r.spec.name || r.name} (สำเนา)` }; st.id = null; st.res = null; st.dirty = true; st.touched = true;
-    st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
+    st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
     log(`ทำสำเนาจาก "${r.name}" — แก้ชื่อและค่าในฟอร์ม แล้วกด ✓ จากนั้นกด "บันทึกผล" เพื่อเก็บเป็นแบบใหม่`, "o");
     openDoc("fea"); openCmd("feaspec");
   }
@@ -309,10 +313,15 @@ const FEA = (() => {
     st.busy = true; openDoc("fea");
     prompt_("กำลังสร้าง Mesh และแก้สมการ…");
     try {
-      const r = await jobRun("/api/fea/run", { id: st.id, spec: st.spec, save: !!save },
+      const r = await jobRun("/api/fea/run", { id: st.id, spec: st.spec, save: !!save, ...(save && st.wo ? { workorder: st.wo } : {}) },
         { title: save ? "กำลังวิเคราะห์และบันทึกผล" : "กำลังวิเคราะห์โครงสร้าง", sub: swSub(), steps: SW_RUN, text: "ส่งค่าแบบให้ตัวคำนวณ" });
       st.res = r; st.spec = r.spec; st.dirty = false; repick(r.mesh);
       if (save && r.saved) { swSet({ pct: 99, to: 99.5, text: "บันทึกภาพผลลงทะเบียนแบบ" }); st.touched = false; await saveShots(r); }
+      if (save && r.saved && st.wo) {       // ใบสั่งงานช่างของผู้ช่วย: เก็บกับฉบับนี้แล้ว (หรือเก็บไม่ได้พร้อมเหตุ) — ไม่ส่งซ้ำกับฉบับถัดไป
+        if (r.workorder) log(`เก็บใบสั่งงานช่างกับฉบับ ${r.report_no} แล้ว (${r.workorder.n} ข้อ · รายการตัดเหล็ก ${r.workorder.rows} รายการ) — พิมพ์ซ้ำได้จาก “เอกสารส่งผลิต”`, "o");
+        else if (r.workorder_err) log(`ไม่ได้เก็บใบสั่งงานช่างกับฉบับนี้: ${r.workorder_err}`, "w");
+        st.wo = null;
+      }
       st.id = r.id || null;                 // เลขที่เก็บจริงในทะเบียน (แบบถูกลบไปแล้ว = ไม่มี)
       if (save) await loadModels();
       keep();
@@ -2395,7 +2404,7 @@ const FEA = (() => {
       const r = await post("/api/fea/jobfile/import", { file: data });
       if (formBody()) closeCmd();
       st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = true;
-      st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
+      st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
       log(`นำเข้างาน "${r.name || KIND[r.spec.kind]}" จากไฟล์ ${file.name}${r.app ? ` (ส่งออกจากรุ่น ${r.app}${r.exported ? ` เมื่อ ${String(r.exported).replace("T", " ")}` : ""})` : ""} — ตรวจค่าในฟอร์ม กด ✓ เพื่อวิเคราะห์ แล้วกด "บันทึกผล" เพื่อเก็บลงทะเบียนแบบของเครื่องนี้`, "o");
       (r.notes || []).forEach(t => log(t, "w"));
       openDoc("fea"); openCmd("feaspec");
@@ -2516,7 +2525,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const file = st.imp.file, c = base ? st.imp.carry : null;
     st.spec = c ? c.spec : st.imp.spec; st.id = base === "cur" ? st.id : base ? +base : null;
-    st.res = null; st.dirty = true; st.touched = true; st.cap = st.adv = st.ccx = st.meas = null; st.imp = null; keep();
+    st.res = null; st.dirty = true; st.touched = true; st.wo = st.cap = st.adv = st.ccx = st.meas = null; st.imp = null; keep();
     st.cad = null; cadWant = ""; st.view.cad = true;
     if (c) log(`แบบแก้ไขของ "${st.spec.name}": รูปทรงตามไฟล์ ${file} · คงค่าเดิม ${c.carried.length} รายการ (น้ำหนักบรรทุก ข้อมูลรถ ฯลฯ)${st.id ? " · บันทึกผลแล้วจะเป็นฉบับถัดไป" : ""}`, "o");
     log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
@@ -2619,8 +2628,16 @@ const FEA = (() => {
   }
   function applyAdvice() {
     if (!st.adv || !st.adv.spec) return;
+    // ใบสั่งงานช่าง (2.63): จำคำแนะนำที่กดใช้ + ค่าแบบก่อนแก้ไว้ ส่งไปเก็บกับฉบับตอน "บันทึกผล" (รายการตัดเหล็กเครื่องแม่ข่ายคิดเองจากแบบที่บันทึกจริง)
+    const a = st.adv, prev = st.wo;
+    if ((a.changes || []).length) {
+      st.wo = { mode: a.mode, focus: a.focus, ball: a.ball, rounds: (prev ? prev.rounds : 0) + 1,
+        changes: (prev ? prev.changes : []).concat(a.changes.map(x => { const d = x.detail || {}; return { part: x.part, from: x.from, to: x.to, how: x.how, detail: { what: d.what, where: d.where, check: d.check, draw: d.draw } }; })),
+        notes: a.notes || [], rule_notes: a.rule_notes || [], base: prev ? prev.base : JSON.parse(JSON.stringify(st.spec)), fixed: a.spec,
+        from_report: prev ? prev.from_report : (!st.dirty && st.id && st.res && st.res.saved && st.res.report_no) || "" };
+    }
     st.spec = st.adv.spec; st.dirty = true; st.touched = true; st.adv = null; st.advRun = null; keep();
-    log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่", "o");
+    log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่" + (st.wo ? " · ใบสั่งงานช่างจะถูกเก็บกับฉบับเมื่อกด “บันทึกผล”" : ""), "o");
     run(false);
   }
   const ccxCheck = () => assist("กำลังให้ CalculiX แก้โมเดลเดียวกันเพื่อเทียบผล…", async () => {
@@ -5051,7 +5068,7 @@ const FEA = (() => {
         <div style="text-align:right">วันที่ ${new Date().toLocaleDateString("th-TH")}<br>${KIND[s.kind]} พื้น ${n0(s.L)} × ${n0(s.W)} มม.</div></div>
       <div class="warn">${a.focus === "strength" ? `<b>ใบนี้มาจากผู้ช่วยความแข็งแรง — ไม่ได้ตรวจข้อกำหนดน้ำหนัก${a.ball === "info" ? "และแรงกดลูกบอล (คงตำแหน่งชุดเพลา)" : ""}</b><br>` : ""}<b>ผลหลังทำตามใบนี้${a.focus === "strength" ? " (ความแข็งแรง)" : ""}: ${STL[a.after.status] || ""}</b> (ก่อนทำ: ${STL[a.before.status] || ""}) · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก.
         ${a.notes.length ? `<br>ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้: ${a.notes.map(esc).join(" · ")}` : ""}${(a.rule_notes || []).length ? `<br>ข้อกำหนดน้ำหนัก (แยกจากการแก้ความแข็งแรง): ${a.rule_notes.map(esc).join(" · ")}` : ""}
-        <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล" เพื่อออกเลขรายงานคำนวณของแบบที่แก้</div>
+        <br>ใบนี้มาจากคำแนะนำของผู้ช่วยในโปรแกรม RRS CAE และ<b>ยังไม่มีเลขรายงาน</b> — ก่อนสั่งผลิตให้กด "ใช้แบบที่แก้แล้ว" และ "บันทึกผล": โปรแกรมจะเก็บใบสั่งงานช่างกับฉบับที่บันทึก พิมพ์ซ้ำได้จาก "เอกสารส่งผลิต" พร้อมเลขรายงาน</div>
       <h2>1. สิ่งที่ต้องทำ</h2><p class="note">ระยะตามยาววัดจากขอบหน้าของพื้น (ด้าน${s.kind === "trailer" ? "หัวลาก" : "หัวรถ"}) ไปทางท้าย หน่วย มม.</p>
         <table><tr><th>ข้อ</th><th>ชิ้นส่วน</th><th>สิ่งที่ต้องทำ และตำแหน่ง</th><th>วิธีตรวจหลังทำ</th></tr>
         ${a.changes.map((x, i) => { const d = x.detail || {}; return `<tr><td>${i + 1}</td><td><b>${esc(x.part)}</b><br><small>เดิม: ${esc(x.from)}</small></td>
@@ -5090,6 +5107,7 @@ const FEA = (() => {
         <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
           <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}&rev=${v.rev}" target="_blank">เอกสารผลิต</a>
+          ${v.work ? `<a class="btn sm ghost" href="/api/fea/workorder?id=${m.id}&rev=${v.rev}" target="_blank" data-fea-work="${v.rev}" title="ใบสั่งงานช่างจากผู้ช่วยแก้แบบที่เก็บกับฉบับนี้ (อยู่ในเอกสารผลิตด้วย)">ใบสั่งงานช่าง</a>` : ""}
           <a class="btn sm ghost" href="/api/fea/testsheet?id=${m.id}&rev=${v.rev}" target="_blank" title="ใบจดค่าที่อ่านได้จากคันแรก พร้อมค่าที่โปรแกรมคาดของฉบับนี้">ใบทดสอบคันแรก</a>
           ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
             <button class="btn sm ghost" data-fea-cmp="${m.id}:${v.rev}|${m.id}:${m.rev}">เทียบกับฉบับล่าสุด</button>` : ""}</td></tr>`).join("")}</tbody></table>
@@ -5293,5 +5311,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen };
+  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
 })();

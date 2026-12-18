@@ -1072,6 +1072,41 @@ try:
     ok("รายงาน: ผลวัดที่ยังไม่มีแถวตัดสินได้ ตราเป็นกรอบเทา (ไม่ใช่เขียว)", 'data-stamp="info"' in rp62 and 'data-stamp="pass"' not in rp62)
     call(f"/api/fea/measure?id={sm62['measure']['id']}", "DELETE")
     ok("ลบผลวัดทดสอบของ 2.62 แล้ว", call(f"/api/fea/measures?id={ex61['id']}")["measures"] == [])
+    print("\n[2.63] ใบสั่งงานช่างที่เก็บกับฉบับ")
+    b63 = {**rsp, "name": "ทดสอบ API 2.63"}
+    xn63 = round((b63["cross"]["x"][0] + b63["cross"]["x"][1]) / 2)
+    f63 = {**b63, "cross": {**b63["cross"], "x": sorted(b63["cross"]["x"] + [xn63])}}
+    w63 = {"mode": "redesign", "focus": "all", "ball": "fix", "base": b63, "fixed": f63, "notes": [], "rule_notes": [],
+           "changes": [{"part": "คานขวาง <i>", "from": "5 เส้น", "to": "6 เส้น", "how": "เพิ่มคานขวาง",
+                        "detail": {"what": "เพิ่มคานขวาง 1 เส้น", "where": [f"ที่ระยะ {xn63} มม. จากขอบหน้าพื้น"], "check": "วัดจากขอบหน้าพื้น"}}]}
+    r63 = long_post("/api/fea/run", {"spec": f63, "save": True, "detail": False, "workorder": w63})
+    m63 = r63["id"]
+    ok("บันทึกผลพร้อมใบสั่งงานช่างของผู้ช่วย: ตอบกลับบอกว่าเก็บกับฉบับแล้ว (1 ข้อ มีรายการตัดเหล็ก)",
+       r63["saved"] and r63["rev"] == 1 and (r63.get("workorder") or {}).get("n") == 1 and r63["workorder"]["rows"] >= 1
+       and r63["workorder"]["edited"] is False, str(r63.get("workorder")))
+    code, wo_b, wo_ct = raw_get(f"/api/fea/workorder?id={m63}")
+    wo63 = wo_b.decode("utf-8")
+    ok("ใบสั่งงานช่างของฉบับ: เปิดเป็นหน้า HTML มีเลขรายงาน สิ่งที่ต้องทำ รายการตัดเหล็ก ผังคานขวาง และข้อความถูก escape",
+       code == 200 and wo_ct.startswith("text/html") and r63["report_no"] in wo63 and "1. สิ่งที่ต้องทำ" in wo63 and "2. รายการตัดเหล็ก" in wo63
+       and "3. ผังตำแหน่งคานขวาง" in wo63 and f"{xn63:,}" in wo63 and "คานขวาง &lt;i&gt;" in wo63 and "<i>" not in wo63
+       and "โปรแกรมไม่ได้ตรวจกำลังของรอยเชื่อม" in wo63, f"{code} {wo_ct}")
+    pk63 = call(f"/api/fea/pack?id={m63}", raw=True).decode("utf-8")
+    ok("เอกสารส่งฝ่ายผลิต: มีใบสั่งงานช่างของฉบับเป็นหน้าต่อ พร้อมลิงก์ใบเดี่ยว",
+       "ใบสั่งงานช่าง — แก้แบบก่อนผลิต" in pk63 and "1. สิ่งที่ต้องทำ" in pk63 and f"/api/fea/workorder?id={m63}&rev=1" in pk63 and "data-nowork" not in pk63)
+    r63b = long_post("/api/fea/run", {"id": m63, "spec": {**f63, "payload_kg": 240}, "save": True, "detail": False})
+    rv63 = {v["rev"]: v.get("work") for v in call(f"/api/fea/revs?id={m63}")["revs"]}
+    pk63b = call(f"/api/fea/pack?id={m63}", raw=True).decode("utf-8")
+    code, _b, _ct = raw_get(f"/api/fea/workorder?id={m63}")
+    code1, _b, _ct = raw_get(f"/api/fea/workorder?id={m63}&rev=1")
+    code9, _b, _ct = raw_get("/api/fea/workorder?id=99999999")
+    ok("ฉบับถัดไปไม่มีใบสั่งงานของตัวเอง: ประวัติบอกเฉพาะ R1 · เอกสารของ R2 ชี้ไป R1 · ขอใบของ R2 หรือแบบที่ไม่มี = 404",
+       r63b["rev"] == 2 and "workorder" not in r63b and rv63 == {1: True, 2: False} and "data-nowork" in pk63b
+       and "ใบสั่งงานช่างล่าสุดอยู่กับฉบับ R1" in pk63b and code == 404 and code1 == 200 and code9 == 404, f"{rv63} {code} {code1} {code9}")
+    r63c = long_post("/api/fea/run", {"id": m63, "spec": {**f63, "payload_kg": 240}, "save": True, "detail": False, "workorder": {"changes": "x"}})
+    ok("ใบสั่งงานที่ข้อมูลผิดรูป: ฉบับยังถูกบันทึก และตอบเหตุที่ไม่ได้เก็บใบ", r63c["saved"] and r63c["rev"] == 3 and "ใบสั่งงานช่าง" in (r63c.get("workorder_err") or ""),
+       str(r63c.get("workorder_err")))
+    urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={m63}", method="DELETE"), timeout=10).read()
+    ok("ลบแบบทดสอบของ 2.63 แล้ว", not any(m["id"] == m63 for m in call("/api/fea/models")["models"]))
     for i_ in (m61, ex61["id"]):
         urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={i_}", method="DELETE"), timeout=10).read()
     ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",

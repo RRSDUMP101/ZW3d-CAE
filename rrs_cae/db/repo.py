@@ -494,6 +494,7 @@ def fea_model_save(con, mid: int | None, name: str, kind: str, spec: dict,
 def fea_model_delete(con, mid: int) -> None:
     con.execute("DELETE FROM fea_measure WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_event WHERE model_id=?", (mid,))
+    con.execute("DELETE FROM fea_work WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_rev WHERE model_id=?", (mid,))
     con.execute("DELETE FROM fea_model WHERE id=?", (mid,))
 
@@ -522,6 +523,25 @@ def fea_rev_images(con, mid: int, rev: int, images: list) -> bool:
     cur = con.execute("UPDATE fea_rev SET images=? WHERE model_id=? AND rev=?",
                       (json.dumps(images, ensure_ascii=False) if images else None, mid, rev))
     return cur.rowcount > 0
+
+
+# ------------------------------------------- ใบสั่งงานช่างที่เก็บกับฉบับ (2.63)
+def fea_work_add(con, mid: int, rev: int, data: dict) -> bool:
+    """เขียนครั้งเดียวต่อฉบับ — ฉบับที่มีใบอยู่แล้วไม่ถูกเขียนทับ"""
+    cur = con.execute("INSERT OR IGNORE INTO fea_work (model_id,rev,data,created_at) VALUES (?,?,?,?)",
+                      (mid, rev, json.dumps(data, ensure_ascii=False), now()))
+    return cur.rowcount > 0
+
+
+def fea_work_get(con, mid: int, rev: int) -> dict | None:
+    r = con.execute("SELECT data FROM fea_work WHERE model_id=? AND rev=?", (mid, rev)).fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def fea_work_revs(con, mid: int | None = None) -> set:
+    """(model_id, rev) ของฉบับที่มีใบสั่งงานช่าง"""
+    q = "SELECT model_id, rev FROM fea_work" + (" WHERE model_id=?" if mid else "")
+    return {(r[0], r[1]) for r in con.execute(q, (mid,) if mid else ())}
 
 
 # ------------------------------------------- บันทึกเหตุการณ์ของแบบ (2.61)

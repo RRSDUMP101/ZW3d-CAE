@@ -192,7 +192,7 @@ def _nolock():
 
 
 def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail: bool = True, db=None,
-            progress=None) -> dict:
+            progress=None, workorder=None) -> dict:
     """วิเคราะห์โครงสร้างตามค่าที่กรอก และบันทึกลงทะเบียนแบบถ้าสั่ง
 
     progress(ร้อยละ, ข้อความ, ร้อยละเมื่อจบขั้น): ความคืบหน้าสำหรับหน้าต่างสถานะ (รุ่น 2.16)
@@ -214,10 +214,10 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     res["pending"] = fea_pending(res)
     res["example"] = _fea_body().is_example(res["spec"])       # ค่าตัวอย่างของโปรแกรม: รายงานต้องประทับว่าห้ามใช้ผลิต
     with db:
-        return _fea_run_db(con, res, spec, mid, save)
+        return _fea_run_db(con, res, spec, mid, save, workorder, mats)
 
 
-def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool) -> dict:
+def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool, workorder=None, mats=None) -> dict:
     res["offstock"] = fea_offstock(con, res)
     res["ready"] = fea_ready(res)
     row = repo.fea_model_get(con, mid) if mid else None
@@ -232,6 +232,16 @@ def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool) -> dict
         con.commit()
         row = repo.fea_model_get(con, mid)
         res["id"], res["rev"], res["saved"] = mid, row["rev"], True
+        if workorder:
+            # ใบสั่งงานช่างของผู้ช่วยแก้แบบ (2.63): เก็บกับฉบับที่เพิ่งบันทึก — ข้อมูลใช้ไม่ได้ไม่ทำให้การบันทึกฉบับล้ม แต่บอกเหตุกลับไป
+            from .fea import workorder as wo_
+            try:
+                data = wo_.build(workorder, res["spec"], mats)
+                repo.fea_work_add(con, mid, row["rev"], data)
+                con.commit()
+                res["workorder"] = wo_.brief(data)
+            except ValueError as ex:
+                res["workorder_err"] = str(ex)
     res["report_no"] = fea_report_no(res["id"], res["rev"])
     # รุ่น 2.61: การรับรองมาจากบันทึกเท่านั้น — ไม่อยู่ในผลที่เก็บกับฉบับ และไม่อยู่ในลายเซ็นผล
     res["approval"] = fea_approval(con, res["id"]) if res["id"] else None
@@ -381,6 +391,18 @@ def fea_prog_version(sm: dict | None) -> tuple:
         return tuple(int(x) for x in str((sm or {}).get("program_version") or "0").split(".")[:2])
     except ValueError:
         return (0,)
+
+
+def fea_workorder(con, mid: int, rev: int | None = None) -> dict | None:
+    """ใบสั่งงานช่างที่เก็บกับฉบับ (ไม่มี = None)"""
+    row = repo.fea_model_get(con, mid)
+    return repo.fea_work_get(con, mid, int(rev or row["rev"])) if row else None
+
+
+def fea_workorder_last(con, mid: int, upto: int | None = None) -> int | None:
+    """ฉบับล่าสุด (ไม่เกิน upto) ที่มีใบสั่งงานช่าง — ใช้บอกทางในเอกสารของฉบับที่ไม่มีใบของตัวเอง"""
+    revs = [r for (_m, r) in repo.fea_work_revs(con, mid) if upto is None or r <= upto]
+    return max(revs) if revs else None
 
 
 def fea_old_method(sm: dict | None) -> bool:

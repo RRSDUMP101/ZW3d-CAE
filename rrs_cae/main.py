@@ -417,7 +417,7 @@ def api_fea_run(_q, body):
     mid = body.get("id")
     return _fea_do(body, lambda pr: service.fea_run(CON, body.get("spec") or {}, int(mid) if mid else None,
                                                     bool(body.get("save")), body.get("detail", True), db=LOCK,
-                                                    progress=pr), "เตรียมข้อมูลแบบ")
+                                                    progress=pr, workorder=body.get("workorder")), "เตรียมข้อมูลแบบ")
 
 
 def api_fea_capacity(_q, body):
@@ -769,7 +769,24 @@ def fea_pack_html(mid: int, rev: int = 0) -> str:
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
         "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"], "id": mid,
-        "approval": service.fea_approval(CON, mid), "old_method": service.fea_old_method(r["summary"])}, steel, err)
+        "approval": service.fea_approval(CON, mid), "old_method": service.fea_old_method(r["summary"])}, steel, err,
+        work=repo.fea_work_get(CON, mid, r["rev"]), work_rev=service.fea_workorder_last(CON, mid, r["rev"]))
+
+
+def fea_workorder_html(mid: int, rev: int = 0) -> str:
+    """ใบสั่งงานช่างที่เก็บกับฉบับ (รุ่น 2.63) — หน้าเดี่ยว พิมพ์ซ้ำได้ มีเลขรายงานและแถบสถานะเดียวกับเอกสารส่งฝ่ายผลิต"""
+    from .fea import pack, workorder
+    row = repo.fea_model_get(CON, mid)
+    r = repo.fea_rev_get(CON, mid, rev or row["rev"]) if row else None
+    data = repo.fea_work_get(CON, mid, r["rev"]) if r else None
+    if not r or not r.get("summary") or not data:
+        raise ApiError("ฉบับนี้ไม่มีใบสั่งงานช่าง — ใบสั่งงานเก็บเมื่อกดใช้แบบที่ผู้ช่วยแก้ แล้วบันทึกผล", 404)
+    sp = r["spec"] or {}
+    meta = {"report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
+            "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
+            "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"], "id": mid,
+            "approval": service.fea_approval(CON, mid), "old_method": service.fea_old_method(r["summary"])}
+    return _fea_error(lambda: workorder.html(r["summary"], meta, data, pack.band_short(r["summary"], meta)))
 
 
 def fea_testsheet_html(mid: int, rev: int = 0) -> str:
@@ -1044,6 +1061,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/pack":
             with LOCK:
                 page = fea_pack_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/workorder":
+            with LOCK:
+                page = fea_workorder_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 

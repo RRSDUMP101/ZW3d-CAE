@@ -169,8 +169,10 @@ def _brief(sm: dict | None) -> dict:
 
 
 def revs(con, mid: int | None = None, light: bool = False) -> list[dict]:
+    wk = repo.fea_work_revs(con, mid)
     return [{"id": r["model_id"], "rev": r["rev"], "name": r["name"], "status": r["status"], "saved_at": r["saved_at"],
              "images": bool(r["has_images"]), "report_no": service.fea_report_no(r["model_id"], r["rev"]),
+             "work": (r["model_id"], r["rev"]) in wk,
              **_brief(r["summary"])} for r in repo.fea_revs(con, mid, light)]
 
 

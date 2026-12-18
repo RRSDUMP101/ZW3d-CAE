@@ -237,6 +237,16 @@ CREATE TABLE IF NOT EXISTS fea_event (
 );
 CREATE INDEX IF NOT EXISTS ix_event_model ON fea_event(model_id);
 
+-- ใบสั่งงานช่างจากผู้ช่วยแก้แบบ เก็บกับฉบับ (รุ่น 2.63): เขียนครั้งเดียวตอนบันทึกฉบับ ไม่มีคำสั่งแก้ทีหลัง
+-- data = ข้อความ "สิ่งที่ต้องทำ" ของผู้ช่วย + รายการตัดเหล็กที่เครื่องแม่ข่ายคิดจากแบบก่อนแก้เทียบกับแบบของฉบับนี้
+CREATE TABLE IF NOT EXISTS fea_work (
+    model_id   INTEGER NOT NULL REFERENCES fea_model(id) ON DELETE CASCADE,
+    rev        INTEGER NOT NULL,
+    data       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, rev)
+);
+
 -- ค่าตั้งของโปรแกรม (เช่น ตำแหน่งตัวแก้ CalculiX สำหรับตรวจผลซ้ำ)
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,

@@ -515,6 +515,25 @@ const [url, out, channel] = process.argv.slice(2);
     await p.fill('dialog.appr [data-appr-by]', 'วิศวกร ทดสอบ'); await p.fill('dialog.appr [data-appr-note]', 'จบการทดสอบหน้าจอ');
     await p.click('dialog.appr [data-appr-ok]'); await p.waitForSelector('dialog.appr', { state: 'detached', timeout: 15000 }); await p.waitForTimeout(900);
     const c2 = await p.evaluate(() => { const c = document.querySelector('[data-rdy]'); return { cls: c.className, appr: !!document.querySelector('[data-rdy-act] [data-fea="appr"]') }; });
+    // รุ่น 2.63: ใบสั่งงานช่างของผู้ช่วยเก็บกับฉบับตอนบันทึกผล — จำลองการกด "ใช้แบบที่แก้แล้ว" ด้วยคำแนะนำสมมุติ (ไม่รันผู้ช่วยจริง)
+    const xn63 = await p.evaluate(() => { const s = FEA.st.spec, xn = Math.round((s.cross.x[0] + s.cross.x[1]) / 2), fx = JSON.parse(JSON.stringify(s));
+      fx.cross.x = s.cross.x.concat([xn]).sort((a, b) => a - b);
+      FEA.st.adv = { mode: 'redesign', focus: 'all', ball: 'fix', spec: fx, notes: [], rule_notes: [],
+        changes: [{ part: 'คานขวาง', from: s.cross.x.length + ' เส้น', to: fx.cross.x.length + ' เส้น', how: 'เพิ่มคานขวาง', detail: { what: 'เพิ่มคานขวาง 1 เส้น', where: ['ที่ระยะ ' + xn + ' มม.'], check: 'วัดจากขอบหน้าพื้น' } }] };
+      return xn; });
+    await p.evaluate(() => { FEA._applyAdvice(); }); await idle();
+    const wo1 = await p.evaluate(() => (FEA.st.wo ? { n: FEA.st.wo.changes.length, base: !!FEA.st.wo.base } : null));
+    await p.evaluate(() => { FEA.run(true); }); await idle(); await p.waitForTimeout(1200);
+    const wo2 = await p.evaluate(() => ({ pending: !!FEA.st.wo, rev: FEA.st.res && FEA.st.res.rev, has: !!(FEA.st.res && FEA.st.res.workorder), err: (FEA.st.res && FEA.st.res.workorder_err) || '' }));
+    const wop = await jf(`/api/fea/workorder?id=${s61.id}`);
+    await p.evaluate(() => { FEA.st.touched = false; FEA.st.dirty = false; });
+    await p.click('.rbtn:has-text("ทะเบียนแบบ")'); await p.waitForSelector(`[data-fea-revs="${s61.id}"]`, { timeout: 15000 });
+    try { await p.waitForSelector('[data-fea-work]', { timeout: 4000 }); } catch (e) { await p.click(`[data-fea-revs="${s61.id}"]`); }
+    await p.waitForSelector('[data-fea-work]', { timeout: 15000 });
+    const wl = await p.evaluate(() => [...document.querySelectorAll('[data-fea-work]')].map(a => a.dataset.feaWork + ':' + a.getAttribute('href')).join('|'));
+    ok('ใบสั่งงานช่าง (2.63): กดใช้แบบที่ผู้ช่วยแก้แล้วบันทึกผล = เก็บใบกับฉบับใหม่ · ประวัติมีปุ่ม "ใบสั่งงานช่าง" เฉพาะฉบับนั้น · เปิดใบได้',
+      wo1 && wo1.n === 1 && wo1.base && !wo2.pending && wo2.has && !wo2.err && wop.s === 200 && wop.t.includes('1. สิ่งที่ต้องทำ') && wop.t.includes(xn63.toLocaleString('en-US'))
+      && wl === `${wo2.rev}:/api/fea/workorder?id=${s61.id}&rev=${wo2.rev}`, { wo1, wo2, wl, s: wop.s });
     const del = await jf(`/api/fea/model?id=${s61.id}`, { m: 'DELETE' });
     const n1 = (await jf('/api/fea/models')).j.models.length;
     await p.evaluate(() => { FEA.st.id = null; FEA.st.touched = false; });

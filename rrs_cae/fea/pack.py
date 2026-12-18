@@ -148,7 +148,20 @@ def _n(v, d=0) -> str:
     return "—" if v is None else f"{float(v):,.{d}f}"
 
 
-def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "") -> str:
+def band_short(summary: dict, meta: dict) -> str:
+    """แถบสถานะบรรทัดเดียวสำหรับหน้าต่อของชุดเอกสาร (รายการเหล็ก ใบสั่งงานช่าง): ห้ามใช้ผลิต / ยังไม่ได้รับรอง / รับรองแล้ว"""
+    blk = blockers(summary, meta)
+    ap = meta.get("approval") or None
+    ap_here = bool(ap and ap.get("rev") == meta.get("rev"))
+    stopped = [b for b in blk if not b.startswith("ยังตรวจไม่ครบ")] or (blk if not ap_here else [])
+    if stopped:
+        return f'<div class="band stop"><b>ห้ามใช้ผลิต</b> — {e(" / ".join(stopped))}</div>'
+    if ap_here:
+        return f'<div class="band ok"><b>รับรองแล้ว · ฉบับ R{ap["rev"]}</b> · โดย {e(ap["by"])} · วันที่ {e(ap["date"])} (ชื่อที่พิมพ์ ไม่ใช่ลายมือชื่อ)</div>'
+    return '<div class="band wait"><b>ยังไม่ได้รับรอง</b> — ยังไม่มีบันทึกผู้รับรองของฉบับนี้</div>'
+
+
+def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "", work: dict | None = None, work_rev: int | None = None) -> str:
     """ชุดเอกสารส่งฝ่ายผลิต — meta: report_no, date, so_no, customer, by, rev, latest, approval, old_method"""
     sp = summary.get("spec") or {}
     rd = summary.get("ready") or {}
@@ -216,6 +229,21 @@ def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "") -> 
         body2 = f'<p class="warn2">สร้างรายการเหล็กของฉบับนี้ไม่ได้ — {e(steel_err or "ไม่ทราบสาเหตุ")}</p>'
     page2 = ('<div class="pb"></div>' + head.format(title="รายการเหล็กโครงหลัก (ยังไม่ครบทั้งคัน)")
              + (f'<div class="band stop"><b>ห้ามใช้ผลิต</b> — {e(" / ".join(stopped))}</div>' if stopped else "") + body2 + foot)
+    # ใบสั่งงานช่างของผู้ช่วยแก้แบบที่เก็บกับฉบับนี้ (รุ่น 2.63) — ไม่มี = บอกว่าไม่มี และชี้ไปฉบับก่อนหน้าที่มี
+    page3 = ""
+    wo_link = sk_css = ""
+    if work:
+        from . import workorder
+        sk_css = workorder.SK_CSS
+        page3 = ('<div class="pb"></div>' + head.format(title=workorder.title(work)) + band_short(summary, meta)
+                 + workorder.body_html(work, summary.get("kind")) + f'<div class="foot">{e(workorder.NOT_CHECKED)}</div>')
+        if meta.get("id"):
+            wo_link = f' &nbsp; <a href="/api/fea/workorder?id={int(meta["id"])}&rev={int(meta.get("rev") or 0)}">ใบสั่งงานช่างอย่างเดียว ▶</a>'
+    else:
+        page3 = ('<p class="note" data-nowork>ฉบับนี้ไม่มีใบสั่งงานช่างจากผู้ช่วยแก้แบบ'
+                 + (f' — ใบสั่งงานช่างล่าสุดอยู่กับฉบับ R{int(work_rev)}' + (
+                     f' (<a href="/api/fea/pack?id={int(meta["id"])}&rev={int(work_rev)}">เปิดเอกสารของฉบับ R{int(work_rev)}</a>)' if meta.get("id") else "")
+                    + " ซึ่งเป็นงานของแบบฉบับนั้น ไม่ใช่ของฉบับนี้" if work_rev else "") + "</p>")
     sheet = (f' &nbsp; <a href="/api/fea/testsheet?id={int(meta["id"])}&rev={int(meta.get("rev") or 0)}">ใบบันทึกทดสอบคันแรกของฉบับนี้ ▶</a>'
              if meta.get("id") else "")
     return f'''<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
@@ -234,11 +262,13 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 .warn2{{background:#fbefd9;border-left:5px solid #8a5505;padding:6px 10px}}
 .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}} .sign div{{border-top:1px solid #16202a;padding-top:4px;text-align:center;margin-top:34px}}
 .foot{{margin-top:18px;border:1px solid #c3cad3;padding:6px 10px;font-size:11px;color:#3b4652}}
-.pb{{page-break-before:always;height:1px}}
+.pb{{page-break-before:always;height:1px}} ul{{margin:3px 0 0;padding-left:16px}} code{{font-size:11px;color:#55606c}}
+{sk_css}
 @media print{{body{{margin:0 auto}}}}
 @media print{{.noprint{{display:none}}}}
 </style></head><body>
-<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>{sheet}</p>
+<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>{sheet}{wo_link}</p>
 {page1}
 {page2}
+{page3}
 </body></html>'''
