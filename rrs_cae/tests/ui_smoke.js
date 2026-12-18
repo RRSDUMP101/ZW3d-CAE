@@ -226,9 +226,11 @@ const [url, out, channel] = process.argv.slice(2);
     const mx = +d.querySelector('[data-hs-deg]').max, txt = () => (d._sim.vals() || { rows: [] }).rows.map(r => r.join(' ')).join(' | ');
     d._sim.set(10); const a = txt(), n = d._sim.vals().rows.length; d._sim.set(mx); const b = txt();
     c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); const off = d._sim.vals();
-    c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); return { a, b, n, off, on: !!d._sim.vals() }; });
+    c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); const mk = (d.querySelector('[data-hs-max]') || { dataset: {} }).dataset.hsMax;
+    return { a, b, n, off, on: !!d._sim.vals(), mk, demo: !!d._sim.vals().demo }; });
   ok('ภาพจำลองการยกดั้มพ์: มีค่าตัวเลขบนภาพ (ความยาวกระบอก ระยะชักที่ใช้/ที่เหลือ น้ำมัน) เปลี่ยนตามมุมยก และปิดการแสดงได้',
-    !!hv49 && hv49.n >= 3 && hv49.a !== hv49.b && hv49.a.includes('กระบอกยาว') && hv49.a.includes('ระยะชักที่เหลือ') && hv49.off === null && hv49.on, hv49);
+    !!hv49 && hv49.n >= 3 && hv49.a !== hv49.b && hv49.a.includes('กระบอกยาว') && hv49.a.includes('ระยะชักที่เหลือ') && hv49.off === null && hv49.on
+    && hv49.mk === (hv49.demo ? 'demo' : 'real'), hv49);
   await p.screenshot({ path: `${out}/8_dump_sim.png` });
   // รุ่น 2.44: ตัวเลือก "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ) — เอาออกแล้วภาพยังวาดได้ และส่วนที่วาดลดลง
   const hsRack = await p.evaluate(() => { const d = document.querySelector('#hsDlg'), c = d.querySelector('[data-hs-rack]');

@@ -821,8 +821,10 @@ const FEA = (() => {
         const bs = H.base, mid = V.pr([(bs[0] + ps.B[0]) / 2, ym, (bs[1] + ps.B[1]) / 2]), hv = V.pr([H.hinge[0], ym, H.hinge[1]]);
         if (H.cyl_min > 0 || H.cyl_max > 0) rows.unshift(["กระบอกที่กรอก", `${H.cyl_min > 0 ? f0(H.cyl_min) : "?"}–${H.cyl_max > 0 ? f0(H.cyl_max) : "?"} มม.`]);
         box(mid, mid[0] <= hv[0] ? -1 : 1, `กระบอกไฮดรอลิก${H.bore > 0 ? " Ø" + f0(H.bore) : ""}`, rows);
-        box(hv, mid[0] <= hv[0] ? 1 : -1, `มุมยก ${f1(vs.deg)}°`, []);
-        vals = { deg: vs.deg, rows };
+        // รุ่น 2.56: ไม่รู้มุมยกสุด = บอกบนภาพว่ามุมปลายทางเป็นแค่ตัวอย่าง ไม่ใช่ขีดจำกัด
+        const demo = !H.by;
+        box(hv, mid[0] <= hv[0] ? 1 : -1, `มุมยก ${f1(vs.deg)}°`, demo ? [["ภาพยกถึง", `${f0(DMAX)}° (ตัวอย่าง)`], ["มุมยกสุดจริง", "ยังหาไม่ได้"]] : []);
+        vals = { deg: vs.deg, rows, demo };
       } else vals = null;
       readout(ps);
     }
@@ -1006,7 +1008,7 @@ const FEA = (() => {
           <div><small>ใช้ระยะชักไปแล้ว</small><b data-hs-o="use">—</b></div>
           <div><small>ระยะชักที่เหลือ</small><b data-hs-o="left">—</b></div>
         </div>
-        <p class="hs-max"><b>มุมยกสุดในภาพ ${n1(H.end_deg)}°:</b> ${end} <span class="hs-end" data-hs-end hidden>ถึงมุมยกสุดแล้ว</span></p>
+        <p class="hs-max" data-hs-max="${H.by ? "real" : "demo"}"><b>${H.by ? `มุมยกสุดในภาพ ${n1(H.end_deg)}°:` : `ภาพยกถึง ${n1(H.end_deg)}° เป็นตัวอย่างเท่านั้น (ไม่ใช่ขีดจำกัดของกระบะ):`}</b> ${end}${H.by ? "" : " · อยากให้ภาพยกถึงมุมจริง ให้กรอก “มุมยกที่ตัวหยุดจำกัดไว้” หรือความยาวกระบอกยืดสุดของกระบอกที่ติดตั้ง"} <span class="hs-end" data-hs-end hidden>${H.by ? "ถึงมุมยกสุดแล้ว" : "สุดมุมตัวอย่างแล้ว"}</span></p>
         ${strokeHtml(r, true)}
         ${hsClashHtml(H, r)}
         ${(r.hoist_warn || []).concat((r.hoist_check || []).filter(w => w.k !== "clash")).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
@@ -2651,7 +2653,7 @@ const FEA = (() => {
         + fld("หัวกระบอก ห่างจากหน้า", N("lift.cyl_x", "mm", 10))
         + fld("ตำแหน่งกระบอกตามขวาง", Ls("lift.cyl_y"))
         + fld("คานรับหัวกระบอก", X("lift.cyl_sec"))
-        + fld("มุมกระบอกตอนเริ่มยก", N("lift.cyl_angle", "° จากแนวนอน", 1))
+        + fld("มุมเอียงของตัวกระบอกตอนกระบะวางราบ (ใช้คิดแรงตอนเริ่มยก · ไม่ใช่มุมยกของกระบะ)", N("lift.cyl_angle", "° จากแนวนอน", 1))
         + fld("พิกัดน้ำหนักบรรทุกของชุดยก (เช่น ชุดยก 3 ตัน = 3000)", N("lift.rated_kg", "kg", 100))
         + fld("กระบอกรับได้ / แรงยกแนวดิ่งที่ชุดยกรับได้ (ถ้ามี)", N("lift.cyl_cap_kg", "kg", 100))
         + `<p class="cmd-note"><b>ชุดยกแบบกรรไกร/คานงัดใต้พื้น:</b> ช่อง "หัวกระบอก" = จุดที่ชุดยกดันกระบะ (เพลาตัวบนของชุดยก) · "ตำแหน่งกระบอกตามขวาง" = แนวที่แรงยกเข้าโครง (เช่น คานรับชุดยกซ้าย-ขวา)
