@@ -299,6 +299,29 @@ def _hoist_parts_txt(lf: dict) -> str:
     return t
 
 
+def _advanced_html(ad: dict | None) -> str:
+    """รุ่น 2.67: วิเคราะห์เชิงลึก 6 หัวข้อ — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน"""
+    if not ad or not ad.get("sections"):
+        return ""
+    h = f'<h2>วิเคราะห์เชิงลึก (ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</h2><p class="note">{e(ad.get("note") or "")}</p>'
+    for sc in ad["sections"]:
+        h += f'<h3>{e(sc["title"])}</h3>' + (f'<p class="note">{e(sc["intro"])}</p>' if sc.get("intro") else "")
+        for w in sc.get("warn") or []:
+            h += f'<div class="verdict marginal">{e(w)}</div>'
+        if sc.get("rows"):
+            h += ('<table><tr><th style="width:30%">รายการ</th><th style="width:18%">ผล</th><th>ที่มาและข้อสังเกต</th></tr>'
+                  + "".join(f'<tr><td>{e(q["what"])}</td><td><b>{e(q["v"])}</b></td><td>{e(q.get("note") or "")}</td></tr>' for q in sc["rows"]) + "</table>")
+        tb = sc.get("table")
+        if tb:
+            h += ("<table><tr>" + "".join(f"<th>{e(c)}</th>" for c in tb["head"]) + "</tr>"
+                  + "".join("<tr>" + "".join(f'<td{" class=r" if str(c)[:1] in "-0123456789—" else ""}>{e(c)}</td>' for c in row) + "</tr>" for row in tb["rows"]) + "</table>")
+        if sc.get("need"):
+            h += '<p class="note">ยังต้องกรอกเพิ่ม: ' + " · ".join(e(n["t"]) for n in sc["need"]) + "</p>"
+        if sc.get("limits"):
+            h += f'<p class="note"><b>ข้อจำกัด:</b> {e(sc["limits"])}</p>'
+    return h
+
+
 def html(res: dict, meta: dict | None = None) -> str:
     """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no, customer, by, images, rev, latest, history}"""
     meta = meta or {}
@@ -633,6 +656,7 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 <h2>4. กรณีโหลดและผลตรวจ</h2>{"".join(cases)}
 {rules}
 {measured}
+{_advanced_html(res.get("adv"))}
 <h2>{sec_n}. ข้อจำกัดของการวิเคราะห์</h2>
 {_limits(res)}
 {history}

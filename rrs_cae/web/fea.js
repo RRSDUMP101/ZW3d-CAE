@@ -2824,6 +2824,7 @@ const FEA = (() => {
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
         { label: "เอกสารส่งผลิต", icon: "sheet", ic: "green", tip: "ชุดเอกสารส่งฝ่ายผลิตของฉบับที่บันทึกไว้: ใบสรุปผลการคำนวณ (บอกว่ารับรองแล้วหรือยัง และเหตุที่ยังใช้ผลิตไม่ได้) + รายการเหล็กโครงหลัก — ไม่ใช่ใบเบิกเหล็ก และไม่ได้ตรวจรอยเชื่อม", run: packOpen },
         { label: "ค่าที่ต้องวัดจริง", icon: "list", ic: "amber", tip: "แท็บรายการค่าที่ต้องไปวัดจากชิ้นงานและคันจริง แยกตามผู้วัด: ฝ่ายผลิต/ช่าง (ขนาดและตำแหน่งที่ยังไม่ได้กรอกหรือยังเป็นค่าตั้งต้น) · ข้อมูลรถ · ฝ่ายตรวจสอบ (วัดเทียบค่าที่โปรแกรมคาด) — พิมพ์เป็นใบวัดแยกฝ่ายได้", run: () => openDoc("featm") },
+        { label: "วิเคราะห์เชิงลึก", icon: "sheet", ic: "amber", tip: "แท็บผลวิเคราะห์เชิงลึก 6 หัวข้อของผลบนจอ: ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต (เบรก เข้าโค้ง กระแทก) · ของบรรทุกเคลื่อนตัวตอนเท — สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน", run: () => openDoc("feaadv") },
         { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
         { label: "ส่งออกงาน", icon: "export", ic: "green", tip: "ส่งออกแบบบนจอเป็นไฟล์เดียว (.rrsjob.json) เพื่อส่งให้เครื่องอื่นเปิดต่อ — มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย", run: jobExport },
         { label: "นำเข้างาน", icon: "import", ic: "steel", tip: "เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — โปรแกรมตรวจค่าแล้วเปิดในฟอร์ม ยังไม่บันทึกจนกว่าจะกด บันทึกผล", run: jobImportPick },
@@ -3208,6 +3209,35 @@ const FEA = (() => {
         + fld("", `<label class="chk"><input type="checkbox" data-saveveh> บันทึกเป็นข้อมูลรุ่นรถ</label>`, "full")
         + `<p class="cmd-note">กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่า (จากใบชั่ง) ให้ครบ จึงจะคำนวณน้ำหนักลงเพลา</p>`, false);
     }
+    // รุ่น 2.67: วิเคราะห์เชิงลึก 6 หัวข้อ (ความล้า · รอยเชื่อม · โก่งเดาะ · เฟรมล่าง · แรงพลวัต · ของบรรทุกเคลื่อนตัว) — ทุกช่องไม่บังคับ
+    {
+      const AP = (k, unit, ph) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="adv.${k}" data-t="num" value="${gp(s, "adv." + k) ?? ""}" placeholder="${esc(ph)}">${unit ? `<span>${unit}</span>` : ""}</div>`;
+      const dump = s.kind === "dump";
+      h += sec("วิเคราะห์เชิงลึก: ความล้า · รอยเชื่อม · แรงพลวัต · ของเคลื่อนตัว (ไม่บังคับ)",
+        `<p class="cmd-note" data-adv-form>ผลอยู่ในแท็บ <b>“วิเคราะห์เชิงลึก”</b> (ปุ่มบนแถบเครื่องมือ) — 6 หัวข้อ: ความล้า รอยเชื่อม การโก่งเดาะ เฟรมล่าง/จุดยึด แรงพลวัต และของบรรทุกเคลื่อนตัว
+          · ช่องที่เว้นว่างใช้ค่าอ้างอิงหรือตัวอย่างของโปรแกรมและบอกไว้ในผล · ทั้งหมดเป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</b></p>`
+        + fld("ความล้า: เที่ยวบรรทุก–ขนถ่ายต่อวัน", AP("trips_day", "เที่ยว", "ตัวอย่าง 10"))
+        + fld("ความล้า: วันทำงานต่อปี", AP("days_year", "วัน", "ตัวอย่าง 300"))
+        + fld("ความล้า: อายุใช้งานที่ต้องการ", AP("years", "ปี", "ตัวอย่าง 10"))
+        + fld("ความล้า: ชั้นรายละเอียดของรอยต่อ (ช่วงความเค้นที่ 2 ล้านรอบ)", AP("fat", "MPa", "อ้างอิง 71"))
+        + fld("รอยเชื่อม: ความเค้นเฉือนที่ยอมให้ (วิศวกรกำหนด)", AP("weld_allow", "MPa", "ไม่มีค่าตั้งต้น"))
+        + (dump ? fld("รอยเชื่อม: ขารอยเชื่อมหูยก", AP("lug_leg", "mm", ""))
+          + fld("รอยเชื่อม: ขารอยเชื่อมหูบานพับ", AP("hinge_leg", "mm", ""))
+          + fld("รอยเชื่อม: ขารอยเชื่อมหูจุดหมุนบนเฟรมล่าง", AP("base_leg", "mm", "")) : "")
+        + fld("รอยเชื่อม: ความยาวรอยเชื่อมคานขวางกับคานยาว ต่อจุดต่อ", AP("cross_weld", "mm", ""))
+        + fld("รอยเชื่อม: ขารอยเชื่อมคานขวางกับคานยาว", AP("cross_leg", "mm", ""))
+        + (s.kind !== "trailer" ? fld("จุดยึดกับแชสซี: จำนวนสลักเกลียวต่อจุดยึด" + (dump ? " ต่อข้าง" : ""), AP("sub_bolt_n", "ตัว", ""))
+          + fld("จุดยึดกับแชสซี: Ø สลักเกลียว", AP("sub_bolt_d", "mm", "")) : "")
+        + fld("แรงพลวัต: ความหน่วงตอนเบรก", AP("brake_g", "g", "อ้างอิง 0.8"))
+        + fld("แรงพลวัต: ความเร่งด้านข้างตอนเข้าโค้ง", AP("corner_g", "g", "อ้างอิง 0.5"))
+        + fld("แรงพลวัต: ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น", AP("load_cg_h", "mm", dump ? "ครึ่งความสูงฝาข้าง" : "ตัวอย่าง 500"))
+        + (dump ? fld("ของเคลื่อนตัว: มุมยกที่วัสดุเริ่มไหล", AP("flow_start", "°", "ตัวอย่าง 30"))
+          + fld("ของเคลื่อนตัว: มุมยกที่วัสดุไหลหมด", AP("flow_end", "°", "ตัวอย่าง 45"))
+          + fld("ของเคลื่อนตัว: ของติดค้างไม่ไหลออก", AP("stick_pct", "%", "0")) : "")
+        + `<p class="cmd-note">ชั้นรายละเอียดความล้า 71 MPa = ค่าอ้างอิงยืมจาก EN 1993-1-9 · ความเร่ง 0.8 g / 0.5 g = ค่าอ้างอิงยืมจากแนวปฏิบัติการผูกรัดสินค้า EN 12195-1
+          (ไม่ได้รับรองตามมาตรฐาน) · โปรแกรมไม่มีค่าที่ยอมให้ของรอยเชื่อมและสลักเกลียวเป็นค่าตั้งต้น · สูตรมืออย่างง่าย ให้วิศวกรเป็นผู้ตัดสิน</p>`,
+        !!(s.adv && Object.keys(s.adv).length));
+    }
     h += sec("เกณฑ์ตัดสิน",
       fld("ค่าความปลอดภัยเทียบกำลังคราก", N("limits.sf", "", 0.1))
       + fld("แผ่นพื้นยุบ ช่วง /", N("limits.floor_ratio", "", 10))
@@ -3238,6 +3268,7 @@ const FEA = (() => {
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
           if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.cyl_stroke" || p === "lift.cyl_rod" || p === "lift.tilt_want" || p === "lift.pump_lpm" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg" || p === "lift.side_slope" || p === "lift.load_off_y" || p === "lift.hinge_span" || p === "lift.sub_top_d") setp(s, p, null);
+          else if (root === "adv") { if (gp(s, p) != null) setp(s, p, null); }   // รุ่น 2.67: ว่าง = ค่าอ้างอิง/ตัวอย่างของโปรแกรม
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
@@ -4960,6 +4991,7 @@ const FEA = (() => {
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
+      + (r.adv && r.adv.warn && r.adv.warn.length ? `<div class="warnbar" data-adv-warn="${r.adv.warn.length}"><b>วิเคราะห์เชิงลึก:</b> มีคำเตือน ${r.adv.warn.length} ข้อ (ความล้า รอยเชื่อม การโก่งเดาะ เฟรมล่าง แรงพลวัต ของบรรทุกเคลื่อนตัว) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน <button class="btn sm" data-adv-open>เปิดแท็บวิเคราะห์เชิงลึก ▶</button></div>` : "")
       + (r.yield ? `<div class="failbar" data-yield-warn="${r.yield.rows.length}"><b>ถึงจุดคราก:</b> ${esc(r.yield.text)}<br><small>${esc(r.yield.note)} · บนภาพโหมด “เทียบเกณฑ์ %” บริเวณนี้เป็นสีม่วง</small></div>` : "")
       + ((r.buckle && r.buckle.warn) || []).map(w => `<div class="warnbar" data-buckle-warn><b>ผนังบางโก่งเฉพาะที่:</b> ${esc(w)} <small>(ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</small></div>`).join("")
       + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
@@ -5288,6 +5320,35 @@ const FEA = (() => {
   /* ---------------- รุ่น 2.66: แท็บ "ค่าที่ต้องวัดจริง" ----------------
      รายการค่าที่ต้องไปวัดจากชิ้นงาน/คันจริง แยกตามผู้วัด (ฝ่ายผลิต/ช่าง · ข้อมูลรถ · ฝ่ายตรวจสอบ) จากผลบนจอ (res.tomeasure)
      เป็นรายการ ไม่ใช่ผลตัดสิน · ใบพิมพ์ออกจากฉบับที่บันทึกไว้เท่านั้น (เหมือนเอกสารส่งฝ่ายผลิต) */
+  // ---------------------------------------------------------------- รุ่น 2.67: แท็บ "วิเคราะห์เชิงลึก" (6 หัวข้อ — ข้อมูลและคำเตือน)
+  function docAdvanced() {
+    const r = st.res, ad = r && r.adv, f = st.deep || (st.deep = { k: "" });
+    const head = `<div class="pg-head"><div><h2>วิเคราะห์เชิงลึก</h2>
+      <p>ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต · ของบรรทุกเคลื่อนตัว — ต่อยอดจากผลวิเคราะห์บนจอ สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</p></div>`;
+    if (!ad) return `${head}</div><div class="empty" data-adv-empty>${st.spec ? "ยังไม่มีผลวิเคราะห์ของแบบบนจอ — กด \"วิเคราะห์\" ก่อน (ผลที่บันทึกไว้ก่อนรุ่น 2.67 ต้องวิเคราะห์ใหม่)" : "ยังไม่ได้เปิดแบบ — เปิดแบบจากทะเบียนแบบ หรือสร้างแบบใหม่ แล้วกด \"วิเคราะห์\""}</div>`;
+    const stale = st.dirty || formBody();
+    const tabs = [["", "ทั้ง 6 หัวข้อ"], ...ad.sections.map(s => [s.k, s.title.replace(/\s*\(.*\)$/, "") + (s.warn.length ? ` ⚠${s.warn.length}` : "")])];
+    let h = `${head}<div class="fea-btns"><button class="btn ghost" data-adv-form-go data-fea-fix="adv.trips_day">${icon("body")}กรอกค่าของหัวข้อนี้</button></div></div>
+      ${stale ? `<div class="warnbar" data-adv-stale>ค่าบนจอถูกแก้หลังวิเคราะห์ครั้งล่าสุด — ผลนี้ยังเป็นของครั้งก่อน กด "วิเคราะห์" เพื่อปรับ</div>` : ""}
+      ${r.example ? `<div class="warnbar">ค่าในแบบยังเป็นค่าตัวอย่างของโปรแกรม — ผลนี้ยังใช้กับของจริงไม่ได้</div>` : ""}
+      <div class="tm-sum" data-adv-sum="${ad.warn.length}"><b>${esc(r.name || "")}</b> · คำเตือน <b>${ad.warn.length}</b> ข้อ · ยังต้องกรอกเพิ่ม <b>${ad.need.length}</b> รายการ — ${esc(ad.note)}</div>
+      <div class="fea-bar tm-bar"><span class="seg">${tabs.map(([k, l]) => `<button data-adv-k="${k}" class="${f.k === k ? "on" : ""}">${esc(l)}</button>`).join("")}</span></div>`;
+    for (const s of ad.sections) {
+      if (f.k && f.k !== s.k) continue;
+      h += `<h3 class="tm-h" data-adv-sec="${s.k}">${esc(s.title)}</h3>${s.intro ? `<p class="tm-note">${esc(s.intro)}</p>` : ""}`;
+      h += s.warn.map(w => `<div class="warnbar" data-adv-w="${s.k}">${esc(w)}</div>`).join("");
+      if (s.rows.length) h += `<div class="scroll"><table class="fea-tbl tm-tbl adv-tbl"><colgroup><col style="width:30%"><col style="width:20%"><col></colgroup>
+        <thead><tr><th>รายการ</th><th>ผล</th><th>ที่มาและข้อสังเกต</th></tr></thead><tbody>
+        ${s.rows.map(q => `<tr data-adv-row="${esc(q.key || "")}" data-adv-lvl="${q.lvl}"><td>${esc(q.what)}</td>
+          <td class="mono"><b>${esc(q.v)}</b>${q.lvl === "warn" ? ` <span class="tag warn">เตือน</span>` : ""}</td><td><small>${esc(q.note)}</small></td></tr>`).join("")}
+        </tbody></table></div>`;
+      if (s.table) h += `<div class="scroll"><table class="fea-tbl adv-data" data-adv-table="${s.k}"><thead><tr>${s.table.head.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
+        ${s.table.rows.map(row => `<tr>${row.map(c => `<td class="${/^[-\d—]/.test(c) ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      h += s.need.map(n => `<p class="tm-note" data-adv-need="${s.k}"><button class="btn sm ghost" data-fea-fix="${esc(n.p)}">กรอกค่า ▶</button> ${esc(n.t)}</p>`).join("");
+      if (s.limits) h += `<p class="tm-note"><b>ข้อจำกัด:</b> ${esc(s.limits)}</p>`;
+    }
+    return h + `<p class="tm-note">โปรแกรมไม่ได้ตรวจรอยเชื่อม สลักเกลียว และความล้าตามมาตรฐานใด — ผลในแท็บนี้เป็นข้อมูลประกอบการพิจารณาของวิศวกร ไม่ใช่ผลรับรอง</p>`;
+  }
   const TM_SRC = { missing: ["ยังไม่ได้กรอก", "warn"], default: ["ค่าตั้งต้นของโปรแกรม", "warn"], assumed: ["ค่าสมมติ", "warn"], given: ["กรอกแล้ว — วัดยืนยัน", "info"],
                    expect: ["โปรแกรมคาด", "info"], open: ["จดค่าที่วัดได้", "info"] };
   const TM_NEED = ["missing", "default", "assumed"];
@@ -5360,6 +5421,8 @@ const FEA = (() => {
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     // รุ่น 2.66: แท็บค่าที่ต้องวัดจริง
+    $$("[data-adv-k]", pg).forEach(b => b.onclick = () => { (st.deep || (st.deep = {})).k = b.dataset.advK; renderDocs(); });
+    $$("[data-adv-open]", pg).forEach(b => b.onclick = () => openDoc("feaadv"));
     $$("[data-tm-who]", pg).forEach(b => b.onclick = () => { st.tm.who = b.dataset.tmWho; renderDocs(); });
     $$("[data-tm-need]", pg).forEach(b => b.onchange = () => { st.tm.need = b.checked; renderDocs(); });
     $$("[data-tm-print]", pg).forEach(b => b.onclick = () => tmPrint(b.dataset.tmPrint));
@@ -5488,5 +5551,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, docToMeasure, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
+  return { ribbon, cmds, doc, docModels, docToMeasure, docAdvanced, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
 })();

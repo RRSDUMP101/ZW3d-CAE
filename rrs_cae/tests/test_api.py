@@ -1126,6 +1126,16 @@ try:
     ok("ผนังบาง: เหล็กฉากขาบางมีผลผนังบางโก่งเฉพาะที่ในคำตอบ", any("ฉาก" in q["sec"] for q in (rf64.get("buckle") or {}).get("rows", [])),
        str((rf64.get("buckle") or {}).get("rows"))[:200])
 
+    print("\n[2.67] วิเคราะห์เชิงลึก")
+    ad67 = r64.get("adv") or {}
+    ok("ผลวิเคราะห์จาก API มีวิเคราะห์เชิงลึกครบ 6 หัวข้อ",
+       [q["k"] for q in ad67.get("sections", [])] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"], str(len(ad67.get("sections", []))))
+    r67 = long_post("/api/fea/run", {"spec": {**d64, "adv": {"trips_day": 30, "brake_g": 0.7, "fat": ""}}, "detail": False})
+    ok("ช่องวิเคราะห์เชิงลึก: ค่าที่กรอกถูกเก็บในแบบและใช้คำนวณ ช่องว่างถูกตัดทิ้ง",
+       r67["spec"].get("adv") == {"trips_day": 30.0, "brake_g": 0.7} and r67["adv"]["inputs"] == {"trips_day": 30.0, "brake_g": 0.7}, str(r67["spec"].get("adv")))
+    ok("ช่องวิเคราะห์เชิงลึก: ผลตัดสินไม่เปลี่ยน", r67["status"] == r64["status"], r67["status"])
+    c67, e67 = bad_post("/api/fea/run", {"spec": {**d64, "adv": {"corner_g": 9}}, "detail": False})
+    ok("ช่องวิเคราะห์เชิงลึก: ค่านอกช่วงแจ้งเป็นภาษาไทย (400)", c67 == 400 and "ความเร่งด้านข้าง" in e67, f"{c67} {e67[:100]}")
     print("\n[2.66] ค่าที่ต้องวัดจริง")
     tm66 = r64.get("tomeasure") or {}
     ok("ผลวิเคราะห์มีรายการค่าที่ต้องวัดจริง แยกสามกลุ่ม", [g["k"] for g in tm66.get("groups", [])] == ["shop", "veh", "qc"] and tm66.get("total", 0) > 20, str(tm66.get("count")))

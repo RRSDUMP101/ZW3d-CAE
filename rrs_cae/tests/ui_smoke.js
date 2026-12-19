@@ -232,6 +232,28 @@ const [url, out, channel] = process.argv.slice(2);
       yl.txt.includes('ม่วง = ถึงหรือเกินจุดคราก') && yl.at.includes(String(Math.round(yl.sf * 100))) && yl.leg === (yl.drawY ? 'yield' : 'ok')
       && yl.txt.includes('(ยังไม่ถึงจุดคราก)') === !yl.drawY && yl.warn === yl.resY && !yl.tabs.includes('featm'), yl);
   }
+  // รุ่น 2.67: แท็บ "วิเคราะห์เชิงลึก" 6 หัวข้อ (ข้อมูลและคำเตือน)
+  {
+    await p.click('.rbtn:has-text("วิเคราะห์เชิงลึก")'); await p.waitForTimeout(500);
+    const adS = () => p.evaluate(() => ({ tab: (document.querySelector('#docTabs .dtab[aria-selected="true"]') || { dataset: {} }).dataset.doc,
+      secs: [...document.querySelectorAll('[data-adv-sec]')].map(x => x.dataset.advSec).join(), rows: document.querySelectorAll('[data-adv-row]').length,
+      resRows: ((FEA.st.res || {}).adv || { sections: [] }).sections.reduce((n, s) => n + s.rows.length, 0), err: ((FEA.st.res || {}).adv || { sections: [] }).sections.filter(s => s.error).length,
+      sum: +(document.querySelector('[data-adv-sum]') || { dataset: {} }).dataset.advSum, warn: document.querySelectorAll('[data-adv-w]').length,
+      fix: document.querySelectorAll('[data-adv-need] [data-fea-fix]').length, txt: document.querySelector('#docPage').textContent,
+      ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    const adA = await adS();
+    await p.click('[data-adv-k="dynamic"]'); await p.waitForTimeout(250); const adD = await adS();
+    await p.click('[data-adv-k=""]'); await p.waitForTimeout(150);
+    ok('แท็บวิเคราะห์เชิงลึก: เปิดจากแถบเครื่องมือ มีครบ 6 หัวข้อตามผลวิเคราะห์ ไม่มีหัวข้อที่คำนวณล้ม มีปุ่มพาไปช่องกรอก และบอกว่าไม่รวมในผลตัดสิน',
+      adA.tab === 'feaadv' && adA.secs === 'fatigue,weld,buckling,subframe,dynamic,payload' && adA.rows === adA.resRows && adA.rows >= 8 && adA.err === 0
+      && adA.sum === adA.warn && adA.fix > 0 && adA.txt.includes('ไม่รวมในผลตัดสิน') && adA.txt.includes('ไม่ได้รับรองตามมาตรฐาน') && adA.ov <= 0, { ...adA, txt: undefined });
+    ok('แท็บวิเคราะห์เชิงลึก: เลือกดูทีละหัวข้อได้', adD.secs === 'dynamic' && adD.rows > 0 && adD.rows < adA.rows && adD.txt.includes('เบรก'), { ...adD, txt: undefined });
+    await p.click('#docTabs .dtab[data-doc="feaadv"] [data-close]'); await p.waitForTimeout(200);
+    await p.click('#docTabs .dtab[data-doc="fea"]'); await p.waitForTimeout(500);
+    const adB = await p.evaluate(() => ({ tabs: [...document.querySelectorAll('#docTabs .dtab')].map(x => x.dataset.doc).join(),
+      bar: document.querySelectorAll('[data-adv-warn]').length, warn: FEA.st.res.adv.warn.length, advice: typeof FEA.st.adv }));
+    ok('วิเคราะห์เชิงลึก: หน้าผลมีแถบสรุปคำเตือนเฉพาะเมื่อมีคำเตือน และปิดแท็บแล้วไม่ค้าง', !adB.tabs.includes('feaadv') && adB.bar === (adB.warn ? 1 : 0), adB);
+  }
   // รุ่น 2.65: ปุ่มเล่นของโมเดลคำนวณ = รอบการลงน้ำหนัก (ค่าสีและรูปทรงตามน้ำหนักที่ลงแล้ว) · บอกภาพขยายกี่เท่า · ขนาดจริง ×1
   {
     const pv = await p.evaluate(async () => {

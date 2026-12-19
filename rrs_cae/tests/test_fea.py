@@ -4968,6 +4968,128 @@ _hy = _rp64.html(_ry, {})
 ok("รายงานคำนวณ: มีคำเตือนถึงจุดครากพร้อมบอกว่าคำนวณแบบเชิงเส้น เฉพาะเมื่อมีชิ้นที่ถึงจุดคราก",
    "ถึงหรือเกินจุดคราก" in _hy and "ไม่ใช่ค่าจริง" in _hy and "ถึงหรือเกินจุดคราก" not in _h64)
 
+# ---- รุ่น 2.67: วิเคราะห์เชิงลึก 6 หัวข้อ (ความล้า · รอยเชื่อม · โก่งเดาะ · เฟรมล่าง · แรงพลวัต · ของบรรทุกเคลื่อนตัว)
+print("\n[2.67] วิเคราะห์เชิงลึก")
+from rrs_cae.fea import advanced as _av  # noqa: E402
+from rrs_cae.fea import sections as _sx67m  # noqa: E402
+
+ok("ความล้า: ช่วงความเค้นไม่เกินขีดจำกัด = ไม่จำกัดรอบ · ที่ชั้นรายละเอียดพอดี = 2 ล้านรอบ · ความเค้นสองเท่า = อายุเหลือ 1/8",
+   _av.sn_life(0.7 * 71.0, 71.0) is None and abs(_av.sn_life(71.0, 71.0) / 2.0e6 - 1) < 1e-9
+   and abs(_av.sn_life(142.0, 71.0) / (2.0e6 / 8) - 1) < 1e-9)
+_c1 = _av.column(1000.0, 1.0e5, 2000.0, 206000.0, 245.0)        # ความชะลูด 200: ออยเลอร์
+_c2 = _av.column(1000.0, 1.0e5, 300.0, 206000.0, 245.0)         # ความชะลูด 30: จอห์นสัน
+ok("แรงโก่งของชิ้นส่วนรับแรงอัด: ชะลูดมากใช้ออยเลอร์ ชะลูดน้อยใช้จอห์นสันและไม่เกินจุดคราก",
+   _c1["how"] == "ออยเลอร์" and abs(_c1["pcr"] / (math.pi ** 2 * 206000.0 * 1.0e5 / 2000.0 ** 2) - 1) < 1e-9
+   and _c2["how"] == "จอห์นสัน" and 0.9 * 245.0 < _c2["sig_cr"] < 245.0, str((round(_c1["lam"]), round(_c2["sig_cr"], 1))))
+ok("ของบรรทุกที่เหลือ: ครบก่อนมุมเริ่มไหล ลดเป็นเส้นตรง หมดที่มุมไหลหมด และไม่ต่ำกว่าส่วนที่ติดค้าง",
+   _av.remain(20, 30, 45) == 1.0 and abs(_av.remain(37.5, 30, 45) - 0.5) < 1e-9 and _av.remain(50, 30, 45) == 0.0
+   and abs(_av.remain(50, 30, 45, 0.2) - 0.2) < 1e-9)
+for _nm, _a, _word in (("ค่านอกช่วง", {"brake_g": 5}, "0.1–1.5"), ("มุมไหลหมดไม่มากกว่ามุมเริ่มไหล", {"flow_start": 50, "flow_end": 40}, "ต้องมากกว่า"),
+                       ("ไม่ใช่ตัวเลข", {"fat": "abc"}, "ต้องเป็นตัวเลข")):
+    try:
+        body.normalize({**copy.deepcopy(_d64), "adv": _a})
+        ok(f"ช่องวิเคราะห์เชิงลึก: {_nm} ต้องแจ้งผิดพลาด", False)
+    except ValueError as _e:
+        ok(f"ช่องวิเคราะห์เชิงลึก: {_nm} แจ้งเป็นภาษาไทย", _word in str(_e), str(_e))
+_n67 = body.normalize({**copy.deepcopy(_d64), "adv": {"fat": "", "brake_g": None, "zzz": 3}})
+ok("ช่องวิเคราะห์เชิงลึก: ช่องว่างและช่องที่ไม่รู้จักถูกตัดทิ้ง", "adv" not in _n67, str(_n67.get("adv")))
+
+_a0 = _r64["adv"]
+_sec = lambda r_, k_: next(q for q in r_["adv"]["sections"] if q["k"] == k_)
+_rw = lambda sc_, k_: next((q for q in sc_["rows"] if q.get("key") == k_), None)
+ok("ผลวิเคราะห์มีหัวข้อเชิงลึกครบ 6 หัวข้อ ตามลำดับ ไม่มีหัวข้อที่คำนวณล้ม และแปลงเป็น JSON ได้",
+   [q["k"] for q in _a0["sections"]] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"]
+   and not any(q.get("error") for q in _a0["sections"]) and len(_json.dumps(_a0)) > 500)
+_ft = _sec(_r64, "fatigue")
+ok("ความล้า: ยังไม่ได้กรอกรอบการใช้งาน = ใช้ตัวอย่างของโปรแกรม บอกว่าเป็นตัวอย่าง และบอกว่าต้องกรอกอะไร",
+   abs(_ft["n_req"] - 10 * 300 * 10) < 1e-6 and _ft["fat"] == _av.FAT_DEF and "ตัวอย่างของโปรแกรม" in _ft["intro"]
+   and any(n_["p"] == "adv.trips_day" for n_ in _ft["need"]) and "ไม่ได้รับรองตามมาตรฐาน" in _ft["intro"])
+ok("ความล้า: ตารางมีรอบบรรทุก–ขนถ่าย รอบยกเท และแรงกระแทกบนถนน (แรงกระแทกไม่ทราบจำนวนครั้ง)",
+   all(len(q) == 6 for q in _ft["table"]["rows"]) and any("บรรทุก–ขนถ่าย" in q[1] for q in _ft["table"]["rows"])
+   and any("ยกเท" in q[1] for q in _ft["table"]["rows"]) and all(q[4] == "ไม่ทราบ" for q in _ft["table"]["rows"] if "กระแทก" in q[1]))
+
+_d67 = copy.deepcopy(_d64b)
+_d67["lift"]["parts"] = {**(_d67["lift"].get("parts") or {}), "lug_weld": 300, "hinge_weld": 200, "base_weld": 300}
+_d67["adv"] = {"trips_day": 40, "days_year": 250, "years": 8, "fat": 56, "weld_allow": 80, "lug_leg": 6, "cross_weld": 200, "cross_leg": 4,
+               "sub_bolt_n": 2, "sub_bolt_d": 16, "brake_g": 0.6, "stick_pct": 20, "flow_start": 25, "flow_end": 40}
+_r67 = body.analyze(copy.deepcopy(_d67), detail=False, bounds=False)
+_f67 = _sec(_r67, "fatigue")
+ok("ความล้า: ใช้รอบการใช้งานและชั้นรายละเอียดที่กรอก ไม่ขอให้กรอกซ้ำ",
+   abs(_f67["n_req"] - 40 * 250 * 8) < 1e-6 and _f67["fat"] == 56 and not _f67["need"] and "ตัวอย่างของโปรแกรม" not in _f67["intro"])
+_w67 = _sec(_r67, "weld")
+_wl = next(q for q in _r67["rules"] if q.get("key") == "weld_lug")
+_rl = _rw(_w67, "weld_lug")
+ok("รอยเชื่อม: ความเค้นเฉือนที่คอ = แรงต่อความยาว ÷ (0.707 × ขา) และเทียบกับค่าที่ยอมให้ที่กรอก",
+   abs(_rl["value"] - _wl["value"] / (6 / math.sqrt(2))) < 1e-6 * _rl["value"] and abs(_rl["u"] - _rl["value"] / 80.0) < 1e-9, str(round(_rl["value"], 2)))
+ok("รอยเชื่อม: ชิ้นที่ยังไม่ได้กรอกขารอยเชื่อม แสดงเฉพาะแรงต่อความยาวและบอกว่าต้องกรอก · จุดต่อคานขวางกับคานยาวมีผล",
+   _rw(_w67, "weld_hinge")["v"].endswith("นิวตัน/มม.") and any(n_["p"] == "adv.hinge_leg" for n_ in _w67["need"])
+   and _rw(_w67, "weld_cross")["v"].endswith("MPa") and "ไม่ใช่ผลตรวจรอยเชื่อม" in _w67["limits"])
+ok("รอยเชื่อม: ไม่มีค่าที่ยอมให้เป็นค่าตั้งต้น — ไม่กรอก = ไม่เทียบเปอร์เซ็นต์และบอกว่าต้องกรอก",
+   any(n_["p"] == "adv.weld_allow" for n_ in _sec(_r64, "weld")["need"]) and all(q.get("u") is None for q in _sec(_r64, "weld")["rows"]))
+_b67 = _sec(_r67, "buckling")
+_bs = _rw(_b67, "bk_sub")
+_sx67 = _sx67m.parse("channel 150x75x6")
+_lt67 = _r67["lift_through"]
+_nmax = max(abs(q["fx"]) for q in _lt67["force"]["tab"])
+_col = _av.column(_sx67.A, min(_sx67.Iy, _sx67.Iz), 800.0, body.MATERIALS["SS400"][0], body.MATERIALS["SS400"][3])
+ok("การโก่งเดาะ: คานยาวเฟรมล่างใช้ช่วงที่ยาวที่สุดระหว่างจุดหมุน จุดยึด และบานพับ เทียบแรงอัดสูงสุดตลอดช่วงยก",
+   _bs is not None and abs(_bs["value"] - _col["pcr"] / (_nmax * 9.81 / 2)) < 1e-6 * _bs["value"], str(_bs and round(_bs["value"], 2)))
+ok("การโก่งเดาะ: รวมก้านกระบอกและผนังบางไว้ในหัวข้อเดียว และบอกสิ่งที่ยังไม่ได้ตรวจ",
+   "lateral-torsional" in _b67["limits"] and len(_b67["rows"]) >= 1)
+_dy = _sec(_r67, "dynamic")
+_tot = _r67["mass"]["body_kg"] + _d67["payload_kg"]
+ok("แรงพลวัต: แรงเบรก = ความหน่วงที่กรอก × (กระบะ + น้ำหนักบรรทุก) · เข้าโค้งใช้ค่าอ้างอิง 0.5 g เมื่อไม่กรอก",
+   abs(_rw(_dy, "dyn_brake")["value"] - 0.6 * _tot) < 1e-6 * _tot and abs(_rw(_dy, "dyn_corner")["value"] - 0.5 * _tot) < 1e-6 * _tot
+   and abs(_rw(_dy, "dyn_head")["value"] - 0.6 * _d67["payload_kg"]) < 1e-6)
+_rr = _rw(_dy, "dyn_roll")
+ok("แรงพลวัต: มีข้อมูลรถ = บอกน้ำหนักถ่ายเพลาตอนเบรก และค่าที่รถแข็งเริ่มพลิกคว่ำ (ระยะล้อ ÷ 2 เท่าความสูงจุดศูนย์ถ่วง)",
+   _rw(_dy, "dyn_axle") is not None and _rr is not None and 0.2 < _rr["ssf"] < 3.0
+   and abs(_rr["value"] - 100 * (0.5 + 0.5 / (2 * _rr["ssf"]))) < 1e-6, str(_rr and round(_rr["ssf"], 3)))
+ok("แรงพลวัต: ไม่มีข้อมูลรถ = บอกว่าต้องกรอก ไม่เดาค่า", any(n_["p"] == "vehicle.wheelbase" for n_ in _sec(_r0, "dynamic")["need"])
+   and _rw(_sec(_r0, "dynamic"), "dyn_axle") is None)
+_s67 = _sec(_r67, "subframe")
+_as = _av.BOLT_AS * math.pi / 4 * 16 ** 2
+ok("เฟรมล่าง: แรงเฉือนต่อจุดยึดตอนเบรกและความเค้นในสลักเกลียวตรงกับสูตร",
+   abs(_rw(_s67, "sub_shear")["value"] - 0.6 * _tot / 6) < 1e-6 * _tot
+   and abs(_rw(_s67, "sub_bolt_s")["value"] - 0.6 * _tot / 2 / (3 * 2) * 9.81 / _as) < 1e-6, str(round(_rw(_s67, "sub_bolt_s")["value"], 2)))
+ok("เฟรมล่าง: ตารางแรงที่จุดยึดครบทุกจุด และบอกว่าไม่ใช่ผลตรวจสลักเกลียว",
+   len(_s67["table"]["rows"]) == 3 and "ไม่ใช่ผลตรวจสลักเกลียว" in _rw(_s67, "sub_bolt_s")["note"])
+ok("เฟรมล่าง: ยังไม่ได้กรอกเฟรมล่าง = บอกว่าต้องกรอกอะไร", any(n_["p"] == "lift.sub_sec" for n_ in _sec(_r0, "subframe")["need"]))
+_p67 = _sec(_r67, "payload")
+_t0 = _p67["table"]["rows"][0]
+_num = lambda s_: float(str(s_).replace(",", "").replace("%", "").replace("°", "").strip())
+ok("ของบรรทุกเคลื่อนตัว: ที่มุม 0° แรงกระบอกทุกกรณีเท่ากับแรงตอนเริ่มยกของผลวิเคราะห์หลัก",
+   abs(_num(_t0[2]) - _lt67["force"]["start"]["thrust"]) <= 1.0 and _t0[2] == _t0[3] and _t0[1].startswith("100"), str(_t0))
+_tl = _p67["table"]["rows"][-1]
+_end = _lt67["end"]
+ok("ของบรรทุกเคลื่อนตัว: ของที่เหลือตามมุมยกตรงกับมุมเริ่มไหล/ไหลหมด/ของติดค้างที่กรอก และแรงกระบอกเมื่อของไหลออกไม่มากกว่าของอยู่ครบ",
+   abs(_num(_tl[1]) - 100 * _av.remain(_end, 25, 40, 0.2)) <= 0.51 and _num(_tl[3]) <= _num(_tl[2]) + 1.0, str(_tl))
+_pt = _rw(_p67, "pay_tail")
+_exp = max(_d67["payload_kg"] * max(0.0, math.sin(math.radians(q)) - math.tan(math.radians(25)) * math.cos(math.radians(q)))
+           for q in [5.0 * i for i in range(int(_end / 5 + 1e-9) + 1)] + [_end])
+ok("ของบรรทุกเคลื่อนตัว: แรงดันฝาท้ายเมื่อฝาไม่เปิด = น้ำหนักบรรทุก × (sin − tan มุมเริ่มไหล × cos) ที่มุมที่มากที่สุด",
+   _pt is not None and abs(_pt["value"] - _exp) < 1e-6 * max(_exp, 1.0), str(_pt and round(_pt["value"], 1)))
+ok("ของบรรทุกเคลื่อนตัว: มีข้อมูลรถ = บอกน้ำหนักลงเพลาหน้าเมื่อของไหลออกและเมื่อฝาท้ายไม่เปิด · ไม่ใช่การรับรองว่าเทได้",
+   _rw(_p67, "pay_front_B") is not None and _rw(_p67, "pay_front_D") is not None and "ไม่ใช่การรับรองว่าเทได้ปลอดภัย" in _p67["limits"])
+ok("ของบรรทุกเคลื่อนตัว: ระยะเยื้องตัวอย่างของโปรแกรมไม่ขึ้นเป็นคำเตือน (เตือนเฉพาะค่าที่ผู้ใช้กรอก)",
+   not any("กองเยื้องข้าง" in w_ and "ตัวอย่างของโปรแกรม" in w_ for w_ in _sec(_r0, "payload")["warn"]))
+_keep = lambda r_: (r_["status"], [(q.get("key"), q["status"]) for q in r_["rules"]], [(c_["key"], c_["status"]) for c_ in r_["cases"]])
+_r67n = body.analyze({**copy.deepcopy(_d67), "adv": None}, detail=False, bounds=False)
+ok("ผลตัดสินและแถวเกณฑ์ไม่เปลี่ยนเพราะวิเคราะห์เชิงลึก (เป็นข้อมูลและคำเตือนทั้งหมด)", _keep(_r67) == _keep(_r67n), _r67["status"])
+ok("คำเตือนของวิเคราะห์เชิงลึกรวมไว้ที่เดียว และทุกข้อบอกหัวข้อ",
+   all(w_["k"] in ("fatigue", "weld", "buckling", "subframe", "dynamic", "payload") and w_["t"] for w_ in _r67["adv"]["warn"])
+   and len(_r67["adv"]["warn"]) == sum(len(q["warn"]) for q in _r67["adv"]["sections"]))
+_h67 = _rp64.html(_r67, {})
+ok("รายงานคำนวณ: มีหัวข้อวิเคราะห์เชิงลึกครบ 6 หัวข้อ บอกว่าไม่รวมในผลตัดสิน",
+   "วิเคราะห์เชิงลึก (ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)" in _h67 and all(q["title"] in _h67 for q in _r67["adv"]["sections"]))
+for _kd in ("flat", "trailer"):
+    _dk = body.defaults(_kd)
+    _dk["mesh"] = 100
+    _rk = body.analyze(_dk, detail=False, bounds=False)
+    ok(f"วิเคราะห์เชิงลึกกับงานชนิด {_kd}: ครบ 6 หัวข้อ ไม่มีหัวข้อล้ม หัวข้อของบรรทุกเคลื่อนตัวบอกว่าไม่มีการยกเท",
+       len(_rk["adv"]["sections"]) == 6 and not any(q.get("error") for q in _rk["adv"]["sections"])
+       and _rw(_sec(_rk, "payload"), "pay_none") is not None and _rw(_sec(_rk, "dynamic"), "dyn_brake") is not None)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

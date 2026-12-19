@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 
+from . import advanced
 from . import plate_nl
 from . import sections as sx
 from . import tipping
@@ -2263,6 +2264,7 @@ def normalize(spec: dict) -> dict:
     if rx1 - rx0 < 1:
         raise ValueError(f"คานยาวต้องเริ่มก่อนจุดสิ้นสุด (กรอกไว้ {rx0:,.0f}–{rx1:,.0f} มม.)")
     _mount_check(s, kind)
+    advanced.clean(s)                             # รุ่น 2.67: ช่องของหัวข้อวิเคราะห์เชิงลึก (ไม่บังคับ)
     _frame_check(s, rx0, rx1)
     # ฝา: ความสูงติดลบเคยทำให้ฝาหายไปเงียบ ๆ
     for g, lab in (("sides", "ฝาข้าง"), ("front", "หน้าโปร"), ("tail", "ฝาท้าย")):
@@ -4888,6 +4890,8 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
                                " หรือวัดคานยาวเทียบแชสซีตอนทดสอบบรรทุก ก่อนใช้ผลคานยาวนี้")
     if bound:
         out["bound"] = {"chassis": bound["chassis"], "text": chassis_text(bound["chassis"])}
+    # รุ่น 2.67: วิเคราะห์เชิงลึก 6 หัวข้อ (ความล้า · รอยเชื่อม · โก่งเดาะ · เฟรมล่าง · แรงพลวัต · ของบรรทุกเคลื่อนตัว) — ข้อมูลและคำเตือน
+    out["adv"] = advanced.build(s, out, body_kg, float(cg[0]), float(cg[2]))
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
