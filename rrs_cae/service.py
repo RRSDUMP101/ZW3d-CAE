@@ -212,7 +212,8 @@ def fea_run(con, spec: dict, mid: int | None = None, save: bool = False, detail:
     if isinstance(cad, dict) and cad.get("sig"):
         res["cad_changed"] = cad_changed(res["spec"], cad["sig"])
     res["pending"] = fea_pending(res)
-    res["example"] = _fea_body().is_example(res["spec"])       # ค่าตัวอย่างของโปรแกรม: รายงานต้องประทับว่าห้ามใช้ผลิต
+    res["example"] = _fea_body().is_example(res["spec"])
+    res["tomeasure"] = fea_tomeasure(con, res, mid)            # รุ่น 2.66: ค่าที่ต้องวัดจริง (รายการ ไม่ใช่ผลตัดสิน ไม่อยู่ในลายเซ็นผล)       # ค่าตัวอย่างของโปรแกรม: รายงานต้องประทับว่าห้ามใช้ผลิต
     with db:
         return _fea_run_db(con, res, spec, mid, save, workorder, mats)
 
@@ -282,6 +283,23 @@ def fea_pending(res: dict) -> list:
         out.append({"key": "vehicle", "p": ["vehicle.wheelbase"],
                     "text": "น้ำหนักลงเพลารถยังไม่ได้ตรวจ — กรอกฐานล้อ ระยะหน้ากระบะ และน้ำหนักรถเปล่าในหัวข้อ \"รถที่ติดตั้ง\""})
     return out
+
+
+def fea_tomeasure(con, res: dict, mid: int | None = None) -> dict:
+    """ค่าที่ต้องวัดจริง (รุ่น 2.66): รายการแยกตามผู้วัด จากค่าของแบบและผลที่มีอยู่ · นับผลวัดที่บันทึกแล้วของแบบนี้ตามชนิด"""
+    from . import fea_docs
+    from .fea import tomeasure
+    done = {}
+    if mid and con is not None:
+        try:
+            for r in repo.fea_measures(con, int(mid)):
+                kinds = {p.get("type") or r.get("type") for p in (r.get("points") or []) if isinstance(p, dict)} or {r.get("type")}
+                for k in kinds:
+                    if k:
+                        done[k] = done.get(k, 0) + 1
+        except Exception:                                      # ตารางผลวัดอ่านไม่ได้ = ไม่นับ (รายการยังออกได้)
+            done = {}
+    return tomeasure.build(res, fea_docs.label, done)
 
 
 STAGES = {"new": "งานใหม่ ยังไม่ผลิต", "built": "คันที่ผลิตแล้ว"}

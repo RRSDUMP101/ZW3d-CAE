@@ -803,6 +803,23 @@ def fea_testsheet_html(mid: int, rev: int = 0) -> str:
         "customer": sp.get("customer"), "rev": r["rev"], "latest": row["rev"]}))
 
 
+def fea_tomeasure_html(mid: int, rev: int = 0, who: str = "") -> str:
+    """ใบค่าที่ต้องวัดจริงของฉบับที่บันทึกไว้ (รุ่น 2.66) — who = shop / veh / qc หรือว่าง = ทุกกลุ่ม · ไม่คำนวณใหม่"""
+    from .fea import tomeasure
+    row = repo.fea_model_get(CON, mid)
+    r = repo.fea_rev_get(CON, mid, rev or row["rev"]) if row else None
+    if not r or not r.get("summary"):
+        raise ApiError("ไม่พบผลวิเคราะห์ของแบบนี้ — กดวิเคราะห์และบันทึกก่อน", 404)
+    if who not in ("", *tomeasure.WHO):
+        raise ApiError("กลุ่มผู้วัดไม่ถูกต้อง — ใช้ shop, veh หรือ qc", 400)
+    sp, sm = r["spec"] or {}, r["summary"]
+    return _fea_error(lambda: tomeasure.html(service.fea_tomeasure(CON, sm, mid), {
+        "name": sm.get("name"), "kind": sm.get("kind") or sp.get("kind"), "example": sm.get("example"),
+        "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
+        "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
+        "customer": sp.get("customer"), "rev": r["rev"], "latest": row["rev"]}, who))
+
+
 def api_vehicles(_q, _b):
     return {"vehicles": repo.vehicles_all(CON)}
 
@@ -1073,6 +1090,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/testsheet":
             with LOCK:
                 page = fea_testsheet_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        if self.command in ("GET", "HEAD") and u.path == "/api/fea/tomeasure":
+            with LOCK:
+                page = fea_tomeasure_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0), q.get("who", [""])[0])
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 

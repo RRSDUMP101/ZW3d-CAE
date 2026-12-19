@@ -1103,3 +1103,12 @@ details.hk tr.hk-end td { font-weight: 700; }
 /* รุ่น 2.49: ตารางระยะชักในกล่องภาพจำลองการยก */
 details.hk-sim tr[data-hk-deg] { cursor: pointer; }
 details.hk-sim tr.now td { background: var(--accent); color: #fff; }
+/* รุ่น 2.66: แท็บค่าที่ต้องวัดจริง */
+.tm-sum{font-size:12.5px;margin:8px 0;padding:6px 10px;background:var(--surface-2,var(--accent-soft));border-left:3px solid var(--accent)}
+.tm-bar{margin:8px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.tm-h{font-size:14px;margin:16px 0 2px}
+.tm-note{font-size:11.5px;color:var(--ink-2);margin:2px 0 6px}
+.tm-tbl{margin-bottom:10px;table-layout:fixed;width:100%;min-width:760px}
+.tm-tbl td{overflow-wrap:anywhere}
+.tm-tbl td small{color:var(--ink-2)}
+.tm-tbl td.tm-act{white-space:nowrap;text-align:right}

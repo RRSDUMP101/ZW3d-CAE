@@ -4906,6 +4906,68 @@ _h64 = _rp64.html(_r64, {})
 ok("รายงานพิมพ์: มีเฟรมล่างตอนยกและพื้นเอียงข้าง และไม่อ้างว่ารับรอง",
    "เฟรมล่างตอนยก" in _h64 and "พื้นเอียงข้าง 8°" in _h64 and "ไม่ใช่การรับรองว่าเทบนพื้นเอียงได้" in _h64)
 
+# ---- รุ่น 2.66: ค่าที่ต้องวัดจริง · สีม่วง = ถึงจุดคราก
+print("\n[2.66] ค่าที่ต้องวัดจริง · ถึงจุดคราก")
+from rrs_cae.fea import tomeasure as _tm66   # noqa: E402
+from rrs_cae import fea_docs as _fd66   # noqa: E402
+_t0 = _tm66.build(_r0, _fd66.label)
+_g0 = {g_["k"]: g_["rows"] for g_ in _t0["groups"]}
+_row = lambda rows, k: next((q for q in rows if q["k"] == k), None)   # noqa: E731
+ok("ค่าที่ต้องวัดจริง: ดั้มพ์มีสามกลุ่ม ฝ่ายผลิต/ช่าง · ข้อมูลรถ · ฝ่ายตรวจสอบ และส่งเป็น JSON ได้",
+   list(_g0) == ["shop", "veh", "qc"] and len(_json.dumps(_t0, allow_nan=False)) > 500 and _t0["total"] == sum(len(v_) for v_ in _g0.values()))
+ok("ค่าที่ต้องวัดจริง: ตำแหน่งสลักที่กรอกแล้ว = วัดยืนยัน · ขนาดชิ้นส่วนที่ไม่ได้กรอก = ค่าตั้งต้นของโปรแกรม พร้อมค่าที่ใช้อยู่และช่องในฟอร์ม",
+   _row(_g0["shop"], "lift.mech.knee_x")["src"] == "given" and _row(_g0["shop"], "lift.mech.knee_x")["now"] == "200"
+   and _row(_g0["shop"], "lift.parts.pin_d")["src"] == "default" and _row(_g0["shop"], "lift.parts.pin_d")["now"] == "40"
+   and _row(_g0["shop"], "lift.parts.pin_d")["p"] == "lift.parts.pin_d" and _row(_g0["shop"], "lift.parts.pin_d")["unit"] == "มม.")
+ok("ค่าที่ต้องวัดจริง: ช่องที่ยังไม่ได้กรอกบอกว่ายังไม่ได้กรอก (ความยาวกระบอก เฟรมล่าง ข้อมูลรถ) และไม่เดาค่า",
+   all(_row(_g0["shop"], k_)["src"] == "missing" and _row(_g0["shop"], k_)["now"] == "" for k_ in ("lift.cyl_max", "lift.sub_sec", "lift.sub_mounts"))
+   and all(q["src"] == "missing" for q in _g0["veh"]) and {"vehicle.wheelbase", "vehicle.track", "vehicle.floor_h"} <= {q["k"] for q in _g0["veh"]})
+ok("ค่าที่ต้องวัดจริง: จำนวนที่ยังต้องการค่าจริง = ยังไม่ได้กรอก + ค่าตั้งต้น + ค่าสมมติ ไม่นับข้อที่ไม่บังคับ",
+   _t0["need"] == sum(1 for v_ in _g0.values() for q in v_ if q["src"] in _tm66.NEED and "ไม่บังคับ" not in q["note"]) and 0 < _t0["need"] < _t0["total"]
+   and "ไม่บังคับ" in _row(_g0["shop"], "lift.parts.lug_weld")["note"] and "ไม่บังคับ" in _row(_g0["veh"], "vehicle.cg_h")["note"])
+_q0 = _g0["qc"]
+ok("ค่าที่ต้องวัดจริง: ฝ่ายตรวจสอบ — มุมยกสุดมีค่าที่โปรแกรมคาดและบอกว่าช่วง ±2° เป็นเกณฑ์ของโปรแกรมเอง · รุ่นที่ยังไม่เคยชั่งไม่มีช่วงยอมรับของน้ำหนัก",
+   _row(_q0, "tilt")["src"] == "expect" and "45.0" in _row(_q0, "tilt")["now"] and "เกณฑ์ของโปรแกรมเอง" in _row(_q0, "tilt")["note"]
+   and _row(_q0, "tilt")["meas"] == "tilt_max" and "ยังไม่เคยชั่ง" in _row(_q0, "w_total")["now"] and "ช่วงที่คาด" not in _row(_q0, "w_total")["now"]
+   and _row(_q0, "w_front")["src"] == "open" and _row(_q0, "w_front")["now"] == "" and _row(_q0, "defl")["src"] == "open")
+_t1 = _tm66.build(_r64, _fd66.label, {"tilt_max": 2, "weigh_front": 1})
+_g1 = {g_["k"]: g_["rows"] for g_ in _t1["groups"]}
+ok("ค่าที่ต้องวัดจริง: กรอกเฟรมล่างและข้อมูลรถแล้ว = วัดยืนยัน จำนวนที่ยังต้องการลดลง · มีข้อมูลรถแล้วน้ำหนักลงเพลามีค่าที่คาด (ข้อมูล ไม่ตัดสิน) · นับผลวัดที่บันทึกแล้วตามชนิด",
+   _row(_g1["shop"], "lift.sub_sec")["src"] == "given" and "1,900" in _row(_g1["shop"], "lift.sub_mounts")["now"] and _row(_g1["veh"], "vehicle.track")["src"] == "given"
+   and _t1["need"] < _t0["need"] and _row(_g1["qc"], "w_front")["src"] == "expect" and "ไม่ตัดสิน" in _row(_g1["qc"], "w_front")["note"]
+   and _row(_g1["qc"], "tilt")["done"] == 2 and _row(_g1["qc"], "w_front")["done"] == 1 and _row(_g1["qc"], "w_rear")["done"] == 0)
+_tf, _tt = _tm66.build(_rf, _fd66.label), _tm66.build(body.analyze({"kind": "trailer", "mesh": 150}, detail=False, bounds=False), _fd66.label)
+ok("ค่าที่ต้องวัดจริง: พื้นเรียบไม่มีรายการชุดยก · หางลากไม่มีกลุ่มข้อมูลรถ และฝ่ายตรวจสอบมีแรงกดลูกบอล",
+   not any(q["k"].startswith("lift.") for g_ in _tf["groups"] for q in g_["rows"]) and [g_["k"] for g_ in _tt["groups"]] == ["shop", "qc"]
+   and any(q["meas"] == "weigh_ball" for g_ in _tt["groups"] for q in g_["rows"]) and any(q["k"] == "tow.axle_x" for q in _tt["groups"][0]["rows"]))
+_hall = _tm66.html(_t0, {"name": "แบบทดสอบ", "kind": "dump", "report_no": "RRS-FEA-0001-R1", "rev": 1, "latest": 2, "example": True})
+_hqc = _tm66.html(_t0, {"name": "แบบทดสอบ", "kind": "dump"}, "qc")
+ok("ใบค่าที่ต้องวัดจริง: มีช่องวัดได้/วัดแล้ว ไม่มีช่องตัดสิน บอกว่าไม่ใช่ใบตรวจรับ เตือนค่าตัวอย่างและฉบับที่ไม่ใช่ล่าสุด · แยกพิมพ์เฉพาะฝ่ายได้",
+   "วัดได้" in _hall and "วัดแล้ว" in _hall and "ไม่ใช่ใบตรวจรับ" in _hall and "ค่าตัวอย่างของโปรแกรม" in _hall and "ไม่ใช่ฉบับล่าสุด" in _hall
+   and not any(w_ in _hall for w_ in ("พร้อมผลิต", "อนุมัติ", ">ผ่าน<")) and _hall.count("<h2>") == 3 and _hqc.count("<h2>") == 1
+   and "ฝ่ายตรวจสอบ" in _hqc and "สลักหัวเข่า" not in _hqc and "สลักหัวเข่า" in _hall)
+ok("ตารางเทียบฉบับ: ช่องของรุ่น 2.64 มีชื่อไทย", all(_fd66.label("lift." + k_) != "ชุดยก · " + k_ for k_ in ("sub_sec", "sub_mounts", "sub_top_d", "side_slope", "load_off_y", "hinge_span")))
+
+_mk = lambda part, v, fy, adv=False, kind="stress": {"title": "ทดสอบ " + part, "advisory": adv, "checks": [   # noqa: E731
+    {"part": part, "label": part, "case": "c", "value": v, "fy": fy, "util": v / (fy / 1.5), "kind": kind}]}
+_y = body.yield_warn([_mk("floor", 300.0, 245.0), _mk("cross", 244.0, 245.0), _mk("rail", 245.0, 245.0), _mk("floor", 400.0, 245.0),
+                      _mk("edge", 900.0, 245.0, adv=True), _mk("box_skin", 900.0, 245.0), _mk("spine", 900.0, 245.0, kind="defl")])
+ok("ถึงจุดคราก: นับชิ้นที่ความเค้น ÷ จุดครากของชิ้นนั้น ≥ 100 % ชิ้นละแถว (กรณีที่หนักสุด) — ต่ำกว่าจุดคราก กรณีข้อมูล แผ่นผนังตู้ และแถวที่ไม่ใช่ความเค้น ไม่นับ",
+   [q["part"] for q in _y["rows"]] == ["floor", "rail"] and abs(_y["rows"][0]["ratio"] - 400 / 245) < 1e-9 and abs(_y["rows"][1]["ratio"] - 1.0) < 1e-9
+   and "เชิงเส้น" in _y["note"] and "ไม่ใช่ค่าจริง" in _y["note"] and "2 ชิ้นส่วน" in _y["text"])
+ok("ถึงจุดคราก: ไม่มีชิ้นไหนถึง = ไม่มีคำเตือน (เกินเกณฑ์ออกแบบแต่ยังไม่ถึงจุดคราก ไม่เตือน)",
+   body.yield_warn([_mk("floor", 200.0, 245.0), _mk("cross", 244.9, 245.0)]) is None and body.yield_warn([]) is None)
+_dy = body.defaults("flat")
+_dy.update({"mesh": 150, "payload_kg": 9000})
+_ry = body.analyze(_dy, detail=False, bounds=False)
+_yy = _ry.get("yield") or {"rows": []}
+ok("ถึงจุดคราก: แบบที่บรรทุกเกินมากมีคำเตือน และตรงกับแถวเกณฑ์ (ทุกชิ้นในคำเตือนมีค่า ÷ จุดคราก ≥ 1 และเทียบเกณฑ์ ≥ ค่าความปลอดภัย) · แบบที่ผ่านไม่มีคำเตือน",
+   len(_yy["rows"]) >= 1 and all(q["ratio"] >= 1.0 and q["util"] >= _ry["spec"]["limits"]["sf"] - 1e-6 for q in _yy["rows"]) and "yield" not in _r0,
+   str([(q["part"], round(q["ratio"], 2)) for q in _yy["rows"]]))
+_hy = _rp64.html(_ry, {})
+ok("รายงานคำนวณ: มีคำเตือนถึงจุดครากพร้อมบอกว่าคำนวณแบบเชิงเส้น เฉพาะเมื่อมีชิ้นที่ถึงจุดคราก",
+   "ถึงหรือเกินจุดคราก" in _hy and "ไม่ใช่ค่าจริง" in _hy and "ถึงหรือเกินจุดคราก" not in _h64)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

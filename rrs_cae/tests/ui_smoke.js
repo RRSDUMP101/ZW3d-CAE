@@ -200,6 +200,38 @@ const [url, out, channel] = process.argv.slice(2);
     hp46.keys === 'hoist_s_arm,hoist_s_lug,hoist_s_pin,hoist_s_plate,hoist_s_plate_brg' && hp46.info && hp46.todo.includes('pin_d') && !hp46.todo.includes('plate_t')
     && hp46.bar === 1 && !!hp46.parts && hp46.parts.plate_t === 12 && Object.keys(hp46.parts).length === 1 && hp46.clash, hp46);
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
+  // รุ่น 2.66: แท็บ "ค่าที่ต้องวัดจริง" · สีม่วง = ถึงจุดคราก ในโหมดเทียบเกณฑ์ %
+  {
+    await p.click('.rbtn:has-text("ค่าที่ต้องวัดจริง")'); await p.waitForTimeout(500);
+    const tmS = () => p.evaluate(() => ({ tab: (document.querySelector('#docTabs .dtab[aria-selected="true"]') || {}).dataset && document.querySelector('#docTabs .dtab[aria-selected="true"]').dataset.doc,
+      rows: document.querySelectorAll('[data-tm-row]').length, groups: [...document.querySelectorAll('[data-tm-group]')].map(x => x.dataset.tmGroup).join(),
+      need: +(document.querySelector('[data-tm-sum]') || { dataset: {} }).dataset.tmSum, needRows: document.querySelectorAll('[data-tm-src="missing"],[data-tm-src="default"],[data-tm-src="assumed"]').length,
+      total: ((FEA.st.res || {}).tomeasure || {}).total, resNeed: ((FEA.st.res || {}).tomeasure || {}).need, prints: document.querySelectorAll('[data-tm-print]').length,
+      fix: document.querySelectorAll('[data-tm-row] [data-fea-fix]').length, meas: document.querySelectorAll('[data-tm-row] [data-tm-meas]').length,
+      txt: document.querySelector('#docPage').textContent, ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    const tmA = await tmS();
+    await p.click('[data-tm-who="qc"]'); await p.waitForTimeout(250); const tmQ = await tmS();
+    await p.click('[data-tm-who=""]'); await p.check('[data-tm-need]'); await p.waitForTimeout(250); const tmN = await tmS();
+    await p.uncheck('[data-tm-need]'); await p.waitForTimeout(150);
+    ok('แท็บค่าที่ต้องวัดจริง: เปิดจากแถบเครื่องมือเป็นแท็บแยก มีรายการครบตามผลวิเคราะห์ แยกกลุ่มผู้วัด มีปุ่มพิมพ์ใบวัดและปุ่มพาไปช่องกรอก/หน้าผลวัด บอกว่าไม่ใช่ผลตัดสิน',
+      tmA.tab === 'featm' && tmA.rows === tmA.total && tmA.rows > 10 && tmA.groups.includes('shop') && tmA.groups.includes('qc') && tmA.need === tmA.resNeed
+      && tmA.prints >= 3 && tmA.fix > 0 && tmA.meas > 0 && tmA.txt.includes('ไม่ใช่ผลตัดสิน') && tmA.txt.includes('ไม่ใช่ใบตรวจรับ') && tmA.ov <= 0, { ...tmA, txt: undefined });
+    ok('แท็บค่าที่ต้องวัดจริง: กรองตามผู้วัด และเฉพาะที่ยังต้องการค่าจริงได้',
+      tmQ.groups === 'qc' && tmQ.rows > 0 && tmQ.rows < tmA.rows && tmN.rows === tmN.needRows && tmN.rows === tmA.needRows && tmN.rows <= tmA.rows, { q: tmQ.rows, n: tmN.rows, a: tmA.rows, an: tmA.needRows });
+    await p.click('#docTabs .dtab[data-doc="featm"] [data-close]'); await p.waitForTimeout(200);
+    await p.click('#docTabs .dtab[data-doc="fea"]'); await p.waitForTimeout(600);
+    const yl = await p.evaluate(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), m0 = FEA.st.view.mode;
+      document.querySelector('[data-fea-mode="util"]').click(); await wait(600);
+      const lg = document.querySelector('[data-util-legend]'), at = document.querySelector('[data-yield-at]'), res = FEA.st.res;
+      const r = { leg: lg && lg.dataset.utilLegend, txt: lg ? lg.textContent : '', at: at ? at.textContent : '', sf: res.mesh.sf, drawY: FEA._draw.yield,
+        warn: !!document.querySelector('[data-yield-warn]'), resY: !!res.yield, tabs: [...document.querySelectorAll('#docTabs .dtab')].map(x => x.dataset.doc).join() };
+      document.querySelector(`[data-fea-mode="${m0}"]`).click(); await wait(400);
+      return r; });
+    ok('เทียบเกณฑ์ %: แผงสีมีสีม่วง = ถึงหรือเกินจุดคราก ที่ค่าความปลอดภัย × 100 % ของเกณฑ์ · บอกว่ายังไม่ถึงจุดครากเฉพาะเมื่อภาพไม่มีจุดที่ถึง · แถบเตือนมีเฉพาะเมื่อผลมีชิ้นที่ถึงจุดคราก',
+      yl.txt.includes('ม่วง = ถึงหรือเกินจุดคราก') && yl.at.includes(String(Math.round(yl.sf * 100))) && yl.leg === (yl.drawY ? 'yield' : 'ok')
+      && yl.txt.includes('(ยังไม่ถึงจุดคราก)') === !yl.drawY && yl.warn === yl.resY && !yl.tabs.includes('featm'), yl);
+  }
   // รุ่น 2.65: ปุ่มเล่นของโมเดลคำนวณ = รอบการลงน้ำหนัก (ค่าสีและรูปทรงตามน้ำหนักที่ลงแล้ว) · บอกภาพขยายกี่เท่า · ขนาดจริง ×1
   {
     const pv = await p.evaluate(async () => {

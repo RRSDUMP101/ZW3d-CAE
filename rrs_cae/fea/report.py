@@ -404,6 +404,8 @@ def html(res: dict, meta: dict | None = None) -> str:
         notes += f'<div class="verdict marginal">ชุดยก: {e(w.get("t") or "")}</div>'
     notes += _hoist_stroke_html(res.get("hoist_stroke"))
     notes += _lift_through_html(res.get("lift_through"))
+    if res.get("yield"):                                       # รุ่น 2.66: มีชิ้นที่ผลคำนวณถึงจุดคราก
+        notes += f'<div class="verdict fail">{e(res["yield"]["text"])} — {e(res["yield"]["note"])}</div>'
     for w in (res.get("buckle") or {}).get("warn") or []:      # รุ่น 2.64: ผนังบางโก่งเฉพาะที่ (ข้อมูลและคำเตือน)
         notes += f'<div class="verdict marginal">ผนังบางโก่งเฉพาะที่: {e(w)} (ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</div>'
     if res.get("floor_mesh_note"):

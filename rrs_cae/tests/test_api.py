@@ -1126,6 +1126,21 @@ try:
     ok("ผนังบาง: เหล็กฉากขาบางมีผลผนังบางโก่งเฉพาะที่ในคำตอบ", any("ฉาก" in q["sec"] for q in (rf64.get("buckle") or {}).get("rows", [])),
        str((rf64.get("buckle") or {}).get("rows"))[:200])
 
+    print("\n[2.66] ค่าที่ต้องวัดจริง")
+    tm66 = r64.get("tomeasure") or {}
+    ok("ผลวิเคราะห์มีรายการค่าที่ต้องวัดจริง แยกสามกลุ่ม", [g["k"] for g in tm66.get("groups", [])] == ["shop", "veh", "qc"] and tm66.get("total", 0) > 20, str(tm66.get("count")))
+    s66 = long_post("/api/fea/run", {"spec": d64, "save": True, "detail": False})
+    m66 = s66["id"]
+    st66, pg66, _c66 = raw_get(f"/api/fea/tomeasure?id={m66}")
+    stq, pgq, _c66 = raw_get(f"/api/fea/tomeasure?id={m66}&who=qc")
+    ok("ใบค่าที่ต้องวัดจริง: เปิดจากฉบับที่บันทึกได้ ทั้งหมดและแยกฝ่าย มีเลขรายงานและช่องวัดได้",
+       st66 == 200 and stq == 200 and s66["report_no"] in pg66.decode("utf-8") and "วัดได้" in pg66.decode("utf-8") and len(pgq) < len(pg66)
+       and "ฝ่ายตรวจสอบ" in pgq.decode("utf-8"), str(st66))
+    ok("ใบค่าที่ต้องวัดจริง: กลุ่มผู้วัดไม่ถูกต้อง = 400 · ไม่พบแบบ = 404",
+       raw_get(f"/api/fea/tomeasure?id={m66}&who=zz")[0] == 400 and raw_get("/api/fea/tomeasure?id=999999")[0] == 404)
+    call(f"/api/fea/model?id={m66}", "DELETE")
+    ok("ลบแบบทดสอบของ 2.66 แล้ว", not any(m["id"] == m66 for m in call("/api/fea/models")["models"]))
+
     for i_ in (m61, ex61["id"]):
         urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={i_}", method="DELETE"), timeout=10).read()
     ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",

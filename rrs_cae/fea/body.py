@@ -1180,6 +1180,34 @@ def _lift_lateral(s: dict, lift: dict, lm: dict, f: float, hf: dict | None, degs
     return la
 
 
+YIELD_NOTE = ("โปรแกรมคำนวณแบบเชิงเส้น (ถือว่าเหล็กยืดหยุ่นตลอด) ตัวเลขที่เกินจุดครากจึงไม่ใช่ค่าจริง — ของจริงเหล็กจะครากและเสียรูปถาวร "
+              "ก่อนถึงค่านี้ ใช้บอกได้เพียงว่าตำแหน่งนี้รับไม่ไหวและต้องแก้แบบ")
+
+
+def yield_warn(cases: list) -> dict | None:
+    """รุ่น 2.66: ชิ้นส่วนที่ความเค้นจากผลคำนวณ ÷ จุดครากของชิ้นนั้น ≥ 100 % (ไม่หารค่าความปลอดภัย) — ชิ้นละหนึ่งแถว เอากรณีที่หนักที่สุด
+
+    คืน None ถ้าไม่มีชิ้นไหนถึงจุดคราก · นับเฉพาะกรณีโหลดที่ใช้ตัดสิน (ตรงกับภาพรวมทุกกรณี) — กรณีข้อมูลและแผ่นผนังตู้ที่ไม่ตัดสินไม่นับ
+    (เปิดดูกรณีข้อมูลบนภาพ บริเวณที่ถึงจุดครากยังเป็นสีม่วงและแผงสีบอกไว้)"""
+    best = {}
+    for c in cases or []:
+        if c.get("advisory"):
+            continue
+        for k in c.get("checks") or []:
+            fy = k.get("fy")
+            if not fy or k.get("kind") != "stress" or k.get("part") == "box_skin":
+                continue
+            y = float(k["value"]) / float(fy)
+            if y >= 1.0 and (k["part"] not in best or y > best[k["part"]]["ratio"]):
+                best[k["part"]] = {"part": k["part"], "label": k["label"], "case": k["case"], "title": c.get("title") or k["case"],
+                                   "value": float(k["value"]), "fy": float(fy), "ratio": y, "util": float(k["util"])}
+    if not best:
+        return None
+    rows = sorted(best.values(), key=lambda q: -q["ratio"])
+    txt = " · ".join(f"{q['label']} {q['value']:,.0f} MPa = {q['ratio'] * 100:,.0f} % ของจุดคราก {q['fy']:,.0f} MPa (กรณี{q['title']})" for q in rows)
+    return {"rows": rows, "text": f"ผลคำนวณถึงหรือเกินจุดคราก {len(rows)} ชิ้นส่วน: {txt}", "note": YIELD_NOTE}
+
+
 TIP_END_DEF = 45.0          # องศา: ยังไม่รู้มุมยกสุด (ไม่มีกลไก/ความยาวกระบอก/ตัวหยุด/มุมที่ต้องการ) — ใช้มุมนี้เป็นตัวอย่าง
 
 
@@ -4788,6 +4816,9 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     if s["mesh"] > COARSE_MESH:
         out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
+    yl = yield_warn(out["cases"])                # รุ่น 2.66: ชิ้นที่ผลคำนวณถึงหรือเกินจุดคราก (คำเตือน — ผลตัดสินมาจากแถวเกณฑ์เดิม)
+    if yl:
+        out["yield"] = yl
     bk = _wall_buckle(m, res, bgroup, bfy)       # รุ่น 2.64: ผนังบางโก่งเฉพาะที่ (ข้อมูลและคำเตือน ทุกชนิดงาน)
     if bk:
         out["buckle"] = bk

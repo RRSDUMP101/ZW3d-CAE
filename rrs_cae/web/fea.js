@@ -2816,13 +2816,14 @@ const FEA = (() => {
         { label: "สต็อกเหล็ก", icon: "material", ic: "steel", tip: "รายการเหล็กที่มีในสต็อก ซึ่งผู้ช่วยแก้แบบเลือกใช้ได้", run: stockOpen },
         { label: "ตรวจซ้ำ CalculiX", icon: "report", ic: "green", tip: "ให้ตัวแก้ CalculiX (ตัวเดียวกับที่ PrePoMax ใช้) แก้โมเดลเดียวกันแล้วเทียบผล", run: ccxCheck }] },
       { name: "ผลลัพธ์", btns: [
-        { label: "เทียบเกณฑ์ %", icon: "matrix", ic: "green", tip: "สีเขียว-เหลือง-แดง: ความเค้นเทียบเกณฑ์ออกแบบ (ความเค้นที่ยอมให้ = จุดคราก ÷ ค่าความปลอดภัย) · 100 % ยังไม่ถึงจุดคราก", run: mode("util"), on: () => st.view.mode === "util" },
+        { label: "เทียบเกณฑ์ %", icon: "matrix", ic: "green", tip: "สีเขียว-เหลือง-แดง: ความเค้นเทียบเกณฑ์ออกแบบ (ความเค้นที่ยอมให้ = จุดคราก ÷ ค่าความปลอดภัย) · 100 % ยังไม่ถึงจุดคราก · สีม่วง = ผลคำนวณถึงหรือเกินจุดครากของชิ้นนั้น", run: mode("util"), on: () => st.view.mode === "util" },
         { label: "ความเค้น", icon: "stress", tip: "สีตามความเค้น (MPa) ที่น้ำหนักคูณตัวคูณแรงกระแทกของกรณีนั้น", run: mode("stress"), on: () => st.view.mode === "stress" },
         { label: "ระยะยุบ", icon: "disp", ic: "blue", tip: "สีตามระยะยุบลง (มม.) ที่น้ำหนักใช้งานจริง ไม่คูณตัวคูณ — ค่าเดียวกับตารางผล", run: mode("disp"), on: () => st.view.mode === "disp" },
         { label: "รูปทรง", icon: "none", ic: "steel", tip: "รูปทรงอย่างเดียว", run: mode("none"), on: () => st.view.mode === "none" }] },
       { name: "เอกสาร", btns: [
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
         { label: "เอกสารส่งผลิต", icon: "sheet", ic: "green", tip: "ชุดเอกสารส่งฝ่ายผลิตของฉบับที่บันทึกไว้: ใบสรุปผลการคำนวณ (บอกว่ารับรองแล้วหรือยัง และเหตุที่ยังใช้ผลิตไม่ได้) + รายการเหล็กโครงหลัก — ไม่ใช่ใบเบิกเหล็ก และไม่ได้ตรวจรอยเชื่อม", run: packOpen },
+        { label: "ค่าที่ต้องวัดจริง", icon: "list", ic: "amber", tip: "แท็บรายการค่าที่ต้องไปวัดจากชิ้นงานและคันจริง แยกตามผู้วัด: ฝ่ายผลิต/ช่าง (ขนาดและตำแหน่งที่ยังไม่ได้กรอกหรือยังเป็นค่าตั้งต้น) · ข้อมูลรถ · ฝ่ายตรวจสอบ (วัดเทียบค่าที่โปรแกรมคาด) — พิมพ์เป็นใบวัดแยกฝ่ายได้", run: () => openDoc("featm") },
         { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
         { label: "ส่งออกงาน", icon: "export", ic: "green", tip: "ส่งออกแบบบนจอเป็นไฟล์เดียว (.rrsjob.json) เพื่อส่งให้เครื่องอื่นเปิดต่อ — มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย", run: jobExport },
         { label: "นำเข้างาน", icon: "import", ic: "steel", tip: "เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — โปรแกรมตรวจค่าแล้วเปิดในฟอร์ม ยังไม่บันทึกจนกว่าจะกด บันทึกผล", run: jobImportPick },
@@ -3908,6 +3909,13 @@ const FEA = (() => {
     const i = Math.min(STOPS.length - 2, Math.floor(t));
     return rgbA(STOPS[i], STOPS[i + 1], t - i);
   }
+  // รุ่น 2.66: ม่วง = ผลคำนวณถึงหรือเกินจุดครากของชิ้นนั้น (เทียบเกณฑ์ ÷ ค่าความปลอดภัย ≥ 100 %) — ไม่ใช่ 150 % ตายตัว
+  const YCOL = [124, 58, 196];
+  const palUY = sf => u => (u >= sf - 1e-9 ? YCOL : palUA(u));
+  const yieldBar = sf => {                   // แถบสีของแผงคำอธิบาย: ช่วงม่วงเริ่มที่จุดคราก (= ค่าความปลอดภัย × 100 % ของเกณฑ์)
+    const top = sf * 1.12, at = u => `${Math.min(100, u / top * 100).toFixed(1)}%`, c = a => `rgb(${a.join(",")})`;
+    return `linear-gradient(90deg,${USTOPS.slice(0, 4).map(([u, a]) => `${c(a)} ${at(u)}`).join(",")},${c(palUA(sf))} ${at(sf)},${c(YCOL)} ${at(sf)},${c(YCOL)} 100%)`;
+  };
   function palUA(u) {
     if (!(u > 0)) return USTOPS[0][1];
     for (let i = 1; i < USTOPS.length; i++)
@@ -4229,7 +4237,8 @@ const FEA = (() => {
     // ระหว่างเล่น: ค่าสีตามน้ำหนักที่ลงแล้ว (สเกลสีคงเดิม = ค่าที่น้ำหนักเต็ม)
     const F = playing && F0 && pl.k < 1 ? { ...F0, node: Array.from(F0.node, x => x * pl.k), beam: Array.from(F0.beam, x => x * pl.k) } : F0;
     const ink = css.getPropertyValue("--ink-3").trim() || "#888";
-    const colA = F ? (F.util ? palUA : (x => palA(x / (F.max || 1)))) : null;
+    const sfY = (M && M.sf) || 1.5;                          // เทียบเกณฑ์ ÷ sfY = เทียบจุดคราก
+    const colA = F ? (F.util ? palUY(sfY) : (x => palA(x / (F.max || 1)))) : null;
     const camAbove = se >= 0, fine = v.mesh && !!F;
     // พื้น (z = 0) เป็นระนาบแบ่ง: มองจากบน วาดของใต้พื้นก่อน · มองจากใต้ วาดของบนพื้นก่อน — แผ่นพื้นจึงบังคานได้ถูกต้อง
     const layer = below => (below === camAbove ? 0 : 1) * 1e7;
@@ -4503,13 +4512,14 @@ const FEA = (() => {
     }
     // หมุดชี้จุดที่ค่าสูงสุด
     if (F && mk.val > 0 && (!playing || pl.ph === "hold")) {
-      const txt = `${F.util ? "เทียบเกณฑ์สูงสุด" : F.disp ? "ยุบมากสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
+      const yMk = F.util && mk.val >= sfY - 1e-9;
+      const txt = `${F.util ? "เทียบเกณฑ์สูงสุด" : F.disp ? "ยุบมากสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)}${F.util ? ` · ${upct(mk.val / sfY)} % ของจุดคราก${yMk ? " (ถึงจุดคราก)" : ""}` : ""} · ${GL[mk.part] || mk.part}`;
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif";
       const tw = g.measureText(txt).width + 14, bx = Math.min(Math.max(mk.x + 16, 6), w - tw - 6), by = Math.max(mk.y - 40, 8);
       g.strokeStyle = "#16202a"; g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(mk.x, mk.y); g.lineTo(bx + 10, by + 22); g.stroke();
       g.fillStyle = "#fff"; g.beginPath(); g.arc(mk.x, mk.y, 5, 0, 7); g.fill(); g.stroke();
-      g.fillStyle = F.util && mk.val > 1 ? "#b3261e" : "#16202a";
+      g.fillStyle = yMk ? "#6a2fb0" : F.util && mk.val > 1 ? "#b3261e" : "#16202a";
       g.beginPath(); g.roundRect ? g.roundRect(bx, by, tw, 22, 3) : g.rect(bx, by, tw, 22); g.fill();
       g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(txt, bx + 7, by + 11.5); used.push([bx, by, tw, 22]);
     }
@@ -4616,12 +4626,15 @@ const FEA = (() => {
     draw.play = playing ? { k: pl.k, ph: pl.ph, mag: full, max: F ? mk.val : null } : null;
     proj = { px, py, F, nn, C, X, isEnv, bseg, M };
     const lg = $("#feaLegend");
+    let anyY = false;                                        // ภาพนี้มีจุด/คานที่ถึงจุดครากหรือไม่ (จากค่าที่วาด)
+    if (F && F.util) { for (const x of F.node) if (x >= sfY - 1e-9) { anyY = true; break; } if (!anyY) for (const x of F.beam) if (x >= sfY - 1e-9) { anyY = true; break; } }
+    draw.yield = F && F.util ? anyY : null;
     if (lg) {
       const note = CM ? `ภาพจากไฟล์ ${esc(CM.file)}${F ? " · ชิ้นสีเทา = ไม่อยู่ในโมเดลคำนวณ (คิดเป็นน้ำหนัก)" : ""}${M.decor && M.decor.length && !v.hide.decor ? ` · เพลา แหนบ หูแหนบ โตงเตง${cadTyre ? "" : " ล้อ"} วาดตามตำแหน่งในฟอร์ม (ภาพประกอบ)` : ""}` : isEnv ? "ค่าสูงสุดจากทุกกรณีโหลดที่ใช้ตัดสิน" : mode === "none" && !playing ? `รูปจริงก่อนรับน้ำหนัก${M.decor && M.decor.length ? " · ล้อ เพลา แหนบ เป็นภาพประกอบ" : ""}` : `ภาพขยายการเสียรูป ×${full >= 10 ? Math.round(full) : f(full, 1)}`;
       // แผงสีแคบ (ไม่บังโมเดล): หัวข้อ แถบสี สเกล และคำอธิบายสั้น · หมายเหตุยาวอยู่บรรทัดล่างสุดของภาพ
       lg.innerHTML = !F ? `<small>${CM ? "รูปทรงและสีตามแบบ" : "สีเหล็กตามชิ้นส่วน"}</small>` : F.util
-        ? `<b>${F.title}</b><div class="bar util"></div><div class="sc"><span>0</span><span>60 %</span><span>90</span><span>100 %+</span></div>
-           <small>เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ (ก้ำกึ่ง) · แดง = เกินเกณฑ์ออกแบบ (ยังไม่ถึงจุดคราก)</small>`
+        ? `<b>${F.title}</b><div class="bar util" style="background:${yieldBar(sfY)}"></div><div class="sc"><span>0</span><span>60 %</span><span>100</span><span data-yield-at>${Math.round(sfY * 100)} % = จุดคราก</span></div>
+           <small data-util-legend="${anyY ? "yield" : "ok"}">เขียว = เหลือเผื่อ · เหลือง = ใกล้เกณฑ์ (ก้ำกึ่ง) · แดง = เกินเกณฑ์ออกแบบ${anyY ? "" : " (ยังไม่ถึงจุดคราก)"} · ม่วง = ถึงหรือเกินจุดคราก${anyY ? " — <b>มีบริเวณที่ถึงจุดครากในภาพนี้</b>" : ""}</small>`
         : `<b>${F.title} (${F.unit})</b><div class="bar"></div>
            <div class="sc"><span>0</span><span>${f(F.max / 2, F.max < 10 || F.disp ? 2 : 0)}</span><span>${f(F.max, F.max < 10 || F.disp ? 2 : 0)}</span></div>${F.disp ? "<small>ยุบลงเทียบจุดรองรับ ไม่คูณตัวคูณแรงกระแทก</small>" : ""}`;
       const nt = $("#feaNote");
@@ -4947,6 +4960,7 @@ const FEA = (() => {
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
+      + (r.yield ? `<div class="failbar" data-yield-warn="${r.yield.rows.length}"><b>ถึงจุดคราก:</b> ${esc(r.yield.text)}<br><small>${esc(r.yield.note)} · บนภาพโหมด “เทียบเกณฑ์ %” บริเวณนี้เป็นสีม่วง</small></div>` : "")
       + ((r.buckle && r.buckle.warn) || []).map(w => `<div class="warnbar" data-buckle-warn><b>ผนังบางโก่งเฉพาะที่:</b> ${esc(w)} <small>(ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</small></div>`).join("")
       + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + (r.hoist_check || []).map(w => `<div class="warnbar" data-hoist-check="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
@@ -5204,6 +5218,7 @@ const FEA = (() => {
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
           <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}&rev=${v.rev}" target="_blank">เอกสารผลิต</a>
           ${v.work ? `<a class="btn sm ghost" href="/api/fea/workorder?id=${m.id}&rev=${v.rev}" target="_blank" data-fea-work="${v.rev}" title="ใบสั่งงานช่างจากผู้ช่วยแก้แบบที่เก็บกับฉบับนี้ (อยู่ในเอกสารผลิตด้วย)">ใบสั่งงานช่าง</a>` : ""}
+          <a class="btn sm ghost" href="/api/fea/tomeasure?id=${m.id}&rev=${v.rev}" target="_blank" data-fea-tm="${v.rev}" title="ใบค่าที่ต้องวัดจริงของฉบับนี้: รายการที่ฝ่ายผลิต ช่าง และฝ่ายตรวจสอบต้องวัดจากของจริง มีช่องจดค่าที่วัดได้">ใบค่าที่ต้องวัด</a>
           <a class="btn sm ghost" href="/api/fea/testsheet?id=${m.id}&rev=${v.rev}" target="_blank" title="ใบจดค่าที่อ่านได้จากคันแรก พร้อมค่าที่โปรแกรมคาดของฉบับนี้">ใบทดสอบคันแรก</a>
           ${v.rev !== m.rev ? `<button class="btn sm ghost" data-fea-openrev="${m.id}:${v.rev}">เปิดฉบับนี้</button>
             <button class="btn sm ghost" data-fea-cmp="${m.id}:${v.rev}|${m.id}:${m.rev}">เทียบกับฉบับล่าสุด</button>` : ""}</td></tr>`).join("")}</tbody></table>
@@ -5270,6 +5285,65 @@ const FEA = (() => {
         : `<div class="empty">ยังไม่มีแบบที่บันทึก — วิเคราะห์แล้วกด "บันทึกผล"</div>`}${cmpHtml()}`;
   }
 
+  /* ---------------- รุ่น 2.66: แท็บ "ค่าที่ต้องวัดจริง" ----------------
+     รายการค่าที่ต้องไปวัดจากชิ้นงาน/คันจริง แยกตามผู้วัด (ฝ่ายผลิต/ช่าง · ข้อมูลรถ · ฝ่ายตรวจสอบ) จากผลบนจอ (res.tomeasure)
+     เป็นรายการ ไม่ใช่ผลตัดสิน · ใบพิมพ์ออกจากฉบับที่บันทึกไว้เท่านั้น (เหมือนเอกสารส่งฝ่ายผลิต) */
+  const TM_SRC = { missing: ["ยังไม่ได้กรอก", "warn"], default: ["ค่าตั้งต้นของโปรแกรม", "warn"], assumed: ["ค่าสมมติ", "warn"], given: ["กรอกแล้ว — วัดยืนยัน", "info"],
+                   expect: ["โปรแกรมคาด", "info"], open: ["จดค่าที่วัดได้", "info"] };
+  const TM_NEED = ["missing", "default", "assumed"];
+  function docToMeasure() {
+    const r = st.res, tm = r && r.tomeasure, f = st.tm || (st.tm = { who: "", need: false });
+    const head = `<div class="pg-head"><div><h2>ค่าที่ต้องวัดจริง</h2>
+      <p>รายการค่าที่ต้องไปวัดจากชิ้นงานและคันจริง แยกตามผู้วัด — พิมพ์ส่งให้ฝ่ายผลิต ช่าง และฝ่ายตรวจสอบ แล้วนำค่าที่วัดได้กลับมากรอกในโปรแกรม · เป็นรายการ ไม่ใช่ผลตัดสิน</p></div>`;
+    if (!tm) return `${head}</div><div class="empty" data-tm-empty>${st.spec ? "ยังไม่มีผลวิเคราะห์ของแบบบนจอ — กด \"วิเคราะห์\" ก่อน รายการนี้สร้างจากค่าของแบบและผลวิเคราะห์" : "ยังไม่ได้เปิดแบบ — เปิดแบบจากทะเบียนแบบ หรือสร้างแบบใหม่ แล้วกด \"วิเคราะห์\""}</div>`;
+    const c = tm.count || {}, n = k => c[k] || 0;
+    const btn = (w, l) => `<button class="btn ${w ? "ghost" : ""}" data-tm-print="${w}" title="เปิดใบพิมพ์ของฉบับที่บันทึกไว้ — มีช่อง “วัดได้” ให้จดค่า">${icon("sheet")}${l}</button>`;
+    const tabs = [["", "ทั้งหมด"], ...tm.groups.map(g => [g.k, `${g.who} (${g.rows.length})`])];
+    const stale = st.dirty || formBody();
+    let h = `${head}<div class="fea-btns">${btn("", "พิมพ์ใบวัดทั้งหมด")}${tm.groups.map(g => btn(g.k, `พิมพ์: ${esc(g.who)}`)).join("")}</div></div>
+      ${stale ? `<div class="warnbar" data-tm-stale>ค่าบนจอถูกแก้หลังวิเคราะห์ครั้งล่าสุด — รายการนี้ยังเป็นของผลครั้งก่อน กด "วิเคราะห์" เพื่อปรับรายการ</div>` : ""}
+      ${r.example ? `<div class="warnbar">ค่าในแบบยังเป็นค่าตัวอย่างของโปรแกรม — ช่อง “ค่าในแบบ / โปรแกรมคาด” ยังใช้เทียบกับของจริงไม่ได้</div>` : ""}
+      <div class="tm-sum" data-tm-sum="${tm.need}"><b>${esc(r.name || "")}</b> · ยังต้องการค่าจริง <b>${tm.need}</b> รายการ
+        (ยังไม่ได้กรอก ${n("missing")} · ใช้ค่าตั้งต้นของโปรแกรม ${n("default")} · ค่าสมมติ ${n("assumed")} — นับรวมข้อที่ไม่บังคับด้วย)
+        · วัดยืนยันขนาดที่กรอกแล้ว ${n("given")} · วัดเทียบค่าที่โปรแกรมคาด ${n("expect")} · จดค่าที่วัดได้ ${n("open")}</div>
+      <div class="fea-bar tm-bar"><span class="seg">${tabs.map(([k, l]) => `<button data-tm-who="${k}" class="${f.who === k ? "on" : ""}">${esc(l)}</button>`).join("")}</span>
+        <label class="chk"><input type="checkbox" data-tm-need ${f.need ? "checked" : ""}> เฉพาะที่ยังต้องการค่าจริง</label></div>`;
+    let shown = 0;
+    for (const g of tm.groups) {
+      if (f.who && f.who !== g.k) continue;
+      const rows = g.rows.filter(q => !f.need || TM_NEED.includes(q.src));
+      if (!rows.length) continue;
+      h += `<h3 class="tm-h" data-tm-group="${g.k}">${esc(g.who)}</h3><p class="tm-note">${esc(g.note)}</p>`;
+      const secs = [...new Set(rows.map(q => q.sec))];
+      for (const s of secs) {
+        const rr = rows.filter(q => q.sec === s);
+        shown += rr.length;
+        h += `<div class="scroll"><table class="fea-tbl tm-tbl"><colgroup><col style="width:38px"><col><col style="width:24%"><col style="width:64px"><col style="width:170px"><col style="width:200px"></colgroup><thead><tr><th colspan="2">${esc(s)}</th><th>ค่าในแบบ / โปรแกรมคาด</th><th>หน่วย</th><th>ที่มา</th><th></th></tr></thead><tbody>
+          ${rr.map((q, i) => `<tr data-tm-row="${esc(q.k)}" data-tm-src="${q.src}"><td class="num">${i + 1}</td>
+            <td>${esc(q.what)}<br><small>${esc(q.how)}${q.note ? ` · ${esc(q.note)}` : ""}</small></td>
+            <td class="mono">${q.now ? esc(q.now) : "—"}</td><td>${esc(q.unit)}</td>
+            <td><span class="tag ${TM_SRC[q.src][1]}">${TM_SRC[q.src][0]}</span>${q.done ? `<br><small data-tm-done>มีผลวัดชนิดนี้แล้ว ${q.done} รายการ</small>` : ""}</td>
+            <td class="tm-act">${q.p ? `<button class="btn sm ghost" data-fea-fix="${esc(q.p)}" title="ไปที่ช่องนี้ในฟอร์มเพื่อกรอกค่าที่วัดได้">กรอกค่า ▶</button>` : ""}
+              ${q.meas ? `<button class="btn sm ghost" data-tm-meas title="เปิดหน้าผลวัดจริงของแบบนี้ เพื่อเพิ่มผลวัดของรายการนี้">บันทึกผลวัด ▶</button>` : ""}</td></tr>`).join("")}
+          </tbody></table></div>`;
+      }
+    }
+    if (!shown) h += `<div class="empty">ไม่มีรายการตามตัวกรองนี้</div>`;
+    return h + `<p class="tm-note">ระยะตามแนวยาววัดจากขอบหน้าพื้นกระบะ ระยะดิ่งวัดจากท้องพื้น ตอนกระบะวางราบ · โปรแกรมไม่ได้ตรวจรอยเชื่อม สลักเกลียว ยูโบลต์ ความล้า และแชสซีของรถ — ตรวจด้วยคนตามมาตรฐานของโรงงาน
+      · รายการนี้ไม่ใช่ใบตรวจรับ</p>`;
+  }
+  async function tmPrint(who) {
+    if (!st.spec || st.busy) return;
+    const url = `/api/fea/tomeasure?id=${st.id}${who ? `&who=${who}` : ""}`;
+    if (isSaved()) { window.open(url, "_blank"); return; }
+    const m = st.id && (st.models || []).find(x => x.id === st.id);
+    if (!m) { toast("ยังไม่มีฉบับที่บันทึก — กด \"บันทึกผล\" ก่อน ใบค่าที่ต้องวัดจริงพิมพ์จากฉบับที่บันทึกไว้เท่านั้น", 7000); return; }
+    const v = await ask({ title: "ค่าบนจอยังไม่ได้บันทึก",
+      text: `ใบค่าที่ต้องวัดจริงพิมพ์จากฉบับที่บันทึกไว้เท่านั้น — ฉบับล่าสุดของแบบนี้คือ R${m.rev} ซึ่งอาจไม่ตรงกับรายการบนจอ`,
+      buttons: [["", "ยกเลิก"], ["go", `เปิดใบของ R${m.rev}`, "primary"]] });
+    if (v === "go") window.open(url, "_blank");
+  }
+
   function wire(pg) {
     const acts = { edit: () => openCmd("feaspec"), run: () => go(false), save: () => go(true), report, pack: packOpen, appr: approveOpen, unappr: withdrawOpen, cap: capacity, prop: () => propOpen(), adv: () => advise("redesign"), advs: () => adviseStrength("fix"), advsb: () => adviseStrength("info"), retro: () => advise("retrofit"),
                    stock: stockOpen, stocksave: () => stockSave(false), stockreset: () => stockSave(true),
@@ -5285,6 +5359,11 @@ const FEA = (() => {
                    ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
+    // รุ่น 2.66: แท็บค่าที่ต้องวัดจริง
+    $$("[data-tm-who]", pg).forEach(b => b.onclick = () => { st.tm.who = b.dataset.tmWho; renderDocs(); });
+    $$("[data-tm-need]", pg).forEach(b => b.onchange = () => { st.tm.need = b.checked; renderDocs(); });
+    $$("[data-tm-print]", pg).forEach(b => b.onclick = () => tmPrint(b.dataset.tmPrint));
+    $$("[data-tm-meas]", pg).forEach(b => b.onclick = () => { openDoc("fea"); measOpen(); });
     $$("[data-fit]", pg).forEach(b => b.onclick = () => fitApply(+b.dataset.fit));
     liftWire(pg);
     $$("[data-rdy-stage]", pg).forEach(b => b.onclick = e => { e.preventDefault(); setStage(b.dataset.rdyStage); });
@@ -5409,5 +5488,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
+  return { ribbon, cmds, doc, docModels, docToMeasure, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
 })();
