@@ -1107,6 +1107,25 @@ try:
        str(r63c.get("workorder_err")))
     urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={m63}", method="DELETE"), timeout=10).read()
     ok("ลบแบบทดสอบของ 2.63 แล้ว", not any(m["id"] == m63 for m in call("/api/fea/models")["models"]))
+    print("\n[2.64] เฟรมล่างตอนยก · เทบนพื้นเอียงข้าง · ผนังบางโก่งเฉพาะที่")
+    d64 = call("/api/fea/defaults?kind=dump")["spec"]
+    d64["mesh"] = 150
+    d64["lift"].update({"type": "scissor", "hinge_x": 2250, "cyl_x": 800, "tilt_stop": 45,
+                        "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42},
+                        "sub_sec": "channel 150x75x6", "sub_mounts": [300, 1100, 1900], "side_slope": 8, "load_off_y": 200, "hinge_span": 800})
+    r64 = long_post("/api/fea/run", {"spec": d64, "save": False, "detail": False})
+    lt64 = r64.get("lift_through") or {}
+    ok("วิเคราะห์ดั้มพ์ที่กรอกเฟรมล่างและมุมเอียงข้าง: ผลมีเฟรมล่างตอนยกและพื้นเอียงข้าง",
+       (lt64.get("sub") or {}).get("stress", {}).get("value", 0) > 0 and len(lt64["sub"]["mounts"]) == 3
+       and (lt64.get("lateral") or {}).get("slope_src") == "given" and lt64["lateral"]["hinge"]["ratio"] > 1.0, str(lt64.get("sub"))[:200])
+    k64 = [q for q in r64["rules"] if str(q.get("key")).startswith(("sub_", "side_s_", "buckle_"))]
+    ok("แถวใหม่ของรุ่น 2.64 เป็นแถวข้อมูลทั้งหมด ไม่รวมในผลตัดสิน", len(k64) >= 4 and all(q["status"] == "info" for q in k64), str(len(k64)))
+    code64, err64 = bad_post("/api/fea/run", {"spec": {**d64, "lift": {**d64["lift"], "sub_mounts": [500]}}, "save": False, "detail": False})
+    ok("จุดยึดเฟรมล่างจุดเดียว: ปฏิเสธพร้อมข้อความไทย", code64 == 400 and "อย่างน้อย 2 จุด" in err64, f"{code64} {err64}")
+    rf64 = long_post("/api/fea/run", {"spec": {**rsp, "name": "ทดสอบ API 2.64", "rails": {**rsp["rails"], "sec": "angle 100x90x2"}}, "save": False, "detail": False})
+    ok("ผนังบาง: เหล็กฉากขาบางมีผลผนังบางโก่งเฉพาะที่ในคำตอบ", any("ฉาก" in q["sec"] for q in (rf64.get("buckle") or {}).get("rows", [])),
+       str((rf64.get("buckle") or {}).get("rows"))[:200])
+
     for i_ in (m61, ex61["id"]):
         urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={i_}", method="DELETE"), timeout=10).read()
     ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",

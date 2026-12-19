@@ -343,7 +343,9 @@ def compound(items: list, name: str | None = None) -> Section:
     return Section(name or " + ".join(s.name for s, _, _ in items), "compound", top - bot, right - left,
                    items[0][0].t, A, Iy, Iz, J, J / max(s.J / s.Wt for s, _, _ in items),
                    sum(s.Asy for s, _, _ in items), sum(s.Asz for s, _, _ in items),
-                   top - zc, zc - bot, max(yc - left, right - yc), {"items": len(items), "yc": yc, "zc": zc, "draw": shapes},
+                   top - zc, zc - bot, max(yc - left, right - yc),
+                   {"items": len(items), "yc": yc, "zc": zc, "draw": shapes,
+                    "pieces": [q for s, _, _ in items for q in (s.dims.get("pieces") or [(s.kind, s.name, s.dims)])]},
                    parts, Iyz)
 
 

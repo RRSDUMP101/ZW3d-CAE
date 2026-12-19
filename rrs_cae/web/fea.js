@@ -1030,8 +1030,26 @@ const FEA = (() => {
     }
     if (sd) li.push(`ความสูงจุดศูนย์ถ่วงรวมจากพื้นดิน ${n0(sd.start.cg_h)} → <b>${n0(sd.end.cg_h)} มม.</b> · มุมเอียงข้างที่รถเริ่มล้ม (คิดแบบรถแข็ง) ${f1(sd.start.tip_deg)}° → <b>${f1(sd.end.tip_deg)}°</b>
       (ล้อห่าง ${n0(sd.track)} มม. · จุดศูนย์ถ่วงรถเปล่าสูง ${n0(sd.kerb_cg_h)} มม. ${sd.kerb_cg_src === "given" ? "ค่าที่กรอก" : "<b>ค่าสมมติของโปรแกรม</b> ไม่ใช่ข้อมูลผู้ผลิต"}) — รถจริงล้มที่มุมน้อยกว่านี้ ใช้เทียบระหว่างแบบเท่านั้น`);
+    // รุ่น 2.64: เฟรมล่างตอนยก · พื้นเอียงข้าง/ของเยื้องข้าง
+    const sb = k.sub, la = k.lateral;
+    if (sb) li.push(`<span data-lift-sub>เฟรมล่างตอนยก (${esc(sb.sec)} × ${sb.n_rail}): แรงดัด + แรงตามแนวสูงสุด <b>${n0(sb.stress.value)} MPa</b> = ${n0(sb.u * 100)} % ของค่าที่ยอมให้ ${n0(sb.allow)} MPa
+      ที่ ${n0(sb.stress.x)} มม. จากหน้ากระบะ มุมยก ${f1(sb.stress.deg)}° · จุดยึดกับแชสซีรับแรงกดสูงสุด <b>${n0(sb.down.down)} กก.</b> ที่ ${n0(sb.down.x)} มม.`
+      + (sb.up.up > 0.5 ? ` · <b>ถูกดึงขึ้นสูงสุด ${n0(sb.up.up)} กก.</b> ที่ ${n0(sb.up.x)} มม.` : " · ไม่มีจุดยึดที่ถูกดึงขึ้น") + ` (รวมสองข้าง) — คิดแบบถ่ายแรงที่จุดยึดเท่านั้น (ขอบบน)</span>`);
+    if (la) {
+      const cond = `พื้นเอียงข้าง <b>${f1(la.slope)}°</b>${la.slope_src === "example" ? " (มุมตัวอย่างของโปรแกรม ไม่ใช่เกณฑ์)" : ""}${la.off_y ? ` · ของเยื้องข้าง ${n0(la.off_y)} มม.` : ""}`;
+      li.push(`<span data-lift-lat>${cond}`
+        + (la.hinge ? `: บานพับข้างต่ำรับสูงสุด <b>${n0(la.hinge.heavy)} กก.</b> ที่ ${f1(la.hinge.deg)}° = <b>${(Math.round(la.hinge.ratio * 100) / 100).toLocaleString("th-TH")} เท่า</b>ของตอนแบ่งแรงเท่ากัน
+          (บานพับห่างกัน ${n0(la.span)} มม.${la.span_src === "rails" ? " — ยังไม่ได้กรอก ใช้ระยะห่างคานยาว" : ""})${la.uplift_deg != null ? ` · บานพับข้างสูงถูกดึงขึ้นตั้งแต่ ${f1(la.uplift_deg)}°` : ""}` : "")
+        + (la.low ? ` · น้ำหนักลงล้อข้างต่ำสูงสุด <b>${n0(la.low.low_pct)} %</b> ของทั้งคัน ที่ ${f1(la.low.deg)}° (คิดแบบรถแข็ง — รถจริงมากกว่านี้)` : " · กรอกระยะล้อและความสูงท้องพื้นเพื่อคิดน้ำหนักลงล้อข้างต่ำ") + `</span>`);
+    }
+    const lat = la ? `<p class="lc-cap-t"><b>เทบนพื้นเอียงข้าง ${f1(la.slope)}°${la.off_y ? ` · ของเยื้องข้าง ${n0(la.off_y)} มม.` : ""}</b> — บานพับ = แรงลัพธ์ต่อชุด (กก.) · ล้อข้างต่ำ = ส่วนของน้ำหนักทั้งคันที่ลงล้อข้างต่ำ · ล้มข้าง = มุมเอียงข้างที่รถแข็งเริ่มล้ม</p>
+        <div class="scroll"><table class="fea-tbl lc-tbl" data-lift-lateral><thead><tr><th class="r">มุมยก</th>${la.hinge ? `<th class="r">บานพับ แบ่งเท่ากัน</th><th class="r">บานพับข้างต่ำ</th><th class="r">เท่า</th>` : ""}
+        ${la.low ? `<th class="r">ล้อข้างต่ำ %</th><th class="r">ล้มข้าง</th>` : ""}</tr></thead><tbody>${la.rows.map((q, i) =>
+      `<tr${i === la.rows.length - 1 ? ' class="hk-end"' : ""}><td class="r mono">${f1(q.deg)}°</td>${la.hinge ? `<td class="r mono">${n0(q.each)}</td><td class="r mono">${n0(q.heavy)}${q.uplift ? " ↑" : ""}</td><td class="r mono">${q.ratio == null ? "—" : f1(q.ratio)}</td>` : ""}
+        ${la.low ? `<td class="r mono">${q.low_pct >= 100 ? "ล้ม" : n0(q.low_pct)}</td><td class="r mono">${f1(q.tip_deg)}°</td>` : ""}</tr>`).join("")}</tbody></table></div>
+        ${la.hinge ? `<p class="note">↑ = บานพับข้างสูงถูกดึงขึ้น (แรงกลับทิศ) · คิดแบบชุดยกไม่ช่วยต้านการเอียงข้าง โมเมนต์เอียงทั้งหมดลงที่บานพับ (ขอบบน)</p>` : ""}` : "";
     const warn = (k.warn || []).map(w => `<div class="warnbar" data-lift-warn="${esc(w.k)}"><b>ตอนยก/เท:</b> ${esc(w.t)}</div>`).join("");
-    const need = (k.need || []).map(q => `<p data-lift-need="${esc(q.k)}"><button class="btn sm" data-fea-fix="${esc(q.p)}">กรอกข้อมูลรถ ▶</button> <small>${esc(q.t)}</small></p>`).join("");
+    const need = (k.need || []).map(q => `<p data-lift-need="${esc(q.k)}"><button class="btn sm" data-fea-fix="${esc(q.p)}">${esc(q.btn || "กรอกข้อมูลรถ ▶")}</button> <small>${esc(q.t)}</small></p>`).join("");
     const ft = fo ? `<p class="lc-cap-t"><b>แรงของชุดยกตามมุมยก</b> (กก. รวมสองข้าง) — % = แรงที่ต้องใช้เทียบกับแรงที่กระบอกดันได้ · หูยก/บานพับ = แรงลัพธ์ที่สลัก</p>
         <div class="scroll"><table class="fea-tbl lc-tbl" data-lift-force><thead><tr><th class="r">มุมยก</th><th class="r">กระบอก</th><th class="r">บาร์</th><th class="r">%</th>
         <th class="r">แขนล่าง</th><th class="r">หูยก</th><th class="r">บานพับ</th></tr></thead><tbody>${fo.tab.map(q =>
@@ -1045,11 +1063,11 @@ const FEA = (() => {
     const sum = [fo ? `แรงกระบอกสูงสุด ${n0(fo.peak.thrust)} กก. ที่ ${f1(fo.peak.deg)}°` : "", ax ? (ax.liftoff != null ? `หน้ารถลอยที่ ${f1(ax.liftoff)}°` : `เพลาหน้าต่ำสุด ${n0(ax.front_min.front)} กก.`) : "ยังไม่ได้กรอกข้อมูลรถ",
       (k.warn || []).length ? `มีคำเตือน ${k.warn.length} ข้อ` : ""].filter(Boolean).join(" · ");
     return `<details class="hk${sim ? " hk-sim" : ""}" data-lift-through="${(k.warn || []).map(w => w.k).join(",")}" ${!sim && (k.warn || []).length ? "open" : ""}><summary><b>แรงตลอดช่วงยก · น้ำหนักลงเพลาตอนเท</b> — ${sum}</summary>
-        ${warn}<ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>${fo ? liftChart(fo) : ""}${ft}${at}${need}
+        ${warn}<ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>${fo ? liftChart(fo) : ""}${ft}${at}${lat}${need}
         <p><button class="btn sm" data-fea-fix="lift.load_cg_h">แก้ความสูงของของบรรทุก ▶</button> <small>ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น · ระยะล้อและความสูงท้องพื้นอยู่ในหัวข้อ "รถที่ติดตั้ง"</small></p>
         <p class="note">คิดแบบสถิต รถจอดบนพื้นราบและแน่น <b>ของบรรทุกยังอยู่ครบไม่ไหลออกตลอดช่วงยก</b> (ค่าสูงสุดที่เป็นไปได้ของช่วงปลาย — เมื่อของเริ่มไหลแรงจะลดเร็วกว่านี้)
           · แรงทุกค่ารวมสองข้างและคูณตัวคูณตอนยกแล้ว ค่าที่ 0° ตรงกับแถว "แรงกระบอกที่ต้องใช้ตอนเริ่มยก" · น้ำหนักลงเพลาไม่คูณตัวคูณ
-          · ไม่คิดแรงเสียดทานของสลัก น้ำหนักของชุดยกเอง แรงกระแทกตอนของหลุดจากกระบะ ลม ของหนักเยื้องซ้าย–ขวา และการยุบของแหนบ/ยาง
+          · ไม่คิดแรงเสียดทานของสลัก น้ำหนักของชุดยกเอง แรงกระแทกตอนของหลุดจากกระบะ ลม และการยุบของแหนบ/ยาง · พื้นเอียงข้างและของเยื้องข้างคิดแยกในตาราง "เทบนพื้นเอียงข้าง" (ตารางอื่นคิดบนพื้นราบ ของอยู่แนวกลาง)
           · เป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</b> และไม่ใช่การรับรองว่าเทบนพื้นเอียงได้ — เทบนพื้นราบและแน่นเสมอ</p></details>`;
   }
   // รุ่น 2.58: ทางเลือกให้ได้มุมยกที่ต้องการพอดี (จากฝั่งคำนวณ) — ข้อมูลช่วยตัดสินใจ มีปุ่มเติมค่าลงฟอร์ม
@@ -2941,7 +2959,7 @@ const FEA = (() => {
           <small>บรรทัดละแนว: หน้าตัด · ห่างจากแนวกลางพื้น (0 = แนวกลางเส้นเดียว · มากกว่า 0 = คู่ซ้าย-ขวา) · เริ่มที่ · สิ้นสุดที่ (ห่างจากหน้า มม.)</small>`, "full")
         + fld("กระบะนั่งบนเฟรมล่าง เริ่มที่", N("sub.x0", "mm")) + fld("ถึง", N("sub.x1", "mm"))
         + `<p class="cmd-note">ส่วนนี้มาจากแบบที่นำเข้า (รุ่น 2.36) หรือกรอกเองได้ · เว้นช่วงเฟรมล่างว่าง = กระบะนั่งตลอดแนวคานยาว
-          · โปรแกรมยังไม่ตรวจกำลังของคานยาวเฟรมล่างและที่ยึดเฟรมล่างกับแชสซี (ชิ้นส่วนชุดยก สลัก/หูบานพับ และจุดหมุนบนเฟรมล่างตรวจอย่างง่าย ดูหัวข้อ "ขนาดชิ้นส่วนของชุดยก")</p>`, !!(more.length || ribs.length || s.sub));
+          · คานยาวของเฟรมล่างและแรงที่จุดยึดกับแชสซีตอนยก ตรวจอย่างง่ายเมื่อกรอกหัวข้อ "เฟรมล่างตอนยก · เทบนพื้นเอียง" (ชิ้นส่วนชุดยก สลัก/หูบานพับ และจุดหมุนบนเฟรมล่างตรวจอย่างง่าย ดูหัวข้อ "ขนาดชิ้นส่วนของชุดยก")</p>`, !!(more.length || ribs.length || s.sub));
     }
     if (k !== "trailer") {
       h += sec("ฝาข้าง หน้าโปร ฝาท้าย",
@@ -3064,8 +3082,25 @@ const FEA = (() => {
           — สูตรมืออย่างง่าย เกณฑ์ของโปรแกรมเอง (จุดคราก ÷ ค่าความปลอดภัย) ไม่ได้รับรองตามมาตรฐานใด · <b>ตรวจการชน</b>: ไล่มุมยกทุก 0.5° ในภาพด้านข้าง
           เทียบกระบอก แผ่นแขนบน แขนล่าง กับท้องแผ่นพื้น คานขวาง กระดูกพื้น คานยาวที่อยู่ในแนวความกว้างของชุดยก และคานขวางของเฟรมล่างที่กรอก
           · ผลทั้งสองเป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสินผ่าน/ไม่ผ่าน</b> · <b>สลัก/หูบานพับท้าย และหู/คานรับจุดหมุนบนเฟรมล่าง</b> ตรวจจากแรงสูงสุดตลอดช่วงยก (สูตรมือ เป็นข้อมูลเช่นกัน)
-          · ยังไม่ได้ตรวจรอยเชื่อม (มีเฉพาะข้อมูลแรงต่อความยาว) ความล้า คานยาวของเฟรมล่าง และที่ยึดเฟรมล่างกับแชสซี</p>`,
+          · ยังไม่ได้ตรวจรอยเชื่อม (มีเฉพาะข้อมูลแรงต่อความยาว) และความล้า · คานยาวของเฟรมล่างและแรงที่จุดยึดกับแชสซี ดูหัวข้อ "เฟรมล่างตอนยก · เทบนพื้นเอียง"</p>`,
         Object.keys(hp).length > 0);
+      // รุ่น 2.64: เฟรมล่างตอนยก · จุดยึดกับแชสซี · เทบนพื้นเอียงข้าง/ของเยื้องข้าง — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
+      h += sec("เฟรมล่างตอนยก · เทบนพื้นเอียง (ไม่บังคับ)",
+        `<p class="cmd-note" data-tip64>ใช้กับชุดยกแบบกรรไกรที่กรอกตำแหน่งสลักครบ · แรงจากชุดยกและบานพับลงที่<b>เฟรมล่าง</b> แล้วส่งเข้าแชสซีที่<b>จุดยึด</b>
+          — กรอกหน้าตัดคานยาวของเฟรมล่างและตำแหน่งจุดยึดอย่างน้อย 2 จุด โปรแกรมจึงคิดแรงดัดของเฟรมล่างและแรงกด/แรงดึงที่จุดยึดตลอดช่วงยก</p>`
+        + fld("หน้าตัดคานยาวของเฟรมล่าง ต่อข้าง (ว่าง = ไม่ตรวจเฟรมล่าง)", X("lift.sub_sec", ""))
+        + fld("วัสดุคานยาวของเฟรมล่าง", MP("lift.sub_mat"))
+        + fld("จุดยึดเฟรมล่างกับแชสซี: ระยะจากหน้ากระบะ (อย่างน้อย 2 จุด)", Ls("lift.sub_mounts"))
+        + fld("หลังคานยาวของเฟรมล่าง ต่ำกว่าท้องพื้น (ว่าง = ชิดใต้คานยาวของกระบะ)", NP("lift.sub_top_d", "mm", "ใต้คานยาว"))
+        + `<p class="cmd-note full"><b>เทบนพื้นเอียงซ้าย–ขวา และของหนักเยื้องข้าง</b> — โปรแกรมบอกว่าบานพับข้างต่ำรับแรงเพิ่มเท่าไร และน้ำหนักลงล้อข้างต่ำกี่เปอร์เซ็นต์
+          (ส่วนหลังต้องกรอกระยะล้อและความสูงท้องพื้นในหัวข้อ "รถที่ติดตั้ง") · <b>ไม่ใช่การรับรองว่าเทบนพื้นเอียงได้</b></p>`
+        + fld("มุมเอียงข้างของพื้นที่จะตรวจ (ว่าง = มุมตัวอย่าง 5° ไม่ใช่เกณฑ์)", NP("lift.side_slope", "°", "ตัวอย่าง 5"))
+        + fld("ของบรรทุกเยื้องจากแนวกลางกระบะ (ว่าง = ไม่เยื้อง)", NP("lift.load_off_y", "mm", "0"))
+        + fld("ระยะห่างของบานพับท้ายคู่นอก (ว่าง = ระยะห่างคานยาว)", NP("lift.hinge_span", "mm", "ระยะห่างคานยาว"))
+        + `<p class="cmd-note">คิดแบบสถิต ชิ้นส่วนแข็ง · เฟรมล่างถือว่าถ่ายแรงลงแชสซีที่จุดยึดเท่านั้น (ค่าแรงดัดเป็นขอบบน) สองข้างแบ่งแรงเท่ากัน
+          · พื้นเอียง: ถือว่าชุดยกไม่ช่วยต้านการเอียงข้าง โมเมนต์เอียงทั้งหมดลงที่บานพับ (ขอบบน) รถแข็ง ไม่คิดแหนบและยางยุบ
+          · <b>ไม่ได้ตรวจ</b>กำลังของยูโบลท์/แผ่นยึด แชสซีรถ และรอยเชื่อม · ผลเป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</b></p>`,
+        !!(gp(s, "lift.sub_sec") || gp(s, "lift.sub_mounts") || gp(s, "lift.side_slope") != null || gp(s, "lift.load_off_y") != null || gp(s, "lift.hinge_span") != null));
       h += sec("ฐานรองกระบะเป็นจุด (ไม่บังคับ)",
         fld("ตำแหน่งฐานรอง (ห่างจากหน้า)", Ls("mounts.x"), "full")
         + fld("ความแข็งฐานรอง ต่อจุด", N("mounts.k", "N/mm", 500))
@@ -3182,7 +3217,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.cyl_stroke" || p === "lift.cyl_rod" || p === "lift.tilt_want" || p === "lift.pump_lpm" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg") setp(s, p, null);
+          if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.cyl_stroke" || p === "lift.cyl_rod" || p === "lift.tilt_want" || p === "lift.pump_lpm" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg" || p === "lift.side_slope" || p === "lift.load_off_y" || p === "lift.hinge_span" || p === "lift.sub_top_d") setp(s, p, null);
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
@@ -3207,7 +3242,7 @@ const FEA = (() => {
         if (el.value.trim() === "") {
           if (p === "spine.sec") s.spine = null;
           else if (p === "chassis.sec") setp(s, p, null);
-          else if (p.startsWith("lift.parts.")) setp(s, p, null);
+          else if (p.startsWith("lift.parts.") || p === "lift.sub_sec") setp(s, p, null);
           else if (["edge.sec", "edge.front", "edge.rear", "lift.cyl_sec", "tow.cross", "tow.cross_front", "tow.center", "tow.brace_sec", "front.top", "inner.sec", "lower.sec"].includes(p) || p.startsWith("sides.")) setp(s, p, null);
           else if (root === "box") { if (gp(st.spec, p) !== undefined) setp(s, p, null); }   // ผนังตู้ใหม่ เว้นว่าง = ค่าตั้งต้น · ลบหน้าตัดเดิม = ไม่มี
           else if (gp(st.spec, p) != null) errs.push([el, "ช่องนี้ว่าง — ใส่หน้าตัด เช่น box 100x50x3.2"]);
@@ -4853,6 +4888,7 @@ const FEA = (() => {
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
+      + ((r.buckle && r.buckle.warn) || []).map(w => `<div class="warnbar" data-buckle-warn><b>ผนังบางโก่งเฉพาะที่:</b> ${esc(w)} <small>(ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</small></div>`).join("")
       + (r.hoist_warn || []).map(w => `<div class="warnbar" data-hoist-warn="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + (r.hoist_check || []).map(w => `<div class="warnbar" data-hoist-check="${esc(w.k)}"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")
       + strokeHtml(r)

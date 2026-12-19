@@ -399,7 +399,7 @@ const [url, out, channel] = process.argv.slice(2);
       return { has: !!d, warn: d ? d.dataset.liftThrough : null, wk: (k.warn || []).map(w => w.k).join(), end: k.end, by: k.end_by, start: fo.start ? fo.start.thrust : null,
         rows: d ? d.querySelectorAll('[data-lift-force] tbody tr').length : -1, tab: fo.tab.length, line: d ? (d.querySelector('[data-lift-chart] polyline.lc-line') || { getAttribute: () => '' }).getAttribute('points').split(' ').length : 0,
         curve: fo.curve.length, arows: d ? d.querySelectorAll('[data-lift-axle] tbody tr').length : -1, atab: ax.tab.length, acols: d ? d.querySelectorAll('[data-lift-axle] thead th').length : 0,
-        side: !!k.side, need: (k.need || []).length, txt: d ? d.textContent : '', st: FEA.st.res.status, rules: FEA.st.res.rules.some(r => String(r.key).includes('lift_through')) }; });
+        side: !!k.side, need: (k.need || []).filter(q => q.k !== 'sub').length, txt: d ? d.textContent : '', st: FEA.st.res.status, rules: FEA.st.res.rules.some(r => String(r.key).includes('lift_through')) }; });
     ok('แรงตลอดช่วงยก: หน้าผลมีหัวข้อแรงตลอดช่วงยก — กราฟแรงกระบอกตามมุมยก ตารางแรงทุก 5° จนยกสุด และบอกว่าเป็นข้อมูล ไม่รวมในผลตัดสิน',
       lt0.has && lt0.by === 'stop' && Math.abs(lt0.end - 30) < 0.1 && lt0.tab >= 7 && lt0.rows === lt0.tab && lt0.curve > 10 && lt0.line === lt0.curve && lt0.start > 0
       && lt0.warn === lt0.wk && lt0.txt.includes('ไม่รวมในผลตัดสิน') && lt0.txt.includes('ไม่ไหลออก') && !lt0.rules, { ...lt0, txt: undefined });
@@ -423,7 +423,7 @@ const [url, out, channel] = process.argv.slice(2);
     await p.waitForSelector('#cmdBody [data-p="vehicle.track"]', { state: 'attached', timeout: 15000 });
     await opn('#cmdBody [data-p="vehicle.track"]');
     await p.fill('#cmdBody [data-p="vehicle.track"]', ''); await p.click('#cmdOk'); await idle();
-    const nd59 = await p.evaluate(() => ({ side: FEA.st.res.lift_through.side, need: (FEA.st.res.lift_through.need || []).map(q => q.k).join(), btn: !!document.querySelector('[data-lift-need="side"] [data-fea-fix="vehicle.track"]'),
+    const nd59 = await p.evaluate(() => ({ side: FEA.st.res.lift_through.side, need: (FEA.st.res.lift_through.need || []).map(q => q.k).filter(k => k !== 'sub').join(), btn: !!document.querySelector('[data-lift-need="side"] [data-fea-fix="vehicle.track"]'),
       acols: document.querySelectorAll('[data-lift-through] [data-lift-axle] thead th').length }));
     await p.evaluate(() => document.querySelector('[data-lift-need="side"] [data-fea-fix]').click()); await p.waitForTimeout(1200);
     const fc59 = await p.evaluate(() => document.activeElement && document.activeElement.dataset.p);

@@ -1795,7 +1795,7 @@ ok("พื้นเรียบ: ไม่มีแรงกดลูกบอ�
 _fixw = body.calibrate(_FIX, {"total": _fixe["trailer"]["gross_kg"], "date": "2026-12-02"})   # น้ำหนักหางเปล่ารวมล้อเพลาแล้ว
 _fixr = body.analyze(_fixw["spec"], detail=False)
 ok("แบบแก้ ชั่งแล้วตรงกับโมเดล: น้ำหนักรวม 96 % กลับเป็นผ่าน (ก้ำกึ่งเฉพาะตอนยังเป็นค่าประมาณ)",
-   all(k["status"] == "pass" for k in _fixr["rules"]), str([(k["key"], k["status"]) for k in _fixr["rules"]]))
+   all(k["status"] == "pass" for k in _fixr["rules"] if not k["key"].startswith("buckle_")), str([(k["key"], k["status"]) for k in _fixr["rules"]]))
 
 # --- B3/B4 กรณีทดสอบและตารางเทียบ: ผลวัดสังเคราะห์จากโมเดล ± ค่าคลาดที่รู้
 _MX = {"x": [27, 783, 1675, 2180]}
@@ -3538,7 +3538,7 @@ ok("ดั้มพ์ มีกลไกชุดยก ยังไม่ก�
 near("ดั้มพ์ มีกลไกชุดยก: แรงกระบอกที่ต้องใช้ = แรงยกแนวดิ่งที่หูยกของโมเดล × อัตราของกลไก", _kr["cyl_thrust_lift"]["value"], _krz * _ku2["thrust"], 0.01)
 ok("ดั้มพ์ มีกลไกชุดยก: มีแถวข้อมูลแรงในแขนล่าง แรงที่สลักหูยก และแรงลงจุดหมุนบนเฟรมล่าง",
    all(_kr.get(k_, {}).get("status") == "info" for k_ in ("hoist_arm", "hoist_top", "hoist_base")) and "ดึง" in _kr["hoist_arm"]["what"]
-   and "ยังไม่ได้ตรวจคานยาวของเฟรมล่างและที่ยึดกับแชสซี" in _kr["hoist_base"]["where"])
+   and "คานยาวของเฟรมล่างและจุดยึดกับแชสซี" in _kr["hoist_base"]["where"])
 near("ดั้มพ์ มีกลไกชุดยก: แรงดึงในแขนล่างของกรณีที่แรงกระบอกมากที่สุด", _kr["hoist_arm"]["value"], abs(_ku2["arm"]) * _krz, 0.01)
 _k0 = body.analyze({**_ks, "lift": {k_: v_ for k_, v_ in _ks["lift"].items() if k_ != "mech"}})
 _kj = lambda r_: sorted((k_["key"], k_["status"]) for k_ in r_["rules"] if k_.get("status") != "info")
@@ -4367,8 +4367,9 @@ ok("เสถียรภาพตอนเท: ไม่กรอกควา�
 _l5 = _lrun(veh={k_: v_ for k_, v_ in _lv.items() if k_ not in ("track", "floor_h")})["lift_through"]
 _l6 = _lrun(veh=None)["lift_through"]
 ok("แรงตลอดช่วงยก/เสถียรภาพ: ข้อมูลรถไม่ครบ = ไม่เดาค่า บอกว่าต้องกรอกอะไร (ไม่มีรถ = ไม่มีน้ำหนักลงเพลา · ไม่มีระยะล้อ/ความสูงพื้น = ไม่มีเสถียรภาพด้านข้าง)",
-   _l5["side"] is None and _l5["axle"] is not None and [n_["k"] for n_ in _l5["need"]] == ["side"] and _l5["need"][0]["p"] == "vehicle.track"
-   and _l6["axle"] is None and _l6["side"] is None and [n_["k"] for n_ in _l6["need"]] == ["vehicle"] and _l6["force"] is not None and _lt["need"] == [])
+   _l5["side"] is None and _l5["axle"] is not None and [n_["k"] for n_ in _l5["need"] if n_["k"] != "sub"] == ["side"] and [n_["p"] for n_ in _l5["need"] if n_["k"] == "side"] == ["vehicle.track"]
+   and _l6["axle"] is None and _l6["side"] is None and [n_["k"] for n_ in _l6["need"] if n_["k"] != "sub"] == ["vehicle"] and _l6["force"] is not None
+   and [n_["k"] for n_ in _lt["need"]] == ["sub"])
 _l7 = _lrun(lift=dict(_ld["lift"]))["lift_through"]
 _l8 = _lrun(lift={**_ld["lift"], "tilt_stop": 40})["lift_through"]
 ok("แรงตลอดช่วงยก: ชุดยกที่ไม่ได้กรอกกลไกแบบกรรไกร = ไม่มีแรงของชุดยกตามมุม แต่ยังมีน้ำหนักลงเพลา · ไม่รู้มุมยกสุด = ใช้มุมตัวอย่างและบอกว่าเป็นตัวอย่าง",
@@ -4488,7 +4489,7 @@ for _bad, _word in (({"hinge_pin_d": 30, "hinge_w": 20}, "ต้องมาก�
     ok(f"บานพับ/จุดหมุน/รอยเชื่อม: ค่าที่กรอกผิด ({list(_bad)[-1]}) ถูกปฏิเสธพร้อมบอกช่อง", _word in _msg, _msg[:90])
 _asm = " ".join(str(a_.get("t") or a_.get("text") or "") if isinstance(a_, dict) else str(a_) for a_ in _h0.get("assumptions", []))
 ok("ขอบเขต: ข้อสมมติยังบอกว่าไม่ได้ตรวจรอยเชื่อม (มีเฉพาะข้อมูลแรงต่อความยาว) ความล้า คานยาวของเฟรมล่าง และที่ยึดกับแชสซี",
-   "ไม่ใช่ผลตรวจรอยเชื่อม" in _asm and "คานยาวของเฟรมล่าง" in _asm and "ที่ยึดเฟรมล่างกับแชสซี" in _asm, _asm[:80])
+   "ไม่ใช่ผลตรวจรอยเชื่อม" in _asm and "คานยาวของเฟรมล่าง" in _asm and "จุดยึดกับแชสซี" in _asm, _asm[:80])
 ok("บานพับ/จุดหมุน/รอยเชื่อม: ตารางเทียบฉบับมีชื่อไทยของช่องใหม่ครบ 12 ช่อง",
    all(_fd59.label("lift.parts." + k_) != "lift.parts." + k_ and ("ชิ้นส่วนชุดยก" in _fd59.label("lift.parts." + k_) or "รอยเชื่อม" in _fd59.label("lift.parts." + k_))
        for k_ in ("hinge_pin_d", "hinge_n", "hinge_t", "hinge_w", "base_t", "base_n", "base_sec", "base_span", "weld_allow", "lug_weld", "hinge_weld", "base_weld")))
@@ -4793,6 +4794,117 @@ with tempfile.TemporaryDirectory() as _tmp63:
     _sv63.fea_model_delete(_c63, _mid63)
     ok("ลบแบบ: ใบสั่งงานช่างของแบบนั้นถูกลบด้วย", _c63.execute("SELECT COUNT(*) FROM fea_work").fetchone()[0] == 0)
     _c63.close()
+
+print("\n[2.64] เฟรมล่างตอนยก · เทบนพื้นเอียงข้าง · ผนังบางโก่งเฉพาะที่")
+from rrs_cae.fea import tipping as _tp  # noqa: E402
+from rrs_cae.fea import report as _rp64  # noqa: E402
+
+# ---- คานต่อเนื่องบนจุดรองรับแข็ง เทียบค่าทฤษฎี
+_b = _tp.beam_on_supports([0, 1000], [(500, -100, 0)])
+near("คานช่วงเดียว แรงกลางช่วง: โมเมนต์ = PL/4", max(_b["m"]), 25000.0, 0.01)
+near("คานช่วงเดียว แรงกลางช่วง: แรงที่จุดรองรับ = P/2", _b["r"][0.0], 50.0, 0.01)
+_b = _tp.beam_on_supports([0, 1000], [(1500, -100, 0)])
+near("คานยื่น: จุดรองรับด้านในถูกดึงขึ้น P·a/L", _b["r"][0.0], -50.0, 0.01)
+near("คานยื่น: โมเมนต์ที่จุดรองรับ = P·a", max(_b["m"]), 50000.0, 0.01)
+_b = _tp.beam_on_supports([0, 500, 1000], [(250, -100, 0)])
+near("คานต่อเนื่องสองช่วง แรงกลางช่วงแรก: จุดรองรับปลาย = 13P/32", _b["r"][0.0], 40.625, 0.01)
+near("คานต่อเนื่องสองช่วง: โมเมนต์ใต้แรง = 13PL/64", _b["m"][1], 10156.25, 0.01)
+near("คานต่อเนื่องสองช่วง: ผลรวมแรงที่จุดรองรับ = แรงที่กด", sum(_b["r"].values()), 100.0, 0.01)
+_b = _tp.beam_on_supports([0, 1000], [(500, 0, 1000)])
+near("โมเมนต์เป็นจุดกลางช่วง: แรงคู่ที่จุดรองรับ = M/L", abs(_b["r"][0.0]), 1.0, 0.01)
+
+# ---- ผนังบางโก่งเฉพาะที่ เทียบสูตรแผ่น
+_base64 = math.pi ** 2 * 206000.0 / (12 * (1 - 0.09))
+_w = _tp.wall_buckle("angle 100x100x2")
+near("ขาฉาก (ขอบอิสระ): σcr = 0.43·π²E/(12(1−ν²))·(t/b)²", _w["sig_cr"], 0.43 * _base64 * (2 / 98) ** 2, 0.01)
+_w = _tp.wall_buckle("box 100x100x2 r0")
+near("ผนังเหล็กกล่อง (ขอบรองรับสองข้าง): k = 4", _w["sig_cr"], 4 * _base64 * (2 / 96) ** 2, 0.01)
+ok("หน้าตัดประกอบ: ใช้ผนังที่โก่งเร็วที่สุดของทุกชิ้น",
+   abs(_tp.wall_buckle("box 100x50x3 + angle 100x100x2 ^60")["sig_cr"] - _tp.wall_buckle("angle 100x100x2")["sig_cr"]) < 1e-6)
+ok("เหล็กแบนและท่อกลม: ไม่ตรวจด้วยวิธีนี้ (ไม่มีผล)", _tp.wall_buckle("flat 50x6") is None and _tp.wall_buckle("pipe 60x3") is None)
+ok("ผนังหนาพอ: ค่าที่เริ่มโก่งสูงกว่าจุดคราก", _tp.wall_buckle("box 50x50x2.3")["sig_cr"] > 245)
+
+# ---- ดั้มพ์ชุดยกแบบกรรไกร (ค่าตัวอย่างสังเคราะห์)
+_d64 = body.defaults("dump")
+_d64["mesh"] = 60
+_d64["lift"].update({"type": "scissor", "hinge_x": 2250, "cyl_x": 800,
+                     "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42},
+                     "tilt_stop": 45})
+_r0 = body.analyze(copy.deepcopy(_d64), detail=False, bounds=False)
+_lt0 = _r0["lift_through"]
+ok("ยังไม่ได้กรอกเฟรมล่าง: ไม่มีผลเฟรมล่าง และบอกว่าต้องกรอกอะไร",
+   _lt0["sub"] is None and any(q["k"] == "sub" and q["p"] == "lift.sub_sec" for q in _lt0["need"]))
+ok("ยังไม่ได้กรอกมุมเอียงข้าง: ใช้มุมตัวอย่างและบอกว่าเป็นตัวอย่าง",
+   _lt0["lateral"]["slope_src"] == "example" and abs(_lt0["lateral"]["slope"] - _tp.SLOPE_DEF) < 1e-9)
+ok("มุมตัวอย่างของโปรแกรม: ไม่ขึ้นคำเตือนเรื่องบานพับ (เตือนเฉพาะเมื่อผู้ใช้กรอกมุมเอียงหรือระยะเยื้องเอง)",
+   _lt0["lateral"]["entered"] is False and not any(w_["k"] in ("hinge_up", "side_hinge") for w_ in _lt0["warn"]))
+ok("ผลตัดสินไม่เปลี่ยนเพราะการวิเคราะห์ใหม่ (แถวใหม่เป็นข้อมูลทั้งหมด)",
+   all(q["status"] == "info" for q in _r0["rules"] if str(q.get("key")).startswith(("sub_", "side_s_", "buckle_"))))
+
+_d64b = copy.deepcopy(_d64)
+_d64b["lift"].update({"sub_sec": "channel 150x75x6", "sub_mounts": [1900, 300, 1100], "side_slope": 8, "load_off_y": 200, "hinge_span": 800})
+_d64b["vehicle"] = {"wheelbase": 3200, "body_x0": 1400, "kerb_front": 1100, "kerb_rear": 900, "track": 1550, "floor_h": 950}
+_r64 = body.analyze(copy.deepcopy(_d64b), detail=False, bounds=False)
+_lt = _r64["lift_through"]
+_sb, _la, _fo = _lt["sub"], _lt["lateral"], _lt["force"]
+ok("เฟรมล่าง: มีผล จุดยึดเรียงตามระยะ", _sb is not None and [q["x"] for q in _sb["mounts"]] == [300.0, 1100.0, 1900.0])
+# สมดุล: ที่มุมเริ่มยก ผลรวมแรงที่จุดยึด = น้ำหนักที่ยก (แรงแนวดิ่งที่หูยก + ที่บานพับ)
+_row0 = _fo["tab"][0]
+_bm = _tp.beam_on_supports(_d64b["lift"]["sub_mounts"], [(980, -_row0["fz"], 0.0), (2250, -_row0["hz"], 0.0)])
+near("เฟรมล่าง: ผลรวมแรงที่จุดยึด = น้ำหนักที่ยก (สมดุลแนวดิ่ง)", sum(_bm["r"].values()), _row0["fz"] + _row0["hz"], 0.01)
+ok("เฟรมล่าง: ความเค้น = ดัด + แรงตามแนว และเทียบค่าที่ยอมให้ fy/sf",
+   abs(_sb["stress"]["value"] - _sb["stress"]["bend"] - _sb["stress"]["axial"]) < 1e-6 and abs(_sb["allow"] - 245 / 1.5) < 0.01
+   and abs(_sb["u"] - _sb["stress"]["value"] / _sb["allow"]) < 1e-9)
+_keys64 = {str(q.get("key")) for q in _r64["rules"]}
+ok("เฟรมล่าง: มีแถวข้อมูลความเค้นและแรงที่จุดยึด", {"sub_s_rail", "sub_mount"} <= _keys64)
+ok("เฟรมล่าง: จุดยึดที่ถูกดึงขึ้นมีแถวและคำเตือน (บอกว่าไม่ได้ตรวจยูโบลท์)",
+   (_sb["up"]["up"] > 0.5) == ("sub_mount_up" in _keys64) == any(w["k"] == "sub_up" and "ไม่ได้ตรวจ" in w["t"] for w in _lt["warn"]))
+# พื้นเอียงข้าง: เทียบสูตรมือที่มุมเริ่มยก
+_q0 = _la["rows"][0]
+_W = _lt["body"]["kg"] + _lt["load"]["kg"]
+_h0 = (_lt["body"]["kg"] * (_lt["body"]["cg_h"] + 150) + _lt["load"]["kg"] * (_lt["load"]["cg_h"] + 150)) / _W
+near("พื้นเอียง: ความสูงจุดศูนย์ถ่วงเหนือสลักบานพับตอนวางราบ", _q0["h"], _h0, 0.1)
+_roll = _W * _lt["factor"] * (math.cos(math.radians(8)) * _lt["load"]["kg"] * 200 / _W + math.sin(math.radians(8)) * _h0)
+near("พื้นเอียง: โมเมนต์เอียงข้าง = W·(cosβ·e + sinβ·h)", _q0["roll"], _roll, 0.1)
+_hz = _row0["hz"] * math.cos(math.radians(8)) / 2
+_hx = _row0["hx"] * math.cos(math.radians(8)) / 2
+near("พื้นเอียง: บานพับข้างต่ำ = แบ่งเท่ากัน + โมเมนต์ ÷ ระยะห่างบานพับ", _q0["heavy"], math.hypot(_hx, abs(_hz) + _roll / 800), 0.1)
+ok("พื้นเอียง: บานพับข้างต่ำรับมากกว่าตอนแบ่งเท่ากันทุกมุม", all(q["heavy"] >= q["each"] - 1e-6 for q in _la["rows"]))
+_tot = 1100 + 900 + _W
+_hv = (2000 * 0.7 * 950 + _W * (950 - 150 + _h0)) / _tot
+near("พื้นเอียง: น้ำหนักลงล้อข้างต่ำ = 50 % + (เยื้อง + h·tanβ) ÷ ระยะล้อ",
+     _q0["low_pct"], 100 * (0.5 + (_lt["load"]["kg"] * 200 / _tot + _hv * math.tan(math.radians(8))) / 1550), 0.1)
+ok("พื้นเอียง: มีแถวข้อมูลบานพับข้างที่รับมากกว่า", {"side_s_pin", "side_s_lug"} <= _keys64)
+_la0 = _tp.lateral({"body": {"kg": 500, "a": 1000, "b": 300}, "pay": {"kg": 1500, "a": 1100, "b": 350}}, 1.0, None, 2, 800, 0.0, 0.0,
+                   {"track": 1500, "zh": 800, "fixed_kg": 2000, "fixed_h": 700}, [0.0, 30.0])
+ok("พื้นราบ ของอยู่แนวกลาง: น้ำหนักลงล้อสองข้างเท่ากัน 50 %", all(abs(q["low_pct"] - 50.0) < 1e-9 for q in _la0["rows"]))
+_la1 = _tp.lateral({"body": {"kg": 500, "a": 1000, "b": 300}, "pay": {"kg": 1500, "a": 1100, "b": 350}}, 1.0, None, 2, 800, 40.0, 0.0,
+                   {"track": 1500, "zh": 800, "fixed_kg": 2000, "fixed_h": 700}, [0.0, 30.0])
+ok("พื้นเอียงมากเกินมุมล้มของรถแข็ง: บอกมุมยกที่รถล้ม", _la1["over_deg"] is not None and _la1["rows"][-1]["tip_deg"] < 40.0)
+# ค่าที่กรอกผิด: ข้อความไทยบอกช่อง
+for _nm, _upd, _word in (("จุดยึดจุดเดียว", {"sub_sec": "box 100x50x3.2", "sub_mounts": [500]}, "อย่างน้อย 2 จุด"),
+                         ("หน้าตัดเฟรมล่างผิด", {"sub_sec": "xyz 1x2"}, "หน้าตัดคานยาวของเฟรมล่าง"),
+                         ("มุมเอียงข้างเกินช่วง", {"side_slope": 45}, "มุมเอียงข้าง")):
+    _bad = copy.deepcopy(_d64)
+    _bad["lift"].update(_upd)
+    try:
+        body.normalize(_bad)
+        ok(f"ค่าผิด ({_nm}): ต้องแจ้ง", False)
+    except ValueError as _ex:
+        ok(f"ค่าผิด ({_nm}): แจ้งเป็นภาษาไทยว่าช่องไหน", _word in str(_ex), str(_ex))
+# ผนังบางในผลวิเคราะห์: พื้นเรียบ (เหล็กฉากบาง) มีแถวข้อมูลและคำเตือน · ไม่เปลี่ยนผลตัดสิน
+_f64 = body.defaults("flat")
+_f64["rails"]["sec"] = "angle 100x90x2"
+_rf = body.analyze(_f64, detail=False, bounds=False)
+_bk = _rf.get("buckle") or {}
+ok("ผนังบาง: เหล็กฉากขาบางมีแถวข้อมูล (สถานะข้อมูล)", any("ฉาก" in q["sec"] and q["slender"] > 40 for q in _bk.get("rows", []))
+   and all(q["status"] == "info" for q in _rf["rules"] if str(q.get("key")).startswith("buckle_")))
+ok("ผนังบาง: ความเค้นเกินค่าที่ผนังเริ่มโก่ง = คำเตือน ที่บอกว่าเป็นข้อมูลให้วิศวกรตรวจ",
+   len(_bk.get("warn", [])) == sum(1 for q in _bk.get("rows", []) if q["u"] > 1.0) and all("วิศวกร" in w for w in _bk.get("warn", [])))
+ok("ผนังบาง: ดั้มพ์ค่าตั้งต้น (ผนังหนาพอ) ไม่มีแถว", not _r0.get("buckle"))
+_h64 = _rp64.html(_r64, {})
+ok("รายงานพิมพ์: มีเฟรมล่างตอนยกและพื้นเอียงข้าง และไม่อ้างว่ารับรอง",
+   "เฟรมล่างตอนยก" in _h64 and "พื้นเอียงข้าง 8°" in _h64 and "ไม่ใช่การรับรองว่าเทบนพื้นเอียงได้" in _h64)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

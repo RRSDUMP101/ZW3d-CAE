@@ -20,6 +20,7 @@ import numpy as np
 
 from . import plate_nl
 from . import sections as sx
+from . import tipping
 from .model import Model, material
 from .solver import Unstable, solve
 from .specver import SPEC_VERSION, migrate_saved  # noqa: F401  (migrate_saved ใช้ที่ repo เมื่ออ่านแบบจากทะเบียน)
@@ -1085,6 +1086,100 @@ def tip_side(v: dict, lm: dict, hinge_d: float, degs: list) -> dict | None:
     return {"rows": rows, "track": track, "floor_h": fh, "kerb_cg_h": ch, "kerb_cg_src": src, "start": rows[0], "end": rows[-1]}
 
 
+def _sub_frame_check(s: dict) -> None:
+    """ตรวจช่องของเฟรมล่างตอนยก (รุ่น 2.64): lift.sub_sec หน้าตัดคานยาวเฟรมล่าง · sub_mat วัสดุ · sub_mounts ตำแหน่งจุดยึดกับแชสซี"""
+    lift, L = s["lift"], float(s["L"])
+    for k in ("sub_sec", "sub_mat", "sub_mounts"):
+        if lift.get(k) in (None, "", []):
+            lift.pop(k, None)
+    if "sub_sec" in lift:
+        try:
+            sx.parse(lift["sub_sec"])
+        except Exception as ex:
+            raise ValueError(f"หน้าตัดคานยาวของเฟรมล่าง: {ex}") from None
+    if "sub_mat" in lift and lift["sub_mat"] not in MATERIALS:
+        raise ValueError(f"วัสดุคานยาวของเฟรมล่าง '{lift['sub_mat']}' ไม่รู้จัก — ใช้ " + " · ".join(MATERIALS))
+    if "sub_mounts" in lift:
+        nm = "ตำแหน่งจุดยึดเฟรมล่างกับแชสซี"
+        try:
+            xs = sorted(float(x) for x in lift["sub_mounts"])
+        except (TypeError, ValueError):
+            raise ValueError(f"{nm}ต้องเป็นรายการตัวเลข (มม. จากหน้ากระบะ)") from None
+        if any(not math.isfinite(x) or x < -3000 or x > L + 3000 for x in xs):
+            raise ValueError(f"{nm}ต้องอยู่ในช่วง -3,000–{L + 3000:,.0f} มม. จากหน้ากระบะ")
+        if len(xs) < 2:
+            raise ValueError(f"{nm}ต้องมีอย่างน้อย 2 จุด (กรอกไว้ {len(xs)} จุด)")
+        if any(b - a < 50 for a, b in zip(xs, xs[1:])):
+            raise ValueError(f"{nm}ต้องห่างกันอย่างน้อย 50 มม.")
+        lift["sub_mounts"] = xs
+
+
+def _lift_sub(s: dict, lift: dict, hf: dict | None, out: dict) -> dict | None:
+    """รุ่น 2.64: คานยาวของเฟรมล่างตอนยก และแรงที่จุดยึดกับแชสซี (tipping.sub_frame) — ข้อมูลและคำเตือน"""
+    if not hf:
+        return None
+    if not lift.get("sub_sec") or len(lift.get("sub_mounts") or []) < 2:
+        out["need"].append({"k": "sub", "p": "lift.sub_sec", "btn": "กรอกเฟรมล่าง ▶",
+                            "t": "กรอกหน้าตัดคานยาวของเฟรมล่าง และตำแหน่งจุดยึดเฟรมล่างกับแชสซีอย่างน้อย 2 จุด "
+                                 "(หัวข้อ \"เฟรมล่างตอนยก · เทบนพื้นเอียง\") เพื่อคิดแรงดัดของเฟรมล่างและแรงที่จุดยึดตอนยก"})
+        return None
+    mc, cr, rl = lift["mech"], s.get("cross") or {}, s.get("rails") or {}
+    if lift.get("sub_top_d") not in (None, ""):
+        top, src = float(lift["sub_top_d"]), "given"
+    else:                                                  # ไม่กรอก: หลังเฟรมล่างชิดใต้คานยาวของกระบะ
+        top = sx.parse(rl["sec"]).h + (sx.parse(cr["sec"]).h if rl.get("stacked", True) and cr.get("sec") else 0.0)
+        src = "rails"
+    sec = sx.parse(lift["sub_sec"])
+    mat = lift.get("sub_mat") or "SS400"
+    sf = float({**LIMITS, **(s.get("limits") or {})}["sf"])
+    sb = tipping.sub_frame(hf["rows"], (float(mc["base_x"]), -float(mc["base_d"])), (float(lift["hinge_x"]), -float(mc["hinge_d"])),
+                           lift["sub_sec"], lift["sub_mounts"], -top - sec.z_top, MATERIALS[mat][3], sf)
+    sb.update({"top_d": top, "top_src": src, "mat": mat, "mat_src": "given" if lift.get("sub_mat") else "default"})
+    st = sb["stress"]
+    if sb["u"] > 1.0:
+        out["warn"].append({"k": "sub", "t": f"คานยาวของเฟรมล่างตอนยก: {st['value']:,.0f} MPa เกินค่าที่ยอมให้ {sb['allow']:,.0f} MPa "
+                                             f"(ใช้ไป {sb['u'] * 100:,.0f} %) ที่ {st['x']:,.0f} มม. จากหน้ากระบะ มุมยก {st['deg']:.0f}° — คิดแบบเฟรมล่างถ่ายแรงลงแชสซี"
+                                             "ที่จุดยึดเท่านั้น (ขอบบน) สูตรมืออย่างง่าย ให้วิศวกรตรวจ"})
+    if sb["up"]["up"] > 0.5:
+        u_ = sb["up"]
+        out["warn"].append({"k": "sub_up", "t": f"จุดยึดเฟรมล่างกับแชสซีที่ {u_['x']:,.0f} มม. จากหน้ากระบะ ถูกดึงขึ้นสูงสุด {u_['up']:,.0f} กก. "
+                                                f"(รวมสองข้าง · ข้างละ {u_['up'] / 2:,.0f} กก.) ที่มุมยก {u_['up_deg']:.0f}° — ยูโบลท์/แผ่นยึดจุดนี้ต้องรับแรงดึง "
+                                                "โปรแกรมไม่ได้ตรวจกำลังของสลักเกลียวและแผ่นยึด"})
+    return sb
+
+
+def _lift_lateral(s: dict, lift: dict, lm: dict, f: float, hf: dict | None, degs: list, out: dict) -> dict | None:
+    """รุ่น 2.64: เทบนพื้นเอียงซ้าย–ขวา และของบรรทุกเยื้องข้าง (tipping.lateral) — ข้อมูลและคำเตือน"""
+    num = lambda k: float(lift[k]) if lift.get(k) not in (None, "") else None
+    slope, s_src = (num("side_slope"), "given") if num("side_slope") is not None else (tipping.SLOPE_DEF, "example")
+    off = num("load_off_y") or 0.0
+    span, p_src = (num("hinge_span"), "given") if num("hinge_span") else (float((s.get("rails") or {}).get("spacing") or 0), "rails")
+    n = hoist_parts(lift)[0]["hinge_n"]
+    v, veh = s.get("vehicle"), None
+    if vehicle_ready(v) and v.get("track") not in (None, "") and v.get("floor_h") not in (None, ""):
+        fh = float(v["floor_h"])
+        veh = {"track": float(v["track"]), "zh": fh - float((lift.get("mech") or {}).get("hinge_d") or 0),
+               "fixed_kg": float(v["kerb_front"]) + float(v["kerb_rear"]) + float(v.get("crew_kg") or 0) + float(v.get("kit_kg") or 0),
+               "fixed_h": float(v["cg_h"]) if v.get("cg_h") not in (None, "") else KERB_CG_FRAC * fh}
+    frows = hf["rows"] if hf and n >= 2 and span > 0 else None
+    if not frows and not veh:
+        return None
+    la = tipping.lateral(lm, f, frows, n, span if span > 0 else 1.0, slope, off, veh, degs)
+    la.update({"slope_src": s_src, "span_src": p_src})
+    cond = f"พื้นเอียงข้าง {slope:g}°" + (" (มุมตัวอย่างของโปรแกรม)" if s_src == "example" else "") + (f" · ของเยื้องข้าง {off:,.0f} มม." if off else "")
+    # มุมตัวอย่างของโปรแกรม (ผู้ใช้ไม่ได้กรอกมุมเอียง/ระยะเยื้อง): แสดงเป็นข้อมูลในตาราง ไม่ขึ้นเป็นคำเตือนเรื่องบานพับ
+    la["entered"] = s_src == "given" or bool(off)
+    if la["uplift_deg"] is not None and la["entered"]:
+        hp = la["hinge"]
+        out["warn"].append({"k": "hinge_up", "t": f"{cond}: ตั้งแต่มุมยก {la['uplift_deg']:.0f}° บานพับข้างสูงถูกดึงขึ้น (แรงกลับทิศ) "
+                                                  f"บานพับข้างต่ำรับสูงสุด {hp['heavy']:,.0f} กก. ที่ {hp['deg']:.0f}° "
+                                                  f"= {hp['ratio']:.1f} เท่าของตอนแบ่งแรงเท่ากัน — คิดแบบชุดยกไม่ช่วยต้านการเอียงข้าง (ขอบบน)"})
+    if la["over_deg"] is not None:
+        out["warn"].append({"k": "side_over", "t": f"{cond}: ที่มุมยก {la['over_deg']:.0f}° น้ำหนักทั้งคันลงล้อข้างต่ำหมดแล้ว แม้คิดแบบรถแข็ง = รถล้มข้าง "
+                                                   "(รถจริงล้มก่อนนี้เพราะแหนบและยางยุบ) — ห้ามเทบนพื้นเอียงเท่านี้"})
+    return la
+
+
 TIP_END_DEF = 45.0          # องศา: ยังไม่รู้มุมยกสุด (ไม่มีกลไก/ความยาวกระบอก/ตัวหยุด/มุมที่ต้องการ) — ใช้มุมนี้เป็นตัวอย่าง
 
 
@@ -1129,6 +1224,7 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
     W = out["warn"].append
     step = HOIST_FORCE_STEP
     marks = lambda e: [i * step for i in range(int(e / step + 1e-9) + 1)] + ([e] if e - int(e / step + 1e-9) * step > 1e-6 else [])
+    hf = None
     # ---- แรงของชุดยกตลอดช่วงยก (ชุดยกแบบกรรไกรที่กรอกสลักครบ)
     if ht:
         m0 = lm["m0"] * f
@@ -1167,9 +1263,13 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
                 W({"k": "over", "t": f"ที่มุมยก {hf['over_deg']:.0f}° จุดศูนย์ถ่วงรวมของกระบะและของบรรทุกอยู่เหนือบานพับพอดี — เลยจากนี้ถ้าของยังไม่ไหลออก "
                                      "น้ำหนักจะพากระบะหงายต่อเอง กระบอกต้องรั้งไว้ (กระบอกทางเดียวรั้งไม่ได้) ตรวจตัวหยุดมุมยกหรือโซ่รั้ง"})
             out["force"] = fo
+    if not out["force"]:
+        hf = None
+    degs = marks(end)
+    out["sub"] = _lift_sub(s, lift, hf, out)                              # รุ่น 2.64: เฟรมล่างตอนยก · จุดยึดกับแชสซี
+    out["lateral"] = _lift_lateral(s, lift, lm, f, hf, degs, out)         # รุ่น 2.64: พื้นเอียงข้าง · ของเยื้องข้าง
     # ---- น้ำหนักลงเพลาระหว่างเท และเสถียรภาพ (ต้องมีข้อมูลรถ)
     v = s.get("vehicle")
-    degs = marks(end)
     if not vehicle_ready(v):
         out["need"].append({"k": "vehicle", "p": "vehicle.wheelbase",
                             "t": "กรอกข้อมูลรถ (ฐานล้อ · ระยะเพลาหน้าถึงหน้ากระบะ · น้ำหนักรถเปล่าลงเพลาหน้า/หลัง) เพื่อคิดน้ำหนักลงเพลาระหว่างเท"})
@@ -1332,6 +1432,46 @@ def hoist_extra_rows(s: dict, lt: dict | None, sf: float) -> list:
            u=float(q["u"]), allow=float(q["allow"]), at=q["at"], defaults=[k for k in used[q["k"]] if k in dfl])
     for q in weld_info(lift, tp["top"], hp["hinge"]):
         mk(q, "นิวตัน/มม.", f"{q['note']} · {tag}", weld={"len": q["len"], "kg": q["kg"], "allow": q["allow"], "throat": q["throat"], "leg": q["leg"]})
+    # ---- รุ่น 2.64: บานพับข้างที่รับมากกว่า (พื้นเอียงข้าง/ของเยื้องข้าง) · คานยาวของเฟรมล่างและจุดยึดกับแชสซี
+    la = lt.get("lateral") or {}
+    lh = la.get("hinge")
+    if lh and (lh.get("ratio") or 0) > 1.0005:
+        cond = (f"พื้นเอียงข้าง {la['slope']:g}°" + (" (มุมตัวอย่างของโปรแกรม ไม่ใช่เกณฑ์)" if la["slope_src"] == "example" else "")
+                + (f" · ของเยื้องข้าง {la['off_y']:,.0f} มม." if la["off_y"] else ""))
+        for q in hinge_strength(lift, lh["heavy"] * v["hinge_n"], sf):
+            k0 = q["k"]
+            q = {**q, "k": "side_s_" + k0.split("_")[-1], "what": q["what"] + " ข้างที่รับมากกว่า เมื่อเทบนพื้นเอียงข้าง/ของเยื้อง"}
+            note = q["note"].replace(" แบ่งแรงเท่ากัน ชุดละ", " ข้างที่รับมากกว่ารับ")
+            mine = [HOIST_PART_LABEL[k] for k in used[k0] if k in dfl]
+            mk(q, "MPa", f"ใช้ไป {q['u'] * 100:,.0f} % ของค่าที่ยอมให้ {q['allow']:,.0f} MPa ({q['at']}) · {cond} · บานพับข้างต่ำรับ {lh['heavy']:,.0f} กก. "
+                         f"ที่มุมยก {lh['deg']:.0f}° = {lh['ratio']:.2f} เท่าของตอนแบ่งแรงเท่ากัน (บานพับห่างกัน {la['span']:,.0f} มม."
+                         + (" — ยังไม่ได้กรอก ใช้ระยะห่างคานยาว" if la["span_src"] == "rails" else "") + f") · {note}"
+                         + (" · ยังใช้ค่าตั้งต้น: " + " / ".join(mine) if mine else "")
+                         + " — คิดแบบชุดยกไม่ช่วยต้านการเอียงข้าง (ขอบบน) สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน",
+               u=float(q["u"]), allow=float(q["allow"]), at=q["at"], defaults=[k for k in used[k0] if k in dfl])
+            if q["u"] > 1.0 and la.get("entered"):
+                lt["warn"].append({"k": "side_hinge", "t": f"{q['what']}: {q['value']:,.0f} MPa เกินค่าที่ยอมให้ {q['allow']:,.0f} MPa "
+                                                           f"(ใช้ไป {q['u'] * 100:,.0f} % · {q['at']}) — {cond} · สูตรมืออย่างง่าย ขอบบน"})
+    sb = lt.get("sub")
+    if sb:
+        st_, dn, up = sb["stress"], sb["down"], sb["up"]
+        base = (f"เฟรมล่าง {sb['sec']} × {sb['n_rail']} ตัว {sb['mat']}" + (" (ไม่ได้เลือกวัสดุ ใช้ SS400)" if sb["mat_src"] == "default" else "")
+                + f" · จุดยึดกับแชสซี {len(sb['mounts'])} จุด ที่ " + " / ".join(f"{q['x']:,.0f}" for q in sb["mounts"]) + " มม. จากหน้ากระบะ"
+                + f" · หลังเฟรมล่างต่ำกว่าท้องพื้น {sb['top_d']:,.0f} มม." + (" (ไม่ได้กรอก ถือว่าชิดใต้คานยาวของกระบะ)" if sb["top_src"] == "rails" else ""))
+        tail = (" — คิดแบบเฟรมล่างถ่ายแรงลงแชสซีที่จุดยึดเท่านั้น จุดยึดแข็ง (นั่งแนบตลอดแนวจริง แรงดัดจะน้อยกว่านี้ = ขอบบน) สองข้างแบ่งแรงเท่ากัน "
+                "ไม่คิดแชสซีรถอ่อนตัว · สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน")
+        mk({"k": "sub_s_rail", "what": "คานยาวของเฟรมล่างตอนยก: แรงดัด + แรงตามแนว", "value": st_["value"]}, "MPa",
+           f"ใช้ไป {sb['u'] * 100:,.0f} % ของค่าที่ยอมให้ {sb['allow']:,.0f} MPa · ดัด {st_['bend']:,.0f} + แรงตามแนว {st_['axial']:,.0f} MPa "
+           f"ที่ {st_['x']:,.0f} มม. จากหน้ากระบะ มุมยก {st_['deg']:.0f}° · {base} · {tag}{tail}",
+           u=float(sb["u"]), allow=float(sb["allow"]), at=f"x={st_['x']:,.0f}")
+        mk({"k": "sub_mount", "what": "แรงกดสูงสุดที่จุดยึดเฟรมล่างกับแชสซี", "value": dn["down"]}, "กก.",
+           f"จุดยึดที่ {dn['x']:,.0f} มม. จากหน้ากระบะ มุมยก {dn['down_deg'] or 0:.0f}° · รวมสองข้าง (ข้างละ {dn['down'] / 2:,.0f} กก.) · "
+           + " / ".join(f"{q['x']:,.0f}: กด {q['down']:,.0f}" + (f" ดึง {q['up']:,.0f}" if q["up"] > 0.5 else "") for q in sb["mounts"])
+           + f" กก. · {tag}{tail}")
+        if up["up"] > 0.5:
+            mk({"k": "sub_mount_up", "what": "แรงดึงขึ้นสูงสุดที่จุดยึดเฟรมล่างกับแชสซี", "value": up["up"]}, "กก.",
+               f"จุดยึดที่ {up['x']:,.0f} มม. จากหน้ากระบะ มุมยก {up['up_deg']:.0f}° · รวมสองข้าง (ข้างละ {up['up'] / 2:,.0f} กก.) "
+               f"— ยูโบลท์/แผ่นยึดจุดนี้รับแรงดึง โปรแกรมไม่ได้ตรวจกำลังของสลักเกลียวและแผ่นยึด · {tag}{tail}")
     return rows
 
 
@@ -2155,6 +2295,12 @@ def normalize(spec: dict) -> dict:
             raise ValueError(f"Ø ก้านกระบอก ({rd_:g} มม.) ต้องเล็กกว่าขนาดลูกสูบ ({float(s['lift']['bore']):g} มม.)")
         _num(s, "lift.tilt_want", "มุมยกที่ต้องการ", lo=1, hi=89, unit="°")
         _num(s, "lift.load_cg_h", "ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้นกระบะ", lo=0, hi=3000, unit="มม.")   # รุ่น 2.59
+        # รุ่น 2.64: เทบนพื้นเอียงข้าง · ของเยื้องข้าง · เฟรมล่างตอนยก (ไม่บังคับ — เป็นข้อมูลและคำเตือน)
+        _num(s, "lift.side_slope", "มุมเอียงข้างของพื้นที่จะตรวจตอนเท", lo=0, hi=20, unit="°")
+        _num(s, "lift.load_off_y", "ระยะที่ของบรรทุกเยื้องจากแนวกลางกระบะ", lo=0, hi=float(s["W"]) / 2, unit="มม.")
+        _num(s, "lift.hinge_span", "ระยะห่างของบานพับท้ายคู่นอก", lo=100, hi=float(s["W"]) + 400, unit="มม.")
+        _num(s, "lift.sub_top_d", "หลังคานยาวของเฟรมล่าง ต่ำกว่าท้องพื้น", lo=0, hi=1500, unit="มม.")
+        _sub_frame_check(s)
         if isinstance(s.get("vehicle"), dict):             # รุ่น 2.59: ข้อมูลรถสำหรับเสถียรภาพตอนเท (ไม่บังคับ)
             _num(s, "vehicle.track", "ระยะกึ่งกลางล้อซ้าย–ขวา", lo=800, hi=2600, unit="มม.")
             _num(s, "vehicle.floor_h", "ความสูงท้องพื้นกระบะจากพื้นดิน", lo=300, hi=2000, unit="มม.")
@@ -4642,6 +4788,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     if s["mesh"] > COARSE_MESH:
         out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
+    bk = _wall_buckle(m, res, bgroup, bfy)       # รุ่น 2.64: ผนังบางโก่งเฉพาะที่ (ข้อมูลและคำเตือน ทุกชนิดงาน)
+    if bk:
+        out["buckle"] = bk
+        out["rules"] += _wall_buckle_rows(bk)
     if s["kind"] == "dump":
         ht = hoist_travel(s.get("lift") or {}) or {}
         if ht.get("warn"):                       # คำเตือนของช่วงยก (2.41) — แสดงเป็นแถบเตือนและรายการค้างในการ์ดสถานะงาน
@@ -4710,6 +4860,54 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
+
+
+def _wall_buckle(m: Model, res: dict, bgroup, bfy) -> dict | None:
+    """รุ่น 2.64: ผนังบางของหน้าตัดคานที่เริ่มโก่งเฉพาะที่ก่อนถึงจุดคราก — เทียบกับความเค้นสูงสุดของชิ้น (ทุกกรณีที่ใช้ตัดสิน)
+
+    โปรแกรมคิดความเค้นแบบหน้าตัดเต็ม: ถ้าผนังบางโก่งก่อน ค่าของชิ้นนั้นไม่ตรงอีกต่อไป · เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน
+    ถือว่าความเค้นสูงสุดของชิ้นเป็นแรงอัดสม่ำเสมอบนผนังที่บางที่สุด (เผื่อไว้ — โปรแกรมไม่ได้แยกว่าผนังไหนรับแรงอัด)
+    """
+    lcs = [lc for lc in m.cases if not lc.info.get("hidden") and not lc.info.get("advisory") and lc.name in res]
+    if not lcs or not len(m.beams):
+        return None
+    st = np.array([res[lc.name]["beam_stress"] for lc in lcs])
+    cache, best = {}, {}
+    for k, b in enumerate(m.beams):
+        if b.rigid or not bgroup[k]:
+            continue
+        if id(b.sec) not in cache:
+            try:
+                cache[id(b.sec)] = tipping.wall_buckle(b.sec, E=b.mat["E"], nu=b.mat["nu"])
+            except Exception:
+                cache[id(b.sec)] = None
+        wb = cache[id(b.sec)]
+        if not wb or wb["sig_cr"] >= bfy[k]:
+            continue
+        i = int(st[:, k].argmax())
+        g = (str(bgroup[k]), b.sec.name)
+        if g not in best or st[i, k] > best[g]["value"]:
+            c = (m.coords[b.n1] + m.coords[b.n2]) / 2
+            best[g] = {"group": g[0], "label": GROUP_LABEL.get(g[0], g[0]), "sec": g[1], "value": float(st[i, k]), "fy": float(bfy[k]),
+                       "case": lcs[i].title, "x": float(c[0]), "y": float(c[1]), **wb, "u": float(st[i, k] / wb["sig_cr"])}
+    if not best:
+        return None
+    rows = sorted(best.values(), key=lambda q: -q["u"])
+    return {"rows": rows, "warn": [
+        f"{q['label']} {q['sec']}: {q['wall']}กว้าง {q['b']:,.0f} หนา {q['t']:g} มม. (กว้าง/หนา = {q['slender']:.0f}) เริ่มโก่งเฉพาะที่ที่ราว {q['sig_cr']:,.0f} MPa "
+        f"แต่ความเค้นสูงสุดของชิ้นนี้ {q['value']:,.0f} MPa ({q['u'] * 100:,.0f} %) — ผลของชิ้นนี้ที่คิดแบบหน้าตัดเต็มอาจต่ำกว่าจริง "
+        "ให้วิศวกรตรวจการโก่งของผนังบาง (ผนังที่เชื่อมแนบกับแผ่นพื้นตลอดแนวไม่โก่งแบบนี้)" for q in rows if q["u"] > 1.0]}
+
+
+def _wall_buckle_rows(bk: dict | None) -> list:
+    return [{"case": "rules", "part": "rule", "label": RULE_LABEL, "what": f"{q['label']} {q['sec']}: ความเค้นสูงสุดเทียบกับค่าที่ผนังบางเริ่มโก่งเฉพาะที่",
+             "value": q["value"], "limit": 0.0, "unit": "MPa", "util": 0.0, "status": "info", "kind": "rule", "lower": None,
+             "key": "buckle_" + q["group"], "u": q["u"], "allow": q["sig_cr"], "at": q["wall"],
+             "where": f"ใช้ไป {q['u'] * 100:,.0f} % ของค่าที่ผนังเริ่มโก่งราว {q['sig_cr']:,.0f} MPa (ต่ำกว่าจุดคราก {q['fy']:,.0f} MPa) · {q['wall']}กว้าง {q['b']:,.0f} "
+                      f"หนา {q['t']:g} มม. กว้าง/หนา = {q['slender']:.0f} · ความเค้นสูงสุดในกรณี{q['case']} ที่ x={q['x']:,.0f} y={q['y']:,.0f} "
+                      "— สูตรแผ่นบางยืดหยุ่นรับแรงอัดสม่ำเสมอ ถือว่าความเค้นสูงสุดของชิ้นเป็นแรงอัดบนผนังนี้ (เผื่อไว้) ไม่คิดกำลังหลังโก่ง "
+                      "และรอยเชื่อมกับแผ่นพื้นที่ช่วยยึดผนัง · เกณฑ์ของโปรแกรมเอง เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน"}
+            for q in (bk or {}).get("rows", [])]
 
 
 TIE_K = 1.0e6     # ความแข็งของจุดยึดด้วยแผ่นประกบ (นิวตัน/มม. ต่อทิศ) — แข็งกว่าโครงมาก จึงเท่ากับยึดแน่นแต่ไม่ส่งโมเมนต์
@@ -4825,7 +5023,7 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
                                        "ไม่คิดแรงเสียดทานที่สลัก น้ำหนักของชุดยก และแรงกระตุกจากปั๊ม · แถวเกณฑ์และการตรวจกำลังของชิ้นส่วนคิดที่ตอนเริ่มยก "
                                        "(แรงที่มุมอื่นดูหัวข้อ \"แรงตลอดช่วงยก\" เป็นข้อมูล) · กำลังของสลัก แผ่นแขนบน แขนล่าง และหูยก ตรวจด้วยสูตรมืออย่างง่ายจากขนาดที่กรอก "
                                        "(ช่องที่ไม่ได้กรอกใช้ค่าตั้งต้นของโปรแกรม) เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน · ยังไม่ได้ตรวจรอยเชื่อม "
-                                       "ความล้า คานยาวของเฟรมล่าง และที่ยึดเฟรมล่างกับแชสซี · สลัก/หูบานพับและหู/คานรับจุดหมุนบนเฟรมล่าง "
+                                       "และความล้า · คานยาวของเฟรมล่างและแรงที่จุดยึดกับแชสซีตอนยก คิดอย่างง่ายเมื่อกรอกหน้าตัดและจุดยึดของเฟรมล่าง · สลัก/หูบานพับและหู/คานรับจุดหมุนบนเฟรมล่าง "
                                        "ตรวจด้วยสูตรมืออย่างง่ายจากแรงสูงสุดตลอดช่วงยก (ข้อมูลและคำเตือน) · รอยเชื่อมมีเฉพาะข้อมูลแรงต่อความยาว "
                                        "เมื่อกรอกความยาวรอยเชื่อม ไม่ใช่ผลตรวจรอยเชื่อม"})
         out.append({"k": "hoist_clash", "t": "การชนระหว่างยกตรวจในภาพด้านข้าง ทุก 0.5° จากวางราบถึงมุมยกสุด: กระบอก แผ่นแขนบน แขนล่าง เทียบกับท้องแผ่นพื้น "
@@ -5188,7 +5386,7 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                        "— โมเดลโครงกระบะคิดเฉพาะแรงแนวดิ่ง", "hoist_top")
             info("แรงลงจุดหมุนของชุดยกบนเฟรมล่าง", hu["top"] * rzf,
                  tag + f" · กดลง {fz:,.0f} กก. · แนวนอน {abs(fx):,.0f} กก. · สลักโคนกระบอกรับ {th:,.0f} กก. สลักโคนแขนล่างรับ {abs(arm):,.0f} กก. "
-                       "— กำลังของหูและคานรับจุดหมุนดูแถวข้อมูลถัดไป (จากแรงสูงสุดตลอดช่วงยก) · ยังไม่ได้ตรวจคานยาวของเฟรมล่างและที่ยึดกับแชสซี", "hoist_base")
+                       "— กำลังของหูและคานรับจุดหมุนดูแถวข้อมูลถัดไป (จากแรงสูงสุดตลอดช่วงยก) · คานยาวของเฟรมล่างและจุดยึดกับแชสซี คิดอย่างง่ายเมื่อกรอกหน้าตัดและจุดยึดของเฟรมล่าง", "hoist_base")
             # รุ่น 2.46: กำลังของสลัก แผ่นแขนบน แขนล่าง หูยก ตอนเริ่มยก — เป็นข้อมูล/คำเตือน ไม่รวมในผลตัดสิน (ขนาดชิ้นส่วนที่ไม่ได้กรอกเป็นค่าตั้งต้น)
             hsx = hoist_strength(lift, rzf, float({**LIMITS, **(s.get("limits") or {})}["sf"]), cap)
             for q in (hsx or {}).get("rows", []):
