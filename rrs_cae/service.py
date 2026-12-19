@@ -604,6 +604,15 @@ def fea_capacity(con, spec: dict, db=None, progress=None) -> dict:
     return assist.capacity(full, progress=progress)
 
 
+def fea_mount(con, spec: dict, opts=None, db=None) -> dict:
+    """รุ่น 2.68: แนะนำตำแหน่งจุดติดตั้งชุดยก (หูยก · จุดหมุนบนเฟรมล่าง · บานพับ) — ข้อมูลช่วยตัดสินใจ ไม่บันทึกอะไร"""
+    _fea_body()
+    from .fea import mountfit
+    with db or _nolock():
+        full = _fea_spec(con, spec)
+    return mountfit.run(full, opts)
+
+
 # ------------------------------------------------------------ รุ่น 2.57: คลังชุดยก · คลังกระบอก · ไฟล์งาน
 LIB_KEY = "fea_lib"
 LIB_KINDS = {"kit": "kits", "cyl": "cyls"}

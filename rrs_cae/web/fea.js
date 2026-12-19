@@ -2809,6 +2809,7 @@ const FEA = (() => {
         { label: "บันทึกผล", icon: "export", ic: "blue", tip: "วิเคราะห์แล้วบันทึกลงทะเบียนแบบ พร้อมออกเลขรายงาน", run: () => go(true) },
         { label: "บันทึกเป็นแบบใหม่", icon: "export", ic: "steel", tip: "เก็บค่าบนจอเป็นแบบใหม่ในทะเบียน (สำเนา) โดยไม่แตะแบบเดิม — ใช้ทำรุ่นย่อย หรือลองแก้แล้วเทียบกับของเดิม", run: saveCopy }] },
       { name: "ผู้ช่วย", btns: [
+        { label: "แนะนำตำแหน่งชุดยก", icon: "link", ic: "green", tip: "ให้โปรแกรมหาตำแหน่งสลักหูยก จุดหมุนบนเฟรมล่าง และบานพับท้าย จากกระบะ น้ำหนักบรรทุก กระบอก และมุมยกที่ต้องการ (กระบะดั้มพ์) — ข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน", run: () => openDoc("feamount") },
         { label: "บรรทุกได้สูงสุด", icon: "cargo", ic: "amber", tip: "หาน้ำหนักบรรทุกสูงสุดที่ทุกรายการตรวจยังผ่าน", run: capacity },
         { label: "แก้แบบให้ผ่าน", icon: "help", ic: "violet", tip: "ให้โปรแกรมหาทางแก้ให้ผ่านทุกข้อ ด้วยเหล็กที่มีในสต็อกเท่านั้น โดยเพิ่มน้ำหนักน้อยที่สุด (แบบที่ยังไม่ผลิต)", run: () => advise("redesign") },
         { label: "เสริมของที่ผลิตแล้ว", icon: "link", ic: "amber", tip: "ใช้กับกระบะที่สร้างเสร็จแล้วและตรวจไม่ผ่าน: โปรแกรมหาวิธีเชื่อมเหล็กจากสต็อกเสริมเข้าไป (ประกบใต้คาน เชื่อมคานคู่ แทรกคานขวาง) โดยไม่รื้อชิ้นเดิม · หางลากที่แรงกดลูกบอลไม่ผ่าน: บอกให้ตัดย้ายชุดเพลาไปตำแหน่งที่ถูก", run: () => advise("retrofit") },
@@ -5349,6 +5350,131 @@ const FEA = (() => {
     }
     return h + `<p class="tm-note">โปรแกรมไม่ได้ตรวจรอยเชื่อม สลักเกลียว และความล้าตามมาตรฐานใด — ผลในแท็บนี้เป็นข้อมูลประกอบการพิจารณาของวิศวกร ไม่ใช่ผลรับรอง</p>`;
   }
+  // ---------------------------------------------------------------- รุ่น 2.68: แนะนำตำแหน่งติดตั้งชุดยก
+  const fmt = v => (v == null || v === "" || isNaN(+v) ? "—" : (+v).toLocaleString("th-TH", { maximumFractionDigits: 1 }));
+  const MT_GOAL = [["force", "แรงกระบอกต่ำสุด"], ["tilt", "มุมยกสูงสุด"], ["stroke", "ใช้ระยะชักให้คุ้ม"]];
+  const MT_PT = [["lug", "สลักหูยกของกระบะ"], ["base", "จุดหมุนบนเฟรมล่าง (โคนกระบอก)"], ["hinge", "บานพับท้าย"]];
+  function mtState() {
+    return st.mount || (st.mount = { o: { goal: "force", fix: { lug: false, base: false, hinge: true } }, res: null, busy: false, err: "" });
+  }
+  function mtSketch(c, L) {
+    const k = c.sk, pts = Object.keys(k).filter(n => Array.isArray(k[n])).map(n => k[n]).concat([[0, 0], [L, 0]]);
+    const x0 = Math.min(...pts.map(p => p[0])) - 160, x1 = Math.max(...pts.map(p => p[0])) + 160;
+    const z0 = Math.min(...pts.map(p => p[1])) - 150, z1 = Math.max(...pts.map(p => p[1])) + 120;
+    const P = p => `${(p[0] - x0).toFixed(0)},${(z1 - p[1]).toFixed(0)}`;
+    const ln = (a, b, cls) => `<line class="${cls}" x1="${(a[0] - x0).toFixed(0)}" y1="${(z1 - a[1]).toFixed(0)}" x2="${(b[0] - x0).toFixed(0)}" y2="${(z1 - b[1]).toFixed(0)}"/>`;
+    const dot = (p, cls, t) => `<circle class="${cls}" cx="${(p[0] - x0).toFixed(0)}" cy="${(z1 - p[1]).toFixed(0)}" r="30"><title>${t}</title></circle>`;
+    const lab = (p, t, dy) => `<text x="${(p[0] - x0).toFixed(0)}" y="${(z1 - p[1] + dy).toFixed(0)}" text-anchor="middle">${t}</text>`;
+    let g = ln([0, 0], [L, 0], "mt-floor");
+    if (k.F1) g += ln(k.H, k.F1, "mt-up") + (k.C1 ? ln(k.D, k.C1, "mt-up") : "");
+    if (k.A) g += ln(k.D, k.A, "mt-arm") + `<polygon class="mt-plate" points="${P(k.A)} ${P(k.B)} ${P(k.C)}"/>` + ln(k.D, k.B, "mt-cyl");
+    else g += ln(k.D, k.C, "mt-cyl");
+    g += dot(k.H, "mt-hinge", "บานพับท้าย") + dot(k.C, "mt-lug", "สลักหูยก") + dot(k.D, "mt-base", "จุดหมุนบนเฟรมล่าง");
+    if (k.A) g += dot(k.A, "mt-pin", "สลักหัวเข่า") + dot(k.B, "mt-pin", "สลักปลายก้านกระบอก");
+    if (k.C1) g += dot(k.C1, "mt-lug up", `สลักหูยกที่มุมยก ${k.deg}°`) + lab(k.C1, `${k.deg}°`, -50);
+    g += lab(k.H, "บานพับ", 105) + lab(k.C, "หูยก", -50) + lab(k.D, "จุดหมุนล่าง", 105);
+    return `<svg class="mt-sk" viewBox="0 0 ${(x1 - x0).toFixed(0)} ${(z1 - z0).toFixed(0)}" role="img" aria-label="ภาพด้านข้างของตำแหน่งติดตั้ง (หน้ารถอยู่ซ้าย)">${g}</svg>`;
+  }
+  function docMount() {
+    const m = mtState(), o = m.o, s = st.spec, r = m.res;
+    const head = `<div class="pg-head"><div><h2>แนะนำตำแหน่งติดตั้งชุดยก</h2>
+      <p>ให้โปรแกรมหาตำแหน่ง สลักหูยก · จุดหมุนบนเฟรมล่าง · บานพับท้าย จากกระบะ น้ำหนักบรรทุก กระบอก และมุมยกที่ต้องการ — เป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน</p></div>`;
+    if (!s || s.kind !== "dump") return `${head}</div><div class="empty" data-mt-empty>ใช้ได้กับงานกระบะดั้มพ์ — เปิดหรือสร้างแบบกระบะดั้มพ์ก่อน</div>`;
+    const lf = s.lift || {}, mc = lf.mech || {}, sc = lf.type === "scissor";
+    const inp = (k, ph, unit) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-mt="${k}" value="${o[k] ?? ""}" placeholder="${esc(ph == null ? "" : String(ph))}"><span>${unit}</span></div>`;
+    const fld = (l, c) => `<div class="fld"><span>${l}</span>${c}</div>`;
+    const pair = (a, pa, b, pb) => `<div class="mt-pair">${inp(a, pa, "มม.")}<i>ถึง</i>${inp(b, pb, "มม.")}</div>`;
+    const stale = !!formBody();
+    let h = `${head}</div>
+      ${stale ? `<div class="warnbar" data-mt-stale>ฟอร์มกำหนดค่ายังเปิดอยู่ — โปรแกรมใช้ค่าของแบบที่กด ✓ ครั้งล่าสุด</div>` : ""}
+      <div class="tm-sum" data-mt-in><b>${esc(s.name || "")}</b> · พื้นยาว ${fmt(s.L)} มม. · น้ำหนักบรรทุก ${fmt(s.payload_kg)} กก.
+        · ชุดยก: ${sc ? "แบบกรรไกร" + (lf.kit && lf.kit.name ? ` “${esc(lf.kit.name)}”` : "") : "กระบอกดันตรง"}
+        · กระบอก: ${lf.cyl_min && lf.cyl_max ? `${esc(lf.cyl_name || "")} หดสุด ${fmt(lf.cyl_min)} ยืดสุด ${fmt(lf.cyl_max)} มม.` : `<b>ยังไม่ได้กรอกความยาวกระบอก</b>`}
+        ${lf.bore && lf.pressure ? ` · ลูกสูบ Ø${fmt(lf.bore)} ที่ ${fmt(lf.pressure)} bar${lf.cyl_n > 1 ? ` × ${lf.cyl_n} ตัว` : ""}` : ""}
+        <button class="btn sm ghost" data-fea-fix="lift.cyl_min">แก้ข้อมูลกระบอก ▶</button></div>
+      <div class="mt-form" data-mt-form>
+        ${fld("มุมยกที่ต้องการ", inp("want", lf.tilt_want ?? "เช่น 45", "°"))}
+        <div class="fld"><span>สิ่งที่เน้น</span><span class="fea-bar"><span class="seg">${MT_GOAL.map(([k, l]) => `<button type="button" data-mt-goal="${k}" class="${o.goal === k ? "on" : ""}">${l}</button>`).join("")}</span></span></div>
+        <div class="fld full"><span>ตำแหน่งที่ขยับได้ (ไม่ติ๊ก = ตายตัว ใช้ค่าในแบบ)</span><span class="mt-chk">${MT_PT.map(([k, l]) =>
+          `<label class="chk"><input type="checkbox" data-mt-move="${k}" ${o.fix[k] ? "" : "checked"}> ${l}</label>`).join("")}</span></div>
+        ${fld("ขอบเขตติดตั้ง: ระยะจากขอบหน้าพื้น (ช่วงหน้า–หลังที่สลักของชุดยกอยู่ได้)", pair("x_lo", 0, "x_hi", s.L))}
+        ${fld("ความสูงที่มีให้ใต้ท้องพื้น (สลักต่ำสุดได้เท่านี้)", inp("d_max", "ไม่กรอก = โปรแกรมประมาณ", "มม."))}
+        ${fld("สลักหูยก ต่ำกว่าท้องพื้น", inp("top_d", mc.top_d ?? "ต้องกรอก", "มม."))}
+        ${fld("สลักบานพับ ต่ำกว่าท้องพื้น", inp("hinge_d", mc.hinge_d ?? "ต้องกรอก", "มม."))}
+        ${o.fix.base ? "" : fld("จุดหมุนบนเฟรมล่าง ต่ำกว่าท้องพื้น (ช่วงระดับที่ติดตั้งได้)", pair("base_d_lo", mc.base_d ?? "ต้องกรอก", "base_d_hi", mc.base_d ?? "ต้องกรอก"))}
+        ${o.fix.hinge ? "" : fld("บานพับท้าย: ระยะจากขอบหน้าพื้น (ช่วงที่ขยับได้)", pair("hinge_lo", lf.hinge_x != null ? lf.hinge_x - 300 : "", "hinge_hi", lf.hinge_x != null ? Math.min(lf.hinge_x + 300, s.L) : ""))}
+      </div>
+      <p class="tm-note">ช่องที่เว้นว่างใช้ค่าสีเทาในช่อง (ค่าของแบบบนจอ) · ระยะทุกค่ามองจากด้านข้างตอนกระบะวางราบ: ระยะจากขอบหน้าพื้น และระยะต่ำกว่าท้องแผ่นพื้น</p>
+      <div class="fea-btns"><button class="btn" data-mt-run ${m.busy ? "disabled" : ""}>${icon("study")}${m.busy ? "กำลังหาตำแหน่ง…" : "หาตำแหน่งที่แนะนำ"}</button></div>
+      ${m.err ? `<div class="failbar" data-mt-err>${esc(m.err)}</div>` : ""}`;
+    if (!r) return h + `<p class="tm-note">โปรแกรมไล่ตำแหน่งในขอบเขตที่กรอก แล้วเลือกตำแหน่งที่กระบอกใส่ได้ตอนวางราบ ยืดถึงมุมยกที่ต้องการก่อนชุดแขนถึงขีด และแรงกระบอกไม่เกินแรงที่กระบอกดันได้
+      · ยังไม่ได้ตรวจการชนกับคานขวาง/แชสซี และที่ยึดบนเฟรมล่างของตำแหน่งใหม่ — เติมลงฟอร์มแล้วต้องวิเคราะห์ใหม่ทุกครั้ง</p>`;
+    const f0 = v => v == null ? "—" : fmt(Math.round(v)), f1 = v => v == null ? "—" : (Math.round(v * 10) / 10).toLocaleString("th-TH");
+    const mv = v => v == null || Math.abs(v) < 0.5 ? "เท่าเดิม" : `${v > 0 ? "ไปทางท้าย" : "ไปทางหน้า"} ${f0(Math.abs(v))}`;
+    const card = (c, title, i) => `<div class="mt-card" ${i != null ? `data-mt-cand="${i}"` : `data-mt-ref="${esc(title)}"`}>
+      <div class="mt-card-h"><b>${esc(title)}</b>${c.peak_ratio ? ` <span class="tag ${c.peak_ratio <= 1 ? "pass" : "warn"}">แรงกระบอก ${c.peak_ratio.toFixed(2)} เท่าของตำแหน่งปัจจุบัน</span>` : ""}
+        ${i != null && c.act ? `<button class="btn sm" data-mt-apply="${i}">เติมตำแหน่งนี้ลงฟอร์ม ▶</button>` : ""}</div>
+      <div class="mt-card-b">${mtSketch(c, r.L)}<div>
+        <table class="fea-tbl adv-data"><tbody>
+          <tr><td>สลักหูยก ห่างจากหน้า</td><td class="num">${f0(c.pos.cyl_x)} มม.</td><td>${c.move ? mv(c.move.lug) : ""}</td></tr>
+          <tr><td>จุดหมุนบนเฟรมล่าง ห่างจากหน้า · ต่ำกว่าท้องพื้น</td><td class="num">${f0(c.pos.base_x)} · ${f0(c.pos.base_d)} มม.</td><td>${c.move ? mv(c.move.base) + (Math.abs(c.move.base_d) >= 0.5 ? ` · ${c.move.base_d > 0 ? "ต่ำลง" : "สูงขึ้น"} ${f0(Math.abs(c.move.base_d))}` : "") : ""}</td></tr>
+          <tr><td>บานพับท้าย ห่างจากหน้า</td><td class="num">${f0(c.pos.hinge_x)} มม.</td><td>${c.move ? mv(c.move.hinge) : ""}</td></tr>
+          ${c.pos.knee_x != null ? `<tr><td>สลักหัวเข่า · สลักปลายก้าน (โปรแกรมคิดจากขนาดชุดยก)</td><td class="num">${f0(c.pos.knee_x)} · ${f0(c.pos.knee_d)} / ${f0(c.pos.rod_x)} · ${f0(c.pos.rod_d)}</td><td></td></tr>` : ""}
+          ${c.pos.cyl_angle != null ? `<tr><td>มุมกระบอกตอนเริ่มยก</td><td class="num">${f1(c.pos.cyl_angle)}°</td><td>โคนกระบอกอยู่${c.pos.base_side === "rear" ? "หลัง" : "หน้า"}หูยก</td></tr>` : ""}
+          <tr><td>ระยะสลักของกระบอกตอนวางราบ</td><td class="num">${f0(c.flat)} มม.</td><td>เหลือจากหดสุด ${f0(Math.max(c.spare || 0, 0))} มม.</td></tr>
+          <tr><td>มุมยกสุด</td><td class="num">${f1(c.tilt)}°</td><td>${c.tilt_by === "stroke" ? "กระบอกสุดระยะชัก" : c.tilt_by === "linkage" ? "ชุดแขนถึงขีดก่อน" : "กระบอกยังไม่สุดระยะชัก (สุดช่วงที่ไล่มุม)"}${c.lim_deg != null ? ` · ขีดของชุดแขน ${f0(c.lim_deg)}°` : ""}</td></tr>
+          <tr><td>แรงกระบอกสูงสุดในช่วงยก</td><td class="num">${f0(c.peak)} กก.</td><td>${c.peak != null ? `ที่ ${f0(c.peak_deg)}°${c.cap_pct != null ? ` · ${f0(c.cap_pct)} % ของแรงที่กระบอกดันได้` : ""}` : "ไม่ได้คิด"}</td></tr>
+          ${c.used != null && r.goal !== "tilt" ? `<tr><td>ระยะชักที่ใช้ถึงมุมยก ${f0(c.end)}°</td><td class="num">${f0(100 * c.used)} %</td><td></td></tr>` : ""}
+        </tbody></table>
+        ${(c.fail_txt || []).map(t => `<div class="warnbar" data-mt-fail>${esc(t)}</div>`).join("")}
+        ${r.want && r.goal !== "tilt" && c.tilt != null && c.tilt_by !== "linkage" && c.tilt > r.want + 1 && !(c.fail_txt || []).length ? `<p class="tm-note">กระบอกยกเลยมุมที่ต้องการ (${r.want}°) — ต้องมีตัวหยุดมุมยก หรือยอมให้ยกถึง ${f0(c.tilt)}°</p>` : ""}
+      </div></div></div>`;
+    h += `<div class="tm-sum" data-mt-sum="${r.cands.length}">เน้น <b>${esc(r.goal_txt)}</b>${r.want ? ` · มุมยกที่ต้องการ <b>${r.want}°</b>` : ""} · จุดตายตัว: ${esc(r.fixed_txt)}
+      · ไล่ ${fmt(r.tried)} ตำแหน่ง พบที่ใช้ได้ ${fmt(r.feasible)} ตำแหน่งในรอบแรก (${r.seconds} วินาที)
+      ${r.mass ? ` · น้ำหนักที่ยก ${f0(r.mass.kg)} กก. × ${r.mass.factor} (${esc(r.mass.case)})` : ""}${r.cyl.cap ? ` · กระบอกดันได้ ${f0(r.cyl.cap)} กก.` : ""}</div>`;
+    h += r.notes.map(t => `<div class="warnbar" data-mt-note>${esc(t)}</div>`).join("");
+    if (r.none) h += `<div class="failbar" data-mt-none>${esc(r.none)}</div>`;
+    r.cands.forEach((c, i) => { h += card(c, `ตำแหน่งที่แนะนำ ${i + 1}`, i); });
+    if (r.near) h += card(r.near, "ตำแหน่งที่ใกล้ใช้ได้ที่สุด (ยังไม่ผ่านทุกเงื่อนไข)");
+    if (r.now) h += card(r.now, "ตำแหน่งปัจจุบันของแบบ");
+    if (r.why.length) h += `<details class="mt-why"><summary>เหตุที่ตำแหน่งอื่นถูกตัดออก (นับจากรอบแรก)</summary><ul>${r.why.map(w => `<li>${esc(w.t)} — ${fmt(w.n)} ตำแหน่ง</li>`).join("")}</ul></details>`;
+    return h + `<p class="tm-note"><b>ข้อจำกัด:</b> ${esc(r.limits)}</p>
+      <p class="tm-note">ภาพด้านข้าง: หน้ารถอยู่ซ้าย · เส้นหนา = พื้นกระบะตอนวางราบ · เส้นประ = พื้นกระบะและแนวถึงสลักหูยกที่มุมยกสุดที่คิด · เส้นน้ำเงิน = กระบอก · เป็นแผนภาพ ไม่ใช่รูปชิ้นส่วนจริง</p>`;
+  }
+  async function mtRun() {
+    const m = mtState();
+    if (m.busy || !st.spec) return;
+    m.busy = true; m.err = ""; renderDocs();
+    try { m.res = await post("/api/fea/mount", { spec: st.spec, opts: m.o }); }
+    catch (e) { m.err = e.message; m.res = null; }
+    m.busy = false; renderDocs();
+  }
+  function mtApply(i) {
+    const m = mtState(), c = m.res && m.res.cands[i];
+    if (!c || !c.act) return;
+    const ks = Object.keys(c.act);
+    editAt(ks[0]);
+    const body = $("#cmdBody");
+    let n = 0;
+    ks.forEach(k => {
+      const el = body && $(`[data-p="${k}"]`, body);
+      if (!el || el.readOnly) return;                     // ช่องที่ล็อก (ใช้ชุดยกจากคลัง): โปรแกรมคิดสลักนั้นจากตำแหน่งติดตั้งเอง
+      el.value = String(Math.round(c.act[k] * 100) / 100); fldMsg(el, ""); n++;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      const b = el.closest(".fld"), d = el.closest("details");
+      if (b) { b.classList.add("assume"); b.title = "เติมจากตัวแนะนำตำแหน่งติดตั้ง — กด ✓ เพื่อวิเคราะห์ใหม่ แล้วตรวจการชนและที่ยึดของตำแหน่งใหม่"; }
+      if (d) d.open = true;
+    });
+    toast(`เติมตำแหน่งที่แนะนำลงฟอร์มแล้ว ${n} ช่อง (ช่องพื้นเหลือง) — กด ✓ เพื่อวิเคราะห์ใหม่ แล้วตรวจการชนและที่ยึดของตำแหน่งใหม่`, 8000);
+  }
+  function mtWire(pg) {
+    const m = mtState();
+    $$("[data-mt]", pg).forEach(el => el.onchange = () => { const v = el.value.trim(); if (v === "") delete m.o[el.dataset.mt]; else m.o[el.dataset.mt] = v; });
+    $$("[data-mt-goal]", pg).forEach(b => b.onclick = () => { m.o.goal = b.dataset.mtGoal; renderDocs(); });
+    $$("[data-mt-move]", pg).forEach(b => b.onchange = () => { m.o.fix[b.dataset.mtMove] = !b.checked; renderDocs(); });
+    $$("[data-mt-run]", pg).forEach(b => b.onclick = mtRun);
+    $$("[data-mt-apply]", pg).forEach(b => b.onclick = () => mtApply(+b.dataset.mtApply));
+  }
   const TM_SRC = { missing: ["ยังไม่ได้กรอก", "warn"], default: ["ค่าตั้งต้นของโปรแกรม", "warn"], assumed: ["ค่าสมมติ", "warn"], given: ["กรอกแล้ว — วัดยืนยัน", "info"],
                    expect: ["โปรแกรมคาด", "info"], open: ["จดค่าที่วัดได้", "info"] };
   const TM_NEED = ["missing", "default", "assumed"];
@@ -5423,6 +5549,7 @@ const FEA = (() => {
     // รุ่น 2.66: แท็บค่าที่ต้องวัดจริง
     $$("[data-adv-k]", pg).forEach(b => b.onclick = () => { (st.deep || (st.deep = {})).k = b.dataset.advK; renderDocs(); });
     $$("[data-adv-open]", pg).forEach(b => b.onclick = () => openDoc("feaadv"));
+    if ($("[data-mt-form]", pg) || $("[data-mt-empty]", pg)) mtWire(pg);
     $$("[data-tm-who]", pg).forEach(b => b.onclick = () => { st.tm.who = b.dataset.tmWho; renderDocs(); });
     $$("[data-tm-need]", pg).forEach(b => b.onchange = () => { st.tm.need = b.checked; renderDocs(); });
     $$("[data-tm-print]", pg).forEach(b => b.onclick = () => tmPrint(b.dataset.tmPrint));
@@ -5551,5 +5678,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, docToMeasure, docAdvanced, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
+  return { ribbon, cmds, doc, docModels, docToMeasure, docAdvanced, docMount, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
 })();

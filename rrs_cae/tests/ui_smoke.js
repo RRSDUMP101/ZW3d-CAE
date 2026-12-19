@@ -232,6 +232,29 @@ const [url, out, channel] = process.argv.slice(2);
       yl.txt.includes('ม่วง = ถึงหรือเกินจุดคราก') && yl.at.includes(String(Math.round(yl.sf * 100))) && yl.leg === (yl.drawY ? 'yield' : 'ok')
       && yl.txt.includes('(ยังไม่ถึงจุดคราก)') === !yl.drawY && yl.warn === yl.resY && !yl.tabs.includes('featm'), yl);
   }
+  // รุ่น 2.68: แท็บ "แนะนำตำแหน่งชุดยก" (ข้อมูลช่วยตัดสินใจ)
+  {
+    await p.click('.rbtn:has-text("แนะนำตำแหน่งชุดยก")'); await p.waitForTimeout(500);
+    const mtS = () => p.evaluate(() => { const s = FEA.st.spec || {}, lf = s.lift || {}, mc = lf.mech || {};
+      return { tab: (document.querySelector('#docTabs .dtab[aria-selected="true"]') || { dataset: {} }).dataset.doc, dump: s.kind === 'dump',
+        form: document.querySelectorAll('[data-mt]').length, empty: !!document.querySelector('[data-mt-empty]'), run: !!document.querySelector('[data-mt-run]'),
+        ready: s.kind === 'dump' && lf.cyl_min > 0 && lf.cyl_max > 0 && mc.top_d != null && mc.hinge_d != null && (lf.type !== 'scissor' || (!!lf.kit || ['base_x', 'base_d', 'knee_x', 'knee_d', 'rod_x', 'rod_d'].every(k => mc[k] != null))),
+        cands: document.querySelectorAll('[data-mt-cand]').length, none: !!document.querySelector('[data-mt-none]'), err: !!document.querySelector('[data-mt-err]'),
+        svg: document.querySelectorAll('.mt-sk').length, txt: document.querySelector('#docPage').textContent,
+        ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+    const m0 = await mtS();
+    ok('แท็บแนะนำตำแหน่งชุดยก: เปิดจากแถบเครื่องมือ มีฟอร์มตัวเลือก (หรือบอกว่าใช้กับกระบะดั้มพ์) และบอกว่าไม่ใช่ผลตัดสิน',
+      m0.tab === 'feamount' && (m0.dump ? m0.form >= 5 && m0.run : m0.empty) && m0.txt.includes('ไม่ใช่ผลตัดสิน') && m0.ov <= 0, { ...m0, txt: undefined });
+    if (m0.ready) {                                          // แบบบนจอมีข้อมูลครบ: ลองหาตำแหน่งจริง (ไม่ทำให้เกิดคำขอที่ผิด)
+      await p.fill('[data-mt="want"]', '40'); await p.locator('[data-mt="want"]').dispatchEvent('change');
+      await p.click('[data-mt-run]'); await p.waitForFunction(() => !FEA.st.mount.busy, null, { timeout: 90000 }); await p.waitForTimeout(300);
+      const m1 = await mtS();
+      ok('แท็บแนะนำตำแหน่งชุดยก: กดหาตำแหน่งแล้วได้ตำแหน่งแนะนำพร้อมภาพด้านข้าง หรือบอกเหตุที่ไม่พบ',
+        !m1.err && (m1.cands > 0 || m1.none) && m1.svg >= 1 && m1.txt.includes('ยังไม่ได้ตรวจการชน') && m1.ov <= 0, { ...m1, txt: undefined });
+    }
+    await p.click('#docTabs .dtab[data-doc="feamount"] [data-close]'); await p.waitForTimeout(200);
+    await p.click('#docTabs .dtab[data-doc="fea"]'); await p.waitForTimeout(400);
+  }
   // รุ่น 2.67: แท็บ "วิเคราะห์เชิงลึก" 6 หัวข้อ (ข้อมูลและคำเตือน)
   {
     await p.click('.rbtn:has-text("วิเคราะห์เชิงลึก")'); await p.waitForTimeout(500);

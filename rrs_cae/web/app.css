@@ -1120,3 +1120,31 @@ details.hk-sim tr.now td { background: var(--accent); color: #fff; }
 .adv-tbl td{vertical-align:top;white-space:normal;overflow:visible;text-overflow:clip}
 .adv-tbl td small{white-space:normal;line-height:1.45;display:block}
 .adv-data td{white-space:nowrap}
+
+/* รุ่น 2.68: แนะนำตำแหน่งติดตั้งชุดยก */
+.mt-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px 14px;margin:10px 0 4px}
+.mt-form .fld{display:flex;flex-direction:column;gap:3px;font-size:12px;align-items:stretch}
+.mt-form .fld>span{text-align:left}
+.mt-form .seg button{white-space:nowrap}
+.mt-pair{display:flex;align-items:center;gap:6px}
+.mt-pair i{font-style:normal;color:var(--muted,#6b7280)}
+.mt-pair .unit{flex:1;min-width:0}
+.mt-form .fld.full{grid-column:1/-1}
+.mt-chk{display:flex;flex-wrap:wrap;gap:4px 18px}
+.mt-card{border:1px solid var(--line);border-radius:3px;margin-top:10px;background:var(--surface)}
+.mt-card-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.mt-card-h .btn{margin-left:auto}
+.mt-card-b{display:grid;grid-template-columns:minmax(260px,38%) 1fr;gap:10px;padding:8px 10px;align-items:start}
+.mt-card-b .adv-data td{white-space:normal}
+.mt-sk{width:100%;max-height:260px;background:var(--bg,#f6f7f9);border:1px solid var(--line);border-radius:2px}
+.mt-sk line{stroke-linecap:round}
+.mt-sk .mt-floor{stroke:var(--ink);stroke-width:20}
+.mt-sk text{font-size:64px;fill:var(--ink);font-family:inherit}
+.mt-sk .mt-up{stroke:var(--ink);stroke-width:8;stroke-dasharray:28 22;opacity:.45}
+.mt-sk .mt-arm{stroke:#6b7280;stroke-width:12}
+.mt-sk .mt-plate{fill:#9ca3af;fill-opacity:.45;stroke:#6b7280;stroke-width:6}
+.mt-sk .mt-cyl{stroke:#2563eb;stroke-width:26}
+.mt-sk circle{stroke:#fff;stroke-width:4}
+.mt-sk .mt-hinge{fill:#b45309}.mt-sk .mt-lug{fill:#15803d}.mt-sk .mt-base{fill:#1d4ed8}.mt-sk .mt-pin{fill:#4b5563}
+.mt-sk .mt-lug.up{fill:none;stroke:#15803d;stroke-width:9}
+.mt-why{margin-top:10px;font-size:12px}

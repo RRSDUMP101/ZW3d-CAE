@@ -5090,6 +5090,120 @@ for _kd in ("flat", "trailer"):
        len(_rk["adv"]["sections"]) == 6 and not any(q.get("error") for q in _rk["adv"]["sections"])
        and _rw(_sec(_rk, "payload"), "pay_none") is not None and _rw(_sec(_rk, "dynamic"), "dyn_brake") is not None)
 
+# ---------------------------------------------------------------- รุ่น 2.68: แนะนำตำแหน่งติดตั้งชุดยก
+print("\n[2.68] แนะนำตำแหน่งติดตั้งชุดยก")
+from rrs_cae.fea import mountfit as _mf
+
+_d68 = copy.deepcopy(_d64)
+_d68["mesh"] = 100
+_d68["lift"].pop("tilt_stop", None)
+_d68["lift"].update({"cyl_y": [-200, 200], "bore": 100, "pressure": 160, "cyl_rod": 50, "cyl_min": 500, "cyl_stroke": 350})
+_r68 = body.analyze(copy.deepcopy(_d68), detail=False, bounds=False)
+_s68, _lt68 = _r68["spec"], _r68["lift_through"]
+_o68 = _mf.clean_opts({"want": 45, "d_max": 320})
+_cx68, _now68 = _mf._context(_s68, _r68, _o68)
+_e68 = _mf.evaluate(_cx68, {k: _now68[k] for k in ("cx", "bx", "bd", "hx")}, _mf.FINE)
+_ht68 = body.hoist_travel(_s68["lift"])
+ok("ตัวประเมินตำแหน่ง: ระยะสลักตอนวางราบ มุมที่กระบอกสุดระยะชัก และแรงกระบอกตอนเริ่มยก ตรงกับการวิเคราะห์หลัก",
+   abs(_e68["flat"] - _ht68["flat"]) < 0.01 and abs(_e68["tilt"] - _ht68["tilt"]) < 0.05
+   and abs(_e68["start"] / _lt68["force"]["start"]["thrust"] - 1) < 1e-3, f"{_e68['flat']:.2f} {_e68['tilt']:.2f} {_e68['start']:.0f}")
+ok("ตำแหน่งปัจจุบันยกไม่ถึงมุมที่ต้องการ: บอกเหตุว่ากระบอกสุดระยะชักก่อน", "reach" in _e68["fail"] and _e68["viol"] > 0, str(_e68["fail"]))
+_m1 = _mf.run(copy.deepcopy(_d68), {"want": 45, "d_max": 320})
+ok("ค่าตั้งต้น: บานพับตายตัว หูยกและจุดหมุนล่างขยับได้", _m1["fix"] == {"lug": False, "base": False, "hinge": True} and "บานพับท้าย" in _m1["fixed_txt"])
+ok("ไม่มีตำแหน่งที่ผ่านทุกเงื่อนไข: ไม่เดาให้ บอกเหตุ และแสดงตำแหน่งที่ใกล้ใช้ได้ที่สุดพร้อมข้อที่ไม่ผ่าน (ไม่มีปุ่มเติม)",
+   _m1["cands"] == [] and _m1.get("none") and _m1["near"] and _m1["near"]["fail_txt"] and "act" not in _m1["near"] and len(_m1["why"]) > 0,
+   str(len(_m1["cands"])))
+ok("ตำแหน่งปัจจุบันของแบบแสดงไว้เทียบ พร้อมข้อที่ไม่ผ่าน", _m1["now"] and _m1["now"]["pos"]["cyl_x"] == 800.0 and _m1["now"]["fail_txt"])
+_m2 = _mf.run(copy.deepcopy(_d68), {"want": 45, "d_max": 320, "fix": {"hinge": False}})
+_c2 = _m2["cands"]
+ok("ปล่อยบานพับให้ขยับได้: ได้ตำแหน่งแนะนำ เรียงจากแรงกระบอกน้อยไปมาก ไม่เกิน 3 ตำแหน่ง",
+   1 <= len(_c2) <= _mf.N_OUT and all(a["peak"] <= b["peak"] + 1e-6 for a, b in zip(_c2, _c2[1:])), str([round(c["peak"]) for c in _c2]))
+ok("ทุกตำแหน่งที่แนะนำ: ผ่านทุกเงื่อนไข — กระบอกใส่ได้ตอนวางราบ ถึงมุมที่ต้องการ แรงไม่เกินแรงที่กระบอกดันได้ อยู่ในขอบเขต",
+   all(not c["fail"] and c["spare"] >= -0.5 and c["tilt"] >= 45 - _mf.TILT_TOL and c["peak"] <= _m2["cyl"]["cap"]
+       and c["pos"]["hinge_x"] - max(c["pos"]["cyl_x"], c["pos"]["base_x"]) >= _mf.GAP - 1e-6
+       and max(c["pos"]["base_d"], c["pos"]["knee_d"], c["pos"]["rod_d"]) <= 320 + 1e-6 for c in _c2))
+ok("ตำแหน่งที่แนะนำปัดเป็นขั้นของโปรแกรม และจุดที่ตายตัวไม่ถูกขยับ",
+   all(abs(c["pos"][k] / _mf.ROUND - round(c["pos"][k] / _mf.ROUND)) < 1e-9 for c in _c2 for k in ("cyl_x", "base_x", "hinge_x"))
+   and all(c["pos"]["base_d"] == 160.0 and c["pos"]["top_d"] == 40.0 for c in _c2))
+ok("แรงกระบอกของตำแหน่งที่แนะนำต่ำกว่าตำแหน่งปัจจุบัน และบอกระยะที่ต้องขยับ",
+   _c2[0]["peak_ratio"] < 1.0 and set(_c2[0]["move"]) == {"lug", "base", "base_d", "hinge"} and _c2[0]["move"]["hinge"] < 0, str(_c2[0].get("peak_ratio")))
+# เติมตำแหน่งที่แนะนำลงแบบ แล้ววิเคราะห์จริง: ต้องได้ตัวเลขเดียวกัน
+_d68b = copy.deepcopy(_d68)
+for _k, _v in _c2[0]["act"].items():
+    _o = _d68b
+    _p = _k.split(".")
+    for _q in _p[:-1]:
+        _o = _o.setdefault(_q, {})
+    _o[_p[-1]] = _v
+_r68b = body.analyze(_d68b, detail=False, bounds=False)
+_hs68 = _r68b["hoist_stroke"]
+ok("เติมตำแหน่งที่แนะนำแล้ววิเคราะห์ใหม่: มุมยกสุด ระยะสลักตอนวางราบ และแรงกระบอก ตรงกับที่ตัวแนะนำบอก",
+   abs(_hs68["tilt"] - _c2[0]["tilt"]) < 0.1 and _hs68["by"] == "stroke" and abs(_hs68["flat"] - _c2[0]["flat"]) < 0.5
+   and abs(_r68b["lift_through"]["force"]["peak"]["thrust"] / _c2[0]["peak"] - 1) < 0.02,
+   f"{_hs68['tilt']:.2f}/{_c2[0]['tilt']:.2f} {_r68b['lift_through']['force']['peak']['thrust']:.0f}/{_c2[0]['peak']:.0f}")
+ok("ปุ่มเติมลงฟอร์ม: มีตำแหน่งหูยก บานพับ จุดหมุนล่าง สลักหัวเข่า สลักปลายก้าน และมุมยกที่ต้องการ",
+   {"lift.cyl_x", "lift.hinge_x", "lift.mech.base_x", "lift.mech.base_d", "lift.mech.knee_x", "lift.mech.rod_d", "lift.tilt_want"} <= set(_c2[0]["act"]))
+_m3 = _mf.run(copy.deepcopy(_d68), {"goal": "tilt", "d_max": 320})
+ok("เน้นมุมยกสูงสุด: ไม่ต้องบอกมุมที่ต้องการ ได้มุมยกสุดมากกว่าตำแหน่งปัจจุบัน และแรงไม่เกินแรงที่กระบอกดันได้",
+   _m3["cands"] and _m3["cands"][0]["tilt"] > _ht68["tilt"] + 1 and _m3["cands"][0]["peak"] <= _m3["cyl"]["cap"] and "lift.tilt_want" not in _m3["cands"][0]["act"],
+   str(_m3["cands"] and round(_m3["cands"][0]["tilt"], 1)))
+_m4 = _mf.run(copy.deepcopy(_d68), {"want": 45, "goal": "stroke", "d_max": 320, "fix": {"hinge": False}})
+ok("เน้นใช้ระยะชักให้คุ้ม: เรียงจากสัดส่วนระยะชักที่ใช้มากไปน้อย",
+   _m4["cands"] and all(a["used"] >= b["used"] - 1e-9 for a, b in zip(_m4["cands"], _m4["cands"][1:])) and 0 < _m4["cands"][0]["used"] <= 1.0 + 1e-6)
+_m5 = _mf.run(copy.deepcopy(_d68), {"want": 45, "d_max": 320, "fix": {"hinge": False, "lug": True, "base": True}})
+ok("ตายตัวหูยกและจุดหมุนล่าง ขยับเฉพาะบานพับ: หูยกและจุดหมุนล่างอยู่ที่เดิมทุกตำแหน่ง",
+   all(c["pos"]["cyl_x"] == 800.0 and c["pos"]["base_x"] == 980.0 for c in _m5["cands"] + ([_m5["near"]] if _m5["near"] else [])) and (_m5["cands"] or _m5["near"]))
+# ชุดยกจากคลังที่ยังไม่ได้กรอกตำแหน่งติดตั้ง
+_d68k = copy.deepcopy(_d68)
+_d68k["lift"]["kit"] = {**body.hoist_kit_of(_s68["lift"]), "name": "ชุดทดสอบ"}
+_d68k["lift"]["mech"] = {}
+try:
+    _mf.run(copy.deepcopy(_d68k), {"want": 40})
+    _er68 = ""
+except ValueError as _e:
+    _er68 = str(_e)
+ok("ชุดยกจากคลังที่ยังไม่มีตำแหน่งติดตั้ง: ไม่รู้ระดับสลัก = บอกเป็นภาษาไทยว่าต้องกรอกอะไร", "ระดับของสลักหูยก" in _er68, _er68[:80])
+_m6 = _mf.run(copy.deepcopy(_d68k), {"want": 40, "top_d": 40, "hinge_d": 150, "base_d_lo": 140, "base_d_hi": 200, "fix": {"hinge": False}})
+ok("ชุดยกจากคลังที่ยังไม่มีตำแหน่งติดตั้ง: กรอกระดับสลักและช่วงระดับจุดหมุนล่างแล้วหาตำแหน่งให้ได้ตั้งแต่ศูนย์ (ไม่มีแถวตำแหน่งปัจจุบัน)",
+   _m6["cands"] and _m6["now"] is None and _m6["kit"] == "ชุดทดสอบ" and all(140 - 1e-6 <= c["pos"]["base_d"] <= 200 + 1e-6 for c in _m6["cands"])
+   and _m6["bounds"]["d_max"] > 0, str(len(_m6["cands"])))
+# กระบอกดันตรง
+_d68c = body.defaults("dump")
+_d68c["mesh"] = 100
+_d68c["lift"].update({"cyl_min": 700, "cyl_max": 1150, "bore": 90, "pressure": 160})
+_m7 = _mf.run(copy.deepcopy(_d68c), {"want": 45, "top_d": 60, "hinge_d": 120, "base_d_lo": 300, "base_d_hi": 600, "d_max": 600})
+ok("กระบอกดันตรง: ได้ตำแหน่งแนะนำ บอกมุมกระบอกและด้านของโคนกระบอก และเติมมุมกระบอกลงฟอร์มได้",
+   _m7["type"] == "cyl" and _m7["cands"] and all(5 <= c["pos"]["cyl_angle"] <= 85 and c["pos"]["base_side"] in ("front", "rear")
+                                                 and "lift.cyl_angle" in c["act"] and "lift.mech.base_x" not in c["act"] for c in _m7["cands"]),
+   str(len(_m7["cands"])))
+ok("กระบอกดันตรง: ระยะสลักตอนวางราบไม่สั้นกว่ากระบอกหดสุด และยืดถึงมุมที่ต้องการ",
+   all(c["flat"] >= 700 - 0.5 and c["tilt"] >= 45 - _mf.TILT_TOL for c in _m7["cands"]))
+for _bad, _txt in (({"goal": "x"}, "สิ่งที่เน้น"), ({"want": 200}, "มุมยกที่ต้องการ"), ({"x_lo": 900, "x_hi": 100}, "ขอบเขตติดตั้ง"), ({"d_max": "abc"}, "ต้องเป็นตัวเลข")):
+    try:
+        _mf.run(copy.deepcopy(_d68), _bad)
+        _er68 = ""
+    except ValueError as _e:
+        _er68 = str(_e)
+    ok(f"ตัวเลือกไม่ถูกต้อง {_bad}: แจ้งเป็นภาษาไทย", _txt in _er68, _er68[:80])
+_d68n = copy.deepcopy(_d68)
+for _k in ("cyl_min", "cyl_stroke", "cyl_max"):
+    _d68n["lift"].pop(_k, None)
+try:
+    _mf.run(_d68n, {"want": 45})
+    _er68 = ""
+except ValueError as _e:
+    _er68 = str(_e)
+ok("ยังไม่ได้กรอกความยาวกระบอก: ไม่เดาค่า บอกว่าต้องกรอกอะไร", "ความยาวกระบอกหดสุดและยืดสุด" in _er68, _er68[:80])
+try:
+    _mf.run(body.defaults("flat"), {"want": 45})
+    _er68 = ""
+except ValueError as _e:
+    _er68 = str(_e)
+ok("งานที่ไม่ใช่กระบะดั้มพ์: บอกว่าใช้ไม่ได้", "กระบะดั้มพ์" in _er68, _er68[:60])
+ok("ผลของตัวแนะนำ: แปลงเป็น JSON ได้ บอกข้อจำกัดว่าไม่ได้ตรวจการชนและเป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน",
+   len(_json.dumps(_m2)) > 100 and "ยังไม่ได้ตรวจการชน" in _m2["limits"] and "ไม่ใช่ผลตัดสิน" in _m2["limits"] and "ค่าของโปรแกรมเอง" in _m2["limits"])
+ok("ตัวแนะนำไม่แก้แบบที่ส่งเข้ามา", _d68["lift"]["cyl_x"] == 800 and _d68["lift"]["mech"]["base_x"] == 980)
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)

@@ -1126,6 +1126,21 @@ try:
     ok("ผนังบาง: เหล็กฉากขาบางมีผลผนังบางโก่งเฉพาะที่ในคำตอบ", any("ฉาก" in q["sec"] for q in (rf64.get("buckle") or {}).get("rows", [])),
        str((rf64.get("buckle") or {}).get("rows"))[:200])
 
+    print("\n[2.68] แนะนำตำแหน่งติดตั้งชุดยก")
+    n68 = len(call("/api/fea/models")["models"])
+    d68 = json.loads(json.dumps(d64))
+    d68["lift"].pop("tilt_stop", None)
+    d68["lift"].update({"cyl_y": [-200, 200], "bore": 100, "pressure": 160, "cyl_rod": 50, "cyl_min": 500, "cyl_stroke": 350})
+    m68 = long_post("/api/fea/mount", {"spec": d68, "opts": {"want": 45, "d_max": 320, "fix": {"hinge": False}}})
+    ok("API แนะนำตำแหน่งติดตั้ง: ได้ตำแหน่งแนะนำพร้อมค่าที่จะเติมลงฟอร์ม และตำแหน่งปัจจุบันไว้เทียบ",
+       len(m68.get("cands", [])) >= 1 and "lift.cyl_x" in m68["cands"][0]["act"] and m68["now"]["pos"]["cyl_x"] == d68["lift"]["cyl_x"]
+       and m68["goal"] == "force", str(len(m68.get("cands", []))))
+    c68, e68 = bad_post("/api/fea/mount", {"spec": d68, "opts": {"goal": "tilt", "want": 300}})
+    ok("API แนะนำตำแหน่งติดตั้ง: ตัวเลือกนอกช่วงแจ้งเป็นภาษาไทย (400)", c68 == 400 and "มุมยกที่ต้องการ" in e68, f"{c68} {e68[:60]}")
+    c68, e68 = bad_post("/api/fea/mount", {"spec": {"kind": "flat"}, "opts": {"want": 40}})
+    ok("API แนะนำตำแหน่งติดตั้ง: งานที่ไม่ใช่ดั้มพ์ = 400 บอกเหตุ", c68 == 400 and "กระบะดั้มพ์" in e68, f"{c68} {e68[:60]}")
+    ok("API แนะนำตำแหน่งติดตั้ง: ไม่บันทึกอะไรลงทะเบียนแบบ", len(call("/api/fea/models")["models"]) == n68)
+
     print("\n[2.67] วิเคราะห์เชิงลึก")
     ad67 = r64.get("adv") or {}
     ok("ผลวิเคราะห์จาก API มีวิเคราะห์เชิงลึกครบ 6 หัวข้อ",
