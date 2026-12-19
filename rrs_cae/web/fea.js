@@ -894,12 +894,31 @@ const FEA = (() => {
       return n;
     }
     // ---- เล่นภาพ: ยกขึ้นจนสุด ค้างครู่หนึ่ง แล้ววางลง วนไป
+    // รุ่น 2.65: ความเร็วตามกระบอก — ปั๊มจ่ายน้ำมันคงที่ กระบอกจึงยืดด้วยอัตราคงที่ มุมยกไม่ได้เปลี่ยนสม่ำเสมอ (เร่งเวลาจากของจริง)
+    const SN = 240, SL = (() => {
+      try {
+        const a = []; for (let i = 0; i <= SN; i++) a.push(pose(DMAX * i / SN).len);
+        for (let i = 1; i <= SN; i++) if (!(a[i] > a[i - 1])) return null;
+        return a;
+      } catch (_) { return null; }
+    })();
+    const lenAt = d => { const x = Math.max(0, Math.min(SN, d / DMAX * SN)), i = Math.min(SN - 1, Math.floor(x)); return SL[i] + (SL[i + 1] - SL[i]) * (x - i); };
+    const degAt = L => {
+      if (L <= SL[0]) return 0;
+      if (L >= SL[SN]) return DMAX;
+      let lo = 0, hi = SN;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (SL[m] <= L) lo = m; else hi = m; }
+      return DMAX * (lo + (L - SL[lo]) / (SL[hi] - SL[lo])) / SN;
+    };
+    vs.speed = SL ? "stroke" : "angle";
+    const T_UP = 5.5, T_DOWN = 4.0;              // วินาทีของภาพ: ยกจนสุด · วางลง (ของจริงช้ากว่านี้หลายเท่า)
     function tick(now) {
       if (!vs.play) return;
       const dt = Math.min(0.05, (now - (vs.t || now)) / 1000); vs.t = now;
       if (vs.hold > 0) vs.hold -= dt;
       else {
-        vs.deg += vs.dir * dt * DMAX / 4.5;
+        if (SL) vs.deg = degAt(lenAt(vs.deg) + vs.dir * dt * (SL[SN] - SL[0]) / (vs.dir > 0 ? T_UP : T_DOWN));
+        else vs.deg += vs.dir * dt * DMAX / 4.5;
         if (vs.deg >= DMAX) { vs.deg = DMAX; vs.dir = -1; vs.hold = 0.9; }
         if (vs.deg <= 0) { vs.deg = 0; vs.dir = 1; vs.hold = 0.6; }
       }
@@ -1194,7 +1213,7 @@ const FEA = (() => {
         ${liftHtml(r, true)}
         ${hsClashHtml(H, r)}
         ${(r.hoist_warn || []).concat((r.hoist_check || []).filter(w => w.k !== "clash")).map(w => `<div class="warnbar"><b>ชุดยก:</b> ${esc(w.t)}</div>`).join("")}
-        <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม<br>
+        <p class="hs-note">ลากบนภาพ = หมุนมุมมอง · Shift+ลาก หรือคลิกขวาลาก = เลื่อนภาพ · ล้อเมาส์ = ซูมเข้าหาจุดที่ชี้ · ดับเบิลคลิก = จัดภาพพอดี · เลื่อนแถบ = ดูทีละมุม · ▶ เล่น = กระบอกยืดด้วยอัตราคงที่แบบปั๊มจ่ายน้ำมันคงที่ (เร่งเวลาจากของจริง)<br>
           ภาพนี้เป็น<b>ภาพแผนผังของการเคลื่อนที่</b>: ตำแหน่งสลัก ความยาวกระบอก และขนาดกระบะ (ยาว กว้าง ความสูงฝา คานขวางใต้พื้นรายตัว กระดูกพื้นตามยาว คานยาว คานขอบ ช่วงเฟรมล่าง ขนาดลูกสูบ) ตรงตามค่าที่กรอก
           ส่วนที่ไม่ได้กรอกวาดตามสัดส่วนทั่วไปของชุดยกกรรไกรและกระบะดั้มพ์ฝาเปิดข้าง ไม่ใช่รูปจริงของงานนี้: รูปและความหนาของแผ่นแขน ปีกพับ ท่อค้ำ แขนล่าง หูยึด ระยะตามขวางของชุดยกและเฟรมล่าง ก้านและฝาของกระบอก เสามุม ลอนฝา บานพับฝา และ "คอกสูง" (คอกตะแกรงเหนือฝา แผงหน้าสูง บังแค็บ — เอาเครื่องหมายออกได้ถ้างานนี้ไม่มี)
           · <b>การตรวจการชน</b>ข้างบนคิดในภาพด้านข้างด้วยรูปชิ้นส่วนทั่วไป (ไม่ใช่รูปที่วาดในภาพนี้ และไม่ใช่รูปจริง) เป็นคำเตือนให้ไปตรวจกับของจริง · แรงในชุดยกระหว่างยกเป็นข้อมูลในหัวข้อ “แรงตลอดช่วงยก” (แถวเกณฑ์และการตรวจกำลังของชิ้นส่วนยังคิดเฉพาะตอนเริ่มยก) — ตรวจระยะหลบของจริงกับแบบ 3 มิติหรือของจริงเสมอ</p>
@@ -3841,6 +3860,21 @@ const FEA = (() => {
                             nu: M.env.nu, bu: M.env.bu, hot: M.env.hot || [], env: true };
     return M._env;
   }
+  /* รุ่น 2.65: เล่นภาพแบบลงน้ำหนักจริง — ค่อย ๆ ลงน้ำหนักจนเต็ม ค้าง แล้วปลดออก (ไม่ใช่ภาพสั่นไปมา)
+   * การคำนวณเป็นเชิงเส้น: รูปทรงที่เสียรูปและค่าสีที่น้ำหนัก k เท่า = k × ค่าที่น้ำหนักเต็ม */
+  const PLAY_T = [2.8, 1.3, 1.7, 0.7];           // วินาที: ลงน้ำหนัก · ค้างที่เต็ม · ปลดออก · พัก
+  function playAt(sec) {
+    const T = PLAY_T[0] + PLAY_T[1] + PLAY_T[2] + PLAY_T[3], ss = x => x * x * (3 - 2 * x);
+    let s = ((sec % T) + T) % T;
+    if (s < PLAY_T[0]) return { k: ss(s / PLAY_T[0]), ph: "load" };
+    s -= PLAY_T[0];
+    if (s < PLAY_T[1]) return { k: 1, ph: "hold" };
+    s -= PLAY_T[1];
+    if (s < PLAY_T[2]) return { k: 1 - ss(s / PLAY_T[2]), ph: "unload" };
+    return { k: 0, ph: "rest" };
+  }
+  const PLAY_PH = { load: "กำลังลงน้ำหนัก", hold: "รับน้ำหนักเต็ม", unload: "กำลังปลดน้ำหนัก", rest: "ยังไม่ลงน้ำหนัก" };
+  const fmtX = x => (x >= 100 ? Math.round(x).toLocaleString("th-TH") : x >= 10 ? x.toFixed(0) : x.toFixed(1));
   function fieldOf(M, C, mode) {
     const nn = M.xyz.length / 3;
     if (mode === "util") return { node: C.nu, beam: C.bu, max: 1, unit: "%", title: "เทียบเกณฑ์ออกแบบ", util: true };
@@ -4173,10 +4207,13 @@ const FEA = (() => {
     const P = prep(M), foc = (!off || off._pick) && v.pick && v.focus ? v.focus : null, whole = !!(off && off._whole), cen = foc && !whole ? foc.c : BB.c;
     let umax = 0;
     for (let i = 0; i < U.length; i++) { const a = Math.abs(U[i]); if (a > umax) umax = a; }
-    const full = umax > 0 ? v.amp * 0.06 * 2 * M._b.r / umax : 0;
+    // ขนาดจริง (×1) = วาดการเสียรูปเท่าของจริง ไม่ขยาย · ปกติขยายให้เห็นทิศทางการเสียรูป (บอกจำนวนเท่าข้างแถบเลื่อน)
+    const full = umax > 0 ? (v.real ? 1 : v.amp * 0.06 * 2 * M._b.r / umax) : 0;
     const playing = v.anim && !isEnv && full > 0 && !CM;
+    const pl = !playing ? { k: 1, ph: "" } : v.animK != null ? { k: Math.max(0, Math.min(1, +v.animK)), ph: +v.animK >= 1 ? "hold" : "load" }
+      : playAt((performance.now() - (v.t0 || 0)) / 1000);
     // โหมดรูปทรง = รูปจริงก่อนรับน้ำหนัก (ไม่ขยายการเสียรูป) เว้นแต่กำลังเล่นภาพเคลื่อนไหว
-    const amp = CM ? 0 : full * (playing ? 0.5 - 0.5 * Math.cos(performance.now() / 1400 * 2 * Math.PI) : mode === "none" ? 0 : 1);
+    const amp = CM ? 0 : full * (playing ? pl.k : mode === "none" ? 0 : 1);
     const cyw = Math.cos(v.yaw), syw = Math.sin(v.yaw), ce = Math.cos(v.el), se = Math.sin(v.el);
     const zoom = v.zf * 0.46 * Math.min(w, h * 1.3) / (foc && !whole ? Math.min(BB.r, Math.max(foc.r * 1.1, BB.r / 2.4)) : BB.r);      // ภาพเตี้ย-กว้าง (จอโน้ตบุ๊ก): ต้องเห็นทั้งคัน ไม่ล้นขอบล่าง
     const ox = w / 2 + v.pan[0], oy = h / 2 + v.pan[1];
@@ -4188,7 +4225,9 @@ const FEA = (() => {
       const a = SP(X[3 * i] + U[3 * i] * amp, X[3 * i + 1] + U[3 * i + 1] * amp, X[3 * i + 2] + U[3 * i + 2] * amp);
       px[i] = a[0]; py[i] = a[1]; pd[i] = a[2];
     }
-    const F = fieldOf(M, C, mode), css = getComputedStyle(document.documentElement);
+    const F0 = fieldOf(M, C, mode), css = getComputedStyle(document.documentElement);
+    // ระหว่างเล่น: ค่าสีตามน้ำหนักที่ลงแล้ว (สเกลสีคงเดิม = ค่าที่น้ำหนักเต็ม)
+    const F = playing && F0 && pl.k < 1 ? { ...F0, node: Array.from(F0.node, x => x * pl.k), beam: Array.from(F0.beam, x => x * pl.k) } : F0;
     const ink = css.getPropertyValue("--ink-3").trim() || "#888";
     const colA = F ? (F.util ? palUA : (x => palA(x / (F.max || 1)))) : null;
     const camAbove = se >= 0, fine = v.mesh && !!F;
@@ -4463,7 +4502,7 @@ const FEA = (() => {
       g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "left"; g.fillText(txt, bx + 8, by + 12.5);
     }
     // หมุดชี้จุดที่ค่าสูงสุด
-    if (F && mk.val > 0 && !playing) {
+    if (F && mk.val > 0 && (!playing || pl.ph === "hold")) {
       const txt = `${F.util ? "เทียบเกณฑ์สูงสุด" : F.disp ? "ยุบมากสุด" : "สูงสุด"}${pick ? "ในชิ้นนี้" : ""} ${fmtVal(F, mk.val)} · ${GL[mk.part] || mk.part}`;
       g.font = "600 12px 'IBM Plex Sans Thai', sans-serif";
       const tw = g.measureText(txt).width + 14, bx = Math.min(Math.max(mk.x + 16, 6), w - tw - 6), by = Math.max(mk.y - 40, 8);
@@ -4555,6 +4594,26 @@ const FEA = (() => {
       }
     }
     if (off) return;
+    // ป้ายระหว่างเล่น: น้ำหนักที่ลงแล้วกี่ % · ค่าสูงสุดขณะนั้น · ภาพขยายกี่เท่า
+    if (playing && !plain) {
+      const pc = Math.round(pl.k * 100), l1 = `${PLAY_PH[pl.ph] || ""} ${pc} %`;
+      const l2 = (F && mk.val > 0 ? `${F.util ? "เทียบเกณฑ์สูงสุด" : F.disp ? "ยุบมากสุด" : "ความเค้นสูงสุด"}ขณะนี้ ${fmtVal(F, mk.val)} · ` : "")
+        + (v.real ? "รูปทรงขนาดจริง ×1" : `ภาพขยายการเสียรูป ×${fmtX(full)}`);
+      g.font = "600 13px 'IBM Plex Sans Thai', sans-serif";
+      const w1 = g.measureText(l1).width;
+      g.font = "12px 'IBM Plex Sans Thai', sans-serif";
+      const bw = Math.max(210, w1 + 24, g.measureText(l2).width + 24), bx = Math.max(6, (w - bw) / 2), by = 8, bh = 58;
+      g.globalAlpha = 0.9; g.fillStyle = "#16202a"; g.beginPath(); g.roundRect ? g.roundRect(bx, by, bw, bh, 6) : g.rect(bx, by, bw, bh); g.fill(); g.globalAlpha = 1;
+      g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "middle";
+      g.font = "600 13px 'IBM Plex Sans Thai', sans-serif"; g.fillText(l1, bx + 12, by + 14);
+      g.fillStyle = "rgba(255,255,255,.25)"; g.fillRect(bx + 12, by + 26, bw - 24, 6);
+      g.fillStyle = pl.ph === "hold" ? "#ffd166" : "#7fd1ae"; g.fillRect(bx + 12, by + 26, (bw - 24) * pl.k, 6);
+      g.fillStyle = "#dfe5ea"; g.font = "12px 'IBM Plex Sans Thai', sans-serif"; g.fillText(l2, bx + 12, by + 45);
+      used.push([bx, by, bw, bh]);
+    }
+    const axl = $("[data-fea-ampx]");
+    if (axl) axl.textContent = CM || !(full > 0) || (mode === "none" && !playing) ? "" : v.real ? "×1" : `×${fmtX(full)}`;
+    draw.play = playing ? { k: pl.k, ph: pl.ph, mag: full, max: F ? mk.val : null } : null;
     proj = { px, py, F, nn, C, X, isEnv, bseg, M };
     const lg = $("#feaLegend");
     if (lg) {
@@ -4954,11 +5013,12 @@ const FEA = (() => {
             ${r.cases.map(x => `<option value="${x.key}" ${!isEnv && x.key === c.key ? "selected" : ""}>${esc(x.title)} — ${STL[x.status]}</option>`).join("")}</select>
           <span class="seg">${[["util", "เทียบเกณฑ์ %"], ["stress", "ความเค้น"], ["disp", "ระยะยุบ"], ["none", "รูปทรง"]].map(([k, l]) => `<button data-fea-mode="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</span>
           <span class="seg">${[["iso", "เฉียง"], ["under", "ใต้ท้อง"], ["side", "ข้าง"], ["top", "บน"], ["back", "ท้าย"]].map(([k, l]) => `<button data-fea-view="${k}">${l}</button>`).join("")}</span>
-          <span class="seg"><button data-fea-anim class="${v.anim ? "on" : ""}" ${isEnv ? "disabled" : ""} title="เล่นภาพการเสียรูป">${v.anim ? "■ หยุด" : "▶ เล่น"}</button></span>
+          <span class="seg"><button data-fea-anim class="${v.anim ? "on" : ""}" ${isEnv ? "disabled" : ""} title="เล่นภาพการลงน้ำหนัก: น้ำหนักค่อย ๆ ลงจนเต็ม ค้างไว้ แล้วปลดออก — รูปทรงและสีเปลี่ยนตามน้ำหนักที่ลงแล้ว">${v.anim ? "■ หยุด" : "▶ เล่น"}</button></span>
           ${r.spec && r.spec.kind === "dump" ? `<span class="seg"><button data-hoist-sim ${r.hoist ? "" : "disabled"} title="${r.hoist ? "ภาพจำลอง 3 มิติของการยกดั้มพ์: กระบะเอียง แขนกาง กระบอกยืด ตามตำแหน่งสลักที่กรอก" : "ต้องเป็นชุดยกแบบกรรไกรที่กรอกตำแหน่งสลักครบ (หัวข้อชุดยกในฟอร์ม) แล้วกดวิเคราะห์ใหม่ จึงจะดูภาพจำลองการยกได้"}">▶ จำลองการยก</button></span>` : ""}
           ${cadHas() ? `<span class="seg" title="ภาพจากไฟล์ ZW3D = รูปทรงจริงทุกชิ้นในแบบ · โมเดลคำนวณ = โครงที่โปรแกรมใช้คำนวณ">${[[1, "แบบจาก ZW3D"], [0, "โมเดลคำนวณ"]].map(([k, l]) => `<button data-fea-cad="${k}" class="${cadOn() === !!k ? "on" : ""}">${l}</button>`).join("")}</span>` : ""}
           <label class="chk"><input type="checkbox" data-fea-xray ${v.xray ? "checked" : ""}> โปร่ง</label>
-          <label class="chk">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp></label>
+          <label class="chk" title="ขยายการเสียรูปให้เห็นทิศทาง — ตัวเลข × คือภาพขยายกี่เท่าของจริง">ขยาย <input type="range" min="0" max="3" step="0.1" value="${v.amp}" data-fea-amp ${v.real ? "disabled" : ""}> <span class="mono" data-fea-ampx></span></label>
+          <label class="chk" title="วาดการเสียรูปเท่าของจริง ไม่ขยาย (เหล็กยุบไม่กี่มิลลิเมตร ภาพจึงแทบไม่ขยับ — นั่นคือของจริง)"><input type="checkbox" data-fea-real ${v.real ? "checked" : ""}> ขนาดจริง</label>
           ${fold ? togBtn + pickBtn + meshChk(false) : ""}
           <span class="seg" style="margin-left:auto"><button data-fea-max class="${v.max ? "on" : ""}" title="${v.max ? "กลับไปดูคำตอบคู่กับภาพ (กด Esc ก็ได้)" : "ขยายภาพให้เต็มจอ ซ่อนส่วนอื่นไว้ชั่วคราว · กด Esc เพื่อย่อกลับ"}">${v.max ? "ย่อกลับ" : "ขยายเต็มจอ"}</button></span>
         </div>
@@ -5283,7 +5343,9 @@ const FEA = (() => {
     const hsb = $("[data-hoist-sim]", pg);
     if (hsb) hsb.onclick = hsOpen;
     const an = $("[data-fea-anim]", pg);
-    if (an) an.onclick = () => { st.view.anim = !st.view.anim; an.classList.toggle("on", st.view.anim); an.textContent = st.view.anim ? "■ หยุด" : "▶ เล่น"; redraw(); };
+    if (an) an.onclick = () => { st.view.anim = !st.view.anim; st.view.t0 = performance.now(); st.view.animK = null; an.classList.toggle("on", st.view.anim); an.textContent = st.view.anim ? "■ หยุด" : "▶ เล่น"; redraw(); };
+    const rl = $("[data-fea-real]", pg);
+    if (rl) rl.onchange = () => { st.view.real = rl.checked; const a2 = $("[data-fea-amp]", pg); if (a2) a2.disabled = rl.checked; redraw(); };
     $$("[data-fea-cad]", pg).forEach(b => b.onclick = () => { st.view.cad = b.dataset.feaCad === "1"; renderDocs(); });
     const xr = $("[data-fea-xray]", pg);
     if (xr) xr.onchange = () => { st.view.xray = xr.checked; redraw(); };

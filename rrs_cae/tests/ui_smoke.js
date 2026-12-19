@@ -200,6 +200,37 @@ const [url, out, channel] = process.argv.slice(2);
     hp46.keys === 'hoist_s_arm,hoist_s_lug,hoist_s_pin,hoist_s_plate,hoist_s_plate_brg' && hp46.info && hp46.todo.includes('pin_d') && !hp46.todo.includes('plate_t')
     && hp46.bar === 1 && !!hp46.parts && hp46.parts.plate_t === 12 && Object.keys(hp46.parts).length === 1 && hp46.clash, hp46);
   await p.screenshot({ path: `${out}/8_dump_hoist.png` });
+  // รุ่น 2.65: ปุ่มเล่นของโมเดลคำนวณ = รอบการลงน้ำหนัก (ค่าสีและรูปทรงตามน้ำหนักที่ลงแล้ว) · บอกภาพขยายกี่เท่า · ขนาดจริง ×1
+  {
+    const pv = await p.evaluate(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), v = FEA.st.view, sel = document.querySelector('[data-fea-case]'), c0 = sel.value, m0 = v.mode;
+      const envOff = sel.selectedIndex !== 0 || document.querySelector('[data-fea-anim]').disabled;
+      sel.value = sel.options[1].value; sel.dispatchEvent(new Event('change', { bubbles: true })); await wait(700);
+      document.querySelector('[data-fea-mode="stress"]').click(); await wait(500);
+      const ampx0 = document.querySelector('[data-fea-ampx]').textContent;
+      document.querySelector('[data-fea-anim]').click(); await wait(300);
+      const at = async k => { v.animK = k; await wait(250); return FEA._draw.play ? { ...FEA._draw.play } : null; };
+      const a = await at(0.25), b = await at(0.5), c = await at(1);
+      v.animK = null; v.t0 = performance.now(); await wait(500);
+      const t1 = FEA._draw.play ? FEA._draw.play.k : -1; await wait(900);
+      const t2 = FEA._draw.play ? FEA._draw.play.k : -1;
+      const rl = document.querySelector('[data-fea-real]'); rl.checked = true; rl.dispatchEvent(new Event('change', { bubbles: true })); v.animK = 1; await wait(300);
+      const real = FEA._draw.play ? FEA._draw.play.mag : -1, ampx1 = document.querySelector('[data-fea-ampx]').textContent, slOff = document.querySelector('[data-fea-amp]').disabled;
+      rl.checked = false; rl.dispatchEvent(new Event('change', { bubbles: true })); v.animK = null;
+      const btn = document.querySelector('[data-fea-anim]'), txtOn = btn.textContent; btn.click(); await wait(300);
+      const off = FEA._draw.play, txtOff = document.querySelector('[data-fea-anim]').textContent;
+      document.querySelector(`[data-fea-mode="${m0}"]`).click(); await wait(300);
+      const s2 = document.querySelector('[data-fea-case]'); s2.value = c0; s2.dispatchEvent(new Event('change', { bubbles: true })); await wait(700);
+      return { envOff, ampx0, a, b, c, t1, t2, real, ampx1, slOff, txtOn, txtOff, off, anim: v.anim };
+    });
+    const near = (x, y) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y));
+    ok('เล่นภาพโมเดลคำนวณ: เป็นรอบการลงน้ำหนัก — ค่าสูงสุดบนภาพที่น้ำหนัก 25 % และ 50 % = สัดส่วนของค่าที่น้ำหนักเต็ม และเดินตามเวลาเอง (ภาพรวมทุกกรณีเล่นไม่ได้)',
+      pv.envOff && !!pv.a && !!pv.b && !!pv.c && pv.c.max > 0 && near(pv.a.max, 0.25 * pv.c.max) && near(pv.b.max, 0.5 * pv.c.max) && pv.c.ph === 'hold'
+      && pv.t1 >= 0 && pv.t2 > pv.t1 && pv.txtOn.includes('หยุด') && pv.txtOff.includes('เล่น') && pv.off === null && pv.anim === false,
+      { ...pv });
+    ok('เล่นภาพโมเดลคำนวณ: บอกว่าภาพขยายการเสียรูปกี่เท่า · เลือกขนาดจริงแล้วเป็น ×1 และแถบขยายถูกปิด',
+      /^×[\d.,]+$/.test(pv.ampx0) && pv.c.mag > 1 && pv.real === 1 && pv.ampx1 === '×1' && pv.slOff, { ampx0: pv.ampx0, mag: pv.c.mag, real: pv.real, ampx1: pv.ampx1 });
+  }
   // รุ่น 2.43: ภาพจำลองการยกดั้มพ์ — เปิดจากแถบเครื่องมือของภาพ 3 มิติ เลื่อนแถบมุมยกแล้วค่าที่อ่านได้เปลี่ยนตาม
   await p.click('[data-hoist-sim]');
   await p.waitForSelector('#hsDlg:not([hidden]) [data-hs-cv]', { timeout: 15000 });
@@ -217,6 +248,14 @@ const [url, out, channel] = process.argv.slice(2);
     const atEnd = now(); rows[2].click(); const num = k => parseFloat(d.querySelector(`[data-hs-o="${k}"]`).textContent.replace(/,/g, ''));
     const r = { rows: rows.length, open: el.open, atEnd, want: +rows[2].dataset.hkDeg, deg: num('deg'), now: now(), left: num('left'), endRow: +rows[rows.length - 1].dataset.hkDeg };
     d._sim.set(+d.querySelector('[data-hs-deg]').max); return r; });
+  // รุ่น 2.65: ปุ่มเล่นของภาพจำลองการยกเดินตามระยะยืดของกระบอก (อัตราคงที่) — ช่วงเวลาเท่ากัน กระบอกยืดเท่ากัน
+  const sp65 = await p.evaluate(async () => { const d = document.querySelector('#hsDlg'), sim = d._sim, vs = sim.state, wait = ms => new Promise(r => setTimeout(r, ms));
+    const num = () => parseFloat(d.querySelector('[data-hs-o="len"]').textContent.replace(/,/g, ''));
+    sim.set(0); const l0 = num(); sim.set(+d.querySelector('[data-hs-deg]').max); const l1 = num(); sim.set(0);
+    sim.play(true); await wait(900); const d1 = vs.deg, on = vs.play; sim.play(false); sim.set(+d.querySelector('[data-hs-deg]').max);
+    return { speed: vs.speed, l0, l1, d1, on, note: d.querySelector('.hs-note').textContent.includes('อัตราคงที่') }; });
+  ok('ภาพจำลองการยก: ปุ่มเล่นเดินตามระยะยืดของกระบอกด้วยอัตราคงที่ และบอกไว้ในหมายเหตุ (เร่งเวลาจากของจริง)',
+    sp65.speed === 'stroke' && sp65.l1 > sp65.l0 && sp65.on && sp65.d1 > 0 && sp65.note, sp65);
   ok('ภาพจำลองการยกดั้มพ์: มีตารางวิเคราะห์ระยะชักในกล่อง แถวของมุมที่ภาพแสดงถูกเน้น คลิกแถวแล้วภาพไปที่มุมนั้น และบอกระยะชักที่เหลือ',
     !!hk49 && hk49.open && hk49.rows >= 4 && hk49.atEnd.length === 1 && Math.abs(hk49.atEnd[0] - hk49.endRow) < 0.01 && Math.abs(hk49.deg - hk49.want) < 0.11
     && hk49.now.length === 1 && hk49.now[0] === hk49.want && hk49.left > 0, hk49);
