@@ -1109,7 +1109,7 @@ details.hk-sim tr.now td { background: var(--accent); color: #fff; }
 .tm-h{font-size:14px;margin:16px 0 2px}
 .tm-note{font-size:11.5px;color:var(--ink-2);margin:2px 0 6px}
 .tm-tbl{margin-bottom:10px;table-layout:fixed;width:100%;min-width:760px}
-.tm-tbl td{overflow-wrap:anywhere}
+.tm-tbl td{overflow-wrap:anywhere;white-space:normal}
 .tm-tbl td small{color:var(--ink-2)}
 .tm-tbl td.tm-act{white-space:nowrap;text-align:right}
 

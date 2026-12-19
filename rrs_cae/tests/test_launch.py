@@ -61,6 +61,18 @@ try:
     ok("คลิกไอคอนซ้ำ: จบเร็วโดยไม่เปิดเซิร์ฟเวอร์ตัวที่สอง", rc == 0 and dt < 15 and up(),
        f"exit {rc} {dt:.1f}s")
 
+    # รุ่น 2.69: มีหน้าเว็บเปิดอยู่ (ส่งสัญญาณมา) เปิดโปรแกรมซ้ำต้องไม่เปิดแท็บใหม่ แต่บอกหน้าที่เปิดอยู่แทน
+    n0 = call("/api/alive?tab=launchtest").get("raise", 0)
+    rc, dt, out = launch()
+    n1 = call("/api/alive?tab=launchtest").get("raise", 0)
+    ok("เปิดซ้ำขณะมีหน้าเปิดอยู่: จบเอง ไม่เปิดแท็บใหม่ และแจ้งหน้าที่เปิดอยู่", rc == 0 and up() and n1 == n0 + 1,
+       f"exit {rc} {dt:.1f}s raise {n0}->{n1}")
+    call("/api/alive?tab=launchtest&bye=1")
+    rc, dt, out = launch()
+    ok("ปิดหน้าไปแล้ว เปิดซ้ำ: เปิดหน้าใหม่ตามเดิม (ไม่นับเป็นการแจ้งหน้าเดิม)", rc == 0 and up()
+       and call("/api/alive?tab=launchtest").get("raise", 0) == n1, f"exit {rc}")
+    call("/api/alive?tab=launchtest&bye=1")
+
     try:
         call("/api/shutdown", "POST", {}, ctype="text/plain")
         ok("สั่งปิดแบบไม่ใช่ JSON (ฟอร์มจากเว็บอื่น) ต้องถูกปฏิเสธ", False)

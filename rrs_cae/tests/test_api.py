@@ -1126,6 +1126,19 @@ try:
     ok("ผนังบาง: เหล็กฉากขาบางมีผลผนังบางโก่งเฉพาะที่ในคำตอบ", any("ฉาก" in q["sec"] for q in (rf64.get("buckle") or {}).get("rows", [])),
        str((rf64.get("buckle") or {}).get("rows"))[:200])
 
+    print("\n[2.69] เปิดโปรแกรมซ้ำไม่เปิดแท็บใหม่ซ้อน: หน้าเว็บส่งสัญญาณว่ายังเปิดอยู่")
+    call("/api/alive?tab=t69a&bye=1")
+    a69 = call("/api/alive?tab=t69a")
+    s69 = call("/api/state")
+    ok("หน้าเว็บส่งสัญญาณแล้ว สถานะโปรแกรมบอกว่ามีหน้าเปิดอยู่", isinstance(s69.get("page_age"), (int, float)) and 0 <= s69["page_age"] < 30,
+       str(s69.get("page_age")))
+    r69 = call("/api/raise", "POST", {})
+    ok("เปิดโปรแกรมซ้ำ: ตัวนับเพิ่มให้หน้าที่เปิดอยู่รู้และบอกผู้ใช้", r69.get("raise") == a69.get("raise", 0) + 1
+       and call("/api/alive?tab=t69a").get("raise") == r69.get("raise"), str(r69))
+    call("/api/alive?tab=t69a&bye=1")
+    ok("ปิดหน้าเว็บแล้ว (ไม่มีแท็บอื่นเปิดอยู่) สถานะกลับเป็นไม่มีหน้าเปิด — เปิดโปรแกรมครั้งหน้าจะเปิดหน้าใหม่",
+       call("/api/state").get("page_age") is None, str(call("/api/state").get("page_age")))
+
     print("\n[2.68] แนะนำตำแหน่งติดตั้งชุดยก")
     n68 = len(call("/api/fea/models")["models"])
     d68 = json.loads(json.dumps(d64))

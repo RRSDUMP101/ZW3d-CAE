@@ -208,7 +208,8 @@ const [url, out, channel] = process.argv.slice(2);
       need: +(document.querySelector('[data-tm-sum]') || { dataset: {} }).dataset.tmSum, needRows: document.querySelectorAll('[data-tm-src="missing"],[data-tm-src="default"],[data-tm-src="assumed"]').length,
       total: ((FEA.st.res || {}).tomeasure || {}).total, resNeed: ((FEA.st.res || {}).tomeasure || {}).need, prints: document.querySelectorAll('[data-tm-print]').length,
       fix: document.querySelectorAll('[data-tm-row] [data-fea-fix]').length, meas: document.querySelectorAll('[data-tm-row] [data-tm-meas]').length,
-      txt: document.querySelector('#docPage').textContent, ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+      txt: document.querySelector('#docPage').textContent, ov: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      spill: [...document.querySelectorAll('.tm-tbl td:not(.tm-act):not(.num)')].filter(td => td.scrollWidth > td.clientWidth + 2 || getComputedStyle(td).whiteSpace === 'nowrap').length }));
     const tmA = await tmS();
     await p.click('[data-tm-who="qc"]'); await p.waitForTimeout(250); const tmQ = await tmS();
     await p.click('[data-tm-who=""]'); await p.check('[data-tm-need]'); await p.waitForTimeout(250); const tmN = await tmS();
@@ -216,6 +217,7 @@ const [url, out, channel] = process.argv.slice(2);
     ok('แท็บค่าที่ต้องวัดจริง: เปิดจากแถบเครื่องมือเป็นแท็บแยก มีรายการครบตามผลวิเคราะห์ แยกกลุ่มผู้วัด มีปุ่มพิมพ์ใบวัดและปุ่มพาไปช่องกรอก/หน้าผลวัด บอกว่าไม่ใช่ผลตัดสิน',
       tmA.tab === 'featm' && tmA.rows === tmA.total && tmA.rows > 10 && tmA.groups.includes('shop') && tmA.groups.includes('qc') && tmA.need === tmA.resNeed
       && tmA.prints >= 3 && tmA.fix > 0 && tmA.meas > 0 && tmA.txt.includes('ไม่ใช่ผลตัดสิน') && tmA.txt.includes('ไม่ใช่ใบตรวจรับ') && tmA.ov <= 0, { ...tmA, txt: undefined });
+    ok('แท็บค่าที่ต้องวัดจริง (2.69): ข้อความยาวตัดบรรทัดอยู่ในช่องของตัวเอง ไม่ล้นไปทับช่องข้าง ๆ', tmA.spill === 0, String(tmA.spill));
     ok('แท็บค่าที่ต้องวัดจริง: กรองตามผู้วัด และเฉพาะที่ยังต้องการค่าจริงได้',
       tmQ.groups === 'qc' && tmQ.rows > 0 && tmQ.rows < tmA.rows && tmN.rows === tmN.needRows && tmN.rows === tmA.needRows && tmN.rows <= tmA.rows, { q: tmQ.rows, n: tmN.rows, a: tmA.rows, an: tmA.needRows });
     await p.click('#docTabs .dtab[data-doc="featm"] [data-close]'); await p.waitForTimeout(200);

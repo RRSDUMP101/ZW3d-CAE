@@ -2700,10 +2700,12 @@ const FEA = (() => {
   }
 
   /* รายงานต้องเป็นของผลที่อยู่บนจอเสมอ: ผลยังไม่ได้บันทึก (หรือแก้ค่าแล้ว) = วิเคราะห์และบันทึกเป็นฉบับใหม่ก่อน แล้วจึงเปิด */
+  // รุ่น 2.69: ใบพิมพ์ชนิดเดียวกันเปิดทับแท็บเดิม (ไม่เปิดแท็บใหม่ทุกครั้งที่กด)
+  const openSheet = (url, name) => { const w = window.open(url, name); if (w) { try { w.focus(); } catch (e) { /* เบราว์เซอร์ไม่ยอม */ } } return w; };
   const isSaved = () => !!(st.res && st.res.saved && st.id && !st.dirty && !formBody());
   async function report() {
     if (!st.spec || st.busy) return;
-    if (isSaved()) { window.open(`/api/fea/report?id=${st.id}`, "_blank"); return; }
+    if (isSaved()) { openSheet(`/api/fea/report?id=${st.id}`, "rrs_report"); return; }
     // เปิดหน้าต่างทันทีที่กดปุ่ม (เปิดทีหลังจะถูกเบราว์เซอร์บล็อก) แล้วค่อยพาไปหน้ารายงานเมื่อบันทึกเสร็จ
     const w = window.open("", "_blank");
     if (w) w.document.write(`<title>รายงานคำนวณ</title><p style="font:15px sans-serif;padding:24px">กำลังวิเคราะห์และบันทึกผลล่าสุด แล้วจะเปิดรายงานให้…</p>`);
@@ -2719,13 +2721,13 @@ const FEA = (() => {
      สถานะ "รับรองแล้ว" มาจากบันทึกการรับรองเท่านั้น โปรแกรมไม่ได้ตัดสินเอง · ชื่อที่พิมพ์ไม่ใช่ลายมือชื่อ */
   async function packOpen() {
     if (!st.spec || st.busy) return;
-    if (isSaved()) { window.open(`/api/fea/pack?id=${st.id}`, "_blank"); return; }
+    if (isSaved()) { openSheet(`/api/fea/pack?id=${st.id}`, "rrs_pack"); return; }
     const m = st.id && (st.models || []).find(x => x.id === st.id);
     if (!m) { toast("ยังไม่มีฉบับที่บันทึก — กด \"บันทึกผล\" ก่อน เอกสารส่งฝ่ายผลิตออกจากฉบับที่บันทึกไว้เท่านั้น", 7000); return; }
     const v = await ask({ title: "ค่าบนจอยังไม่ได้บันทึก",
       text: `เอกสารส่งฝ่ายผลิตออกจากฉบับที่บันทึกไว้เท่านั้น — ฉบับล่าสุดของแบบนี้คือ R${m.rev} ซึ่งอาจไม่ตรงกับค่าบนจอ`,
       buttons: [["", "ยกเลิก"], ["go", `เปิดเอกสารของ R${m.rev}`, "primary"]] });
-    if (v === "go") window.open(`/api/fea/pack?id=${st.id}`, "_blank");
+    if (v === "go") openSheet(`/api/fea/pack?id=${st.id}`, "rrs_pack");
   }
   function formDlg({ title, body, ok, send }) {
     return new Promise(res => {
@@ -5522,13 +5524,13 @@ const FEA = (() => {
   async function tmPrint(who) {
     if (!st.spec || st.busy) return;
     const url = `/api/fea/tomeasure?id=${st.id}${who ? `&who=${who}` : ""}`;
-    if (isSaved()) { window.open(url, "_blank"); return; }
+    if (isSaved()) { openSheet(url, "rrs_tm_" + (who || "all")); return; }
     const m = st.id && (st.models || []).find(x => x.id === st.id);
     if (!m) { toast("ยังไม่มีฉบับที่บันทึก — กด \"บันทึกผล\" ก่อน ใบค่าที่ต้องวัดจริงพิมพ์จากฉบับที่บันทึกไว้เท่านั้น", 7000); return; }
     const v = await ask({ title: "ค่าบนจอยังไม่ได้บันทึก",
       text: `ใบค่าที่ต้องวัดจริงพิมพ์จากฉบับที่บันทึกไว้เท่านั้น — ฉบับล่าสุดของแบบนี้คือ R${m.rev} ซึ่งอาจไม่ตรงกับรายการบนจอ`,
       buttons: [["", "ยกเลิก"], ["go", `เปิดใบของ R${m.rev}`, "primary"]] });
-    if (v === "go") window.open(url, "_blank");
+    if (v === "go") openSheet(url, "rrs_tm_" + (who || "all"));
   }
 
   function wire(pg) {

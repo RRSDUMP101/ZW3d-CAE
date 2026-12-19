@@ -71,7 +71,37 @@ def api_state(_q, _b):
         "zw3d_last": _zw3d_last(),
         "version": __version__,
         "build": BUILD,
+        "page_age": _page_age(),
     }
+
+
+# รุ่น 2.69: หน้าเว็บที่เปิดอยู่ส่งสัญญาณมาเป็นระยะ — เปิดโปรแกรมซ้ำขณะที่ยังมีหน้าเปิดอยู่ จะไม่เปิดแท็บใหม่ซ้อน
+PAGES: dict = {}             # รหัสของแท็บ → เวลาที่ส่งสัญญาณล่าสุด
+PAGE_LIVE = 75.0             # วินาที: แท็บที่เงียบเกินนี้ถือว่าปิดไปแล้ว (แท็บเบื้องหลังถูกเบราว์เซอร์หน่วงตัวจับเวลาได้ถึง 1 นาที)
+RAISE = {"n": 0}             # นับครั้งที่มีการเปิดโปรแกรมซ้ำ ให้หน้าที่เปิดอยู่บอกผู้ใช้ว่าอยู่แท็บไหน
+
+
+def _page_age() -> float | None:
+    """วินาทีตั้งแต่หน้าเว็บส่งสัญญาณล่าสุด — None = ไม่มีหน้าเปิดอยู่"""
+    now = time.time()
+    for k in [k for k, t in PAGES.items() if now - t > 10 * PAGE_LIVE]:
+        PAGES.pop(k, None)
+    return round(now - max(PAGES.values()), 1) if PAGES else None
+
+
+def api_alive(q, _b):
+    tab = (q.get("tab", [""])[0] or "")[:40]
+    if tab:
+        if q.get("bye", [""])[0]:
+            PAGES.pop(tab, None)
+        else:
+            PAGES[tab] = time.time()
+    return {"raise": RAISE["n"]}
+
+
+def api_raise(_q, _b):
+    RAISE["n"] += 1
+    return {"raise": RAISE["n"], "page_age": _page_age()}
 
 
 def api_heats(_q, _b):
@@ -913,6 +943,9 @@ def backup_upload(name: str, stream, n: int) -> dict:
 
 ROUTES = {
     ("GET", "/api/state"): api_state,
+    ("GET", "/api/alive"): api_alive,
+    ("POST", "/api/alive"): api_alive,
+    ("POST", "/api/raise"): api_raise,
     ("GET", "/api/heats"): api_heats,
     ("POST", "/api/heat"): api_heat_save,
     ("DELETE", "/api/heat"): api_heat_delete,
@@ -984,7 +1017,8 @@ ROUTES = {
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
 FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
-              api_fea_advise, api_fea_proposal, api_fea_mount}
+              api_fea_advise, api_fea_proposal, api_fea_mount,
+              api_alive, api_raise}       # สองตัวท้ายไม่แตะฐานข้อมูล: ไม่ต้องรอ LOCK
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore,
              api_fea_approve, api_fea_withdraw,
              api_fea_measure_photo_add, api_fea_measure_photo_caption}
@@ -1217,9 +1251,32 @@ def _peer(url: str) -> dict | None:
     try:
         with _LOCAL.open(url + "api/state", timeout=5) as r:
             j = json.loads(r.read())
-        return {"version": str(j["version"]), "build": str(j.get("build") or "")} if j.get("version") else None
+        return {"version": str(j["version"]), "build": str(j.get("build") or ""), "page_age": j.get("page_age")} if j.get("version") else None
     except Exception:                                # noqa: BLE001
         return None
+
+
+def _page_open(url: str) -> bool:
+    """ตัวที่รันอยู่มีหน้าเว็บเปิดอยู่หรือไม่ (รุ่น 2.69) — มี = สั่งให้หน้านั้นบอกผู้ใช้ว่าอยู่แท็บไหน แทนการเปิดแท็บใหม่ซ้อน"""
+    peer = _peer(url)
+    age = peer.get("page_age") if peer else None
+    if not isinstance(age, (int, float)) or age > PAGE_LIVE:
+        return False
+    try:
+        req = urllib.request.Request(url + "api/raise", data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+        _LOCAL.open(req, timeout=5).read()
+    except Exception:                                # noqa: BLE001
+        return False
+    return True
+
+
+def _open_again(url: str) -> None:
+    """เปิดโปรแกรมซ้ำ: มีหน้าเปิดอยู่แล้ว = ไม่เปิดแท็บใหม่ บอกให้สลับไปแท็บเดิม · ไม่มี = เปิดหน้าเว็บ"""
+    if _page_open(url):
+        _alert("RRS CAE เปิดอยู่แล้วในเบราว์เซอร์ — สลับไปที่แท็บ RRS CAE ที่เปิดไว้ (ชื่อแท็บจะขึ้นเครื่องหมาย ● ชั่วครู่)\n\n"
+               f"ถ้าหาแท็บไม่เจอ พิมพ์ {url} ในช่องที่อยู่ของเบราว์เซอร์")
+        return
+    webbrowser.open(_open_url(url))
 
 
 def _stop_peer(url: str) -> bool:
@@ -1288,6 +1345,9 @@ def _launch(url: str) -> int:
         if state == "stuck":
             return 1
         if not state:
+            if _page_open(url):
+                print(f"RRS CAE เปิดอยู่แล้วที่ {url} — ใช้แท็บที่เปิดไว้")
+                return 0
             target = _open_url(url)
     if not _running():
         cmd = [sys.executable] + ([] if getattr(sys, "frozen", False)
@@ -1347,7 +1407,7 @@ def main():
             if state != "stuck":
                 print(f"RRS CAE เปิดอยู่แล้วที่ {url}")
                 if browser:
-                    webbrowser.open(_open_url(url))
+                    _open_again(url)
             return
     build()
     print(f"RRS CAE {__version__}  —  {url}")
