@@ -51,7 +51,69 @@ const FEA = (() => {
     a[ks[ks.length - 1]] = v;
   }
   // touched = มีค่าที่ผู้ใช้กรอก/นำเข้า/แก้ไว้ ซึ่งยังไม่ได้บันทึกลงทะเบียนแบบ (ใช้ถามก่อนเปิดแบบอื่นทับ)
-  const keep = () => store.set("fea.cur", JSON.stringify({ id: st.id, spec: st.spec, touched: !!st.touched,
+  // รุ่น 2.71: แบบร่างแยกต่อแท็บ — เดิมทุกแท็บเขียนทับที่เก็บเดียวกัน เปิดสองแท็บแล้วโหลดหน้าใหม่ได้งานของอีกแท็บ
+  // แต่ละแท็บมีรหัสของตัวเอง (จำไว้ใน sessionStorage จึงอยู่ข้ามการโหลดหน้าใหม่) และจองชื่อไว้ด้วย Web Locks ตลอดอายุหน้า
+  // แบบร่างเก็บที่ rrs.fea.cur.<รหัสแท็บ> · แท็บใหม่รับช่วงแบบร่างล่าสุดที่ไม่มีแท็บไหนถืออยู่ (งานค้างจากแท็บ/ครั้งก่อน)
+  const DRAFT = "rrs.fea.cur";
+  const DRAFT_DAYS = 30;                                     // แบบร่างที่ไม่มีแท็บถือและเก่ากว่านี้ ลบทิ้ง
+  const tab = { id: null, how: "" };
+  const draftKey = () => (tab.id ? DRAFT + "." + tab.id : DRAFT);
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* โหมดส่วนตัว */ } };
+  const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { /* ไม่มีที่เก็บ */ } };
+  const draftKeys = () => { try { return Object.keys(localStorage).filter(k => k === DRAFT || k.startsWith(DRAFT + ".")); } catch (e) { return []; } };
+  const draftAt = v => { try { const o = JSON.parse(v); return o && o.spec ? (+o.at || 1) : 0; } catch (e) { return 0; } };
+  async function claimTab() {
+    const L = navigator.locks, newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    let sid = null;
+    try { sid = sessionStorage.getItem("rrs.tab"); } catch (e) { /* ไม่มีที่เก็บ */ }
+    const remember = () => { try { sessionStorage.setItem("rrs.tab", tab.id); } catch (e) { /* ไม่มีที่เก็บ */ } };
+    const newest = keys => keys.map(k => [k, lsGet(k)]).map(([k, v]) => [k, v, draftAt(v)]).filter(x => x[2] > 0).sort((a, b) => b[2] - a[2])[0];
+    if (!L || !L.request || !L.query) {                      // เบราว์เซอร์เก่า: รู้ไม่ได้ว่าแท็บไหนยังเปิด — แท็บใหม่เริ่มจากสำเนาของแบบร่างล่าสุด
+      if (sid) { tab.id = sid; tab.how = "same"; return; }
+      const top = newest(draftKeys());
+      tab.id = newId(); remember();
+      if (top) { lsSet(draftKey(), top[1]); tab.how = "copy"; }
+      return;
+    }
+    // จองชื่อแท็บ: ได้ = ไม่มีหน้าอื่นใช้รหัสนี้อยู่ (ถือไว้จนปิดหน้า) · ไม่ได้ = มีแท็บอื่นถืออยู่
+    const hold = id => new Promise(res => {
+      L.request("rrs.tab." + id, { ifAvailable: true }, lock => { res(!!lock); return lock ? new Promise(() => {}) : undefined; }).catch(() => res(false));
+    });
+    let dup = null;
+    if (sid) {
+      let ok = false;
+      for (let i = 0; i < 4 && !ok; i++) {                   // โหลดหน้าใหม่: หน้าก่อนอาจยังคืนชื่อไม่ทัน รอสั้น ๆ ก่อนสรุป
+        ok = await hold(sid);
+        if (!ok) await new Promise(r => setTimeout(r, 250));
+      }
+      if (ok) { tab.id = sid; tab.how = "same"; return; }
+      dup = sid;                                             // แท็บนี้ทำซ้ำมาจากแท็บที่ยังเปิดอยู่
+    }
+    tab.id = newId();
+    await hold(tab.id);
+    remember();
+    if (dup) {
+      const v = lsGet(DRAFT + "." + dup);
+      if (v) lsSet(draftKey(), v);
+      tab.how = "dup";
+      return;
+    }
+    await L.request("rrs.tab.adopt", async () => {           // ทีละแท็บ: ไม่ให้สองแท็บรับช่วงแบบร่างเดียวกัน
+      const held = new Set(((await L.query()).held || []).map(l => l.name));
+      const free = draftKeys().filter(k => k === DRAFT || !held.has("rrs.tab." + k.slice(DRAFT.length + 1)));
+      const top = newest(free);
+      if (top) { lsSet(draftKey(), top[1]); lsDel(top[0]); tab.how = "adopt"; }
+      else tab.how = draftKeys().some(k => k !== draftKey()) ? "fresh" : "";
+      const old = Date.now() - DRAFT_DAYS * 864e5;
+      for (const k of free) {
+        if (top && k === top[0]) continue;
+        const at = draftAt(lsGet(k));
+        if (at < old) lsDel(k);                              // อ่านไม่ได้ (0) หรือเก่าเกิน
+      }
+    });
+  }
+  const keep = () => lsSet(draftKey(), JSON.stringify({ id: st.id, spec: st.spec, touched: !!st.touched, at: Date.now(),
     name: st.id ? ((st.models || []).find(m => m.id === st.id) || {}).name ?? null : null }));
 
   /* ---------------------------- โหลดข้อมูล ---------------------------- */
@@ -72,11 +134,14 @@ const FEA = (() => {
   }
   async function init() {
     let cur = null;
-    try { cur = JSON.parse(store.get("fea.cur", "null")); } catch (e) { /* ค่าเสีย */ }
+    try { await claimTab(); } catch (e) { /* จองชื่อแท็บไม่ได้: ใช้ที่เก็บแบบร่างร่วมเหมือนเดิม */ }
+    try { cur = JSON.parse(lsGet(draftKey()) || "null"); } catch (e) { /* ค่าเสีย */ }
     if (cur && !(cur.spec && typeof cur.spec === "object" && KIND[cur.spec.kind] && cur.spec.floor && typeof cur.spec.floor === "object")) {
       if (cur.spec) log("ค่าแบบที่ค้างไว้ในเบราว์เซอร์อ่านไม่ได้ — เริ่มจากแบบตัวอย่างแทน", "w");
-      cur = null; store.set("fea.cur", "null");
+      cur = null; lsDel(draftKey());
     }
+    if (tab.how === "dup") log("แท็บนี้ทำซ้ำมาจากแท็บที่ยังเปิดอยู่ — เริ่มจากสำเนาของแบบบนจอแท็บนั้น จากนี้แต่ละแท็บเก็บแบบร่างของตัวเอง แก้แยกกัน");
+    else if (tab.how === "fresh") log("มีแท็บอื่นของโปรแกรมเปิดอยู่ — แท็บนี้เริ่มจากแบบตัวอย่าง แต่ละแท็บเก็บแบบร่างของตัวเอง ไม่ทับกัน (แบบที่บันทึกลงทะเบียนเห็นร่วมกันทุกแท็บ)");
     await loadDefaults((cur && cur.spec && cur.spec.kind) || "dump", !(cur && cur.spec));
     if (cur && cur.spec) { st.spec = cur.spec; st.id = cur.id || null; st.dirty = true; st.touched = cur.touched !== false; }
     await loadModels();
@@ -2885,7 +2950,7 @@ const FEA = (() => {
         { label: "รายงานคำนวณ", icon: "sheet", ic: "steel", tip: "รายงานพิมพ์ได้ของผลที่อยู่บนจอ — ถ้ายังไม่ได้บันทึก โปรแกรมบันทึกเป็นฉบับใหม่ให้ก่อนเปิด", run: report },
         { label: "เอกสารส่งผลิต", icon: "sheet", ic: "green", tip: "ชุดเอกสารส่งฝ่ายผลิตของฉบับที่บันทึกไว้: ใบสรุปผลการคำนวณ (บอกว่ารับรองแล้วหรือยัง และเหตุที่ยังใช้ผลิตไม่ได้) + รายการเหล็กโครงหลัก — ไม่ใช่ใบเบิกเหล็ก และไม่ได้ตรวจรอยเชื่อม", run: packOpen },
         { label: "ค่าที่ต้องวัดจริง", icon: "list", ic: "amber", tip: "แท็บรายการค่าที่ต้องไปวัดจากชิ้นงานและคันจริง แยกตามผู้วัด: ฝ่ายผลิต/ช่าง (ขนาดและตำแหน่งที่ยังไม่ได้กรอกหรือยังเป็นค่าตั้งต้น) · ข้อมูลรถ · ฝ่ายตรวจสอบ (วัดเทียบค่าที่โปรแกรมคาด) — พิมพ์เป็นใบวัดแยกฝ่ายได้", run: () => openDoc("featm") },
-        { label: "วิเคราะห์เชิงลึก", icon: "sheet", ic: "amber", tip: "แท็บผลวิเคราะห์เชิงลึก 6 หัวข้อของผลบนจอ: ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต (เบรก เข้าโค้ง กระแทก) · ของบรรทุกเคลื่อนตัวตอนเท — สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน", run: () => openDoc("feaadv") },
+        { label: "วิเคราะห์เชิงลึก", icon: "sheet", ic: "amber", tip: "แท็บผลวิเคราะห์เชิงลึกของผลบนจอ: ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต (เบรก เข้าโค้ง กระแทก) · ของบรรทุกเคลื่อนตัวตอนเท · จำลองการไหลของวัสดุ (ดั้มพ์) — เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน", run: () => openDoc("feaadv") },
         { label: "ทะเบียนแบบ", icon: "list", ic: "steel", tip: "แบบที่วิเคราะห์และบันทึกไว้ทั้งหมด", run: () => { loadModels().then(() => openDoc("feamodels")); } },
         { label: "ส่งออกงาน", icon: "export", ic: "green", tip: "ส่งออกแบบบนจอเป็นไฟล์เดียว (.rrsjob.json) เพื่อส่งให้เครื่องอื่นเปิดต่อ — มีค่าของแบบเท่านั้น ไม่มีผลคำนวณ ภาพแบบ ZW3D และรูปถ่าย", run: jobExport },
         { label: "นำเข้างาน", icon: "import", ic: "steel", tip: "เปิดไฟล์งาน (.rrsjob.json) ที่ส่งออกจากเครื่องอื่น — โปรแกรมตรวจค่าแล้วเปิดในฟอร์ม ยังไม่บันทึกจนกว่าจะกด บันทึกผล", run: jobImportPick },
@@ -3018,7 +3083,10 @@ const FEA = (() => {
     h += sec("คานยาว",
       fld("หน้าตัด", X("rails.sec")) + fld("วัสดุ", M("rails.mat"))
       + fld("ระยะห่างสองเส้น", N("rails.spacing", "mm", 10))
-      + fld("", B("rails.stacked", "คานขวางวางบนคานยาว (ไม่ติ๊ก = ระดับเดียวกัน)"), "full"));
+      + fld("คานยาวเริ่มที่ (ห่างจากหน้าพื้น)", `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="rails.x0" data-t="num" value="${gp(s, "rails.x0") ?? ""}" placeholder="ว่าง = หน้าพื้น"><span>mm</span></div>`)
+      + fld("คานยาวสิ้นสุดที่ (ห่างจากหน้าพื้น)", `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="rails.x1" data-t="num" value="${gp(s, "rails.x1") ?? ""}" placeholder="ว่าง = ท้ายพื้น"><span>mm</span></div>`)
+      + fld("", B("rails.stacked", "คานขวางวางบนคานยาว (ไม่ติ๊ก = ระดับเดียวกัน)"), "full")
+      + `<p class="cmd-note" data-railspan>จุดเริ่ม/สิ้นสุดเว้นว่าง = คานยาวตลอดความยาวพื้น · กรอกเมื่อคานยาวสั้นกว่าพื้น (พื้นยื่นเลยคานยาวด้านหน้าหรือท้าย) — จุดยึด ฐานรอง บานพับ จุดยก และชุดเพลาของหางลากต้องอยู่ในช่วงคานยาว</p>`);
     h += sec("คานกลางใต้พื้น และคานขอบพื้น",
       fld("คานกลางตามยาว (ว่าง = ไม่มี)", X("spine.sec", "hat 76x86x1.5")) + fld("วัสดุคานกลาง", M("spine.mat"))
       + fld("คานขอบข้าง (ว่าง = ไม่มี)", X("edge.sec", "channel 75x40x3"))
@@ -3275,13 +3343,14 @@ const FEA = (() => {
       const AP = (k, unit, ph) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-p="adv.${k}" data-t="num" value="${gp(s, "adv." + k) ?? ""}" placeholder="${esc(ph)}">${unit ? `<span>${unit}</span>` : ""}</div>`;
       const dump = s.kind === "dump";
       h += sec("วิเคราะห์เชิงลึก: ความล้า · รอยเชื่อม · แรงพลวัต · ของเคลื่อนตัว (ไม่บังคับ)",
-        `<p class="cmd-note" data-adv-form>ผลอยู่ในแท็บ <b>“วิเคราะห์เชิงลึก”</b> (ปุ่มบนแถบเครื่องมือ) — 6 หัวข้อ: ความล้า รอยเชื่อม การโก่งเดาะ เฟรมล่าง/จุดยึด แรงพลวัต และของบรรทุกเคลื่อนตัว
+        `<p class="cmd-note" data-adv-form>ผลอยู่ในแท็บ <b>“วิเคราะห์เชิงลึก”</b> (ปุ่มบนแถบเครื่องมือ) — ความล้า รอยเชื่อม การโก่งเดาะ เฟรมล่าง/จุดยึด แรงพลวัต และของบรรทุกเคลื่อนตัว
           · ช่องที่เว้นว่างใช้ค่าอ้างอิงหรือตัวอย่างของโปรแกรมและบอกไว้ในผล · ทั้งหมดเป็น<b>ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</b></p>`
         + fld("ความล้า: เที่ยวบรรทุก–ขนถ่ายต่อวัน", AP("trips_day", "เที่ยว", "ตัวอย่าง 10"))
         + fld("ความล้า: วันทำงานต่อปี", AP("days_year", "วัน", "ตัวอย่าง 300"))
         + fld("ความล้า: อายุใช้งานที่ต้องการ", AP("years", "ปี", "ตัวอย่าง 10"))
         + fld("ความล้า: ชั้นรายละเอียดของรอยต่อ (ช่วงความเค้นที่ 2 ล้านรอบ)", AP("fat", "MPa", "อ้างอิง 71"))
         + fld("รอยเชื่อม: ความเค้นเฉือนที่ยอมให้ (วิศวกรกำหนด)", AP("weld_allow", "MPa", "ไม่มีค่าตั้งต้น"))
+        + fld("รอยเชื่อม: ชั้นรายละเอียดความล้าของคอรอยเชื่อม (ช่วงความเค้นที่ 2 ล้านรอบ)", AP("fat_weld", "MPa", "อ้างอิง 36"))
         + (dump ? fld("รอยเชื่อม: ขารอยเชื่อมหูยก", AP("lug_leg", "mm", ""))
           + fld("รอยเชื่อม: ขารอยเชื่อมหูบานพับ", AP("hinge_leg", "mm", ""))
           + fld("รอยเชื่อม: ขารอยเชื่อมหูจุดหมุนบนเฟรมล่าง", AP("base_leg", "mm", "")) : "")
@@ -3294,8 +3363,9 @@ const FEA = (() => {
         + fld("แรงพลวัต: ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น", AP("load_cg_h", "mm", dump ? "ครึ่งความสูงฝาข้าง" : "ตัวอย่าง 500"))
         + (dump ? fld("ของเคลื่อนตัว: มุมยกที่วัสดุเริ่มไหล", AP("flow_start", "°", "ตัวอย่าง 30"))
           + fld("ของเคลื่อนตัว: มุมยกที่วัสดุไหลหมด", AP("flow_end", "°", "ตัวอย่าง 45"))
-          + fld("ของเคลื่อนตัว: ของติดค้างไม่ไหลออก", AP("stick_pct", "%", "0")) : "")
-        + `<p class="cmd-note">ชั้นรายละเอียดความล้า 71 MPa = ค่าอ้างอิงยืมจาก EN 1993-1-9 · ความเร่ง 0.8 g / 0.5 g = ค่าอ้างอิงยืมจากแนวปฏิบัติการผูกรัดสินค้า EN 12195-1
+          + fld("ของเคลื่อนตัว: ของติดค้างไม่ไหลออก", AP("stick_pct", "%", "0"))
+          + fld("จำลองการไหล: เวลายกกระบะจากวางราบถึงมุมยกสุด", AP("lift_s", "วินาที", "ตัวอย่าง 20")) : "")
+        + `<p class="cmd-note">ชั้นรายละเอียดความล้า 71 MPa (ชิ้นส่วน) และ 36 MPa (คอรอยเชื่อม) = ค่าอ้างอิงยืมจาก EN 1993-1-9 · ความเร่ง 0.8 g / 0.5 g = ค่าอ้างอิงยืมจากแนวปฏิบัติการผูกรัดสินค้า EN 12195-1
           (ไม่ได้รับรองตามมาตรฐาน) · โปรแกรมไม่มีค่าที่ยอมให้ของรอยเชื่อมและสลักเกลียวเป็นค่าตั้งต้น · สูตรมืออย่างง่าย ให้วิศวกรเป็นผู้ตัดสิน</p>`,
         !!(s.adv && Object.keys(s.adv).length));
     }
@@ -3333,6 +3403,7 @@ const FEA = (() => {
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
           else if (root === "box") setp(s, p, null);                // ว่าง = ค่าตั้งต้น
+          else if (p === "rails.x0" || p === "rails.x1") setp(s, p, null);   // รุ่น 2.71: ว่าง = คานยาวตลอดความยาวพื้น
           else if (p === "rules.ball_min" || p === "rules.ball_max") setp(s, p, null);   // ว่าง = มาตรฐาน 10 / 15 % (2.14)
           else if (gp(st.spec, p) != null && p !== "cross.first") errs.push([el, "ช่องนี้ว่าง — ใส่ตัวเลข"]);
           return;
@@ -5388,10 +5459,10 @@ const FEA = (() => {
   function docAdvanced() {
     const r = st.res, ad = r && r.adv, f = st.deep || (st.deep = { k: "" });
     const head = `<div class="pg-head"><div><h2>วิเคราะห์เชิงลึก</h2>
-      <p>ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต · ของบรรทุกเคลื่อนตัว — ต่อยอดจากผลวิเคราะห์บนจอ สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</p></div>`;
+      <p>ความล้า · รอยเชื่อม · การโก่งเดาะ · เฟรมล่างและจุดยึดกับแชสซี · แรงพลวัต · ของบรรทุกเคลื่อนตัว · จำลองการไหลของวัสดุ (ดั้มพ์) — ต่อยอดจากผลวิเคราะห์บนจอ สูตรมืออย่างง่าย เป็นข้อมูลและคำเตือน ไม่รวมในผลตัดสิน</p></div>`;
     if (!ad) return `${head}</div><div class="empty" data-adv-empty>${st.spec ? "ยังไม่มีผลวิเคราะห์ของแบบบนจอ — กด \"วิเคราะห์\" ก่อน (ผลที่บันทึกไว้ก่อนรุ่น 2.67 ต้องวิเคราะห์ใหม่)" : "ยังไม่ได้เปิดแบบ — เปิดแบบจากทะเบียนแบบ หรือสร้างแบบใหม่ แล้วกด \"วิเคราะห์\""}</div>`;
     const stale = st.dirty || formBody();
-    const tabs = [["", "ทั้ง 6 หัวข้อ"], ...ad.sections.map(s => [s.k, s.title.replace(/\s*\(.*\)$/, "") + (s.warn.length ? ` ⚠${s.warn.length}` : "")])];
+    const tabs = [["", `ทั้ง ${ad.sections.length} หัวข้อ`], ...ad.sections.map(s => [s.k, s.title.replace(/\s*\(.*\)$/, "") + (s.warn.length ? ` ⚠${s.warn.length}` : "")])];
     let h = `${head}<div class="fea-btns"><button class="btn ghost" data-adv-form-go data-fea-fix="adv.trips_day">${icon("body")}กรอกค่าของหัวข้อนี้</button></div></div>
       ${stale ? `<div class="warnbar" data-adv-stale>ค่าบนจอถูกแก้หลังวิเคราะห์ครั้งล่าสุด — ผลนี้ยังเป็นของครั้งก่อน กด "วิเคราะห์" เพื่อปรับ</div>` : ""}
       ${r.example ? `<div class="warnbar">ค่าในแบบยังเป็นค่าตัวอย่างของโปรแกรม — ผลนี้ยังใช้กับของจริงไม่ได้</div>` : ""}

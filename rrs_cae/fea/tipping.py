@@ -170,6 +170,47 @@ def _walls(kind: str, d: dict) -> list:
     return []                                              # เหล็กแบน ท่อกลม: ไม่ได้ตรวจด้วยวิธีนี้
 
 
+def warping(sec) -> float:
+    """ค่าคงที่การบิดงอ Cw (มม.⁶) ของหน้าตัดเปิดที่ดัดรอบแกนสมมาตร: ราง (ไม่คิดขอบพับ) และไอ
+
+    หน้าตัดอื่น หน้าตัดประกอบหลายชิ้น และหน้าตัดที่วางนอน คืน 0 = ไม่คิดการต้านการบิดงอ (เผื่อไว้)"""
+    d = sec.dims or {}
+    if d.get("pieces") or abs(sec.h - float(d.get("h", -1.0))) > 1e-6:
+        return 0.0
+    if sec.kind == "ibeam":
+        return sec.Iz * (d["h"] - d["tf"]) ** 2 / 4.0
+    if sec.kind == "channel":
+        h, b, t = d["h"] - d["t"], d["b"] - d["t"] / 2.0, d["t"]
+        return t * b ** 3 * h ** 2 / 12.0 * (3 * b * t + 2 * h * t) / (6 * b * t + h * t)
+    return 0.0
+
+
+def ltb_mcr(sec, L: float, E: float = 206000.0, nu: float = 0.3) -> dict:
+    """โมเมนต์วิกฤตยืดหยุ่นของการโก่งด้านข้างพร้อมบิด (นิวตัน·มม.) ของคานดัดรอบแกนแข็ง ช่วงที่ไม่มีการยึดด้านข้าง L
+
+    Mcr = (π/L)·√(E·Iz·G·J)·√(1 + π²·E·Cw / (G·J·L²)) — โมเมนต์สม่ำเสมอตลอดช่วง ปลายกันบิดสองข้าง (เผื่อไว้)"""
+    G = E / (2.0 * (1.0 + nu))
+    cw = warping(sec)
+    mcr = math.pi / L * math.sqrt(E * sec.Iz * G * sec.J) * math.sqrt(1.0 + math.pi ** 2 * E * cw / (G * sec.J * L * L))
+    return {"mcr": mcr, "cw": cw}
+
+
+def plate_cr(a: float, b: float, t: float, E: float = 206000.0, nu: float = 0.3) -> dict:
+    """ความเค้นที่แผ่นสี่เหลี่ยม a × b หนา t เริ่มโก่ง (ขอบรองรับแบบบานพับสี่ด้าน สูตรแผ่นบางยืดหยุ่น)
+
+    s1 = แรงอัดตามแนว a · s2 = แรงอัดตามแนว b · tau = เฉือน
+    แรงอัดแกนเดียว: k = ค่าต่ำสุดของ (m·กว้าง/ยาว + ยาว/(m·กว้าง))² เมื่อ m = จำนวนลอนตามแนวแรง"""
+    base = math.pi ** 2 * E / (12.0 * (1.0 - nu * nu))
+
+    def k_uni(length, width):
+        phi = length / width
+        return min((m_ / phi + phi / m_) ** 2 for m_ in range(1, 12))
+
+    lo, hi = min(a, b), max(a, b)
+    return {"s1": k_uni(a, b) * base * (t / b) ** 2, "s2": k_uni(b, a) * base * (t / a) ** 2,
+            "tau": (5.34 + 4.0 * (lo / hi) ** 2) * base * (t / lo) ** 2}
+
+
 def wall_buckle(sec, E: float = 206000.0, nu: float = 0.3) -> dict | None:
     """ผนังที่เริ่มโก่งเฉพาะที่เร็วที่สุดของหน้าตัด (Section หรือข้อความหน้าตัด รวมหน้าตัดประกอบ) — None ถ้าไม่มีผนังที่ตรวจได้
 

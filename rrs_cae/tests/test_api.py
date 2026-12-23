@@ -1156,14 +1156,30 @@ try:
 
     print("\n[2.67] วิเคราะห์เชิงลึก")
     ad67 = r64.get("adv") or {}
-    ok("ผลวิเคราะห์จาก API มีวิเคราะห์เชิงลึกครบ 6 หัวข้อ",
-       [q["k"] for q in ad67.get("sections", [])] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"], str(len(ad67.get("sections", []))))
+    ok("ผลวิเคราะห์จาก API มีวิเคราะห์เชิงลึกครบทุกหัวข้อ (ดั้มพ์มีหัวข้อ 7 จำลองการไหล ตั้งแต่รุ่น 2.71)",
+       [q["k"] for q in ad67.get("sections", [])][:6] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"]
+       and [q["k"] for q in ad67.get("sections", [])][6:] in ([], ["flow"]), str(len(ad67.get("sections", []))))
     r67 = long_post("/api/fea/run", {"spec": {**d64, "adv": {"trips_day": 30, "brake_g": 0.7, "fat": ""}}, "detail": False})
     ok("ช่องวิเคราะห์เชิงลึก: ค่าที่กรอกถูกเก็บในแบบและใช้คำนวณ ช่องว่างถูกตัดทิ้ง",
        r67["spec"].get("adv") == {"trips_day": 30.0, "brake_g": 0.7} and r67["adv"]["inputs"] == {"trips_day": 30.0, "brake_g": 0.7}, str(r67["spec"].get("adv")))
     ok("ช่องวิเคราะห์เชิงลึก: ผลตัดสินไม่เปลี่ยน", r67["status"] == r64["status"], r67["status"])
     c67, e67 = bad_post("/api/fea/run", {"spec": {**d64, "adv": {"corner_g": 9}}, "detail": False})
     ok("ช่องวิเคราะห์เชิงลึก: ค่านอกช่วงแจ้งเป็นภาษาไทย (400)", c67 == 400 and "ความเร่งด้านข้าง" in e67, f"{c67} {e67[:100]}")
+    print("\n[2.71] เบรก/เข้าโค้งในโมเดล · จำลองการไหล · ช่วงคานยาว")
+    ck71 = {c["key"]: c for c in r64["cases"]}
+    ok("API: ผลวิเคราะห์มีกรณีเบรกและเข้าโค้งในโมเดล เป็นข้อมูล ไม่รวมในผลตัดสิน",
+       all(ck71.get(k, {}).get("status") == "info" and ck71[k].get("advisory") for k in ("brake", "corner")), str(sorted(ck71)))
+    r71 = long_post("/api/fea/run", {"spec": {**d64, "adv": {"lift_s": 15, "fat_weld": 50, "flow_start": 35, "flow_end": 50}}, "detail": False})
+    fl71 = next((q for q in r71["adv"]["sections"] if q["k"] == "flow"), None) or {}
+    ok("API: ช่องเวลายกและชั้นรายละเอียดความล้าของรอยเชื่อมถูกเก็บในแบบ หัวข้อจำลองการไหลใช้ค่าที่กรอก",
+       r71["spec"]["adv"].get("lift_s") == 15.0 and r71["spec"]["adv"].get("fat_weld") == 50.0 and (fl71.get("sim") or {}).get("lift_s") == 15
+       and (fl71.get("sim") or {}).get("fric") == 35 and fl71.get("table"), str(r71["spec"].get("adv")))
+    ok("API: ช่องของรุ่น 2.71 ไม่เปลี่ยนผลตัดสิน", r71["status"] == r64["status"], r71["status"])
+    c71, e71 = bad_post("/api/fea/run", {"spec": {**d64, "adv": {"lift_s": 900}}, "detail": False})
+    ok("API: เวลายกนอกช่วงแจ้งเป็นภาษาไทย (400)", c71 == 400 and "เวลายก" in e71, f"{c71} {e71[:100]}")
+    rf71 = long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 150, "rails": {"x0": "", "x1": None}}, "detail": False})
+    ok("API พื้นเรียบ: เว้นช่วงคานยาวว่าง = คานยาวตลอดความยาวพื้น วิเคราะห์ได้",
+       rf71.get("status") in ("pass", "marginal", "fail") and "x1" not in rf71["spec"]["rails"] and "x0" not in rf71["spec"]["rails"], str(rf71["spec"]["rails"]))
     print("\n[2.66] ค่าที่ต้องวัดจริง")
     tm66 = r64.get("tomeasure") or {}
     ok("ผลวิเคราะห์มีรายการค่าที่ต้องวัดจริง แยกสามกลุ่ม", [g["k"] for g in tm66.get("groups", [])] == ["shop", "veh", "qc"] and tm66.get("total", 0) > 20, str(tm66.get("count")))

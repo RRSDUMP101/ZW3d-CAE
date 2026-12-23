@@ -2321,6 +2321,9 @@ def normalize(spec: dict) -> dict:
     # ช่วงคานยาวตรวจหลังรายการตำแหน่ง (ย่อพื้นแล้ว ต้องบอกรายการตำแหน่งที่เกินพื้นก่อน)
     rx0 = _num(s, "rails.x0", "จุดเริ่มคานยาว")
     rx1 = _num(s, "rails.x1", "จุดสิ้นสุดคานยาว")
+    for k_, v_ in (("x0", rx0), ("x1", rx1)):               # รุ่น 2.71: เว้นว่าง (ไม่กรอก หรือข้อความเปล่า) = คานยาวตลอดความยาวพื้น
+        if v_ is None and isinstance(s.get("rails"), dict):
+            s["rails"].pop(k_, None)
     rx0 = 0.0 if rx0 is None else rx0
     rx1 = L if rx1 is None else rx1
     ry = rail_y(s)
@@ -3749,6 +3752,7 @@ def build(spec: dict):
             m.fix(side, "x", name)
 
     mount_k = None
+    grip = None                                              # รุ่น 2.71: จุดที่รับแรงแนวนอนตอนเบรก/เข้าโค้ง
     if kind in ("dump", "flat"):
         if mounts:
             word = "ฐานรอง" if kind == "dump" else "จุดยึด"
@@ -3772,6 +3776,7 @@ def build(spec: dict):
                     m.fix(n, "z", "rest")
         pin_plane("rest", nodes)
         sup_info["rest"] = {"labels": labels, "discrete": bool(mounts)}
+        grip = {"mode": "mounts", "nodes": list(nodes)}
     if lift:
         ih = I(lift["hinge_x"])
         ic = I(lift["cyl_x"])
@@ -3780,6 +3785,8 @@ def build(spec: dict):
         m.fix(hinge[0], "x y z", "lift")
         m.fix(hinge[1], "x z", "lift")
         labels[hinge[0]] = labels[hinge[1]] = "บานพับท้าย"
+        if kind == "dump" and hinge[0] != hinge[1]:
+            grip = {"mode": "hinge", "nodes": list(hinge)}
         cyl_y = [float(v) for v in lift.get("cyl_y", [0])]
         cs = sx.parse(lift["cyl_sec"]) if lift.get("cyl_sec") else None
         if cs:
@@ -3851,6 +3858,7 @@ def build(spec: dict):
                 labels[RN[j][I(ax)]] = "ชุดเพลา"
         m.fix(RN[jr[0]][I(hang_x[-1])], "y", "tow")
         sup_info["tow"] = {"labels": labels, "discrete": True}
+        grip = {"mode": "tow", "nodes": [RN[j][I(x)] for j in jr for x in hang_x], "coupling": coupling}
 
     # จุดต่อแข็งเกร็งที่ลงแผ่นพื้นจุดเดียว (คานขวางนั่งบนคานยาว คานยาวคู่ในนั่งบนคานขวางล่าง ปลายคันลาก)
     # ความเค้นแผ่นรอบจุดนี้โตไม่หยุดเมื่อ Mesh ละเอียดขึ้น — ไม่นำมาตัดสิน (รัศมีคงที่ LINK_R) แต่รายงานแยกเป็นข้อมูล
@@ -3896,12 +3904,91 @@ def build(spec: dict):
             "floor_structural": floor_structural, "weld": weld, "shadow": len(shadow),
             "mount_k": mount_k, "chassis": chassis, "pallets_default": bool(pals) and not s.get("pallets"),
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
-            "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats, "box": box_info}
+            "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats, "box": box_info, "grip": grip}
     _cases(m, meta)
     return m, meta
 
 
 # ------------------------------------------------------------------ กรณีโหลด
+def ecc_weights(c: np.ndarray, w: np.ndarray, lo: float, hi: float, d: float) -> np.ndarray:
+    """ตัวคูณแรงกดของแต่ละแถบ เมื่อแรงลัพธ์เลื่อนจากกึ่งกลางช่วง [lo, hi] ไป d มม. (แรงกดดึงพื้นไม่ได้)
+
+    |d| ≤ ยาว/6: กระจายเป็นเส้นตรง · มากกว่านั้น: สามเหลี่ยมจากขอบด้านที่เลื่อนไป ยาว 3 × (ยาว/2 − |d|)
+    c = กึ่งกลางของแต่ละแถบ · w = ความกว้างของแถบ — ปรับให้ผลรวมถ่วงความกว้างเท่ากับความยาวช่วงพอดี"""
+    Lc = hi - lo
+    d = max(-0.45 * Lc, min(0.45 * Lc, float(d)))
+    if abs(d) <= Lc / 6:
+        f = 1.0 + 12.0 * d * (c - (lo + hi) / 2) / Lc ** 2
+    else:
+        Lt = 3.0 * (Lc / 2 - abs(d))
+        dist = (hi - c) if d > 0 else (c - lo)
+        f = np.maximum(0.0, 1.0 - dist / Lt)
+    tot = float((f * w).sum())
+    return f * (float(w.sum()) / tot) if tot > 0 else np.ones_like(c)
+
+
+def _dyn_cases(m: Model, meta: dict, case) -> None:
+    """รุ่น 2.71: เบรกและเข้าโค้งแบบกึ่งสถิต ในโมเดลไฟไนต์เอลิเมนต์ — เป็นข้อมูล ไม่ใช้ตัดสินแบบ
+
+    น้ำหนักตัวเอง 1 g + ความเร่งแนวนอนคูณมวลทุกชิ้น · ของบรรทุกแผ่เต็มพื้น: แรงแนวนอนส่งลงพื้น (ผูกรัด/เสียดทาน)
+    และแรงกดเลื่อนไปทางที่ของเอนตามความสูงจุดศูนย์ถ่วงของของบรรทุก
+    แรงต้านแนวนอน: ใส่เป็นแรงที่จุดรับแรงโดยตรง กระจายแบบแผ่นแข็ง (เหมือนกลุ่มสลักเกลียว) —
+    ดั้มพ์ = บานพับท้ายสองข้าง · พื้นเรียบ = จุดยึด/แนวนั่งทุกจุด · หางลาก: เบรก = หัวลาก เข้าโค้ง = หัวลากกับขาแขวนแหนบ"""
+    gp, s = meta.get("grip"), meta["spec"]
+    test = meta.get("test")
+    if not gp or not gp.get("nodes") or (test and test.get("only")):
+        return
+    a = s.get("adv") or {}
+    bg, cg_ = float(a.get("brake_g", advanced.BRAKE_G)), float(a.get("corner_g", advanced.CORNER_G))
+    hp = advanced.load_h(s)[0]
+    kind, L, W, pay = s["kind"], float(s["L"]), float(s["W"]), float(s["payload_kg"])
+    xs, ys, fid = meta["xs"], meta["ys"], meta["floor_ids"]
+    xc, yc, dxs, dys = (xs[:-1] + xs[1:]) / 2, (ys[:-1] + ys[1:]) / 2, np.diff(xs), np.diff(ys)
+    sup = "tow" if kind == "trailer" else "rest"
+    kg_s, cg_s = m.mass_cg()
+    tot = kg_s + pay
+    cx = (kg_s * float(cg_s[0]) + pay * L / 2) / tot if tot else L / 2
+    cy = (kg_s * float(cg_s[1])) / tot if tot else 0.0
+    P = np.array([m.xyz[n][:2] for n in gp["nodes"]], float)
+    p0 = pay * G / 1000 / (L * W) if pay > 0 else 0.0
+    how = {"hinge": "แรงแนวนอนรับที่บานพับท้ายสองข้าง (ถือว่าไม่มีตัวประคองข้างด้านหน้า และแรงเสียดทานที่ฐานรองไม่ช่วย — ขอบบนของบานพับ)",
+           "mounts": "แรงแนวนอนกระจายลงจุดยึดทุกจุดแบบแผ่นแข็ง",
+           "tow": ""}[gp["mode"]]
+    for key, ax, ay, g_, title in (("brake", -bg, 0.0, bg, f"เบรก {bg:g} g บรรทุกเต็มพิกัด (กึ่งสถิต)"),
+                                   ("corner", 0.0, cg_, cg_, f"เข้าโค้ง {cg_:g} g บรรทุกเต็มพิกัด (กึ่งสถิต)")):
+        if gp["mode"] == "tow":
+            hw = ("หางไม่มีเบรกของตัวเอง: แรงเบรกทั้งหมดส่งผ่านหัวลาก (ขอบบนของคันลาก)" if key == "brake"
+                  else "แรงด้านข้างรับที่หัวลากกับขาแขวนแหนบ แบ่งตามระยะ")
+        else:
+            hw = how
+        lc = case(key, sup, title, 1.0,
+                  f"น้ำหนัก 1 g + ความเร่งแนวนอน {g_:g} g คูณมวลทุกชิ้น · ของบรรทุกแผ่เต็มพื้น จุดศูนย์ถ่วงสูง {hp:,.0f} มม. เหนือพื้น · {hw} · ไม่ใช้ตัดสินแบบ")
+        lc.gravity = (ax * G, ay * G, -G)
+        if pay > 0:
+            fx = ecc_weights(xc, dxs, 0.0, L, ax * hp)
+            fy = ecc_weights(yc, dys, -W / 2, W / 2, ay * hp)
+            for i in range(len(xc)):
+                for j in range(len(yc)):
+                    lc.shell_traction.append((int(fid[i, j]), (ax * p0, ay * p0, -p0 * float(fx[i] * fy[j]))))
+        lc.info.update(payload_kg=pay, advisory=True, dyn={"g": g_, "dir": key, "mode": gp["mode"], "h": hp})
+        Fx, Fy = -ax * G * tot / 1000, -ay * G * tot / 1000          # แรงต้านรวมที่ต้องใส่ (นิวตัน) = ตรงข้ามแรงเฉื่อย
+        if gp["mode"] == "tow":
+            if key == "brake":
+                continue                                             # หัวลากตรึงแนวยาวอยู่แล้ว
+            xcp = float(m.xyz[gp["coupling"]][0])
+            xh = float(P[:, 0].mean())
+            R = Fy * (cx - xcp) / (xh - xcp) if abs(xh - xcp) > 1 else Fy
+            for n in gp["nodes"]:
+                lc.force(n, fy=R / len(P))
+            continue
+        c0 = P.mean(axis=0)
+        Mz = -(cx - c0[0]) * Fy + (cy - c0[1]) * Fx                  # โมเมนต์ที่กลุ่มจุดรับแรงต้องต้าน (รอบแกนดิ่ง)
+        Ip = float(((P - c0) ** 2).sum())
+        for n, q in zip(gp["nodes"], P):
+            rx, ry = q - c0
+            lc.force(n, fx=Fx / len(P) + (Mz * ry / Ip if Ip > 0 else 0.0), fy=Fy / len(P) - (Mz * rx / Ip if Ip > 0 else 0.0))
+
+
 def _cases(m: Model, meta: dict):
     s = meta["spec"]
     kind, L, W = s["kind"], s["L"], s["W"]
@@ -4051,6 +4138,11 @@ def _cases(m: Model, meta: dict):
                   "ให้เห็นผลของการวางของผิดตำแหน่ง ไม่ใช้ตัดสินแบบ")
         uniform(lc, pay, 1.0, x0=L / 2)
         lc.info["advisory"] = True
+    try:
+        _dyn_cases(m, meta, case)
+    except Exception as ex:                                  # กรณีเสริม (เป็นข้อมูล) สร้างไม่ได้ ไม่ให้กระทบผลวิเคราะห์หลัก — บอกไว้ในหัวข้อแรงพลวัต
+        m.cases[:] = [lc for lc in m.cases if lc.name not in ("brake", "corner")]
+        meta["dyn_error"] = str(ex)
     # น้ำหนักโครงอย่างเดียว ต่อการรองรับแต่ละแบบ (ไม่แสดง): โรงงานตั้งศูนย์ไดอัลเกจตอนตัวรถเปล่า เกจจึงอ่านได้ = กรณี − ค่านี้
     for sup in dict.fromkeys(lc.support for lc in m.cases if not lc.info.get("hidden")):
         lc = case(f"dead_{sup}", sup, "น้ำหนักโครงอย่างเดียว (ค่าที่เกจตั้งศูนย์ตอนเปล่าอ่านได้)", 1.0)
@@ -4944,6 +5036,15 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     if bk:
         out["buckle"] = bk
         out["rules"] += _wall_buckle_rows(bk)
+    if meta.get("dyn_error"):
+        out["dyn_error"] = meta["dyn_error"]
+    for k_, fn_ in (("ltb", _ltb), ("panel", _panel_buckle)):   # รุ่น 2.71: โก่งด้านข้างของคาน · โก่งของแผ่นทั้งแผง (ข้อมูล)
+        try:
+            v_ = fn_(m, meta, res)
+        except Exception as ex:                  # ข้อมูลเสริม: คำนวณไม่ได้ไม่ให้กระทบผลหลัก — บอกไว้ในหัวข้อวิเคราะห์เชิงลึก
+            v_ = {"error": str(ex)}
+        if v_:
+            out[k_] = v_
     if s["kind"] == "dump":
         ht = hoist_travel(s.get("lift") or {}) or {}
         if ht.get("warn"):                       # คำเตือนของช่วงยก (2.41) — แสดงเป็นแถบเตือนและรายการค้างในการ์ดสถานะงาน
@@ -5014,6 +5115,170 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     out["seconds"] = round(time.time() - t0, 2)
     out["timing"] = {"build": round(t1 - t0, 2), "solve": round(t2 - t1, 2), "post": round(time.time() - t2, 2)}
     return out
+
+
+def _judged(m: Model, res: dict) -> list:
+    return [lc for lc in m.cases if not lc.info.get("hidden") and not lc.info.get("advisory") and lc.name in res]
+
+
+def _ltb(m: Model, meta: dict, res: dict) -> dict | None:
+    """รุ่น 2.71: การโก่งด้านข้างพร้อมบิดของคาน — โมเมนต์วิกฤตยืดหยุ่นของช่วงที่ไม่มีการยึดด้านข้าง เทียบโมเมนต์ดัดสูงสุดในช่วงนั้น
+
+    จุดยึดด้านข้าง = จุดที่มีคานอื่นหรือตัวต่อมาต่อ จุดรองรับของกรณีโหลดนั้น และจุดที่คานเชื่อมกับแผ่น (แผ่นพื้นที่เชื่อมติดโครง ฝา)
+    คานที่ต่อกันเป็นแนวเดียว (กลุ่มและหน้าตัดเดียวกัน) ระหว่างจุดยึดสองจุดนับเป็นช่วงเดียว
+    คิดเฉพาะหน้าตัดที่ดัดรอบแกนแข็ง (Iy > Iz) · โมเมนต์สม่ำเสมอตลอดช่วง (เผื่อไว้) · เป็นข้อมูล ไม่รวมในผลตัดสิน"""
+    lcs = _judged(m, res)
+    nb = len(m.beams)
+    if not lcs or not nb:
+        return None
+    X = m.coords
+    plate = set()                                            # จุดบนแผ่นที่ช่วยยึดด้านข้าง
+    for sh in m.shells:
+        if sh.group != "floor" or meta.get("floor_structural", True):
+            plate.update(int(n) for n in sh.nodes)
+    at: dict[int, list] = {}
+    for k, b in enumerate(m.beams):
+        at.setdefault(int(b.n1), []).append(k)
+        at.setdefault(int(b.n2), []).append(k)
+    vec = X[[b.n2 for b in m.beams]] - X[[b.n1 for b in m.beams]]
+    ln = np.linalg.norm(vec, axis=1)
+    use = np.array([(not b.rigid) and b.group not in ("chassis", "link") and b.sec.Iy > 1.0001 * b.sec.Iz and ln[k] > 1e-6
+                    for k, b in enumerate(m.beams)])
+    tied = sum(1 for k in np.flatnonzero(use) if int(m.beams[k].n1) in plate and int(m.beams[k].n2) in plate)
+    by_sup: dict[str, list] = {}
+    for lc in lcs:
+        by_sup.setdefault(lc.support, []).append(lc)
+    best, n_seg = {}, 0
+    for sup, cases in by_sup.items():
+        hold = set(plate) | {int(n) for n in m.supports.get(sup, {})}
+        for node, _dof, _k, sp_sup, other in m.springs:
+            if sp_sup is None or sp_sup == sup:
+                hold.add(int(node))
+                if other is not None:
+                    hold.add(int(other))
+        par = list(range(nb))
+
+        def find(i):
+            while par[i] != i:
+                par[i] = par[par[i]]
+                i = par[i]
+            return i
+
+        for n, ks in at.items():
+            if n in hold or len(ks) != 2:
+                continue
+            a_, b_ = ks
+            ba, bb = m.beams[a_], m.beams[b_]
+            if use[a_] and use[b_] and ba.group == bb.group and ba.sec.name == bb.sec.name \
+                    and abs(float(vec[a_] @ vec[b_])) > 0.9995 * ln[a_] * ln[b_]:
+                par[find(a_)] = find(b_)
+        bf = np.array([res[lc.name]["beam_force"] for lc in cases])     # (กรณี, คาน, 12)
+        my = np.maximum(np.abs(bf[:, :, 4]), np.abs(bf[:, :, 10]))      # โมเมนต์ดัดรอบแกนแข็ง
+        seg: dict[int, list] = {}
+        for k in np.flatnonzero(use):
+            if not (int(m.beams[k].n1) in plate and int(m.beams[k].n2) in plate):   # เชื่อมกับแผ่นทั้งสองปลาย = ยึดตลอดแนว
+                seg.setdefault(find(int(k)), []).append(int(k))
+        n_seg = max(n_seg, len(seg))
+        for ks in seg.values():
+            b0 = m.beams[ks[0]]
+            L = float(ln[ks].sum())
+            mm = my[:, ks]
+            ic, ik = np.unravel_index(int(mm.argmax()), mm.shape)
+            M = float(mm[ic, ik])
+            if M < 1e3:
+                continue
+            cr = tipping.ltb_mcr(b0.sec, L, b0.mat["E"], b0.mat["nu"])
+            n_ = cr["mcr"] / M
+            g = (b0.group, b0.sec.name)
+            if g not in best or n_ < best[g]["n"]:
+                c = (X[m.beams[ks[ik]].n1] + X[m.beams[ks[ik]].n2]) / 2
+                best[g] = {"group": g[0], "label": GROUP_LABEL.get(g[0], g[0]), "sec": g[1], "L": L, "mcr": cr["mcr"], "m": M, "n": float(n_),
+                           "cw": cr["cw"] > 0, "case": cases[ic].title, "x": float(c[0]), "y": float(c[1])}
+    return {"rows": sorted(best.values(), key=lambda q: q["n"]), "tied": int(tied), "segments": int(n_seg)}
+
+
+def _panel_buckle(m: Model, meta: dict, res: dict) -> dict | None:
+    """รุ่น 2.71: การโก่งของแผ่นทั้งแผง — ความเค้นในระนาบของแผ่น (เฉลี่ยตามแถบ) เทียบค่าที่แผ่นระหว่างคาน/เสาเริ่มโก่ง
+
+    แผ่นพื้น: ช่องระหว่างคานขวางกับแนวรองรับตามยาว · ฝาข้าง: ช่องระหว่างเสา (ไม่มีเสา = ทั้งความยาว) · หน้าโปร: ทั้งแผง
+    แรงอัดแต่ละทิศ = ค่าเฉลี่ยของแถบที่อัดมากที่สุด (ถือเป็นแรงอัดสม่ำเสมอ — เผื่อไว้) · เฉือน = ค่าเฉลี่ยทั้งช่อง
+    รวมผล u = R1 + R2 + Rs² · ขอบรองรับแบบบานพับสี่ด้าน ไม่คิดแรงกดตั้งฉากแผ่นและกำลังหลังโก่ง · เป็นข้อมูล ไม่รวมในผลตัดสิน"""
+    lcs = _judged(m, res)
+    if not lcs or not m.shells:
+        return None
+    s, X = meta["spec"], m.coords
+    conn = np.array([sh.nodes for sh in m.shells])
+    cen = X[conn].mean(axis=1)
+    area = m._shell_areas(X)
+    grp = np.array([sh.group for sh in m.shells])
+    E = np.array([sh.mat["E"] for sh in m.shells])
+    nu = np.array([sh.mat["nu"] for sh in m.shells])
+    L, W = float(s["L"]), float(s["W"])
+    panels = []                                              # (กลุ่ม, เอลิเมนต์, แกน 1, แกน 2, ยาวตามแกน 1, ยาวตามแกน 2, ตำแหน่ง)
+    if meta.get("floor_structural", True):
+        xs, ys, fid = meta["xs"], meta["ys"], meta["floor_ids"]
+        cells = meta.get("cells")
+        if cells is None:
+            cm_i, yl = meta["cm_i"], meta["ylines"]
+            cells = [(a, b, j0, j1) for a, b in zip(cm_i, cm_i[1:]) for j0, j1 in zip(yl, yl[1:])]
+        for a, b, j0, j1 in cells:
+            if b > a and j1 > j0:
+                panels.append(("floor", np.asarray(fid[a:b, j0:j1]).ravel().astype(int), 0, 1, float(xs[b] - xs[a]), float(ys[j1] - ys[j0]),
+                               f"x={xs[a]:,.0f}–{xs[b]:,.0f} y={ys[j0]:,.0f}–{ys[j1]:,.0f}"))
+    sd = s.get("sides") if isinstance(s.get("sides"), dict) else None
+    ids = np.flatnonzero(grp == "side")
+    if len(ids) and sd:
+        n_p = max(1, round(L / float(sd["post_pitch"]))) if sd.get("post") and float(sd.get("post_pitch") or 0) > 0 else 1
+        cuts = [L * k / n_p for k in range(n_p + 1)]
+        for sgn, nm in ((-1, "ฝาข้างซ้าย"), (1, "ฝาข้างขวา")):
+            for x0, x1 in zip(cuts, cuts[1:]):
+                q = ids[(np.sign(cen[ids, 1]) == sgn) & (cen[ids, 0] > x0) & (cen[ids, 0] < x1)]
+                if len(q):
+                    panels.append(("side", q, 0, 2, x1 - x0, float(sd["h"]), f"{nm} x={x0:,.0f}–{x1:,.0f}"))
+    ids = np.flatnonzero(grp == "front")
+    fr = s.get("front") if isinstance(s.get("front"), dict) else None
+    if len(ids) and fr:
+        panels.append(("front", ids, 1, 2, W, float(fr["h"]), "หน้าโปร"))
+    if not panels:
+        return None
+    best: dict[str, dict] = {}
+    over: dict[str, int] = {}
+    crs = [tipping.plate_cr(a_, b_, float(m.shells[int(q[0])].t), float(E[q[0]]), float(nu[q[0]])) for _g, q, _1, _2, a_, b_, _w in panels]
+    worst_u = np.zeros(len(panels))
+    for lc in lcs:
+        r = res[lc.name]
+        em = r["shell_eps"].mean(axis=1)                     # ความเครียดในระนาบ (กลางความหนา) แกนเฉพาะที่ [εx, εy, γxy]
+        c_ = E / (1.0 - nu * nu)
+        sl = np.zeros((len(m.shells), 2, 2))
+        sl[:, 0, 0] = c_ * (em[:, 0] + nu * em[:, 1])
+        sl[:, 1, 1] = c_ * (em[:, 1] + nu * em[:, 0])
+        sl[:, 0, 1] = sl[:, 1, 0] = E / (2.0 * (1.0 + nu)) * em[:, 2]
+        R2 = r["shell_axes"][:, :2, :]
+        sg = np.einsum("eia,eij,ejb->eab", R2, sl, R2)       # ความเค้นในระนาบ แกนรวม
+        for ip, (g, q, a1, a2, a_, b_, where) in enumerate(panels):
+            w = area[q]
+
+            def strip(val, coord):
+                _u, inv = np.unique(np.round(coord, 2), return_inverse=True)
+                return np.bincount(inv, weights=val * w) / np.bincount(inv, weights=w)
+
+            s1 = float(strip(sg[q, a1, a1], cen[q, a2]).min())           # แถบตามแนว 1 ที่อัดมากที่สุด
+            s2 = float(strip(sg[q, a2, a2], cen[q, a1]).min())
+            tau = abs(float((sg[q, a1, a2] * w).sum() / w.sum()))
+            cr = crs[ip]
+            u = max(0.0, -s1) / cr["s1"] + max(0.0, -s2) / cr["s2"] + (tau / cr["tau"]) ** 2
+            worst_u[ip] = max(worst_u[ip], u)
+            if g not in best or u > best[g]["u"]:
+                best[g] = {"group": g, "label": GROUP_LABEL.get(g, g), "a": a_, "b": b_, "t": float(m.shells[int(q[0])].t), "s1": s1, "s2": s2, "tau": tau,
+                           "cr1": cr["s1"], "cr2": cr["s2"], "crt": cr["tau"], "u": float(u), "case": lc.title, "where": where,
+                           "dir": ("ตามยาว", "ตามขวาง") if g == "floor" else ("ตามยาวแผง", "แนวตั้ง")}
+    for ip, (g, *_r) in enumerate(panels):
+        if worst_u[ip] > 1.0:
+            over[g] = over.get(g, 0) + 1
+    for g, q in best.items():
+        q["over"] = over.get(g, 0)
+        q["count"] = sum(1 for p_ in panels if p_[0] == g)
+    return {"rows": sorted(best.values(), key=lambda q: -q["u"])}
 
 
 def _wall_buckle(m: Model, res: dict, bgroup, bfy) -> dict | None:

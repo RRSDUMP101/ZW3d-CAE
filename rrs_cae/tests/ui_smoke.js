@@ -265,12 +265,13 @@ const [url, out, channel] = process.argv.slice(2);
       resRows: ((FEA.st.res || {}).adv || { sections: [] }).sections.reduce((n, s) => n + s.rows.length, 0), err: ((FEA.st.res || {}).adv || { sections: [] }).sections.filter(s => s.error).length,
       sum: +(document.querySelector('[data-adv-sum]') || { dataset: {} }).dataset.advSum, warn: document.querySelectorAll('[data-adv-w]').length,
       fix: document.querySelectorAll('[data-adv-need] [data-fea-fix]').length, txt: document.querySelector('#docPage').textContent,
+      flowTbl: !!document.querySelector('[data-adv-table="flow"]'), kind: FEA.st.spec.kind,
       ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
     const adA = await adS();
     await p.click('[data-adv-k="dynamic"]'); await p.waitForTimeout(250); const adD = await adS();
     await p.click('[data-adv-k=""]'); await p.waitForTimeout(150);
-    ok('แท็บวิเคราะห์เชิงลึก: เปิดจากแถบเครื่องมือ มีครบ 6 หัวข้อตามผลวิเคราะห์ ไม่มีหัวข้อที่คำนวณล้ม มีปุ่มพาไปช่องกรอก และบอกว่าไม่รวมในผลตัดสิน',
-      adA.tab === 'feaadv' && adA.secs === 'fatigue,weld,buckling,subframe,dynamic,payload' && adA.rows === adA.resRows && adA.rows >= 8 && adA.err === 0
+    ok('แท็บวิเคราะห์เชิงลึก: เปิดจากแถบเครื่องมือ มีครบทุกหัวข้อตามผลวิเคราะห์ ไม่มีหัวข้อที่คำนวณล้ม มีปุ่มพาไปช่องกรอก และบอกว่าไม่รวมในผลตัดสิน',
+      adA.tab === 'feaadv' && /^fatigue,weld,buckling,subframe,dynamic,payload(,flow)?$/.test(adA.secs) && adA.secs.endsWith(',flow') === (adA.kind === 'dump') && adA.flowTbl === (adA.kind === 'dump') && adA.rows === adA.resRows && adA.rows >= 8 && adA.err === 0
       && adA.sum === adA.warn && adA.fix > 0 && adA.txt.includes('ไม่รวมในผลตัดสิน') && adA.txt.includes('ไม่ได้รับรองตามมาตรฐาน') && adA.ov <= 0, { ...adA, txt: undefined });
     ok('แท็บวิเคราะห์เชิงลึก: เลือกดูทีละหัวข้อได้', adD.secs === 'dynamic' && adD.rows > 0 && adD.rows < adA.rows && adD.txt.includes('เบรก'), { ...adD, txt: undefined });
     await p.click('#docTabs .dtab[data-doc="feaadv"] [data-close]'); await p.waitForTimeout(200);
@@ -679,6 +680,29 @@ const [url, out, channel] = process.argv.slice(2);
     const e5 = await p.evaluate(() => ({ form: !!document.querySelector('#cmdBody [data-p="mesh"]'), mesh: FEA.st.spec.mesh, dlg: !!document.querySelector('dialog[open]') }));
     ok('ปิดฟอร์ม (2.70): ยังไม่ได้พิมพ์ = Esc ปิดเลย · พิมพ์ค่าแล้ว = Esc และ ✕ ถามก่อน · กลับไปที่ฟอร์มได้ · ทิ้งค่าแล้วแบบไม่เปลี่ยน',
       !e1.form && !e1.ask && e2.form && !!e2.ask && e3.form && !e3.ask && !!e4.ask && !e5.form && !e5.dlg && e5.mesh === mesh0, { e1, e2, e3, e4, e5 });
+  }
+  // รุ่น 2.71: ช่องช่วงคานยาวและช่องใหม่ของวิเคราะห์เชิงลึกในฟอร์ม · แบบร่างแยกต่อแท็บของเบราว์เซอร์
+  {
+    await p.click('.rbtn:has-text("ขนาดและโครง")'); await p.waitForSelector('#cmdBody [data-p="mesh"]', { timeout: 15000 }); await p.waitForTimeout(400);
+    const f71 = await p.evaluate(() => { const q = k => document.querySelector(`#cmdBody [data-p="${k}"]`);
+      return { x0: !!q('rails.x0'), x1: !!q('rails.x1'), note: !!document.querySelector('#cmdBody [data-railspan]'), kind: FEA.st.spec.kind, lift: !!q('adv.lift_s'), fw: !!q('adv.fat_weld') }; });
+    await p.keyboard.press('Escape'); await p.waitForTimeout(500);
+    if (await p.locator('dialog.ask[open]').count()) { await p.click('dialog.ask[open] button[data-v="drop"]'); await p.waitForTimeout(300); }
+    ok('ฟอร์ม (2.71): มีช่องจุดเริ่ม/สิ้นสุดคานยาว และช่องชั้นรายละเอียดความล้าของรอยเชื่อม · ดั้มพ์มีช่องเวลายกกระบะ',
+      f71.x0 && f71.x1 && f71.note && f71.fw && f71.lift === (f71.kind === 'dump'), f71);
+    const tabS = q => q.evaluate(() => ({ id: sessionStorage.getItem('rrs.tab'), keys: Object.keys(localStorage).filter(k => k.startsWith('rrs.fea.cur')).sort(),
+      locks: !!(navigator.locks && navigator.locks.request && navigator.locks.query), L: FEA.st.spec.L, kind: FEA.st.spec.kind }));
+    const t1 = await tabS(p);
+    const p2 = await ctx.newPage();
+    p2.on('pageerror', e => errs.push('PAGE2 ' + e.message));
+    await p2.goto(url); await p2.waitForFunction(() => typeof FEA !== 'undefined' && FEA.st && FEA.st.spec && FEA.st.models, null, { timeout: 60000 }); await p2.waitForTimeout(800);
+    const t2 = await tabS(p2);
+    await p2.close(); await p.waitForTimeout(300);
+    const t3 = await tabS(p);
+    ok('แบบร่างแยกต่อแท็บ (2.71): แต่ละแท็บมีรหัสและที่เก็บแบบร่างของตัวเอง · แท็บใหม่ไม่ทับและไม่รับช่วงแบบร่างของแท็บที่ยังเปิดอยู่',
+      !!t1.id && !!t2.id && t1.id !== t2.id && t1.keys.includes('rrs.fea.cur.' + t1.id) && !t1.keys.includes('rrs.fea.cur')
+      && (!t1.locks || (t2.keys.includes('rrs.fea.cur.' + t1.id) && t2.keys.includes('rrs.fea.cur.' + t2.id))) && t3.id === t1.id && t3.L === t1.L && t3.kind === t1.kind,
+      { t1, t2, t3 });
   }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);

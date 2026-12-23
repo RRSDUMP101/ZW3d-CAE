@@ -613,7 +613,9 @@ ok("แท่งตันหนักกว่าเหล็กกล่อง�
 a6 = body.analyze({**s7, "mesh": 100}, detail=False)
 b6 = body.analyze({**s7, "mesh": 100, "inner": None, "lower": None}, detail=False)
 grp6 = {g["label"] for g in a6["mass"]["groups"]}
-cr = lambda r: max(k["util"] for c in r["cases"] for k in c["checks"] if k["part"] == "cross" and k["kind"] == "stress")
+# กรณีเบรก/เข้าโค้ง (รุ่น 2.71) เป็นข้อมูล ไม่อยู่ในผลตัดสิน — ข้อนี้เทียบเฉพาะกรณีโหลดเดิม
+cr = lambda r: max(k["util"] for c in r["cases"] if c["key"] not in ("brake", "corner")
+                   for k in c["checks"] if k["part"] == "cross" and k["kind"] == "stress")
 ok("คานคู่ในและคานขวางล่างอยู่ในโมเดลและช่วยรับแรง", {"คานยาวคู่ในใต้พื้น", "คานขวางล่าง (ระดับคานยาว)"} <= grp6 and cr(a6) < 0.8 * cr(b6),
    f"คานขวาง {cr(b6) * 100:.0f} % → {cr(a6) * 100:.0f} %")
 try:
@@ -898,10 +900,13 @@ ok("ไฟล์ .inp: คานที่ศูนย์อยู่ต่ำก
 _ur = solver.solve(_cm)["ax"]["u"][_ns[-1]]
 ok("RRS: ดึงคานที่ศูนย์อยู่ต่ำกว่าจุดต่อ ปลายคานโก่งลง (uz < 0) และเยื้องข้าง +y โก่งไป +y", _ur[2] < 0 and _ur[1] > 0,
    f"uz {_ur[2]:.3f} uy {_ur[1]:.3f}")
+# ccx 2.21 ที่รันหลายเธรดให้ความเค้นผิดเป็นครั้งคราวกับไฟล์ .inp เดียวกัน (วัดบนเครื่องทดสอบลินุกซ์: แผ่น 64 เอลิเมนต์ข้างล่าง
+# ผิด 5 จาก 150 รอบที่ 4 เธรด · ถูกทั้ง 150 รอบที่เธรดเดียว) — โมเดลเล็กสองตัวนี้จึงรันเธรดเดียวเหมือนจุดอื่นในไฟล์
+_ccx1 = dict(__import__("os").environ, OMP_NUM_THREADS="1")
 if ccx:
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "j.inp").write_text(_cinp, encoding="ascii")
-        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=_ccx1)
         _dc = calculix.read_dat(Path(tmp, "j.dat").read_text())
     _uc = _dc["u"][_ns[-1]]
     near("CalculiX แรงตามแนวที่ปลาย (เยื้อง z −51.5): ระยะโก่ง uz ทิศและขนาดเท่า RRS", _uc[2], float(_ur[2]), 1.0)
@@ -925,7 +930,7 @@ if ccx:
     _pinp = calculix.to_inp(_pm, "q", "plate", shell_print=("floor",), shell_ids=_ids)
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "j.inp").write_text(_pinp, encoding="ascii")
-        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=_ccx1)
         _S = calculix.read_stress(Path(tmp, "j.dat").read_text())
     _X = _pm.coords
     _cen = {e: _X[list(_pm.shells[k].nodes)].mean(axis=0) for e, k in _ids.items()}
@@ -5002,8 +5007,9 @@ ok("ช่องวิเคราะห์เชิงลึก: ช่อง�
 _a0 = _r64["adv"]
 _sec = lambda r_, k_: next(q for q in r_["adv"]["sections"] if q["k"] == k_)
 _rw = lambda sc_, k_: next((q for q in sc_["rows"] if q.get("key") == k_), None)
-ok("ผลวิเคราะห์มีหัวข้อเชิงลึกครบ 6 หัวข้อ ตามลำดับ ไม่มีหัวข้อที่คำนวณล้ม และแปลงเป็น JSON ได้",
-   [q["k"] for q in _a0["sections"]] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"]
+ok("ผลวิเคราะห์มีหัวข้อเชิงลึกครบ ตามลำดับ (ดั้มพ์มีหัวข้อ 7 จำลองการไหล ตั้งแต่รุ่น 2.71) ไม่มีหัวข้อที่คำนวณล้ม และแปลงเป็น JSON ได้",
+   [q["k"] for q in _a0["sections"]][:6] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload"]
+   and [q["k"] for q in _a0["sections"]][6:] in ([], ["flow"])
    and not any(q.get("error") for q in _a0["sections"]) and len(_json.dumps(_a0)) > 500)
 _ft = _sec(_r64, "fatigue")
 ok("ความล้า: ยังไม่ได้กรอกรอบการใช้งาน = ใช้ตัวอย่างของโปรแกรม บอกว่าเป็นตัวอย่าง และบอกว่าต้องกรอกอะไร",
@@ -5039,8 +5045,9 @@ _nmax = max(abs(q["fx"]) for q in _lt67["force"]["tab"])
 _col = _av.column(_sx67.A, min(_sx67.Iy, _sx67.Iz), 800.0, body.MATERIALS["SS400"][0], body.MATERIALS["SS400"][3])
 ok("การโก่งเดาะ: คานยาวเฟรมล่างใช้ช่วงที่ยาวที่สุดระหว่างจุดหมุน จุดยึด และบานพับ เทียบแรงอัดสูงสุดตลอดช่วงยก",
    _bs is not None and abs(_bs["value"] - _col["pcr"] / (_nmax * 9.81 / 2)) < 1e-6 * _bs["value"], str(_bs and round(_bs["value"], 2)))
-ok("การโก่งเดาะ: รวมก้านกระบอกและผนังบางไว้ในหัวข้อเดียว และบอกสิ่งที่ยังไม่ได้ตรวจ",
-   "lateral-torsional" in _b67["limits"] and len(_b67["rows"]) >= 1)
+ok("การโก่งเดาะ: รวมก้านกระบอกและผนังบางไว้ในหัวข้อเดียว และบอกสิ่งที่ไม่ได้คิดกับที่มาของเกณฑ์",
+   "การโก่งด้านข้างพร้อมบิด" in _b67["limits"] and "ไม่คิดกำลังหลังโก่ง" in _b67["limits"]
+   and "ไม่ได้รับรองตามมาตรฐานใด" in _b67["limits"] and len(_b67["rows"]) >= 1)
 _dy = _sec(_r67, "dynamic")
 _tot = _r67["mass"]["body_kg"] + _d67["payload_kg"]
 ok("แรงพลวัต: แรงเบรก = ความหน่วงที่กรอก × (กระบะ + น้ำหนักบรรทุก) · เข้าโค้งใช้ค่าอ้างอิง 0.5 g เมื่อไม่กรอก",
@@ -5085,7 +5092,7 @@ ok("คำเตือนของวิเคราะห์เชิงลึ�
    all(w_["k"] in ("fatigue", "weld", "buckling", "subframe", "dynamic", "payload") and w_["t"] for w_ in _r67["adv"]["warn"])
    and len(_r67["adv"]["warn"]) == sum(len(q["warn"]) for q in _r67["adv"]["sections"]))
 _h67 = _rp64.html(_r67, {})
-ok("รายงานคำนวณ: มีหัวข้อวิเคราะห์เชิงลึกครบ 6 หัวข้อ บอกว่าไม่รวมในผลตัดสิน",
+ok("รายงานคำนวณ: มีหัวข้อวิเคราะห์เชิงลึกครบทุกหัวข้อ บอกว่าไม่รวมในผลตัดสิน",
    "วิเคราะห์เชิงลึก (ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)" in _h67 and all(q["title"] in _h67 for q in _r67["adv"]["sections"]))
 for _kd in ("flat", "trailer"):
     _dk = body.defaults(_kd)
@@ -5349,6 +5356,256 @@ ok("วิเคราะห์เชิงลึก พื้นเรียบ
    _rw70["dyn_side"]["what"][:60])
 ok("วิเคราะห์เชิงลึก พื้นเรียบ: แรงต่อสลักเกลียวนับสองข้างของแต่ละตำแหน่ง (ตรงกับชื่อช่อง ต่อจุดยึด ต่อข้าง)",
    "sub_bolt_s" in _rw70 and "× 2 ข้าง" in str([q["note"] for sc in _r70f["adv"]["sections"] for q in sc.get("rows", [])]), str(_rw70.get("sub_bolt_s", {}).get("value")))
+
+# ---------------------------------------------------------------- รุ่น 2.71: เบรก/เข้าโค้งในโมเดล · การโก่งด้านข้างของคาน · การโก่งของแผ่นทั้งแผง
+#                                                                  ความล้าของรอยเชื่อม · จำลองการไหลของวัสดุ · ช่วงคานยาว
+print("\n[2.71] เบรก/เข้าโค้งในโมเดล · การโก่ง · ความล้าของรอยเชื่อม · จำลองการไหล")
+from rrs_cae.fea import advanced as _ad71, flow as _fl71, tipping as _tp71, tomeasure as _tm71   # noqa: E402
+from rrs_cae.fea.solver import solve as _solve71                                                # noqa: E402
+from rrs_cae import fea_docs as _fd71                                                           # noqa: E402
+
+_r71 = {}
+for _kd in ("flat", "trailer", "dump"):
+    _d71 = body.defaults(_kd)
+    _d71["mesh"] = 100
+    _r71[_kd] = body.analyze(_d71, detail=False, bounds=False)
+    _c71 = {c_["key"]: c_ for c_ in _r71[_kd]["cases"]}
+    ok(f"2.71 {_kd}: มีกรณีเบรกและเข้าโค้งในโมเดล เป็นข้อมูล ไม่รวมในผลตัดสิน",
+       all(k_ in _c71 and _c71[k_].get("advisory") and _c71[k_]["status"] == "info" for k_ in ("brake", "corner"))
+       and _r71[_kd]["min_sf"]["case"] not in ("brake", "corner") and _r71[_kd]["worst"]["case"] not in ("brake", "corner"),
+       str([(k_, c_["status"]) for k_, c_ in _c71.items()]))
+    ok(f"2.71 {_kd}: กรณีเบรก/เข้าโค้งสมดุล (แรงไม่สมดุลน้อยมาก) และการเคลื่อนตัวอยู่ในระดับเดียวกับกรณีอื่น",
+       all(_c71[k_]["unbalance"] <= 2 * max(c_["unbalance"] for k2_, c_ in _c71.items() if k2_ not in ("brake", "corner")) + 1e-6
+           and 0 < _c71[k_]["max_disp"] < 500 for k_ in ("brake", "corner")),
+       str([(k_, _c71[k_]["unbalance"], _c71[k_]["max_disp"]) for k_ in ("brake", "corner")]))
+    _m71, _mt71 = body.build(_d71)
+    _s71 = _solve71(_m71)
+    _R71 = {k_: np.array([np.asarray(v_)[:3] for v_ in _s71[k_]["reactions"].values()]) for k_ in ("brake", "corner")}
+    _W71 = float(_R71["brake"][:, 2].sum())
+    if _kd == "trailer":
+        _bg71 = float(_ad71.BRAKE_G)
+        ok("2.71 หางลาก เบรก: หัวลากรับแรงตามยาว = ความหน่วง × น้ำหนักรวม (แรงเฉื่อยของทุกชิ้นถูกใส่ครบ)",
+           abs(abs(float(_R71["brake"][:, 0].sum())) - _bg71 * _W71) < 0.01 * _W71 and _mt71["grip"]["mode"] == "tow",
+           str([round(float(_R71["brake"][:, 0].sum())), round(_W71)]))
+        ok("2.71 หางลาก เข้าโค้ง: แรงด้านข้างที่หัวลากน้อยกว่าแรงเฉื่อยรวม (ล้อรับส่วนใหญ่ตามตำแหน่งจุดศูนย์ถ่วง)",
+           abs(float(_R71["corner"][:, 1].sum())) < float(_ad71.CORNER_G) * _W71, str(round(float(_R71["corner"][:, 1].sum()))))
+    else:
+        ok(f"2.71 {_kd}: แรงเฉื่อยแนวนอนสมดุลกับแรงที่จุดรับแรง — ไม่มีแรงแนวนอนเหลือที่จุดรองรับ",
+           all(float(np.abs(_R71[k_][:, :2]).sum()) < 1e-3 * _W71 and float(np.abs(np.asarray(_s71[k_]["applied"])[:2]).sum()) < 1e-3 * _W71 for k_ in ("brake", "corner"))
+           and _mt71["grip"]["mode"] == ("hinge" if _kd == "dump" else "mounts"), str(_mt71["grip"]["mode"]))
+    _dy71 = {q_["key"]: q_ for q_ in _sec(_r71[_kd], "dynamic")["rows"]}
+    ok(f"2.71 {_kd}: หัวข้อแรงพลวัตมีแถวความเค้นของโครงตอนเบรกและเข้าโค้งจากโมเดล เทียบกรณีอยู่นิ่ง",
+       all(k_ in _dy71 and "MPa" in _dy71[k_]["v"] and "% ของเกณฑ์" in _dy71[k_]["v"] and "ไม่รวมในผลตัดสิน" in _dy71[k_]["note"] for k_ in ("dyn_fe_brake", "dyn_fe_corner")),
+       str({k_: _dy71.get(k_, {}).get("v") for k_ in ("dyn_fe_brake", "dyn_fe_corner")}))
+
+# --- กรณีเบรก/เข้าโค้งสร้างไม่ได้: ผลวิเคราะห์หลักต้องไม่ล้ม
+_ew71 = body.ecc_weights
+try:
+    def _boom71(*a_, **k_):
+        raise RuntimeError("ทดสอบ")
+    body.ecc_weights = _boom71
+    _d71x = body.defaults("flat")
+    _d71x["mesh"] = 120
+    _r71x = body.analyze(_d71x, detail=False, bounds=False)
+finally:
+    body.ecc_weights = _ew71
+_dy71x = {q_["key"]: q_ for q_ in _sec(_r71x, "dynamic")["rows"]}
+ok("2.71 กรณีเบรก/เข้าโค้งสร้างไม่ได้: ผลวิเคราะห์หลักยังได้ครบ ไม่มีกรณีค้างครึ่ง ๆ และหัวข้อแรงพลวัตบอกเหตุ",
+   _r71x["status"] in ("pass", "marginal", "fail") and not any(c_["key"] in ("brake", "corner") for c_ in _r71x["cases"])
+   and "dyn_fe_error" in _dy71x and "ทดสอบ" in _dy71x["dyn_fe_error"]["note"] and "dyn_fe_brake" not in _dy71x, str(sorted(_dy71x)))
+
+# --- ตัวคูณแรงกดเมื่อแรงลัพธ์เยื้องศูนย์ (ไม่มีแรงดึง)
+_c71e, _w71e = np.linspace(5.0, 995.0, 100), np.full(100, 10.0)
+for _de in (0.0, 100.0, -150.0, 300.0, -400.0):
+    _f71 = body.ecc_weights(_c71e, _w71e, 0.0, 1000.0, _de)
+    _cg71 = float((_f71 * _w71e * _c71e).sum() / (_f71 * _w71e).sum())
+    ok(f"2.71 แรงกดเยื้องศูนย์ {_de:g} มม.: ผลรวมเท่าเดิม ไม่มีค่าติดลบ จุดศูนย์กลางแรงเลื่อนตามที่กำหนด",
+       abs(float((_f71 * _w71e).sum()) - float(_w71e.sum())) < 1e-6 and float(_f71.min()) >= 0.0 and abs(_cg71 - (500.0 + _de)) < 4.0
+       and (float(_f71.min()) > 0.0) == (abs(_de) <= 1000.0 / 6 + 1e-9), str(round(_cg71, 2)))
+
+# --- สูตรโมเมนต์วิกฤตของการโก่งด้านข้าง และความเค้นเริ่มโก่งของแผ่น
+_E71, _nu71 = 200000.0, 0.3
+_G71 = _E71 / (2 * (1 + _nu71))
+_bx71, _ib71 = sx.box(100, 50, 3), sx.ibeam(200, 100, 5.5, 8)
+near("2.71 โมเมนต์วิกฤตของกล่อง (ไม่มีการต้านการบิดงอ) = (π/L)·√(E·Iz·G·J)", _tp71.ltb_mcr(_bx71, 2000.0, _E71, _nu71)["mcr"],
+     math.pi / 2000.0 * math.sqrt(_E71 * _bx71.Iz * _G71 * _bx71.J), 0.01)
+near("2.71 ค่าคงที่การบิดงอของไอบีม = Iz·(h − tf)²/4", _tp71.warping(_ib71), _ib71.Iz * (200 - 8) ** 2 / 4, 1.0)
+near("2.71 โมเมนต์วิกฤตของไอบีม = (π/L)·√(E·Iz·G·J)·√(1 + π²·E·Cw/(G·J·L²))", _tp71.ltb_mcr(_ib71, 3000.0, _E71, _nu71)["mcr"],
+     math.pi / 3000.0 * math.sqrt(_E71 * _ib71.Iz * _G71 * _ib71.J) * math.sqrt(1 + math.pi ** 2 * _E71 * _tp71.warping(_ib71) / (_G71 * _ib71.J * 3000.0 ** 2)), 0.01)
+ok("2.71 โมเมนต์วิกฤต: ช่วงไม่ยึดยาวขึ้น ค่าลดลง · กล่องไม่มีค่าคงที่การบิดงอ",
+   _tp71.ltb_mcr(_ib71, 1500.0, _E71, _nu71)["mcr"] > 2 * _tp71.ltb_mcr(_ib71, 3000.0, _E71, _nu71)["mcr"] and _tp71.warping(_bx71) == 0
+   and _tp71.ltb_mcr(_bx71, 2000.0, _E71, _nu71)["cw"] == 0)
+_pc71 = _tp71.plate_cr(500.0, 500.0, 3.0, _E71, _nu71)
+_D71 = math.pi ** 2 * _E71 / (12 * (1 - _nu71 ** 2)) * (3.0 / 500.0) ** 2
+near("2.71 แผ่นสี่เหลี่ยมจัตุรัส ขอบบานพับ: เริ่มโก่งจากแรงอัดที่ k = 4", _pc71["s1"], 4 * _D71, 0.01)
+near("2.71 แผ่นสี่เหลี่ยมจัตุรัส ขอบบานพับ: เริ่มโก่งจากแรงเฉือนที่ k = 9.34", _pc71["tau"], 9.34 * _D71, 0.01)
+_pc71b = _tp71.plate_cr(1500.0, 500.0, 3.0, _E71, _nu71)
+ok("2.71 แผ่นยาว 3 เท่าของกว้าง: อัดตามยาวยังเริ่มโก่งที่ k = 4 (โก่งเป็น 3 ลอน) · อัดตามขวางโก่งเป็นลอนเดียว k = (1/3 + 3)² เทียบด้านยาว",
+   abs(_pc71b["s1"] - 4 * _D71) < 0.01 * 4 * _D71 and abs(_pc71b["s2"] - (1 / 3 + 3) ** 2 / 9 * _D71) < 0.01 * _D71 and _pc71b["tau"] < _pc71["tau"], str(_pc71b))
+
+# --- ผลการโก่งด้านข้างและการโก่งของแผ่นจากโมเดล
+_lt71 = _r71["flat"]["ltb"]
+ok("2.71 พื้นเรียบ: มีผลการโก่งด้านข้างของคานยาว (อัตราส่วน = โมเมนต์วิกฤต ÷ โมเมนต์ดัดสูงสุดในช่วงที่ไม่มีการยึด)",
+   len(_lt71["rows"]) >= 1 and all(abs(q_["n"] - q_["mcr"] / q_["m"]) < 1e-6 * q_["n"] and q_["L"] > 0 and q_["n"] > 0 for q_ in _lt71["rows"])
+   and _lt71["rows"] == sorted(_lt71["rows"], key=lambda q_: q_["n"]) and any(q_["group"] == "rail" for q_ in _lt71["rows"]), str(_lt71["rows"][:1]))
+_bk71 = {q_["key"]: q_ for q_ in _sec(_r71["flat"], "buckling")["rows"]}
+ok("2.71 พื้นเรียบ: หัวข้อการโก่งเดาะมีแถวการโก่งด้านข้างของคาน บอกเกณฑ์ 3 เท่าว่าเป็นของโปรแกรมเอง",
+   "ltb_rail" in _bk71 and "เกณฑ์ของโปรแกรมเอง" in _bk71["ltb_rail"]["note"] and "ไม่รวมในผลตัดสิน" in _bk71["ltb_rail"]["note"]
+   and (_bk71["ltb_rail"]["lvl"] == "warn") == (_lt71["rows"][0]["n"] < _ad71.LT_SF), _bk71.get("ltb_rail", {}).get("v", ""))
+_sc71 = _ad71._sec("buckling", "ทดสอบ", "", "")
+_ad71._ltb_rows(_sc71, {"ltb": {"rows": [{**_lt71["rows"][0], "n": 2.0}], "tied": 0, "segments": 1}})
+ok("2.71 การโก่งด้านข้าง: โมเมนต์วิกฤตต่ำกว่า 3 เท่าของโมเมนต์ใช้งาน = คำเตือน (ไม่ใช่แถวตัดสิน)",
+   _sc71["rows"][0]["lvl"] == "warn" and len(_sc71["warn"]) == 1 and "เกณฑ์ของโปรแกรมเอง" in _sc71["warn"][0], str(_sc71["warn"]))
+_sc71b = _ad71._sec("buckling", "ทดสอบ", "", "")
+_ad71._ltb_rows(_sc71b, {"ltb": {"rows": [], "tied": 5, "segments": 0}})
+_ad71._panel_rows(_sc71b, {"panel": {"error": "ทดสอบ"}})
+ok("2.71 การโก่ง: ไม่มีช่วงคานที่ต้องตรวจก็บอกไว้ · ส่วนที่คำนวณไม่ได้บอกเหตุผล ไม่ทำให้หัวข้อล้ม",
+   [q_["key"] for q_ in _sc71b["rows"]] == ["ltb_none", "panel_error"] and not _sc71b["warn"], str([q_["key"] for q_ in _sc71b["rows"]]))
+for _kd in ("flat", "dump"):
+    _pn71 = _r71[_kd]["panel"]["rows"]
+    ok(f"2.71 {_kd}: การโก่งของแผ่นทั้งแผง — รวมผล = อัด/ค่าเริ่มโก่ง สองทิศ + (เฉือน/ค่าเริ่มโก่ง)²",
+       len(_pn71) >= 1 and all(abs(q_["u"] - (max(0.0, -q_["s1"]) / q_["cr1"] + max(0.0, -q_["s2"]) / q_["cr2"] + (q_["tau"] / q_["crt"]) ** 2)) < 0.01 * max(q_["u"], 0.01)
+                               and q_["count"] >= q_["over"] >= 0 and q_["a"] > 0 and q_["b"] > 0 for q_ in _pn71), str([(q_["group"], round(q_["u"], 3)) for q_ in _pn71]))
+    _pk71 = {q_["key"]: q_ for q_ in _sec(_r71[_kd], "buckling")["rows"] if str(q_["key"]).startswith("panel_")}
+    ok(f"2.71 {_kd}: แถวการโก่งของแผ่นเป็นคำเตือนเฉพาะช่องที่ใช้เกิน 100 % และมีคำเตือนตรงกัน",
+       all((_pk71["panel_" + q_["group"]]["lvl"] == "warn") == (q_["u"] > 1.0) for q_ in _pn71)
+       and sum(1 for w_ in _sec(_r71[_kd], "buckling")["warn"] if "ทั้งแผง" in w_ or "ช่อง " in w_) >= sum(1 for q_ in _pn71 if q_["u"] > 1.0),
+       str({k_: v_["lvl"] for k_, v_ in _pk71.items()}))
+ok("2.71 ดั้มพ์ตัวอย่าง: แผ่นพื้น ฝาข้าง และหน้าโปรมีผลการโก่งของแผ่น", {q_["group"] for q_ in _r71["dump"]["panel"]["rows"]} >= {"floor", "side", "front"},
+   str([q_["group"] for q_ in _r71["dump"]["panel"]["rows"]]))
+
+# --- ความล้าของรอยเชื่อม
+_ks71 = {"kind": "dump", "mesh": 100,
+         "lift": {"type": "scissor", "cyl_sec": None, "cyl_x": 800, "cyl_y": [-220, 220], "hinge_x": 2250, "cyl_cap_kg": 3000,
+                  "mech": {"top_d": 40, "hinge_d": 150, "base_x": 980, "base_d": 160, "knee_x": 200, "knee_d": 150, "rod_x": 380, "rod_d": 42},
+                  "parts": {"lug_weld": 600, "hinge_weld": 300, "base_weld": 500}},
+         "vehicle": {"wheelbase": 3270, "body_x0": 1300, "kerb_front": 1300, "kerb_rear": 1000},
+         "adv": {"lug_leg": 6, "hinge_leg": 6, "base_leg": 6, "cross_weld": 200, "cross_leg": 4}}
+_rk71 = body.analyze(_ks71, detail=False, bounds=False)
+_wl71 = {q_["key"]: q_ for q_ in _sec(_rk71, "weld")["rows"]}
+_fc71 = float(_rk71["lift_through"]["factor"]) if "lift_through" in _rk71 else 0.0
+ok("2.71 ความล้าของรอยเชื่อม: มีแถวของรอยเชื่อมทุกจุดที่กรอกขารอยเชื่อม และบอกว่าไม่ใช่การตรวจรอยเชื่อมตามมาตรฐาน",
+   all(k_ in _wl71 and "ไม่ใช่การตรวจรอยเชื่อมตามมาตรฐาน" in _wl71[k_]["note"] and "ไม่ได้รับรองตามมาตรฐาน" in _wl71[k_]["note"]
+       for k_ in ("fat_weld_lug", "fat_weld_hinge", "fat_weld_base", "fat_weld_cross")), str(sorted(_wl71)))
+ok("2.71 ความล้าของรอยเชื่อมหูยก: ช่วงความเค้นต่อรอบยกเท = ความเค้นสูงสุดตลอดช่วงยก ÷ ตัวคูณตอนยก",
+   _fc71 >= 1.0 and abs(_wl71["fat_weld_lug"]["ds"] * _fc71 - _wl71["weld_lug"]["value"]) < 1e-6 * _wl71["weld_lug"]["value"],
+   str([_wl71["fat_weld_lug"].get("ds"), _wl71["weld_lug"]["value"], _fc71]))
+ok("2.71 ความล้าของรอยเชื่อม: ช่วงความเค้นต่ำกว่าขีดจำกัดความล้า = ไม่จำกัดรอบ เป็นข้อมูล ไม่มีคำเตือน",
+   all(_wl71[k_]["life"] is None and _wl71[k_]["lvl"] == "info" and _wl71[k_]["ds"] < _ad71.FAT_CAFL * _ad71.FAT_WELD for k_ in _wl71 if k_.startswith("fat_weld_"))
+   and not any("ความล้าของรอยเชื่อม" in w_ for w_ in _sec(_rk71, "weld")["warn"]), str({k_: _wl71[k_].get("ds") for k_ in _wl71 if k_.startswith("fat_weld_")}))
+_rk71b = body.analyze({**_ks71, "adv": {**_ks71["adv"], "lug_leg": 1.2, "trips_day": 100, "years": 20}}, detail=False, bounds=False)
+_wl71b = {q_["key"]: q_ for q_ in _sec(_rk71b, "weld")["rows"]}
+_nq71 = 100 * 300 * 20
+near("2.71 ความล้าของรอยเชื่อม: จำนวนรอบที่รับได้ตามเส้น S–N ของชั้นรายละเอียด 36 MPa (ความชัน 3)", _wl71b["fat_weld_lug"]["life"],
+     2.0e6 * (_ad71.FAT_WELD / _wl71b["fat_weld_lug"]["ds"]) ** 3, 0.5)
+ok("2.71 ความล้าของรอยเชื่อม: รอยเชื่อมเล็ก รับรอบได้น้อยกว่าที่ต้องการ = คำเตือน (แถวเป็นคำเตือน ไม่ใช่แถวตัดสิน)",
+   _wl71b["fat_weld_lug"]["life"] < _nq71 and _wl71b["fat_weld_lug"]["lvl"] == "warn" and any("ความล้าของรอยเชื่อมหูยก" in w_ for w_ in _sec(_rk71b, "weld")["warn"])
+   and _rk71b["status"] == _rk71["status"], str([_wl71b["fat_weld_lug"]["v"], _wl71b["fat_weld_lug"]["life"]]))
+_rk71c = body.analyze({**_ks71, "adv": {**_ks71["adv"], "lug_leg": 1.2, "trips_day": 100, "years": 20, "fat_weld": 80}}, detail=False, bounds=False)
+_wl71c = {q_["key"]: q_ for q_ in _sec(_rk71c, "weld")["rows"]}
+ok("2.71 ความล้าของรอยเชื่อม: กรอกชั้นรายละเอียดเอง ผลใช้ค่าที่กรอกและบอกว่าเป็นค่าที่กรอก",
+   "ค่าที่กรอก" in _wl71c["fat_weld_lug"]["note"] and "80 MPa" in _wl71c["fat_weld_lug"]["note"]
+   and (_wl71c["fat_weld_lug"]["life"] is None or _wl71c["fat_weld_lug"]["life"] > 5 * _wl71b["fat_weld_lug"]["life"]), _wl71c["fat_weld_lug"]["v"])
+ok("2.71 ความล้าของรอยเชื่อม: ไม่กรอกขารอยเชื่อม = ไม่มีแถวความล้าของรอยเชื่อม (ไม่เดาขนาดรอยเชื่อมให้)",
+   not any(str(q_["key"]).startswith("fat_weld_") for q_ in _sec(_r71["dump"], "weld")["rows"]))
+
+# --- ตัวจำลองการไหล
+_f71a = _fl71.simulate(2400, 400, 0, 2400, 30, 45, 20, 10.0, 40, [i_ * 5.0 for i_ in range(10)])
+ok("2.71 จำลองการไหล: มวลคงที่ (ที่เหลือ + ที่ไหลออก = ตอนเริ่ม) และของที่เหลือไม่เพิ่มขึ้นตามมุมยก",
+   _f71a["mass_err"] < 1e-9 and len(_f71a["rows"]) == 10 and abs(_f71a["rows"][0]["remain"] - 1.0) < 1e-9
+   and all(b_["remain"] <= a_["remain"] + 1e-9 for a_, b_ in zip(_f71a["rows"], _f71a["rows"][1:])), str([round(q_["remain"], 3) for q_ in _f71a["rows"]]))
+ok("2.71 จำลองการไหล: มุมยกสุดสูงกว่ามุมเสียดทานพอสมควร วัสดุไหลหมดหลังมุมเสียดทาน ก่อนถึงมุมยกสุด",
+   _f71a["t_empty"] is not None and 30.0 < _f71a["deg_empty"] < 45.0 and _f71a["end"]["remain"] < 0.01, str(_f71a["deg_empty"]))
+_f71s, _f71q = _fl71.simulate(2400, 400, 0, 2400, 30, 45, 200, 10.0), _fl71.simulate(2400, 400, 0, 2400, 30, 45, 5, 10.0)
+ok("2.71 จำลองการไหล: ยกช้ามาก ไหลหมดใกล้มุมเสียดทาน (กึ่งสถิต) · ยกเร็ว ไหลหมดช้ากว่าในแง่มุมยก",
+   30.0 < _f71s["deg_empty"] < 34.0 and _f71s["deg_empty"] < _f71a["deg_empty"] and (_f71q["deg_empty"] is None or _f71q["deg_empty"] >= _f71a["deg_empty"]),
+   str([_f71s["deg_empty"], _f71a["deg_empty"], _f71q["deg_empty"]]))
+_f71b = _fl71.simulate(2400, 400, 0, 2400, 40, 30, 20, 60.0)
+_an71 = 1 - 400 / (2 * 2400 * math.tan(math.radians(40 - 30)))
+ok("2.71 จำลองการไหล: มุมยกสุดต่ำกว่ามุมเสียดทาน เหลือค้างเป็นลิ่มที่ผิวทำมุมเท่ามุมเสียดทานกับแนวราบ (มุมกองตามธรรมชาติ)",
+   abs(_f71b["hold"]["remain"] - _an71) < 0.06 and _f71b["t_empty"] is None and _f71b["hold"]["remain"] <= _f71b["end"]["remain"] + 1e-9,
+   str([round(_f71b["hold"]["remain"], 4), round(_an71, 4)]))
+_f71c = _fl71.simulate(2400, 400, 0, 2400, 30, 10, 20, 60.0)
+ok("2.71 จำลองการไหล: มุมยกน้อย ลิ่มที่ทรุดออกตรงกับคำตอบกึ่งสถิต",
+   abs(_f71c["hold"]["remain"] - (1 - 400 / (2 * 2400 * math.tan(math.radians(20))))) < 0.03, str(round(_f71c["hold"]["remain"], 4)))
+_f71d = _fl71.simulate(2400, 300, 0, 1000, 40, 20, 20, 30.0)
+ok("2.71 จำลองการไหล: กองอยู่ครึ่งหน้า มุมยกต่ำกว่ามุมเสียดทาน — กองทรุดแต่ไม่มีวัสดุออกจากกระบะ",
+   abs(_f71d["hold"]["remain"] - 1.0) < 1e-9 and _f71d["hold"]["x"] > 500.0 and _f71d["mass_err"] < 1e-9, str([_f71d["hold"]["remain"], _f71d["hold"]["x"]]))
+_f71e = _fl71.simulate(2400, 400, 0, 2400, 40, 30, 20, 60.0, 80)
+ok("2.71 จำลองการไหล: ผลไม่ขึ้นกับความละเอียดของตาราง (40 กับ 80 ช่อง ต่างกันไม่เกิน 3 จุดร้อยละ)",
+   abs(_f71e["hold"]["remain"] - _f71b["hold"]["remain"]) < 0.03 and abs(_f71e["end"]["remain"] - _f71b["end"]["remain"]) < 0.03,
+   str([_f71e["hold"]["remain"], _f71b["hold"]["remain"]]))
+_bad71 = 0
+for _a71 in ((0, 400, 0, 2400, 30, 45, 20), (2400, 400, 500, 500, 30, 45, 20), (2400, 400, 0, 2400, 30, 45, 0), (2400, 400, 0, 2400, 0, 45, 20)):
+    try:
+        _fl71.simulate(*_a71)
+    except ValueError:
+        _bad71 += 1
+ok("2.71 จำลองการไหล: ค่าที่ใช้จำลองไม่ครบหรือไม่ถูกต้อง บอกเป็นข้อผิดพลาด ไม่คำนวณต่อ", _bad71 == 4, str(_bad71))
+
+# --- หัวข้อ 7 ในผลวิเคราะห์
+_a71 = _r71["dump"]["adv"]
+_fs71 = _sec(_r71["dump"], "flow")
+_fk71 = {q_["key"]: q_ for q_ in _fs71["rows"]}
+ok("2.71 ดั้มพ์: วิเคราะห์เชิงลึกมี 7 หัวข้อ หัวข้อ 7 คือจำลองการไหล ไม่มีหัวข้อล้ม · งานชนิดอื่นไม่มีหัวข้อนี้",
+   [q_["k"] for q_ in _a71["sections"]] == ["fatigue", "weld", "buckling", "subframe", "dynamic", "payload", "flow"] and not any(q_.get("error") for q_ in _a71["sections"])
+   and all(len(_r71[k_]["adv"]["sections"]) == 6 for k_ in ("flat", "trailer")) and len(_json.dumps(_a71)) > 500, str([q_["k"] for q_ in _a71["sections"]]))
+ok("2.71 จำลองการไหล ดั้มพ์ตัวอย่าง: มีตารางทุก 5° ถึงมุมยกสุด บอกว่ามุมเสียดทานและเวลายกเป็นตัวอย่าง ไม่ขึ้นคำเตือนเอง",
+   len(_fs71["table"]["rows"]) == len(_sec(_r71["dump"], "payload")["table"]["rows"]) and "ตัวอย่างของโปรแกรม" in _fs71["intro"] and not _fs71["warn"]
+   and {n_["p"] for n_ in _fs71["need"]} >= {"adv.flow_start", "adv.lift_s"} and "flow_end" in _fk71 and _fs71["sim"]["mass_err"] < 1e-9,
+   str([n_["p"] for n_ in _fs71["need"]]))
+ok("2.71 จำลองการไหล: ข้อจำกัดบอกว่าไม่ใช่การจำลองแบบเม็ดต่อเม็ด ไม่รวมในผลตัดสิน และไม่ใช่การรับรองว่าเทได้หมด",
+   all(t_ in _fs71["limits"] for t_ in ("ไม่ใช่การจำลองแบบเม็ดต่อเม็ด", "ไม่รวมในผลตัดสิน", "ไม่ใช่การรับรองว่าเทได้หมด", "ฝาท้ายเปิดอิสระ"))
+   and "หัวข้อ 7" in _sec(_r71["dump"], "payload")["limits"])
+_fk71k = {q_["key"]: q_ for q_ in _sec(_rk71, "flow")["rows"]}
+_ft71 = _sec(_rk71, "flow")["table"]["rows"]
+_pt71 = _sec(_rk71, "payload")["table"]["rows"]
+ok("2.71 จำลองการไหล มีชุดยกและข้อมูลรถ: มีแถวแรงกระบอกสูงสุดและน้ำหนักลงเพลาหน้าต่ำสุด · ที่ 0° เท่ากรณีของอยู่ครบ",
+   "flow_thrust" in _fk71k and "flow_front" in _fk71k and _ft71[0][5] == _pt71[0][2] and _ft71[0][6] == _pt71[0][4] and _ft71[0][2].startswith("100"),
+   str([_ft71[0], _pt71[0]]))
+ok("2.71 จำลองการไหล: แรงกระบอกสูงสุดระหว่างวัสดุไหลไม่เกินกรณีของอยู่ครบ (ผลวิเคราะห์หลักใช้กรณีของอยู่ครบ)",
+   _fk71k["flow_thrust"]["value"] <= max(float(r_[2].replace(",", "")) for r_ in _pt71) + 1.0, str(_fk71k["flow_thrust"]["v"]))
+_rk71d = body.analyze({**_ks71, "adv": {**_ks71["adv"], "flow_start": 50, "flow_end": 60, "lift_s": 12, "stick_pct": 10}}, detail=False, bounds=False)
+_fs71d = _sec(_rk71d, "flow")
+_fk71d = {q_["key"]: q_ for q_ in _fs71d["rows"]}
+ok("2.71 จำลองการไหล: มุมเสียดทานที่กรอกสูงกว่ามุมยกสุด = วัสดุค้าง เป็นคำเตือน · ของติดค้างที่กรอกนับเป็นส่วนที่ไม่ไหล",
+   "flow_left" in _fk71d and _fk71d["flow_left"]["lvl"] == "warn" and _fk71d["flow_left"]["value"] > 0.10 + 0.05 and any("จำลองการไหล" in w_ for w_ in _fs71d["warn"])
+   and _fs71d["sim"]["lift_s"] == 12 and not any(n_["p"] in ("adv.flow_start", "adv.lift_s") for n_ in _fs71d["need"]) and _rk71d["status"] == _rk71["status"],
+   str([_fk71d.get("flow_left", {}).get("v"), _fs71d["warn"]]))
+_e71 = ""
+try:
+    body.analyze({"kind": "dump", "mesh": 100, "adv": {"lift_s": 1}}, detail=False, bounds=False)
+except ValueError as ex_:
+    _e71 = str(ex_)
+ok("2.71 ช่องเวลายก: ค่านอกช่วง 2–300 วินาที บอกเป็นภาษาไทย", "เวลายก" in _e71 and "2–300" in _e71, _e71)
+_h71 = _rp64.html(_rk71, {})
+ok("2.71 รายงานคำนวณ: มีหัวข้อ 7 จำลองการไหล แถวความล้าของรอยเชื่อม และแถวจากโมเดลของหัวข้อการโก่ง/แรงพลวัต",
+   _fs71["title"] in _h71 and "ความล้าของรอยเชื่อม" in _h71 and "การโก่งด้านข้างของ" in _h71 and "ทั้งแผง" in _h71 and "โมเดลไฟไนต์เอลิเมนต์" in _h71)
+
+# --- ช่วงคานยาว: เว้นว่าง = ตลอดความยาวพื้น
+_n71 = body.normalize({"kind": "flat", "L": 3000, "rails": {"x0": "", "x1": ""}})
+ok("2.71 ช่วงคานยาว: ช่องว่าง (ข้อความเปล่า) = ไม่กำหนด — คานยาวตลอดความยาวพื้น ไม่ทำให้คำนวณล้ม",
+   "x0" not in _n71["rails"] and "x1" not in _n71["rails"] and body.normalize({"kind": "flat"})["rails"].get("x1") is not None, str(_n71["rails"]))
+_d71r = body.defaults("flat")
+_d71r["mesh"] = 120
+_d71r["rails"] = {**_d71r["rails"], "x0": None, "x1": ""}
+_r71r = body.analyze(_d71r, detail=False, bounds=False)
+ok("2.71 พื้นเรียบ: เว้นช่วงคานยาวว่าง วิเคราะห์ได้ และคานยาวยาวกว่าแบบตัวอย่างที่สั้นกว่าพื้น", _r71r["status"] in ("pass", "marginal", "fail")
+   and "x1" not in _r71r["spec"]["rails"], str(_r71r["spec"]["rails"]))
+_e71r = ""
+try:
+    body.normalize({**body.defaults("flat"), "rails": {**body.defaults("flat")["rails"], "x0": 2000, "x1": 500}})
+except ValueError as ex_:
+    _e71r = str(ex_)
+ok("2.71 ช่วงคานยาว: จุดเริ่มอยู่หลังจุดสิ้นสุด บอกข้อผิดพลาดเป็นภาษาไทย", "คานยาว" in _e71r, _e71r)
+
+# --- ช่องกรอกใหม่: ชื่อช่องและรายการค่าที่ต้องวัดจริง
+ok("2.71 ชื่อช่องใหม่ของวิเคราะห์เชิงลึกมีชื่อกลุ่มภาษาไทย",
+   all(_fd71.label(p_).startswith("วิเคราะห์เชิงลึก") for p_ in ("adv.lift_s", "adv.fat_weld")), _fd71.label("adv.lift_s"))
+_tm71r = _tm71.build({**_r71["dump"], "example": True})
+_tr71 = [q_ for g_ in _tm71r["groups"] for q_ in g_["rows"]] if "groups" in _tm71r else _tm71r["rows"]
+ok("2.71 ค่าที่ต้องวัดจริง ดั้มพ์: มีแถวจับเวลายกกระบะ", any(str(q_.get("p")) == "adv.lift_s" for q_ in _tr71),
+   str(sorted(str(q_.get("p")) for q_ in _tr71 if str(q_.get("p")).startswith("adv."))))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

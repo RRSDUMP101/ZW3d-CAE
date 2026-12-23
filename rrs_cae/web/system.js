@@ -241,7 +241,9 @@ const Sys = (() => {
       รูปถ่ายผลวัดของข้อมูลก่อนหน้าที่ชุดนี้ไม่มี ${r.photos_moved.n} ไฟล์ ย้ายไปเก็บที่ <code>${esc(r.photos_moved.dir)}</code> (ไม่ได้ลบ)` : ""}</div>
       <p><button class="btn" id="sysReload2">โหลดหน้าใหม่เพื่อใช้ข้อมูลชุดนี้</button></p>`);
     // ข้อมูลทั้งชุดถูกแทนแล้ว: แบบที่ค้างในเบราว์เซอร์ผูกกับเลขแบบของข้อมูลชุดก่อน — ล้างก่อนโหลดหน้าใหม่ (2.70)
-    try { localStorage.removeItem("rrs.fea.cur"); } catch (e) { /* ไม่มีที่เก็บ */ }
+    try {                                                  // รุ่น 2.71: แบบร่างของทุกแท็บ (rrs.fea.cur และ rrs.fea.cur.<รหัสแท็บ>)
+      for (const k of Object.keys(localStorage)) if (k === "rrs.fea.cur" || k.startsWith("rrs.fea.cur.")) localStorage.removeItem(k);
+    } catch (e) { /* ไม่มีที่เก็บ */ }
     $("#sysReload2").onclick = () => location.reload();
     $("#sysDlg").addEventListener("close", () => location.reload(), { once: true });
   }

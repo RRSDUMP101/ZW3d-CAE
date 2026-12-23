@@ -197,7 +197,7 @@ def build(res: dict, label=None, done: dict | None = None) -> dict:
             k, "เกจวัดขารอยเชื่อม"), v, "given" if v else "missing", unit, "adv." + k, note="" if v else "ไม่บังคับ · ไม่กรอก โปรแกรมไม่คิดข้อนี้ให้")
     if kind == "dump":
         sec = "วิเคราะห์เชิงลึก — การไหลของวัสดุตอนเท (จากการเทจริง)"
-        for k, hw in (("flow_start", "เทวัสดุจริง จดมุมยกตอนวัสดุเริ่มไหล"), ("flow_end", "จดมุมยกตอนวัสดุไหลหมด"), ("stick_pct", "ประมาณส่วนของวัสดุที่ค้างในกระบะหลังเทสุด")):
+        for k, hw in (("flow_start", "เทวัสดุจริง จดมุมยกตอนวัสดุเริ่มไหล"), ("flow_end", "จดมุมยกตอนวัสดุไหลหมด"), ("lift_s", "จับเวลายกกระบะจากวางราบถึงมุมยกสุด (บรรทุกเต็ม)"), ("stick_pct", "ประมาณส่วนของวัสดุที่ค้างในกระบะหลังเทสุด")):
             lb, unit = _unit(label("adv." + k))
             v = _show(adv.get(k))
             add("qc", sec, "adv." + k, lb, hw, v, "given" if v else "default", unit, "adv." + k, note="" if v else "ยังไม่กรอก โปรแกรมใช้ค่าตัวอย่างของโปรแกรม (ไม่ใช่เกณฑ์)")
