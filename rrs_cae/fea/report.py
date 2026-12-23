@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape as e
 
 from . import criteria
-from .body import EXAMPLE_STAMP, HOIST_PART_LABEL, hoist_parts, is_example, pct, weld_label
+from .body import EXAMPLE_STAMP, HOIST_PART_LABEL, hoist_parts, is_example, pct, sf_txt as sf_show, weld_label
 
 KIND = {"dump": "กระบะดั้มพ์", "flat": "กระบะพื้นเรียบ", "trailer": "หางลาก"}
 ST = {"pass": "ผ่าน", "marginal": "ก้ำกึ่ง", "fail": "ไม่ผ่าน", "info": "ข้อมูล"}
@@ -322,7 +322,7 @@ def _advanced_html(ad: dict | None) -> str:
     return h
 
 
-def html(res: dict, meta: dict | None = None) -> str:
+def _html(res: dict, meta: dict | None = None) -> str:
     """res = ผลจาก body.analyze (ไม่ต้องมี mesh) · meta = {report_no, date, so_no, customer, by, images, rev, latest, history}"""
     meta = meta or {}
     s = res["spec"]
@@ -431,6 +431,8 @@ def html(res: dict, meta: dict | None = None) -> str:
         notes += f'<div class="verdict fail">{e(res["yield"]["text"])} — {e(res["yield"]["note"])}</div>'
     for w in (res.get("buckle") or {}).get("warn") or []:      # รุ่น 2.64: ผนังบางโก่งเฉพาะที่ (ข้อมูลและคำเตือน)
         notes += f'<div class="verdict marginal">ผนังบางโก่งเฉพาะที่: {e(w)} (ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน)</div>'
+    if res.get("mesh_clamp_note"):
+        notes += f'<div class="verdict marginal">{e(res["mesh_clamp_note"])}</div>'
     if res.get("floor_mesh_note"):
         notes += f'<div class="verdict marginal">{e(res["floor_mesh_note"])}</div>'
     if res.get("weld_mesh_note"):
@@ -557,7 +559,7 @@ def html(res: dict, meta: dict | None = None) -> str:
                   + "".join(f'<li>ความหนาวัดจริง: {e(a["t"])}</li>' for a in res.get("asbuilt") or [])
                   + "</ul></div>")
     sf = res.get("min_sf")
-    sf_txt = (f'ค่าความปลอดภัยต่ำสุดเทียบกำลังคราก <b>{sf["value"]:.2f}</b> ที่{e(sf["label"])} '
+    sf_txt = (f'ค่าความปลอดภัยต่ำสุดเทียบกำลังคราก <b>{sf_show(sf["value"])}</b> ที่{e(sf["label"])} '
               f'ในกรณี "{e(sf["title"])}" (เกณฑ์ ≥ {sf["required"]:g})') if sf else ""
     w = res.get("worst")
     worst = (f'รายการที่ใกล้เกณฑ์มากที่สุด: {e(w["label"])} — {e(w["what"])} {pct(w["util"])} % ของเกณฑ์ออกแบบ'
@@ -582,7 +584,7 @@ def html(res: dict, meta: dict | None = None) -> str:
                    '<th>ผล</th><th class="r">ค่าความปลอดภัยต่ำสุด</th><th class="r">โครง (กก.)</th></tr>' + "".join(
                        f'<tr><td>{e(h["report_no"])}{" (ฉบับนี้)" if h["rev"] == meta.get("rev") else ""}</td>'
                        f'<td>{e(str(h["saved_at"])[:16])}</td><td>{_tag(h["status"]) if h["status"] else "—"}</td>'
-                       f'<td class="r">{_n(h["min_sf"], 2)}</td><td class="r">{_n(h["body_kg"])}</td></tr>' for h in hist)
+                       f'<td class="r">{sf_show(h["min_sf"])}</td><td class="r">{_n(h["body_kg"])}</td></tr>' for h in hist)
                    + "</table>")
     stale = ""
     if meta.get("rev") and meta.get("latest") and meta["rev"] != meta["latest"]:
@@ -662,3 +664,10 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 {history}
 <div class="sign"><div>ผู้คำนวณ{("<br>" + e(str(meta["by"]))) if meta.get("by") else ""}</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง{signer}</div></div>
 </body></html>'''
+
+
+def html(res: dict, meta: dict | None = None) -> str:
+    """หน้าเอกสารพร้อมพิมพ์ — เนื้อหาจาก _html() แล้วเติมส่วนพิมพ์ร่วมของทุกใบ (sheet.finish)"""
+    from . import sheet
+    ident = " · ".join(str(x) for x in ((meta or {}).get("report_no"), res.get("name")) if x)
+    return sheet.finish(_html(res, meta), ident, res.get("program_version"))

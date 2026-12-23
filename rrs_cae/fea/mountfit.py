@@ -25,6 +25,13 @@ TILT_TOL = 0.3          # องศา: มุมยกสุดต่ำกว�
 BUDGET = 5000           # จำนวนตำแหน่งที่ไล่ในรอบหยาบ (จำกัดเวลาคำนวณ)
 COARSE = 2.5            # องศา: ขั้นมุมของรอบหยาบ
 FINE = 0.5              # องศา: ขั้นมุมของรอบละเอียด
+OVER_DEG = 10.0         # องศา (เกณฑ์ของโปรแกรมเอง): กระบอกสุดระยะชักเลยมุมที่ต้องการได้ไม่เกินเท่านี้ — เกินนี้ต้องพึ่งตัวหยุดมุมยกทุกครั้งที่เท
+TILT_CAP = 60.0         # องศา (เกณฑ์ของโปรแกรมเอง): เน้น "มุมยกสูงสุด" โปรแกรมไม่แนะนำตำแหน่งที่ยกเกินเท่านี้
+CG_MARGIN = 5.0         # องศา: มุมยกสุดต้องต่ำกว่ามุมที่จุดศูนย์ถ่วงรวมอยู่เหนือบานพับอย่างน้อยเท่านี้ (เลยจุดนั้นกระบะหงายต่อเอง)
+NEAR_LEN = 0.10         # เท่าเกณฑ์ของการวิเคราะห์หลัก: กระบอกสุดระยะชักในช่วง 10 % สุดท้ายของระยะยืดที่ชุดแขนรับได้ = ใกล้ขีด
+CLEAR = 40.0            # มม. (เกณฑ์ของโปรแกรมเอง): ศูนย์สลักต้องห่างขอบเขตติดตั้งและท้องพื้นอย่างน้อยเท่านี้ (ที่ให้หูและแผ่นยึด)
+DEEP_ADD = 100.0        # มม.: ไม่ได้กรอกความสูงที่มีให้ใต้ท้องพื้น = จุดที่ลึกสุดของแบบปัจจุบัน + เท่านี้
+BAD = 100.0             # ค่าปรับของตำแหน่งที่ประกอบไม่ได้/ใส่กระบอกไม่ได้ — ต้องแย่กว่าตำแหน่งที่ประกอบได้เสมอ
 TOP = 85.0              # องศา: ไล่มุมยกไม่เกินเท่านี้
 N_OUT = 3               # จำนวนตำแหน่งที่แนะนำ
 N_SEED = 10             # จำนวนตำแหน่งของรอบหยาบที่นำไปขัดเกลา
@@ -178,17 +185,22 @@ def evaluate(ctx: dict, v: dict, step: float) -> dict:
                 m["f"] * sum(q["kg"] * (q["h"] + ctx["hinge_d"]) for q in m["items"]))
         if mass[0] <= 0:
             return {"fail": ["geom"], "viol": 100.0}
-    top = TOP if goal == "tilt" else min(TOP, want + MARGIN_DEG + 2 * COARSE)
-    sw = _sweep(ctx["kit"], C, D, H, top, step, mass)
+    # รุ่น 2.70: ไล่ถึง TOP เสมอ เพื่อรู้มุมที่กระบอกสุดระยะชักจริง — เดิมหยุดที่มุมที่ต้องการ + 10° แล้วรายงานมุมนั้นเป็นมุมยกสุด
+    sw = _sweep(ctx["kit"], C, D, H, TOP, step, mass)
     if not sw:
         return {"fail": ["geom"], "viol": 100.0}
     degs, lens, thr, by, (A0, B0) = sw
     fail, viol = [], 0.0
     pins = [("lug", C), ("base", D)] + ([("knee", A0), ("rod", B0)] if ctx["kit"] else [])
-    over = sum(max(ctx["x_lo"] - p[0], 0.0) + max(p[0] - ctx["x_hi"], 0.0) + max(-p[1] - ctx["d_max"], 0.0) + max(p[1], 0.0) for _nm, p in pins)
-    if over > 1e-6:
+    cx_, cd_ = ctx.get("clear_x", 0.0), ctx.get("clear_d", 0.0)          # ระยะเผื่อจากขอบเขตและจากท้องพื้น (2.70)
+    over = sum(max(ctx["x_lo"] + cx_ - p[0], 0.0) + max(p[0] - (ctx["x_hi"] - cx_), 0.0) + max(-p[1] - ctx["d_max"], 0.0)
+               + max(p[1] + (cd_ if nm_ != "lug" else 0.0), 0.0) for nm_, p in pins)
+    if over > 1.0:                                           # ยอม 1 มม. (ตำแหน่งสลักของชุดยกคำนวณย้อนจากขนาดประจำตัว มีเศษทศนิยม)
         fail.append("room")
         viol += 0.2 + over / 100.0
+    if mass and ctx.get("rate") and v["hx"] - v["cx"] > 1.0 and mass[0] / (v["hx"] - v["cx"]) > ctx["rate"] * (1 + 1e-9):
+        fail.append("rate")                                  # แรงยกแนวดิ่งที่จุดยกตอนเริ่มยก เกินค่าที่ชุดยกรับได้ (แถวเกณฑ์ของการวิเคราะห์หลัก)
+        viol += 0.2 + 5.0 * (mass[0] / (v["hx"] - v["cx"]) / ctx["rate"] - 1.0)
     og = max(p[0] for _n, p in pins) - (v["hx"] - GAP)
     if og > 1e-6:
         fail.append("gap")
@@ -196,10 +208,10 @@ def evaluate(ctx: dict, v: dict, step: float) -> dict:
     flat = lens[0]
     if cyl["min"] > flat + 0.5:
         fail.append("fit")
-        viol += 0.2 + (cyl["min"] - flat) / 50.0
+        viol += BAD + (cyl["min"] - flat) / 50.0             # ใส่กระบอกไม่ได้: แย่กว่าทุกตำแหน่งที่ประกอบได้ (2.70)
     if cyl["max"] < flat - 0.5:
         fail.append("short")
-        viol += 0.2 + (flat - cyl["max"]) / 50.0
+        viol += BAD + (flat - cyl["max"]) / 50.0
     lim_deg = degs[-1] if by else None
     tilt = None                                              # มุมที่กระบอกสุดระยะชัก
     if cyl["max"] <= lens[-1] + 1e-9 and cyl["max"] >= flat:
@@ -216,25 +228,38 @@ def evaluate(ctx: dict, v: dict, step: float) -> dict:
             fail.append("linkage")
             viol += 1.0 + (cyl["max"] - lens[-1]) / 50.0
         else:
-            tilt, tilt_by = degs[-1], "beyond"              # กระบอกยาวกว่าที่ใช้ในช่วงที่ไล่มุม: ยกเลยช่วงนี้
+            tilt, tilt_by = degs[-1], "beyond"              # กระบอกยาวกว่าที่ชุดยกใช้ถึง 85° และชุดแขนไม่ถึงขีด: ไม่มีอะไรหยุดกระบะ
     end = None
+    over_deg = math.degrees(math.atan2(mass[0], mass[1])) if mass and mass[1] > 0 else None    # จุดศูนย์ถ่วงรวมอยู่เหนือบานพับ
     if tilt is not None:
-        if goal != "tilt" and tilt < want - TILT_TOL:
-            fail.append("reach")
-            viol += 0.2 + (want - tilt) / 5.0
+        le_want = _interp(degs, lens, want) if goal != "tilt" else None
+        if goal != "tilt" and (tilt < want - TILT_TOL or (tilt < want and le_want is not None and cyl["max"] < le_want - 0.5)):
+            fail.append("reach")                             # เกณฑ์เดียวกับการวิเคราะห์หลัก: ยืดสุดสั้นกว่าที่ต้องใช้เกิน 0.5 มม. = ไม่ถึง
+            viol += 0.2 + max(want - tilt, 0.0) / 5.0
         end = tilt if goal == "tilt" else min(want, tilt)
+        # รุ่น 2.70: มุมที่กระบอกสุดระยะชักต้องไม่เลยมุมที่ต้องการมากเกินไป และต้องต่ำกว่ามุมที่จุดศูนย์ถ่วงรวมอยู่เหนือบานพับ
+        cap_deg = TILT_CAP if goal == "tilt" else want + OVER_DEG
+        if over_deg is not None:
+            cap_deg = min(cap_deg, over_deg - CG_MARGIN)
+        if tilt_by == "beyond" or (tilt_by == "stroke" and tilt > cap_deg + 1e-9):
+            fail.append("over")
+            viol += 0.2 + max(tilt - cap_deg, 0.0) / 5.0
         if tilt_by != "linkage" and lim_deg is not None:
             room_deg = lim_deg - (tilt if (tilt_by == "stroke" and (goal == "tilt" or tilt < want)) else max(want, tilt if tilt_by == "stroke" else want))
+            # เกณฑ์เตือนของการวิเคราะห์หลัก (10 % สุดท้ายของระยะยืด): ไม่ตัดตำแหน่งทิ้ง แต่ติดคำเตือนและจัดไว้หลังตำแหน่งที่ไม่ติด
+            near_len = tilt_by == "stroke" and lens[-1] - cyl["max"] < NEAR_LEN * (lens[-1] - flat)
             if room_deg < MARGIN_DEG:
                 fail.append("near")
-                viol += 0.2 + (MARGIN_DEG - room_deg) / 5.0
+                viol += 0.2 + max(MARGIN_DEG - room_deg, 0.0) / 5.0
     out = {"fail": fail, "viol": viol, "flat": flat, "spare": flat - cyl["min"], "tilt": tilt, "tilt_by": tilt_by, "lim_deg": lim_deg, "lim_by": by,
+           "over_deg": over_deg, "near_len": bool(tilt is not None and tilt_by == "stroke" and lim_deg is not None
+                                                   and lens[-1] - cyl["max"] < NEAR_LEN * (lens[-1] - flat)),
            "end": end, "peak": None, "peak_deg": None, "start": thr[0], "len_end": None, "used": None, "A0": A0, "B0": B0}
     if end is not None:
         le = _interp(degs, lens, end)
         out["len_end"] = le
         if le is not None:
-            out["used"] = (le - flat) / max(cyl["max"] - cyl["min"], 1e-9)
+            out["used"] = (le - min(cyl["min"], flat)) / max(cyl["max"] - cyl["min"], 1e-9)   # นับจากหดสุด เหมือนหน้าผลวิเคราะห์ (2.70)
         if mass:
             pk, pd = None, None
             for d_, p_ in zip(degs, thr):
@@ -252,16 +277,17 @@ def evaluate(ctx: dict, v: dict, step: float) -> dict:
 def _score(ctx: dict, e: dict) -> float:
     """ยิ่งน้อยยิ่งดี (เฉพาะตำแหน่งที่ fail ว่าง)"""
     g = ctx["goal"]
+    w = 1e7 if e.get("near_len") else 0.0                    # ตำแหน่งที่หน้าผลวิเคราะห์จะเตือน "ใกล้ขีดของชุดแขน" อยู่หลังตำแหน่งที่ไม่เตือนเสมอ
     if g == "tilt":
-        return -(e["tilt"] or 0.0) + 1e-6 * (e["peak"] or 0.0)
+        return w - (e["tilt"] or 0.0) + 1e-6 * (e["peak"] or 0.0)
     if g == "stroke":
-        return -(e["used"] or 0.0) + 1e-7 * (e["peak"] or 0.0)
-    return (e["peak"] if e["peak"] is not None else -(e["used"] or 0.0)) + 0.01 * max((e["tilt"] or 0) - ctx["want"], 0.0)
+        return w - (e["used"] or 0.0) + 1e-7 * (e["peak"] or 0.0)
+    return w + (e["peak"] if e["peak"] is not None else -(e["used"] or 0.0)) + 0.01 * max((e["tilt"] or 0) - ctx["want"], 0.0)
 
 
 _FAIL_TXT = {
     "geom": "ประกอบชุดยกที่ตำแหน่งนี้ไม่ได้ หรือกระบอกดันแล้วกระบะไม่ยกขึ้น",
-    "room": "มีสลักอยู่นอกขอบเขตที่ติดตั้งได้ (ระยะจากหน้า หรือความสูงใต้ท้องพื้น)",
+    "room": "มีสลักอยู่นอกขอบเขตที่ติดตั้งได้ หรือชิดขอบ/ชิดท้องพื้นเกินไป (ระยะจากหน้า หรือความสูงใต้ท้องพื้น)",
     "gap": f"ชุดยกชิดบานพับเกินไป (สลักตัวท้ายสุดต้องอยู่หน้าบานพับอย่างน้อย {GAP:g} มม.)",
     "fit": "กระบอกหดสุดยาวกว่าระยะสลักตอนกระบะวางราบ (กระบอกจะค้ำ กระบะวางไม่ลง)",
     "short": "กระบอกยืดสุดยังสั้นกว่าระยะสลักตอนกระบะวางราบ (ใส่ไม่ถึง)",
@@ -269,6 +295,8 @@ _FAIL_TXT = {
     "linkage": "ชุดแขนถึงขีดก่อนกระบอกสุดระยะชัก",
     "near": f"มุมยกสุดอยู่ใกล้ขีดของชุดแขน (ห่างไม่ถึง {MARGIN_DEG:g}°)",
     "cap": "แรงกระบอกที่ต้องใช้เกินแรงที่กระบอกดันได้",
+    "rate": "แรงยกแนวดิ่งที่จุดยกตอนเริ่มยก เกินแรงยกที่ชุดยกรับได้ที่กรอกไว้ (ช่องแรงยกของชุดยก)",
+    "over": f"กระบอกยกเลยมุมที่ต้องการเกิน {OVER_DEG:g}° หรือเข้าใกล้มุมที่จุดศูนย์ถ่วงอยู่เหนือบานพับ (ต้องพึ่งตัวหยุดมุมยกทุกครั้ง)",
 }
 
 
@@ -359,10 +387,26 @@ def _context(s: dict, res: dict, o: dict) -> tuple[dict, dict]:
         mass = {"f": float(lt.get("factor") or 1.0), "case": lt.get("case", ""),
                 "items": [{"kg": float(q["kg"]), "x": float(q["x"]), "h": float(q["cg_h"])} for q in (lt["body"], lt["load"]) if q["kg"] > 0]}
     d_all = [v for v in (top_d, hinge_d, now["bd"], num(mc, "knee_d"), num(mc, "rod_d"), o.get("base_d_hi")) if v is not None]
-    ctx = {"type": typ, "kit": kit, "cyl": {"min": cmin, "max": cmax, "name": str(lift.get("cyl_name") or "")}, "cap": B.hoist_cap(lift),
+    # รุ่น 2.70: แรงที่กระบอกดันได้ = ค่าที่การวิเคราะห์หลักใช้ตัดสิน — กรอกทั้ง "แรงยกที่กระบอกรับได้" และลูกสูบ×ความดัน ใช้ค่าน้อย
+    # กระบอกดันตรง: ช่อง "แรงยกของกระบอก" คือแรงที่กระบอกดันได้ (กรอกไว้ใช้ค่านั้น ไม่กรอกใช้ลูกสูบ × ความดัน — เหมือนแถวเกณฑ์ของการวิเคราะห์หลัก)
+    # ชุดยกแบบกรรไกร: ช่องเดียวกันคือแรงยกแนวดิ่งที่จุดยกที่ชุดยกรับได้ — ตรวจแยกเป็นข้อ "rate"
+    cck = num(lift, "cyl_cap_kg")
+    if typ != "scissor" and cck:
+        cap, cap_src = cck, "ช่องแรงยกของกระบอกที่กรอก"
+    else:
+        cap, cap_src = B.hoist_cap(lift), "ลูกสูบ × ความดัน"
+    rate = cck if typ == "scissor" and cck else None
+    # ระยะเผื่อของศูนย์สลัก: 40 มม. หรือเท่าที่แบบปัจจุบันมีอยู่ถ้าน้อยกว่า (ตำแหน่งปัจจุบันต้องไม่ถูกตัดเพราะเกณฑ์นี้)
+    d_pins = [v for v in (now["bd"], num(mc, "knee_d"), num(mc, "rod_d")) if v is not None and v > 0]
+    x_lo_, x_hi_ = o.get("x_lo", 0.0), o.get("x_hi", L)
+    x_pins = [v for v in (now["cx"], now["bx"], num(mc, "knee_x"), num(mc, "rod_x")) if v is not None]
+    clear_d = max(0.0, min([CLEAR] + d_pins))
+    clear_x = max(0.0, min([CLEAR] + [v - x_lo_ for v in x_pins] + [x_hi_ - v for v in x_pins]))
+    ctx = {"type": typ, "kit": kit, "cyl": {"min": cmin, "max": cmax, "name": str(lift.get("cyl_name") or "")}, "cap": cap, "cap_src": cap_src, "rate": rate,
+           "clear_x": clear_x, "clear_d": clear_d,
            "want": want if want is not None else 0.0, "goal": o["goal"], "top_d": top_d, "hinge_d": hinge_d, "L": L, "mass": mass,
            "x_lo": o.get("x_lo", 0.0), "x_hi": o.get("x_hi", L),
-           "d_max": o.get("d_max", max(d_all + [0.0]) + (max(kit["low"], kit["ac"]) if kit else 0.0)),
+           "d_max": o.get("d_max", max(d_all + [0.0]) + DEEP_ADD),
            "d_max_given": "d_max" in o}
     return ctx, now
 
@@ -388,8 +432,12 @@ def _detail(s: dict, ctx: dict, v: dict) -> dict:
             act["lift.cyl_angle"] = pos["cyl_angle"]
     if ctx["goal"] != "tilt" and ctx["want"]:
         act["lift.tilt_want"] = ctx["want"]
-    out = {"pos": pos, "act": act, "fail": e["fail"], "flat": e.get("flat"), "spare": e.get("spare"), "tilt": e.get("tilt"),
-           "tilt_by": e.get("tilt_by"), "lim_deg": e.get("lim_deg"), "end": e.get("end"), "len_end": e.get("len_end"),
+    sp = e.get("spare")
+    if sp is not None and -0.5 <= sp < 0:
+        sp = 0.0                                             # ภายในค่าคลาดที่ยอม (0.5 มม.) — ไม่แสดงเป็นค่าติดลบ
+    out = {"pos": pos, "act": act, "fail": e["fail"], "flat": e.get("flat"), "spare": sp, "tilt": e.get("tilt"),
+           "tilt_by": e.get("tilt_by"), "lim_deg": e.get("lim_deg"), "end": e.get("end"), "len_end": e.get("len_end"), "over_deg": e.get("over_deg"),
+           "near_len": bool(e.get("near_len")),
            "used": e.get("used"), "start": e.get("start"), "peak": e.get("peak"), "peak_deg": e.get("peak_deg"),
            "cap_pct": (100.0 * e["peak"] / ctx["cap"]) if ctx["cap"] and e.get("peak") is not None else None,
            "gap": v["hx"] - v["cx"], "sk": {k: [round(p[0], 1), round(p[1], 1)] for k, p in sk.items()}}
@@ -414,7 +462,7 @@ def _lines(ctx: dict, c: dict, now: dict | None) -> list:
         if c.get("tilt") is not None:
             t += (f" · กระบอกสุดระยะชักที่มุมยก {c['tilt']:.1f}°" if c["tilt_by"] == "stroke" else
                   f" · ชุดแขนถึงขีดที่ {c['tilt']:.0f}° ก่อนกระบอกสุดระยะชัก" if c["tilt_by"] == "linkage" else
-                  f" · กระบอกยังไม่สุดระยะชักที่ {c['tilt']:.0f}° (สุดช่วงที่โปรแกรมไล่มุม)")
+                  f" · กระบอกยังไม่สุดระยะชักแม้ยกถึง {c['tilt']:.0f}° (ไม่มีอะไรหยุดกระบะ ต้องมีตัวหยุดมุมยก)")
         if c.get("used") is not None and ctx["goal"] != "tilt":
             t += f" · ถึง {c['end']:.0f}° ใช้ระยะชัก {100 * c['used']:.0f} %"
         L.append(t)
@@ -426,9 +474,11 @@ def _lines(ctx: dict, c: dict, now: dict | None) -> list:
     if p.get("cyl_angle") is not None:
         L.append(f"กระบอกเอียง {p['cyl_angle']:.0f}° จากแนวนอนตอนเริ่มยก · โคนกระบอกอยู่{'หลัง' if p.get('base_side') == 'rear' else 'หน้า'}หูยก")
     if c.get("lim_deg") is not None:
-        L.append(f"ชุดแขนถึงขีดที่ประมาณ {c['lim_deg']:.0f}°")
+        L.append(f"ชุดแขนถึงขีดที่ประมาณ {c['lim_deg']:.0f}°"
+                 + (" — กระบอกสุดระยะชักในช่วง 10 % สุดท้ายของระยะยืดที่ชุดแขนรับได้ หน้าผลวิเคราะห์จะเตือนว่าใกล้ขีดของชุดแขน" if c.get("near_len") else ""))
     if ctx["goal"] != "tilt" and c.get("tilt") is not None and c["tilt_by"] != "linkage" and c["tilt"] > ctx["want"] + 1.0:
-        L.append(f"กระบอกยกเลยมุมที่ต้องการ ({ctx['want']:g}°) — ต้องมีตัวหยุดมุมยก หรือยอมให้ยกถึง {c['tilt']:.0f}°")
+        L.append(f"กระบอกสุดระยะชักที่ {c['tilt']:.0f}° เลยมุมที่ต้องการ ({ctx['want']:g}°) — ถ้าไม่ต้องการให้ยกถึงมุมนั้นต้องมีตัวหยุดมุมยก"
+                 + (f" · จุดศูนย์ถ่วงรวมอยู่เหนือบานพับที่ประมาณ {c['over_deg']:.0f}°" if c.get("over_deg") else ""))
     return L
 
 
@@ -551,8 +601,11 @@ def suggest(s: dict, res: dict, opts=None) -> dict:
     elif not ctx["cap"]:
         notes.append("ยังไม่ได้กรอกขนาดลูกสูบและความดันของกระบอก จึงไม่ได้ตัดตำแหน่งที่แรงกระบอกเกินแรงที่กระบอกดันได้")
     if not ctx["d_max_given"]:
-        notes.append(f"ไม่ได้กรอกความสูงที่มีให้ใต้ท้องพื้น — โปรแกรมยอมให้สลักอยู่ต่ำสุด {ctx['d_max']:,.0f} มม. ใต้ท้องพื้น (ประมาณจากขนาดของชุดยก) "
-                     "ควรกรอกค่าจริงของแชสซี")
+        notes.append(f"ไม่ได้กรอกความสูงที่มีให้ใต้ท้องพื้น — โปรแกรมยอมให้สลักอยู่ต่ำสุด {ctx['d_max']:,.0f} มม. ใต้ท้องพื้น "
+                     f"(จุดที่ลึกสุดของแบบปัจจุบัน + {DEEP_ADD:g} มม.) ควรกรอกค่าจริงของแชสซี")
+    if ctx["cap"] and ctx.get("cap_src"):
+        notes.append(f"แรงที่กระบอกดันได้ที่ใช้ตัดตำแหน่ง: {ctx['cap']:,.0f} กก. (จาก{ctx['cap_src']})"
+                     + (f" · แรงยกแนวดิ่งที่จุดยกต้องไม่เกิน {ctx['rate']:,.0f} กก. (ช่องแรงยกของชุดยกที่กรอก)" if ctx.get("rate") else ""))
     if now.get("guess"):
         notes.append("กระบอกดันตรง: ไม่มีช่องตำแหน่งโคนกระบอกในแบบ โปรแกรมจึงเริ่มจากโคนกระบอกที่ได้จากมุมกระบอกและความยาวหดสุด และไม่แสดงแถว \"ตำแหน่งปัจจุบัน\"")
     if ctx["type"] != "scissor":
@@ -567,7 +620,9 @@ def suggest(s: dict, res: dict, opts=None) -> dict:
            "now": cur, "cands": cands, "near": near, "notes": notes, "seconds": round(time.time() - t0, 2),
            "limits": "คิดในระนาบด้านข้างด้วยสมดุลสถิต ของบรรทุกอยู่ครบไม่ไหลออก ไม่คิดแรงเสียดทานของสลักและน้ำหนักของชุดยกเอง · "
                      "ยังไม่ได้ตรวจการชนกับคานขวาง/แชสซี ที่ยึดบนเฟรมล่าง กำลังของสลัก แขน หูยก และรอยเชื่อมที่ตำแหน่งใหม่ · "
-                     f"ตำแหน่งปัดเป็นขั้น {ROUND:g} มม. · ระยะเผื่อ {GAP:g} มม. หน้าบานพับ และ {MARGIN_DEG:g}° ก่อนขีดของชุดแขน เป็นค่าของโปรแกรมเอง · "
+                     f"ตำแหน่งปัดเป็นขั้น {ROUND:g} มม. · ระยะเผื่อ {GAP:g} มม. หน้าบานพับ · {MARGIN_DEG:g}° ก่อนขีดของชุดแขน · ศูนย์สลักห่างขอบเขตและท้องพื้น "
+                     f"{CLEAR:g} มม. (หรือเท่าที่แบบปัจจุบันมี) · กระบอกสุดระยะชักเลยมุมที่ต้องการได้ไม่เกิน {OVER_DEG:g}° และต่ำกว่ามุมที่จุดศูนย์ถ่วงอยู่เหนือบานพับ {CG_MARGIN:g}° "
+                     f"(เน้นมุมยกสูงสุด: ไม่เกิน {TILT_CAP:g}°) — ทั้งหมดเป็นค่าของโปรแกรมเอง · "
                      "เป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน — เติมตำแหน่งลงฟอร์มแล้วต้องวิเคราะห์ใหม่ และตรวจกับของจริงก่อนใช้"}
     if not cands:
         top = out["why"][0]["t"] if out["why"] else "ไม่มีตำแหน่งให้ไล่ในขอบเขตที่กรอก"

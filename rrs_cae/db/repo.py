@@ -98,13 +98,28 @@ def copy_db(src: Path, dst: Path) -> None:
                 shutil.copy2(f, str(dst) + ext)
 
 
-def copy_data(src: Path, dst: Path) -> None:
-    """คัดลอกข้อมูลผู้ใช้ทั้งชุดจากโฟลเดอร์ข้อมูลหนึ่งไปอีกโฟลเดอร์ ไม่ลบต้นทาง"""
+def copy_data(src: Path, dst: Path) -> list[str]:
+    """คัดลอกข้อมูลผู้ใช้ทั้งชุดจากโฟลเดอร์ข้อมูลหนึ่งไปอีกโฟลเดอร์ ไม่ลบต้นทาง — คืนรายการที่คัดลอกไม่ได้
+
+    รุ่น 2.70: ไฟล์แนบที่อ่านไม่ได้ไฟล์เดียวต้องไม่ทำให้โปรแกรมเปิดไม่ขึ้น (ข้ามแล้วรายงาน) และฐานข้อมูลถูกวางเป็นชื่อจริง
+    เป็นขั้นสุดท้าย — ถ้าถูกขัดจังหวะกลางทาง ครั้งหน้าจะย้ายใหม่ ไม่เหลือ rrs.db ว่างเปล่าที่ทำให้ข้ามการย้าย"""
     dst.mkdir(parents=True, exist_ok=True)
+    skipped = []
     for sub in DATA_SUBDIRS:
         if (src / sub).is_dir():
-            shutil.copytree(src / sub, dst / sub, dirs_exist_ok=True)
-    copy_db(src / "rrs.db", dst / "rrs.db")
+            try:
+                shutil.copytree(src / sub, dst / sub, dirs_exist_ok=True)
+            except (shutil.Error, OSError) as e:
+                skipped.append(f"{sub}: {str(e)[:300]}")
+    part = dst / "rrs.db.part"
+    for ext in ("", "-wal", "-shm"):
+        Path(str(part) + ext).unlink(missing_ok=True)
+    copy_db(src / "rrs.db", part)
+    for ext in ("-wal", "-shm"):
+        if Path(str(part) + ext).is_file():
+            os.replace(str(part) + ext, str(dst / "rrs.db") + ext)
+    os.replace(part, dst / "rrs.db")
+    return skipped
 
 
 SEEDED: dict | None = None      # เปิดครั้งนี้เพิ่งสร้างโฟลเดอร์ข้อมูล: {"origin": "seed" | "migrated", "from": พาธ}
@@ -113,11 +128,14 @@ SEEDED: dict | None = None      # เปิดครั้งนี้เพิ�
 def seed() -> dict | None:
     """เปิดครั้งแรกบนเครื่องนี้: ย้ายข้อมูลจากรุ่นเก่าถ้ามี ไม่มีจึงใช้ข้อมูลตั้งต้นที่แพ็กมา ไม่ทับฐานข้อมูลที่มีอยู่"""
     global SEEDED
-    if DB_PATH.exists():
+    if DB_PATH.exists() and DB_PATH.stat().st_size > 0:
         return None
+    if DB_PATH.exists():                     # ไฟล์ว่างจากการย้ายที่ถูกขัดจังหวะในรุ่นก่อน 2.70 — ทำใหม่
+        for ext in ("", "-wal", "-shm"):
+            Path(str(DB_PATH) + ext).unlink(missing_ok=True)
     for d in legacy_dirs():
         if (d / "rrs.db").is_file():
-            copy_data(d, DATA_DIR)
+            skipped = copy_data(d, DATA_DIR)
             try:
                 (d / MOVED_NOTE).write_text(
                     "RRS CAE รุ่น 2.8 ขึ้นไปเก็บข้อมูลไว้ที่เดียวต่อเครื่อง ไม่อยู่ข้างไฟล์โปรแกรมแล้ว\n"
@@ -127,7 +145,9 @@ def seed() -> dict | None:
                     encoding="utf-8")
             except OSError:
                 pass
-            SEEDED = {"origin": "migrated", "from": str(d)}
+            SEEDED = {"origin": "migrated", "from": str(d), "skipped": skipped}
+            for s in skipped:
+                print("ย้ายข้อมูลรุ่นเก่า: คัดลอกไม่ได้ —", s)
             return SEEDED
     if (SEED_DIR / "rrs.db").is_file():
         shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True, ignore=shutil.ignore_patterns(

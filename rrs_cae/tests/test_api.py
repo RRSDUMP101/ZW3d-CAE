@@ -1184,6 +1184,69 @@ try:
     ok("ถอนแล้วลบแบบทดสอบได้ และบันทึกการรับรองของแบบนั้นหายไปด้วย",
        not any(m["id"] in (m61, ex61["id"]) for m in call("/api/fea/models")["models"]) and call(f"/api/fea/events?id={m61}")["events"] == [])
 
+    print("\n[2.70] ตรวจทั้งระบบ: เซิร์ฟเวอร์รับเฉพาะคำขอของหน้าโปรแกรม และตอบค่าที่ผิดรูปเป็นภาษาไทย")
+    import http.client
+
+    def raw70(method, path, body=None, headers=None):
+        """ส่งคำขอพร้อมหัวข้อที่กำหนดเอง คืน (รหัส, ข้อความผิดพลาด)"""
+        c70 = http.client.HTTPConnection("127.0.0.1", 8742, timeout=30)
+        try:
+            c70.putrequest(method, path, skip_host=True)
+            hd = {"Host": "127.0.0.1:8742", "Content-Type": "application/json", **(headers or {})}
+            data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
+            if data is not None:
+                hd["Content-Length"] = str(len(data))
+            for k, v in hd.items():
+                c70.putheader(k, v)
+            c70.endheaders()
+            if data is not None:
+                c70.send(data)
+            r70 = c70.getresponse()
+            b70 = r70.read()
+            try:
+                return r70.status, str(json.loads(b70).get("error", ""))
+            except Exception:
+                return r70.status, ""
+        finally:
+            c70.close()
+
+    n70 = len(call("/api/fea/models")["models"])
+    g70 = raw70("POST", "/api/raise", {}, {"Origin": "http://evil.example"})
+    ok("คำขอเขียนจากหน้าเว็บอื่น (Origin ต่างเครื่อง): ปฏิเสธ 403 พร้อมข้อความไทย", g70[0] == 403 and "หน้าโปรแกรม" in g70[1], str(g70))
+    ok("คำขอที่เบราว์เซอร์บอกว่ามาข้ามเว็บ (ไม่มี Origin): ปฏิเสธ 403",
+       raw70("POST", "/api/raise", {}, {"Sec-Fetch-Site": "cross-site"})[0] == 403)
+    ok("ชื่อเครื่องในคำขอไม่ใช่เครื่องนี้ (กัน DNS rebinding): ปฏิเสธ 403 แม้เป็นคำขออ่าน",
+       raw70("GET", "/api/state", None, {"Host": "evil.example:8742"})[0] == 403)
+    ok("หน้าโปรแกรมเอง (Origin ของเครื่องนี้) และโปรแกรมอื่นบนเครื่องที่ไม่ส่ง Origin: ใช้ได้ตามเดิม",
+       raw70("GET", "/api/state", None, {"Origin": "http://127.0.0.1:8742"})[0] == 200
+       and raw70("POST", "/api/raise", {}, {"Origin": "http://localhost:8742", "Host": "localhost:8742"})[0] == 200
+       and raw70("POST", "/api/raise", {})[0] == 200)
+    b70 = raw70("POST", "/api/fea/run", b"{not json")
+    ok("เนื้อคำขอไม่ใช่ JSON: ตอบ 400 เป็นภาษาไทย ไม่ใช่ข้อผิดพลาดภายใน", b70[0] == 400 and b70[1] and "Traceback" not in b70[1], str(b70))
+    b70 = raw70("POST", "/api/fea/run", b"[1, 2, 3]")
+    ok("เนื้อคำขอเป็น JSON แต่ไม่ใช่ก้อนข้อมูล: ตอบ 400", b70[0] == 400 and bool(b70[1]), str(b70))
+    b70 = raw70("POST", "/api/fea/run", b'{"spec": {"kind": "flat", "payload_kg": NaN}}')
+    ok("ตัวเลขที่ไม่ใช่จำนวน (NaN): ตอบ 400 ไม่เขียนค่าเสียลงทะเบียน", b70[0] == 400 and bool(b70[1]), str(b70))
+    b70 = raw70("GET", "/api/fea/model?id=abc")
+    ok("เลขแบบที่ไม่ใช่ตัวเลข: ตอบ 400 เป็นภาษาไทย", b70[0] == 400 and bool(b70[1]), str(b70))
+    b70 = raw70("PUT", "/api/state", {})
+    ok("คำขอชนิดที่โปรแกรมไม่รับ (PUT): ตอบ 405", b70[0] == 405 and "ไม่รับ" in b70[1], str(b70))
+    b70 = bad_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 0}})
+    ok("Mesh 0: ตอบ 400 บอกช่วงที่รับ", b70[0] == 400 and "20–200" in b70[1], str(b70))
+    c70 = long_post("/api/fea/run", {"spec": {"kind": "flat", "mesh": 900}, "detail": False})
+    ok("Mesh 900: ปรับเป็น 200 และบอกในผล (ไม่เปลี่ยนเงียบ)", abs(c70["spec"]["mesh"] - 200) < 1e-9 and "900" in str(c70.get("mesh_clamp_note")),
+       str(c70.get("mesh_clamp_note"))[:60])
+    # บันทึกทับแบบคนละชนิด (เลขแบบค้างจากข้อมูลชุดอื่น) ต้องไม่ทำ
+    t70 = long_post("/api/fea/run", {"spec": {"kind": "trailer", "mesh": 150, "name": "ทดสอบ 2.70"}, "save": True, "detail": False})
+    k70 = bad_post("/api/fea/run", {"id": t70["id"], "spec": {"kind": "flat", "mesh": 150, "name": "ทดสอบ 2.70"}, "save": True, "detail": False})
+    m70 = next(m for m in call("/api/fea/models")["models"] if m["id"] == t70["id"])
+    ok("สั่งบันทึกทับแบบที่เป็นคนละชนิดในทะเบียน: ปฏิเสธ บอกให้บันทึกเป็นแบบใหม่ และแบบเดิมไม่ถูกแตะ",
+       k70[0] == 400 and "คนละชนิด" in k70[1] and m70["kind"] == "trailer" and m70["rev"] == t70["rev"], str(k70))
+    urllib.request.urlopen(urllib.request.Request(f"{BASE}/api/fea/model?id={t70['id']}", method="DELETE"), timeout=10).read()
+    ok("ชุดทดสอบ 2.70 ไม่ทิ้งแบบไว้ในทะเบียน", len(call("/api/fea/models")["models"]) == n70)
+    st70 = call("/api/state")
+    ok("รุ่นของโปรแกรมที่เซิร์ฟเวอร์บอก ตรงกับรุ่นในโค้ด", st70.get("version") == __import__("rrs_cae").__version__ or bool(EXE), str(st70.get("version")))
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

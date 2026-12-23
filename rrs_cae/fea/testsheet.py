@@ -61,7 +61,7 @@ def expected(summary: dict) -> dict:
     return out
 
 
-def html(summary: dict, meta: dict) -> str:
+def _html(summary: dict, meta: dict) -> str:
     """meta: report_no, date, so_no, customer, rev, latest, approval"""
     sp = summary.get("spec") or {}
     ex = expected(summary)
@@ -185,3 +185,10 @@ h2{{page-break-after:avoid}} table{{page-break-inside:avoid}}
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
 {head}{warns}{fill}{intro}{sec1}{sec2}{sec3}{sec4}{back}{sign}<div class="foot">{e(NOT_CHECKED)}</div>
 </body></html>'''
+
+
+def html(summary: dict, meta: dict) -> str:
+    """หน้าเอกสารพร้อมพิมพ์ — เนื้อหาจาก _html() แล้วเติมส่วนพิมพ์ร่วมของทุกใบ (sheet.finish)"""
+    from . import sheet
+    ident = " · ".join(str(x) for x in ((meta or {}).get("report_no"), summary.get("name")) if x)
+    return sheet.finish(_html(summary, meta), ident, summary.get("program_version"))

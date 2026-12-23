@@ -194,6 +194,38 @@ def data_url(meas_id: int, p: dict, limit: int = 2 * 1024 * 1024) -> str | None:
     return embed(meas_id, p, limit)[0]
 
 
+def recover(con, backups: Path) -> int:
+    """หลังกู้คืน (2.70): รูปที่ฐานข้อมูลที่กู้มาอ้างถึงแต่ไม่มีไฟล์ — หาในโฟลเดอร์ที่การกู้คืนครั้งก่อนย้ายรูปไปเก็บ
+    (backups/before_restore_photos_*) แล้วคัดลอกกลับ · ทำให้ "กู้คืนย้อนกลับ" ได้รูปคืนด้วย · คืนจำนวนไฟล์ที่ได้คืน"""
+    base = repo.DATA_DIR / "measure_photos"
+    back = 0
+    try:
+        olds = sorted((d for d in backups.glob("before_restore_photos_*") if d.is_dir()), reverse=True)
+    except OSError:
+        return 0
+    if not olds:
+        return 0
+    for mid, raw in con.execute("SELECT id, photos FROM fea_measure"):
+        try:
+            ps = norm(json.loads(raw) if raw else [])
+        except ValueError:
+            continue
+        for name in {p[k] for p in ps for k in ("f", "t") if p.get(k)}:
+            if not NAME_RE.match(name) or (base / str(int(mid)) / name).is_file():
+                continue
+            for d in olds:
+                f = d / str(int(mid)) / name
+                if f.is_file():
+                    try:
+                        (base / str(int(mid))).mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(f, base / str(int(mid)) / name)
+                        back += 1
+                    except OSError:
+                        pass
+                    break
+    return back
+
+
 def prune(con, dest: Path) -> int:
     """หลังกู้คืน (2.13): ย้ายไฟล์รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง (และโฟลเดอร์ของผลวัดที่ไม่มีแล้ว) ไปไว้ที่ dest
     ไม่ลบทิ้ง — กู้คืนย้อนกลับได้ (สำรองก่อนกู้คืนเก็บเฉพาะฐานข้อมูล) · ไม่ให้ไฟล์ที่ไม่มีใครอ้างถึงติดไปกับไฟล์สำรองชุดต่อไป

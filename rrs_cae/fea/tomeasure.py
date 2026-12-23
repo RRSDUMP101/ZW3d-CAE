@@ -68,7 +68,10 @@ LIFT_CYL = ("cyl_min", "cyl_max", "bore", "cyl_rod", "pressure")
 VEH = (("wheelbase", True), ("body_x0", True), ("kerb_front", True), ("kerb_rear", True), ("track", True), ("floor_h", True), ("kit_kg", False), ("cg_h", False))
 TXT = {"lift.sub_sec": "เฟรมล่าง · หน้าตัดคานยาวของเฟรมล่าง", "lift.sub_mounts": "เฟรมล่าง · ตำแหน่งจุดยึดกับแชสซี ห่างจากหน้า (มม.)",
        "lift.sub_top_d": "เฟรมล่าง · หลังคานยาวของเฟรมล่าง ต่ำกว่าท้องพื้น (มม.)", "lift.hinge_span": "ชุดยก · ระยะห่างบานพับท้ายซ้าย–ขวา (มม.)",
-       "unsprung_kg": "น้ำหนักชุดเพลา ล้อ แหนบ (กก.)"}
+       "unsprung_kg": "น้ำหนักชุดเพลา ล้อ แหนบ (กก.)",
+       "lift.cyl_n": "จำนวนกระบอก (ตัว)", "lift.cyl_angle": "มุมกระบอกจากแนวนอนตอนเริ่มยก (องศา)",
+       "lift.cyl_cap_kg": "แรงยกที่กระบอก/ชุดยกรับได้ (กก.)", "lift.rated_kg": "พิกัดน้ำหนักบรรทุกของชุดยก (กก.)",
+       "lift.tilt_stop": "มุมของตัวหยุดมุมยก (องศา)"}
 
 
 def _gp(s, path: str):
@@ -128,18 +131,30 @@ def build(res: dict, label=None, done: dict | None = None) -> dict:
             add("shop", "ค่าที่ยังไม่ได้มาจากแบบ", f"assumed{i}", str(a["t"]), "วัดจากชิ้นงานจริง หรือยืนยันกับแบบ แล้วแจ้งผู้คำนวณ",
                 " · ".join(f"{_unit(label(p))[0]} {_show(_gp(sp, p))}".strip() for p in ps[:4]), "assumed", p=ps[0] if ps else "")
     lift = sp.get("lift") if kind == "dump" and isinstance(sp.get("lift"), dict) else None
+    ex = bool(res.get("example")) or any(isinstance(a, dict) and a.get("k") == "example" for a in sp.get("assumed") or [])
     if lift:
         scissor = lift.get("type") == "scissor"
         sec = "ชุดยกดั้มพ์ — ตำแหน่งสลัก (กระบะวางราบ)"
         for k in (LIFT_PINS if scissor else LIFT_PINS[:2]):
-            field("shop", sec, "lift." + k)
+            # แบบที่ยังเป็นค่าตัวอย่างของโปรแกรม: ตำแหน่งชุดยกก็เป็นค่าตัวอย่าง ไม่ใช่ "กรอกแล้ว" (2.70)
+            has = bool(_show(_gp(sp, "lift." + k)))
+            field("shop", sec, "lift." + k, src="assumed" if ex and has else None, note="ค่าตัวอย่างของโปรแกรม" if ex and has else "")
         if not scissor:
             add("shop", sec, "lift.type", "ชุดยกเป็นแบบกรรไกรหรือกระบอกดันตรง", "ดูของจริง — ถ้าเป็นแบบกรรไกร ต้องวัดตำแหน่งสลักทั้งห้าจุด",
-                "กระบอกดันตรง (ตามที่กรอก)", "given", p="lift.type",
+                "กระบอกดันตรง (ตามค่าตัวอย่างของโปรแกรม)" if ex else "กระบอกดันตรง (ตามที่กรอก)", "assumed" if ex else "given", p="lift.type",
                 note="ถ้าของจริงเป็นชุดยกแบบกรรไกร ให้แจ้งผู้คำนวณเพื่อกรอกตำแหน่งสลักหูยก หัวเข่า ปลายก้าน และจุดหมุนบนเฟรมล่าง")
         sec = "ชุดยกดั้มพ์ — กระบอกของคันนี้"
         for k in LIFT_CYL:
             field("shop", sec, "lift." + k)
+        # รุ่น 2.70: ค่าที่ขับผลของชุดยกแต่เดิมไม่อยู่ในรายการ
+        if lift.get("cyl_n") not in (None, ""):
+            field("shop", sec, "lift.cyl_n")
+        if not scissor:
+            field("shop", sec, "lift.cyl_angle", note="กระบอกดันตรง: มุมนี้กำหนดแรงกระบอกที่ต้องใช้ตอนเริ่มยก")
+            field("shop", sec, "lift.cyl_cap_kg", need=False, note="จากป้ายหรือเอกสารของกระบอก — ไม่กรอก โปรแกรมคิดจากลูกสูบ × ความดัน")
+        for k, nt in (("rated_kg", "พิกัดจากผู้ผลิตชุดยก"), ("tilt_stop", "ถ้ามีตัวหยุดมุมยก"), ("load_cg_h", "ความสูงจุดศูนย์ถ่วงของของบรรทุกเหนือพื้น ตอนบรรทุกจริง")):
+            if lift.get(k) not in (None, "") or k == "tilt_stop":
+                field("shop", sec, "lift." + k, need=False, note=nt)
         if scissor:
             vals, dfl = body.hoist_parts(lift)
             sec = "ชุดยกดั้มพ์ — ขนาดชิ้นส่วน (สลัก แผ่นแขน หู)"
@@ -148,15 +163,21 @@ def build(res: dict, label=None, done: dict | None = None) -> dict:
                 add("shop", sec, "lift.parts." + k, lb if lb != "lift.parts." + k else body.HOIST_PART_LABEL.get(k, k),
                     HOW_PART.get(k, "วัดจากชิ้นงานจริง"), _show(vals.get(k)), "default", unit, "lift.parts." + k)
             pr = lift.get("parts") if isinstance(lift.get("parts"), dict) else {}
-            for k in ("lug_weld", "hinge_weld", "base_weld"):
-                if pr.get(k) in (None, ""):
+            for k in vals:                                 # ขนาดที่ผู้ใช้กรอกเอง: ยืนยันกับของจริงเหมือนตำแหน่งสลัก (เดิมแสดงเฉพาะค่าตั้งต้น)
+                if k not in dfl and k not in ("lug_weld", "hinge_weld", "base_weld") and _show(vals.get(k)):
                     lb, unit = _unit(label("lift.parts." + k))
+                    add("shop", sec, "lift.parts." + k, lb if lb != "lift.parts." + k else body.HOIST_PART_LABEL.get(k, k),
+                        HOW_PART.get(k, "วัดจากชิ้นงานจริง"), _show(vals.get(k)), "given", unit, "lift.parts." + k)
+            for k in ("lug_weld", "hinge_weld", "base_weld"):
+                lb, unit = _unit(label("lift.parts." + k))
+                if pr.get(k) in (None, ""):
                     add("shop", sec, "lift.parts." + k, lb, HOW_PART[k], "", "missing", unit, "lift.parts." + k, note="ไม่บังคับ")
+                else:
+                    add("shop", sec, "lift.parts." + k, lb, HOW_PART[k], _show(pr.get(k)), "given", unit, "lift.parts." + k)
             sec = "เฟรมล่างและบานพับท้าย"
             field("shop", sec, "lift.hinge_span", note="" if lift.get("hinge_span") not in (None, "") else "ยังไม่กรอก โปรแกรมใช้ระยะห่างคานยาวแทน")
             for k in ("sub_sec", "sub_mounts", "sub_top_d"):
                 field("shop", sec, "lift." + k, need=k != "sub_top_d")
-    ex = bool(res.get("example")) or any(isinstance(a, dict) and a.get("k") == "example" for a in sp.get("assumed") or [])
     for p in ASBUILT:
         if _show(_gp(sp, p)):
             field("shop", "ยืนยันขนาดหลักตามแบบ", p, src="assumed" if ex else "given",
@@ -164,12 +185,29 @@ def build(res: dict, label=None, done: dict | None = None) -> dict:
     if kind == "trailer" and sp.get("unsprung_kg") not in (None, ""):
         field("shop", "ยืนยันขนาดหลักตามแบบ", "unsprung_kg", src="assumed" if ex else "given")
 
+    # ---------- วิเคราะห์เชิงลึก (รุ่น 2.70): ค่าหน้างานที่ขับผลของหัวข้อนั้น — ยังไม่กรอก = โปรแกรมใช้ค่าตัวอย่างหรือไม่คิดให้
+    adv = sp.get("adv") if isinstance(sp.get("adv"), dict) else {}
+    sec = "วิเคราะห์เชิงลึก — รอยเชื่อมและสลักเกลียว (ข้อมูลประกอบ ไม่ใช่การตรวจรอยเชื่อม/สลักเกลียว)"
+    adv_shop = (("lug_leg", "hinge_leg", "base_leg") if lift and lift.get("type") == "scissor" else ()) + ("cross_weld", "cross_leg") \
+        + (("sub_bolt_n", "sub_bolt_d") if kind != "trailer" else ())
+    for k in adv_shop:
+        lb, unit = _unit(label("adv." + k))
+        v = _show(adv.get(k))
+        add("shop", sec, "adv." + k, lb, {"sub_bolt_n": "นับที่จุดยึดจริง", "sub_bolt_d": "เวอร์เนียร์วัด Ø สลักเกลียว", "cross_weld": "ตลับเมตรวัดความยาวรอยเชื่อมจริงต่อจุดต่อ"}.get(
+            k, "เกจวัดขารอยเชื่อม"), v, "given" if v else "missing", unit, "adv." + k, note="" if v else "ไม่บังคับ · ไม่กรอก โปรแกรมไม่คิดข้อนี้ให้")
+    if kind == "dump":
+        sec = "วิเคราะห์เชิงลึก — การไหลของวัสดุตอนเท (จากการเทจริง)"
+        for k, hw in (("flow_start", "เทวัสดุจริง จดมุมยกตอนวัสดุเริ่มไหล"), ("flow_end", "จดมุมยกตอนวัสดุไหลหมด"), ("stick_pct", "ประมาณส่วนของวัสดุที่ค้างในกระบะหลังเทสุด")):
+            lb, unit = _unit(label("adv." + k))
+            v = _show(adv.get(k))
+            add("qc", sec, "adv." + k, lb, hw, v, "given" if v else "default", unit, "adv." + k, note="" if v else "ยังไม่กรอก โปรแกรมใช้ค่าตัวอย่างของโปรแกรม (ไม่ใช่เกณฑ์)")
+
     # ---------- ข้อมูลรถที่ติดตั้ง
     if kind != "trailer":
         v = sp.get("vehicle") if isinstance(sp.get("vehicle"), dict) else {}
         for k, need in VEH:
-            if k in ("track", "floor_h", "cg_h") and kind != "dump":
-                continue                                   # ใช้กับเสถียรภาพตอนเทของดั้มพ์เท่านั้น
+            if k in ("track", "floor_h", "cg_h") and kind != "dump" and v.get(k) in (None, ""):
+                continue                                   # ดั้มพ์: ใช้กับเสถียรภาพตอนเท · พื้นเรียบ: แสดงเมื่อกรอกไว้ (วิเคราะห์เชิงลึกใช้)
             if k == "kit_kg" and kind != "dump":
                 continue
             field("veh", "รถคันที่จะติดตั้ง", "vehicle." + k, need=need,
@@ -228,7 +266,7 @@ def build(res: dict, label=None, done: dict | None = None) -> dict:
     return {"kind": kind, "groups": groups, "count": count, "need": sum(1 for r in rows if r["src"] in NEED and "ไม่บังคับ" not in r["note"]), "total": len(rows)}
 
 
-def html(data: dict, meta: dict, who: str = "") -> str:
+def _html(data: dict, meta: dict, who: str = "") -> str:
     """ใบค่าที่ต้องวัดจริง พิมพ์ได้ — who = shop / veh / qc หรือว่าง = ทุกกลุ่ม · meta: name, kind, report_no, date, so_no, customer, rev, latest, example"""
     groups = [g for g in data["groups"] if not who or g["k"] == who]
     warn = []
@@ -287,3 +325,10 @@ h2,h3{{page-break-after:avoid}} tr{{page-break-inside:avoid}}
 <p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button></p>
 {head}{warns}{fill}{intro}{out}{sign}<div class="foot">{e(NOT_CHECKED)}</div>
 </body></html>'''
+
+
+def html(data: dict, meta: dict, who: str = "") -> str:
+    """หน้าเอกสารพร้อมพิมพ์ — เนื้อหาจาก _html() แล้วเติมส่วนพิมพ์ร่วมของทุกใบ (sheet.finish)"""
+    from . import sheet
+    ident = " · ".join(str(x) for x in ((meta or {}).get("report_no"), (meta or {}).get("name")) if x)
+    return sheet.finish(_html(data, meta, who), ident, (meta or {}).get("version"))

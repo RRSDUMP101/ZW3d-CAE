@@ -3563,7 +3563,10 @@ ok("ดั้มพ์ กระบอกเล็กเกินไป: แร�
    f'{_kr3["cyl_thrust_lift"]["value"]:.0f} / {_kr3["cyl_thrust_lift"]["limit"]:.0f}')
 _ka1, _ka0, _ka3 = ({q_["key"]: q_ for q_ in _as36.answers(r_)} for r_ in (_k1, _k0, _k3))
 ok("สรุปภาษาคน: แถวข้อมูลของกลไกชุดยกไม่เปลี่ยนคำตอบ · กระบอกเล็กเกินไป = คำตอบเรื่องยกดั้มพ์ไม่ผ่าน และไม่ถูกอ่านเป็นน้ำหนักบรรทุกสูงสุดของรถ",
-   _ka1["lift"]["status"] == _ka0["lift"]["status"] and _ka1["lift"]["detail"] == _ka0["lift"]["detail"] and _ka3["lift"]["status"] == "fail"
+   _ka1["lift"]["detail"].split("คำเตือนชุดยก: ")[0].rstrip(" ·") == _ka0["lift"]["detail"]
+   # รุ่น 2.70: ผลตรวจกำลัง/การชนของชุดยกที่เตือนอยู่ ทำให้คำตอบเป็นก้ำกึ่งพร้อมบอกเรื่อง (แถวเกณฑ์และผลรวมไม่เปลี่ยน)
+   and _ka1["lift"]["status"] == ("marginal" if _k1.get("hoist_check") and _ka0["lift"]["status"] in ("pass", "info") else _ka0["lift"]["status"])
+   and ("คำเตือนชุดยก: " in _ka1["lift"]["detail"]) == bool(_k1.get("hoist_check")) and _ka3["lift"]["status"] == "fail"
    and "กระบอก" in _ka3["lift"]["detail"] and "รถรับน้ำหนักบรรทุกได้สูงสุด" not in _ka1["weight"]["detail"], _ka3["lift"]["detail"])
 _kq3 = {a_["key"]: a_ for a_ in _as36._asks(_k3["rules"])}
 ok("ข้อเสนอ: แรงกระบอกจากกลไก (ขนาดลูกสูบ × ความดัน) เป็นข้อแยกจากพิกัดยกของชุดยก ไม่รวมเป็นข้อเดียวกัน",
@@ -3789,7 +3792,9 @@ ok("ผลคำนวณ: ชุดแขนถึงขีดก่อนก�
 _ua1, _ua2 = ({q_["key"]: q_ for q_ in _as36.answers(r_)} for r_ in (_u1, _u2))
 ok("สรุปภาษาคน: มีคำเตือนช่วงยก = คำตอบเรื่องยกดั้มพ์ไม่ตอบว่ายกได้เฉย ๆ (ก้ำกึ่ง พร้อมบอกคำเตือน) · ไม่มีคำเตือน = เหมือนเดิม",
    _u1["status"] == "pass" and "คำเตือนช่วงยก" in _ua2["lift"]["detail"] and _ua2["lift"]["status"] == "marginal" and "คำเตือน" in _ua2["lift"]["a"]
-   and "คำเตือนช่วงยก" not in _ua1["lift"]["detail"] and _ua1["lift"]["status"] == "pass" and "คำเตือน" not in _ua1["lift"]["a"],
+   and "คำเตือนช่วงยก" not in _ua1["lift"]["detail"]
+   and ((_ua1["lift"]["status"] == "pass" and "คำเตือน" not in _ua1["lift"]["a"]) if not _u1.get("hoist_check")
+        else (_ua1["lift"]["status"] == "marginal" and "คำเตือนของชุดยก" in _ua1["lift"]["a"] and "คำเตือนชุดยก: " in _ua1["lift"]["detail"])),
    str(_ua2["lift"])[:200])
 _ui1, _ui2 = (_sv36.fea_ready({**r_, "pending": []})["items"] for r_ in (_u1, _u2))
 ok("การ์ดสถานะงาน: คำเตือนช่วงยกเป็นรายการค้าง (ตรวจกับของจริงก่อนส่งรับรอง) ชี้ไปที่ช่องความยาวกระบอก · ไม่มีคำเตือน = ไม่มีรายการนี้",
@@ -5203,6 +5208,147 @@ ok("งานที่ไม่ใช่กระบะดั้มพ์: บ�
 ok("ผลของตัวแนะนำ: แปลงเป็น JSON ได้ บอกข้อจำกัดว่าไม่ได้ตรวจการชนและเป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน",
    len(_json.dumps(_m2)) > 100 and "ยังไม่ได้ตรวจการชน" in _m2["limits"] and "ไม่ใช่ผลตัดสิน" in _m2["limits"] and "ค่าของโปรแกรมเอง" in _m2["limits"])
 ok("ตัวแนะนำไม่แก้แบบที่ส่งเข้ามา", _d68["lift"]["cyl_x"] == 800 and _d68["lift"]["mech"]["base_x"] == 980)
+
+print("\n[2.70] ตรวจทั้งระบบ: ข้อที่แก้")
+from rrs_cae.fea import mountfit as _mf70, sheet as _sh70, report as _rp70, pack as _pk70, tomeasure as _tm70, assist as _as70
+from rrs_cae import fea_docs as _fd70
+
+# --- กระบอกสั้นเกิน
+_d70 = copy.deepcopy(_d64)
+_d70["mesh"] = 100
+_d70["lift"].pop("tilt_stop", None)
+_d70["lift"].update({"cyl_y": [-200, 200], "bore": 100, "pressure": 160, "cyl_rod": 50, "cyl_min": 500, "cyl_stroke": 350})
+_hs70 = body.hoist_stroke(body.normalize(copy.deepcopy(_d70))["lift"])
+_d70s = copy.deepcopy(_d70)
+_d70s["lift"].update({"cyl_min": 300, "cyl_stroke": 150})
+_hs70s = body.hoist_stroke(body.normalize(copy.deepcopy(_d70s))["lift"])
+ok("กระบอกที่ยืดสุดยังสั้นกว่าระยะสลักตอนวางราบ: บอกว่าสั้นเกินและขาดกี่ มม. (ไม่คิดเหมือนใส่ได้)",
+   _hs70s["limit"] == "short" and _hs70s["short"] is True and _hs70s["flat"] > 450 + 1 and not _hs70.get("short") and _hs70.get("limit") != "short",
+   f"{_hs70s.get('short')} {_hs70s.get('flat')}")
+ok("กระบอกสั้นเกิน: คำตัดสินของระยะชักบอกเป็นภาษาไทย", "สั้น" in str(_hs70s.get("verdict")), str(_hs70s.get("verdict"))[:90])
+
+# --- แรงตลอดช่วงยก: หยุดเมื่อคานงัดเหลือน้อย
+_d70g = copy.deepcopy(_d70)
+_d70g["lift"].update({"cyl_min": 500, "cyl_stroke": 700})
+_r70g = body.analyze(copy.deepcopy(_d70g), detail=False, bounds=False)
+_f70g = _r70g["lift_through"]["force"]
+ok("แรงตลอดช่วงยก: กระบอกยาวกว่าที่ชุดแขนใช้ — หยุดไล่มุมเมื่อคานงัดเหลือน้อยกว่าเกณฑ์ของโปรแกรม และบอกในคำเตือน",
+   _f70g.get("sing") is not None and any(w_["k"] == "sing" and "เกณฑ์ของโปรแกรมเอง" in w_["t"] for w_ in _r70g["lift_through"]["warn"])
+   and _f70g["peak"]["thrust"] < 40 * _f70g["start"]["thrust"], f"{_f70g.get('sing')} {_f70g['peak']['thrust']:.0f}/{_f70g['start']['thrust']:.0f}")
+ok("เกณฑ์คานงัด 20 % เป็นค่าคงที่ของโปรแกรม", abs(body.HOIST_SING - 0.20) < 1e-12 and abs(body.GRID_SNAP - 1.5) < 1e-12)
+
+# --- Mesh นอกช่วง
+_d70m = body.defaults("flat")
+_d70m["mesh"] = 500
+_r70m = body.analyze(_d70m, detail=False, bounds=False)
+ok("Mesh 500: ปรับเป็น 200 และบอกในผลว่ากรอกนอกช่วง (ไม่เปลี่ยนเงียบ)",
+   abs(_r70m["spec"]["mesh"] - 200) < 1e-9 and "500" in str(_r70m.get("mesh_clamp_note")) and "20–200" in str(_r70m.get("mesh_clamp_note")),
+   str(_r70m.get("mesh_clamp_note"))[:80])
+_r70n = body.analyze({**body.defaults("flat"), "mesh": 100}, detail=False, bounds=False)
+ok("Mesh ในช่วง: ไม่มีหมายเหตุปรับค่า", not _r70n.get("mesh_clamp_note") and "mesh_asked" not in _r70n["spec"])
+for _bad in (0, -3, 5000):
+    try:
+        body.normalize({**body.defaults("flat"), "mesh": _bad})
+        _e70 = ""
+    except ValueError as _e:
+        _e70 = str(_e)
+    ok(f"Mesh {_bad}: ข้อความผิดพลาดภาษาไทย", "Mesh" in _e70, _e70[:70])
+
+# --- กระบอกดันตรง: ลูกสูบ × ความดัน
+_d70c = body.defaults("dump")
+_d70c["mesh"] = 100
+_d70c["lift"].update({"cyl_cap_kg": None, "bore": 90, "pressure": 160})
+_r70c = body.analyze(copy.deepcopy(_d70c), detail=False, bounds=False)
+_q70c = [q for q in _r70c["rules"] if str(q.get("key")).startswith("cyl_")]
+ok("กระบอกดันตรงที่กรอกลูกสูบและความดัน (ไม่กรอกแรงยก): มีแถวตรวจแรงกระบอกเทียบลูกสูบ × ความดัน",
+   _q70c and all("Ø90" in str(q) and "160" in str(q) and q["status"] in ("pass", "marginal", "fail") for q in _q70c), str([(q["key"], q["status"]) for q in _q70c]))
+_d70c2 = copy.deepcopy(_d70c)
+_d70c2["lift"].update({"bore": 40, "pressure": 100})
+_r70c2 = body.analyze(_d70c2, detail=False, bounds=False)
+ok("กระบอกดันตรงลูกสูบเล็กเกิน: แถวแรงกระบอกไม่ผ่าน และผลรวมไม่ผ่าน",
+   any(str(q.get("key")).startswith("cyl_") and q["status"] == "fail" for q in _r70c2["rules"]) and _r70c2["status"] == "fail")
+
+# --- สรุปภาษาคน: คำเตือนของชุดยกต้องไม่เงียบ
+_a70c = {q_["key"]: q_ for q_ in _as70.answers(_r70c)}
+_r70w = copy.deepcopy(_r70c)
+_r70w["hoist_check"] = [{"k": "strength", "t": "สลัก: 300 MPa เกินค่าที่ยอมให้ 200 MPa"}, {"k": "clash", "t": "ทับกัน 1 คู่"}, {"k": "strength", "t": "แขน"}]
+_a70w = {q_["key"]: q_ for q_ in _as70.answers(_r70w)}
+ok("สรุปภาษาคน: ไม่มีคำเตือนของชุดยก = ตอบตามแถวเกณฑ์เหมือนเดิม · มีคำเตือน (กำลังชิ้นส่วน/การชน) = ก้ำกึ่ง บอกเรื่องครั้งเดียวต่อชนิด",
+   not _r70c.get("hoist_check") and _a70c["lift"]["status"] == "pass" and "คำเตือน" not in _a70c["lift"]["a"]
+   and _a70w["lift"]["status"] == "marginal" and "คำเตือนของชุดยก" in _a70w["lift"]["a"]
+   and _a70w["lift"]["detail"].count("ชิ้นส่วนชุดยกรับแรงเกินค่าที่ยอมให้") == 1 and "ทับกัน" in _a70w["lift"]["detail"]
+   and _r70w["status"] == _r70c["status"], str(_a70w["lift"])[:160])
+
+# --- ค่าความปลอดภัยปัดลง
+ok("ค่าความปลอดภัยแสดงแบบปัดลง: 1.496 → 1.49 (ไม่ขึ้น 1.50 ข้างเกณฑ์ ≥ 1.5)",
+   body.sf_txt(1.496) == "1.49" and body.sf_txt(1.5) == "1.50" and body.sf_txt(1.4999999) == "1.49" and body.sf_txt(2) == "2.00",
+   f"{body.sf_txt(1.496)} {body.sf_txt(1.5)}")
+
+# --- ตัวแนะนำตำแหน่ง
+_m70 = _mf70.run(copy.deepcopy(_d70), {"want": 45, "d_max": 320, "fix": {"hinge": False}})
+_c70 = _m70["cands"]
+ok("ตัวแนะนำ: มุมยกสุดเป็นค่าที่กระบอกสุดระยะชักจริง ไม่เกินมุมที่ต้องการ + ค่าเผื่อของโปรแกรม และไม่ถึงมุมที่จุดศูนย์ถ่วงอยู่เหนือบานพับ",
+   _c70 and all(45 - _mf70.TILT_TOL <= c["tilt"] <= 45 + _mf70.OVER_DEG + 1e-6 and c["tilt"] <= c["over_deg"] - _mf70.CG_MARGIN + 1e-6 and "over" not in c["fail"]
+                for c in _c70), str([(round(c["tilt"], 1), round(c["over_deg"], 1)) for c in _c70]))
+ok("ตัวแนะนำ: ตำแหน่งที่ติดคำเตือนใกล้ขีดชุดแขนอยู่หลังตำแหน่งที่ไม่ติด",
+   [bool(c.get("near_len")) for c in _c70] == sorted(bool(c.get("near_len")) for c in _c70), str([bool(c.get("near_len")) for c in _c70]))
+_m70t = _mf70.run(copy.deepcopy(_d70), {"goal": "tilt", "d_max": 320, "fix": {"hinge": False}})
+ok("ตัวแนะนำ เน้นมุมยกสูงสุด: ไม่แนะนำเกินเพดานมุมของโปรแกรม",
+   _m70t["cands"] and all(c["tilt"] <= _mf70.TILT_CAP + 1e-6 for c in _m70t["cands"]), str([round(c["tilt"], 1) for c in _m70t["cands"]]))
+_d70k = copy.deepcopy(_d70)
+_d70k["lift"]["cyl_cap_kg"] = 100.0
+_m70k = _mf70.run(_d70k, {"want": 45, "d_max": 320, "fix": {"hinge": False}})
+ok("ตัวแนะนำ ชุดยกแบบกรรไกร: แรงยกแนวดิ่งเกินช่องแรงยกของชุดยก = ไม่แนะนำ บอกเหตุ",
+   _m70k["cands"] == [] and _m70k.get("none") and any(w_["k"] == "rate" and w_["n"] > 0 for w_ in _m70k["why"]), str([w_["k"] for w_ in _m70k["why"]]))
+ok("ตัวแนะนำ: ค่าเผื่อใหม่บอกว่าเป็นค่าของโปรแกรมเอง", "ค่าของโปรแกรม" in _m70["limits"] and f"{_mf70.OVER_DEG:g}" in str(_m70["limits"]) + str(_m70.get("notes")))
+
+# --- เอกสารพิมพ์
+_r70 = body.analyze(copy.deepcopy(_d70), detail=False, bounds=False)
+_r70["program_version"] = "9.99"
+_h70 = _rp70.html(_r70, {"report_no": "RRS-FEA-0099-R1", "name": "แบบทดสอบ <b>"})
+_th70 = _re.findall(r"<thead>(.*?)</thead>", _h70, _re.S)
+ok("รายงาน: หัวตารางอยู่ใน thead (ซ้ำทุกหน้า) และไม่มีแถวข้อมูลหลุดเข้าไป", len(_th70) >= 5 and all("<td" not in t for t in _th70), str(len(_th70)))
+ok("รายงาน: ท้ายหน้ามีเลขรายงาน ชื่อแบบ และเลขหน้า · บอกรุ่นโปรแกรมที่คำนวณ",
+   "@bottom-right" in _h70 and "counter(pages)" in _h70 and "RRS-FEA-0099-R1" in _h70.split("@bottom-left")[1][:200]
+   and "data-pv" in _h70 and "9.99" in _h70.split("data-pv")[1][:200])
+ok("รายงาน: ชื่อแบบที่มีอักขระพิเศษไม่หลุดเป็นแท็กในส่วนท้ายหน้า", "<b>" not in _h70.split("@bottom-left")[1][:200] and "แบบทดสอบ <b></p>" not in _h70)
+ok("ตัวจัดหน้ากลาง: หน้าที่ไม่มีตารางไม่พัง และไม่ใส่รุ่นเมื่อไม่ได้ส่งรุ่น",
+   "data-pv" not in _sh70.finish("<html><head><style></style></head><body><p>x</p></body></html>", "A")
+   and "<thead>" in _sh70.finish("<html><head><style></style></head><body><table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>", "A"))
+_p70 = _pk70.html(_r70, {"report_no": "RRS-FEA-0099-R1", "name": "แบบทดสอบ", "measures": [{"no": "M-1", "date": "2026-12-01", "status": "fail", "n": 5, "n_fail": 2}]}, None)
+_p70b = _pk70.html(_r70, {"report_no": "RRS-FEA-0099-R1", "name": "แบบทดสอบ"}, None)
+ok("เอกสารส่งผลิต: มีผลวัดจริงที่มีจุดนอกเกณฑ์ = แถบเตือนให้ผู้รับรองทบทวน · ไม่มีผลวัด = ไม่มีแถบเตือนนี้",
+   'data-meas' in _p70 and "band meas warn" in _p70 and "M-1" in _p70 and "band meas warn" not in _p70b, str(_p70.count("data-meas")))
+
+# --- ค่าที่ต้องวัดจริง
+_t70 = _tm70.build({**_r70c, "example": True})
+_rows70 = [q for g in _t70["groups"] for q in g["rows"]] if "groups" in _t70 else _t70["rows"]
+_by70 = {q.get("p"): q for q in _rows70 if q.get("p")}
+ok("ค่าที่ต้องวัดจริง: กระบอกดันตรงมีแถวมุมกระบอก และชื่อแถวเป็นภาษาไทย (ไม่มีชื่อช่องดิบ)",
+   "lift.cyl_angle" in _by70 and not any(_re.match(r"^(adv|lift|vehicle|tow) · ", str(q.get("what"))) for q in _rows70),
+   str([q.get("what") for q in _rows70 if _re.match(r"^[a-z_]+ · ", str(q.get("what")))][:3]))
+ok("ค่าที่ต้องวัดจริง: แบบที่ยังเป็นค่าตัวอย่าง ตำแหน่งชุดยกขึ้นเป็นค่าตัวอย่าง ไม่ใช่กรอกแล้ว",
+   _by70["lift.hinge_x"]["src"] == "assumed" and _by70["lift.cyl_x"]["src"] == "assumed", str(_by70["lift.hinge_x"].get("src")))
+ok("ค่าที่ต้องวัดจริง: มีแถวค่าหน้างานของวิเคราะห์เชิงลึก", any(str(q.get("p")).startswith("adv.") for q in _rows70),
+   str(sorted(str(q.get("p")) for q in _rows70 if str(q.get("p")).startswith("adv."))[:4]))
+
+# --- เทียบฉบับ: ไม่พิมพ์ก้อนข้อมูลดิบ
+ok("เทียบฉบับ: ก้อนค่าตำแหน่งสลักแสดงเป็นข้อความ ไม่ใช่รูปข้อมูลดิบ",
+   "{" not in _fd70._show({"base_x": 980, "base_d": 160}) and "980" in _fd70._show({"base_x": 980, "base_d": 160}) and _fd70._show({}) == "—",
+   _fd70._show({"base_x": 980, "base_d": 160}))
+ok("ชื่อช่องของวิเคราะห์เชิงลึกมีชื่อกลุ่มภาษาไทย", _fd70.label("adv.cross_weld").startswith("วิเคราะห์เชิงลึก"), _fd70.label("adv.cross_weld"))
+
+# --- วิเคราะห์เชิงลึก พื้นเรียบ
+_d70f = body.defaults("flat")
+_d70f["mesh"] = 100
+_d70f["adv"] = {"sub_bolt_n": 2, "sub_bolt_d": 12}
+_r70f = body.analyze(_d70f, detail=False, bounds=False)
+_rw70 = {q.get("key"): q for sc in _r70f["adv"]["sections"] for q in sc.get("rows", []) if q.get("key")}
+_n70 = len([q for q in next(c for c in _r70f["cases"] if c["key"] == "road")["reactions"] if q.get("n")]) if any(c["key"] == "road" for c in _r70f["cases"]) else 0
+ok("วิเคราะห์เชิงลึก พื้นเรียบไม่มีฝาข้าง: แถวเข้าโค้งไม่พูดถึงฝาข้าง", "ฝาข้าง (ขอบบน)" not in _rw70["dyn_side"]["what"] and "ไม่มีฝาข้าง" in _rw70["dyn_side"]["note"],
+   _rw70["dyn_side"]["what"][:60])
+ok("วิเคราะห์เชิงลึก พื้นเรียบ: แรงต่อสลักเกลียวนับสองข้างของแต่ละตำแหน่ง (ตรงกับชื่อช่อง ต่อจุดยึด ต่อข้าง)",
+   "sub_bolt_s" in _rw70 and "× 2 ข้าง" in str([q["note"] for sc in _r70f["adv"]["sections"] for q in sc.get("rows", [])]), str(_rw70.get("sub_bolt_s", {}).get("value")))
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

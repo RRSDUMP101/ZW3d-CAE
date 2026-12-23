@@ -236,9 +236,12 @@ const Sys = (() => {
     catch (e) { stageMsg(`<div class="failbar"><b>กู้คืนไม่สำเร็จ</b> ข้อมูลปัจจุบันไม่ถูกแตะ — ${esc(e.message)}</div>`); return; }
     staged = null;
     stageMsg(`<div class="infobar ok"><b>กู้คืนแล้ว</b> — ${counts(r.summary)}<br>
-      สำรองของข้อมูลก่อนหน้าเก็บไว้ที่ <code>${esc(r.undo)}</code> (รายการ “ก่อนกู้คืน”)${r.photos_moved ? `<br>
+      สำรองของข้อมูลก่อนหน้าเก็บไว้ที่ <code>${esc(r.undo)}</code> (รายการ “ก่อนกู้คืน”)${r.photos_back ? `<br>
+      รูปถ่ายผลวัดที่ชุดสำรองอ้างถึงแต่ไม่ได้อยู่ในไฟล์ ${r.photos_back} ไฟล์ โปรแกรมนำกลับมาจากที่เก็บ “ก่อนกู้คืน” ครั้งก่อนให้แล้ว` : ""}${r.photos_moved ? `<br>
       รูปถ่ายผลวัดของข้อมูลก่อนหน้าที่ชุดนี้ไม่มี ${r.photos_moved.n} ไฟล์ ย้ายไปเก็บที่ <code>${esc(r.photos_moved.dir)}</code> (ไม่ได้ลบ)` : ""}</div>
       <p><button class="btn" id="sysReload2">โหลดหน้าใหม่เพื่อใช้ข้อมูลชุดนี้</button></p>`);
+    // ข้อมูลทั้งชุดถูกแทนแล้ว: แบบที่ค้างในเบราว์เซอร์ผูกกับเลขแบบของข้อมูลชุดก่อน — ล้างก่อนโหลดหน้าใหม่ (2.70)
+    try { localStorage.removeItem("rrs.fea.cur"); } catch (e) { /* ไม่มีที่เก็บ */ }
     $("#sysReload2").onclick = () => location.reload();
     $("#sysDlg").addEventListener("close", () => location.reload(), { once: true });
   }

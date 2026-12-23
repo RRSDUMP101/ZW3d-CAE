@@ -14,11 +14,14 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g,
 const f = (x, d = 2) => (x === null || x === undefined || x === "" || !isFinite(x))
   ? "—" : Number(x).toFixed(d);
 const fi = x => (x === null || x === undefined || x === "" || !isFinite(x))
-  ? "—" : Math.round(x).toLocaleString();
+  ? "—" : Math.round(x).toLocaleString("en-US");
 const studyName = (t, s) => `Floor_t${+t}_S${+s}`;
 
+const NET_TXT = "ติดต่อโปรแกรมไม่ได้ — ตรวจว่า RRS CAE ยังเปิดอยู่ แล้วลองอีกครั้ง";
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  let r;
+  try { r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts }); }
+  catch (e) { const x = new Error(NET_TXT); x.net = true; throw x; }      // เดิมขึ้นข้อความอังกฤษของเบราว์เซอร์ "Failed to fetch"
   Sys.sawVersion(r.headers.get("X-RRS-Version"));
   let j = null;
   try { j = await r.json(); } catch (e) { /* ไม่ใช่ JSON */ }
@@ -262,7 +265,12 @@ function renderRibbon() {
   $$("#ribbon .rbtn").forEach(el => {
     const [gi, bi] = el.dataset.b.split(".").map(Number);
     const b = T.groups[gi].btns[bi];
-    el.onclick = () => { b.run(); if (b.on) renderRibbon(); };
+    el.onclick = () => {
+      // ปุ่มที่ทำงานไม่สำเร็จต้องบอกผู้ใช้ — เดิมบางปุ่มเงียบ (เช่นเซิร์ฟเวอร์ปิดอยู่)
+      try { const p = b.run(); if (p && p.catch) p.catch(e => { toast(e.message || String(e), 6000); log(`${b.label}: ${e.message || e}`, "e"); }); }
+      catch (e) { toast(e.message || String(e), 6000); log(`${b.label}: ${e.message || e}`, "e"); }
+      if (b.on) renderRibbon();
+    };
     el.onmouseenter = () => prompt_(b.tip || b.label);
     el.onmouseleave = () => prompt_(cmd ? cmdPrompt() : IDLE_PROMPT);
   });
@@ -388,6 +396,21 @@ function openCmd(id, arg) {
   prompt_(cmdPrompt());
 }
 function closeCmd() { cmd = null; renderManager(); prompt_(IDLE_PROMPT); }
+// ปิดฟอร์มด้วย ✕ หรือ Esc: ฟอร์มที่บอกได้ว่ามีค่าที่พิมพ์ค้าง (def.typed) ต้องถามก่อนทิ้ง
+let closeAsking = false;
+async function closeCmdAsk() {
+  if (!cmd || closeAsking) return;
+  let typed = false;
+  try { typed = !!(cmd.def.typed && cmd.def.typed()); } catch (e) { typed = false; }
+  if (typed) {
+    closeAsking = true;
+    const a = await ask({ title: "ปิดฟอร์มโดยไม่ใช้ค่าที่พิมพ์ไว้?", text: "มีค่าที่พิมพ์ในฟอร์มแล้วยังไม่ได้กด ✓ — ถ้าปิดตอนนี้ค่าเหล่านั้นจะหายไป",
+      buttons: [["", "กลับไปที่ฟอร์ม", "primary"], ["drop", "ปิดและทิ้งค่า"]] });
+    closeAsking = false;
+    if (a !== "drop") return;
+  }
+  closeCmd();
+}
 function cmdPrompt() { return cmd ? (cmd.def.prompt || `${cmd.def.title}: กรอกค่าแล้วกด ✓ หรือ Enter`) : IDLE_PROMPT; }
 
 const fld = (lab, inner, cls = "") => `<div class="fld ${cls}"><label>${lab}</label>${inner}</div>`;
@@ -413,7 +436,7 @@ function renderCmd() {
       <button class="okx x" id="cmdX" title="${d.readonly ? "ปิด" : "ยกเลิก"} (Esc)">✕</button></div>
     <div class="mgr-body" id="cmdBody">${inner}</div>`;
   const body = $("#cmdBody");
-  $("#cmdX").onclick = closeCmd;
+  $("#cmdX").onclick = closeCmdAsk;
   const ok = $("#cmdOk");
   if (ok) ok.onclick = async () => {
     ok.disabled = true;
@@ -424,7 +447,9 @@ function renderCmd() {
     finally { if ($("#cmdOk")) $("#cmdOk").disabled = false; }
   };
   body.addEventListener("keydown", e => {
-    if (e.key === "Enter" && e.target.tagName === "INPUT" && ok) { e.preventDefault(); ok.click(); }
+    // Enter = ✓ เฉพาะช่องพิมพ์ค่า — ช่องติ๊ก ช่องชื่อในคลัง และช่องของแผงย่อยมีปุ่มของตัวเอง
+    if (e.key === "Enter" && e.target.tagName === "INPUT" && ok && !["checkbox", "radio", "file", "button"].includes(e.target.type)
+        && !e.target.closest("[data-lib-name], .sec-pick, [data-pal-ed]")) { e.preventDefault(); ok.click(); }
   });
   if (d.wire) d.wire(body, cmd.arg);
 }
@@ -983,6 +1008,13 @@ function docHelp() {
         · เลือกเฉพาะทางที่ผลิตได้จริง: คงชนิดเหล็กเดิม (ท่อกล่องไม่เปลี่ยนเป็นรางพับ) ลึกขึ้นไม่เกิน 50 มม. ชิ้นพับพับได้บนเครื่องพับ
         เสริมได้ชั้นเดียว และคานขวางวางห่างเท่ากันไม่ถี่กว่า 250 มม. (งานเสริมแทรกในช่องเดิมได้ถึง 175 มม.)</li>
       <li><b>เสริมของที่ผลิตแล้ว</b> — สำหรับงานที่<u>สร้างเสร็จแล้ว</u> เสนอการเชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · หางลากที่แรงกดลูกบอลไม่ผ่าน (รุ่น 2.16): ผู้ช่วย<b>ย้ายชุดเพลาให้ด้วย</b> (ตัดย้ายหูแหนบ) บอกตำแหน่งใหม่จากขอบหน้าพื้น แล้วคิดเหล็กเสริมจากตำแหน่งเพลาใหม่</li>
+      <li><b>รุ่น 2.70:</b> ตรวจโปรแกรมทั้งระบบแล้วแก้ข้อบกพร่องที่ยืนยันได้ — <b>ผลคำนวณที่เปลี่ยน:</b> กระบอกที่ยืดสุดยังสั้นกว่าระยะสลักตอนวางราบขึ้นว่า “สั้นเกิน ใส่ไม่ถึง” ·
+        แรงตลอดช่วงยกไม่พุ่งเป็นค่าไร้ความหมายใกล้ขีดของชุดแขน · กระบอกดันตรงที่กรอกลูกสูบ × ความดันมีแถวตรวจแรงกระบอก · ค่าความปลอดภัยแสดงแบบปัดลง ·
+        <b>แนะนำตำแหน่งติดตั้ง:</b> มุมยกสุดเป็นค่าจริงที่กระบอกสุดระยะชัก ตัดตำแหน่งที่ยกเลยมุมที่ต้องการเกิน 10° และผลที่คิดจากค่าก่อนแก้ถูกซ่อนปุ่มเติมลงฟอร์ม ·
+        <b>Mesh</b> รับ 20–200 มม. กรอกนอกช่วงโปรแกรมปรับและบอกในผล (ลองเร็ว ๆ 75–100 · สรุปผลใช้ค่าตั้งต้น ดั้มพ์ 35 · พื้นเรียบ 50 · หางลาก 75 หรือละเอียดกว่า) ·
+        <b>กันงานหาย:</b> ค่าที่พิมพ์ค้างในฟอร์มถามก่อนทิ้ง · บันทึกซ้ำที่ไม่ได้แก้อะไรถามก่อน · ระหว่างผู้ช่วยคำนวณเปิดแบบอื่นไม่ได้ · เซิร์ฟเวอร์ปิดอยู่มีแถบแดงบอก ·
+        <b>เอกสารพิมพ์ทุกใบ:</b> หัวตารางซ้ำทุกหน้า มีเลขรายงานและเลขหน้าท้ายกระดาษ บอกรุ่นโปรแกรม · <b>ค่าที่ต้องวัดจริง</b>มีแถวของกระบอกดันตรง ขนาดชิ้นส่วนที่กรอกเอง และค่าหน้างานของวิเคราะห์เชิงลึก
+        · โปรแกรมรับคำขอเฉพาะจากหน้าโปรแกรมบนเครื่องนี้ (รายละเอียดและข้อที่ยังไม่ได้แก้ดูคู่มือ หัวข้อ “รุ่น 2.70”)</li>
       <li><b>รุ่น 2.69:</b> แก้ตัวหนังสือซ้อนทับกันในแท็บ “ค่าที่ต้องวัดจริง” (ข้อความยาวตัดบรรทัดในช่องของตัวเอง) · <b>เปิดโปรแกรมซ้ำ</b>ขณะที่ยังมีหน้า RRS CAE เปิดอยู่
         จะไม่เปิดแท็บใหม่ซ้อน: แท็บเดิมขึ้นข้อความและเครื่องหมาย ● ที่ชื่อแท็บ (ถ้าปิดแท็บไปแล้ว เปิดโปรแกรมอีกครั้งจะเปิดหน้าใหม่ตามเดิม)
         · ใบพิมพ์ (รายงาน เอกสารส่งผลิต ใบค่าที่ต้องวัด) เปิดทับแท็บเดิมของใบชนิดนั้น ไม่เปิดแท็บใหม่ทุกครั้งที่กด</li>
@@ -1250,6 +1282,8 @@ function docHelp() {
       <li><b>ขึ้นว่าเหล็กไม่มีในสต็อก</b> — เปลี่ยนเป็นขนาดที่มี หรือถ้าโรงงานมีจริง เพิ่มในปุ่ม <b>สต็อกเหล็ก</b></li>
       <li><b>ตัวหนังสืออ่านยาก</b> — แท็บ <b>มุมมอง</b> เลือกธีม สว่าง หรือ มืด</li>
       <li><b>หน้าจอค้างหรือขึ้นว่าเป็นรุ่นเก่า</b> — กด Ctrl+F5 เพื่อโหลดหน้าใหม่</li>
+      <li><b>ช่อง Mesh ใส่เท่าไร</b> — รับ 20–200 มม. (ค่าตั้งต้น ดั้มพ์ 35 · พื้นเรียบ 50 · หางลาก 75) · ลองแบบเร็ว ๆ ใช้ 75–100 ·
+        สรุปผลใช้ค่าตั้งต้นหรือละเอียดกว่า — Mesh หยาบกว่า 75 โปรแกรมไม่ใช้ตัดสินแบบ และความเค้นแผ่นพื้นจะต่ำกว่าจริง</li>
       <li><b>ขึ้นว่าหน่วยความจำเครื่องไม่พอ</b> — Mesh ละเอียดเกินไปสำหรับเครื่องนี้ ให้เพิ่มขนาด Mesh (เช่น 35 → 50) แล้วคำนวณใหม่
         · Mesh ที่ใช้ตัดสินแบบไม่ควรเกิน 75 มม. (หยาบกว่านี้มีคำเตือน) · กระบะดั้มพ์ตั้งต้น 35 มม.</li>
       <li><b>ขึ้นว่า "รอคิว…"</b> — โปรแกรมคำนวณได้ทีละงาน (วิเคราะห์ ผู้ช่วย บรรทุกสูงสุด CalculiX) งานถัดไปรอจนงานก่อนเสร็จ หน้าจออื่นยังใช้ได้</li>
@@ -1810,18 +1844,21 @@ function bindChrome() {
     if (e.key === "F1") { e.preventDefault(); openHelp(); return; }
     if (e.key === "Escape") {
       if (!$("#fileMenu").hidden) { $("#fileMenu").hidden = true; return; }
-      if (cmd) closeCmd();
+      if (document.querySelector("dialog[open]")) return;   // กล่องถามเปิดอยู่: Esc เป็นของกล่องนั้น
+      // เปิดกล่องถามหลังจบเหตุการณ์ปุ่มนี้ — ถ้าเปิดทันที Esc ครั้งเดียวกันจะปิดกล่องที่เพิ่งเปิด (เท่ากับตอบ "กลับไปที่ฟอร์ม" โดยไม่เห็นกล่อง)
+      if (cmd) { e.preventDefault(); setTimeout(closeCmdAsk, 0); }
       else $("#main").classList.remove("mgr-open");
     }
     if (e.target.matches("input,select,textarea")) return;
-    if (e.key === "f" || e.key === "F") view("fit");
+    // รุ่น 2.70: Ctrl+F (ค้นหาของเบราว์เซอร์) และ F ขณะอยู่หน้าอื่น ไม่พาไปหน้า 3D ชุดเก่า
+    if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && typeof activeDoc !== "undefined" && activeDoc === "3d") view("fit");
   });
 }
 
 /* รุ่น 2.69: บอกเซิร์ฟเวอร์เป็นระยะว่าหน้านี้ยังเปิดอยู่ — เปิดโปรแกรมซ้ำจะไม่เปิดแท็บใหม่ซ้อน แต่ให้แท็บนี้บอกผู้ใช้ว่าอยู่ตรงไหน */
 (function alive() {
   const tab = Math.random().toString(36).slice(2, 12), title0 = document.title;
-  let seen = null, flash = null;
+  let seen = null, flash = null, miss = 0;
   const ping = () => fetch(`/api/alive?tab=${tab}`).then(r => r.json()).then(j => {
     if (seen != null && j.raise > seen) {
       try { window.focus(); } catch (e) { /* เบราว์เซอร์ไม่ยอม */ }
@@ -1830,7 +1867,17 @@ function bindChrome() {
       flash = setTimeout(() => { document.title = document.title.replace(/^● /, ""); }, 20000);
     }
     seen = j.raise;
-  }).catch(() => { /* เซิร์ฟเวอร์ปิดอยู่ */ });
+    miss = 0;
+    const off = document.getElementById("offbar");
+    if (off) off.remove();
+  }).catch(() => {
+    // รุ่น 2.70: ติดต่อเซิร์ฟเวอร์ไม่ได้สองครั้งติด = บอกผู้ใช้ด้วยแถบค้างบนจอ (หายเองเมื่อกลับมาติดต่อได้)
+    if (++miss < 2 || document.getElementById("offbar")) return;
+    const d = document.createElement("div");
+    d.id = "offbar"; d.className = "offbar"; d.setAttribute("role", "alert");
+    d.textContent = "ขาดการเชื่อมต่อกับโปรแกรม RRS CAE — ค่าที่กรอกหลังจากนี้จะยังไม่ถูกบันทึก เปิดโปรแกรมใหม่จากไอคอน แล้วหน้านี้จะกลับมาใช้ได้เอง";
+    document.body.appendChild(d);
+  });
   ping(); setInterval(ping, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
   window.addEventListener("pagehide", () => { try { navigator.sendBeacon(`/api/alive?tab=${tab}&bye=1`); } catch (e) { /* ไม่มี */ } });

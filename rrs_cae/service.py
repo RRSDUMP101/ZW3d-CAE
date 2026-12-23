@@ -226,6 +226,9 @@ def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool, workord
     res["id"], res["rev"] = (mid, row["rev"]) if row else (None, None)
     res["saved"] = (bool(row) and _spec_sig(row["spec"]) == _spec_sig(res["spec"])
                     and _res_sig(row["summary"] or {}) == _res_sig(res))
+    if save and row and row["kind"] != res["kind"]:
+        # รุ่น 2.70: เลขแบบที่หน้าจอส่งมาไม่ใช่แบบเดียวกันแล้ว (เช่นค้างจากข้อมูลชุดก่อนกู้คืน) — ไม่เขียนฉบับใหม่ทับแบบคนละชนิด
+        raise ValueError(f'บันทึกทับ "{row["name"]}" ไม่ได้: แบบในทะเบียนเป็นคนละชนิดกับแบบบนจอ — ใช้ "บันทึกเป็นแบบใหม่" แทน')
     if save:
         summary = {k: v for k, v in res.items() if k != "mesh"}
         mid = repo.fea_model_save(con, mid if row else None, res["name"] or "ไม่มีชื่อ", res["kind"], res["spec"],
@@ -247,6 +250,12 @@ def _fea_run_db(con, res: dict, spec: dict, mid: int | None, save: bool, workord
     # รุ่น 2.61: การรับรองมาจากบันทึกเท่านั้น — ไม่อยู่ในผลที่เก็บกับฉบับ และไม่อยู่ในลายเซ็นผล
     res["approval"] = fea_approval(con, res["id"]) if res["id"] else None
     return res
+
+
+def _lim_txt(v) -> str:
+    """ค่าข้อกำหนดในข้อความ: จำนวนเต็มพิมพ์เต็ม ค่าที่โปรแกรมคิดเอง (เช่นแรงที่กระบอกดันได้) ปัดหนึ่งตำแหน่ง — เดิมพิมพ์ 12,809.75598"""
+    v = float(v)
+    return f"{v:,.0f}" if abs(v - round(v)) < 1e-6 else f"{v:,.1f}"
 
 
 def _res_sig(r: dict) -> tuple:
@@ -357,7 +366,7 @@ def fea_ready(res: dict) -> dict:
         add("rule", "block", f'แรงกดลูกบอลไม่อยู่ในข้อกำหนด {w.get("lower") or 0:g}–{w["limit"]:g} % ({len(balls)} กรณี) — '
             f'{w["what"].split(" — ")[-1]} {w["value"]:,.1f} %' + (" หัวลากถูกยก" if w["value"] < 0 else ""), "fix", rule="ball")
     for r in [r for r in rfail if r not in balls][:4]:
-        add("rule", "block", f'{r["what"]}: {r["value"]:,.1f} {r.get("unit") or ""} — ข้อกำหนด ไม่เกิน {r["limit"]:,.10g} {r.get("unit") or ""}'.rstrip(),
+        add("rule", "block", f'{r["what"]}: {r["value"]:,.1f} {r.get("unit") or ""} — ข้อกำหนด ไม่เกิน {_lim_txt(r["limit"])} {r.get("unit") or ""}'.rstrip(),
             "prop", rule=r.get("key") or "")
     # --- ค้าง ---
     if not stage:
@@ -367,6 +376,8 @@ def fea_ready(res: dict) -> dict:
         add(q.get("key") or "pending", "open", q.get("text") or "", "editat", p=q.get("p"))
     if res.get("mesh_note"):
         add("mesh", "open", res["mesh_note"], "editat", p=["mesh"])
+    elif res.get("floor_mesh_note") or res.get("weld_mesh_note"):       # รุ่น 2.70: คำเตือน Mesh ของแผ่นพื้นต้องขึ้นในรายการงานค้างด้วย
+        add("mesh", "open", res.get("floor_mesh_note") or res["weld_mesh_note"], "editat", p=["mesh"])
     for w in res.get("hoist_warn") or []:       # ช่วงยกของชุดยก (2.41): คำเตือน ไม่ใช่ผลตัดสิน — ค้างให้ตรวจกับของจริงก่อนส่งรับรอง
         add("hoist", "open", "ชุดยก: " + str(w.get("t") or ""), "editat", p=["lift.cyl_min" if w.get("k") == "fit" else "lift.cyl_max"])
     for w in res.get("hoist_check") or []:      # กำลัง/การชนของชุดยก (2.46): สูตรมือและรูปทั่วไป — ค้างให้ตรวจกับของจริงก่อนส่งรับรอง

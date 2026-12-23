@@ -56,6 +56,101 @@ class ApiError(Exception):
         self.msg, self.code = msg, code
 
 
+# รุ่น 2.70: ตรวจค่าที่จะเขียนลงทะเบียนก่อนเขียน — ค่าที่ผิดชนิดเคยถูกบันทึกแล้วทำให้หน้าหลักเปิดไม่ได้อีกเลย
+MAX_JSON = 64 * 1024 * 1024      # เนื้อคำขอ JSON ทั่วไป (งานที่ส่งออกพร้อมภาพ ≈ ไม่กี่ MB)
+MAX_TEXT = 4000                  # ความยาวข้อความหนึ่งช่องในทะเบียน
+BIG = 1e12
+
+
+def _finite(o) -> bool:
+    """จริง = ไม่มีตัวเลขที่ไม่ใช่จำนวนจริงปกติ (NaN · Infinity · ใหญ่เกิน) อยู่ในข้อมูล"""
+    stack = [o]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, float):
+            if v != v or abs(v) > 1e300:
+                return False
+        elif isinstance(v, int):
+            if abs(v) > 10 ** 18:
+                return False
+        elif isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, (list, tuple)):
+            stack.extend(v)
+    return True
+
+
+def _no_nan(o):
+    """สำเนาที่แทน NaN/Infinity ด้วย None — เบราว์เซอร์อ่าน JSON ที่มีค่าพวกนี้ไม่ได้ทั้งก้อน"""
+    if isinstance(o, float):
+        return o if o == o and abs(o) != float("inf") else None
+    if isinstance(o, dict):
+        return {k: _no_nan(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_no_nan(v) for v in o]
+    return o
+
+
+def _fields(body: dict, nums: dict, texts: tuple = (), free: tuple = ()) -> dict:
+    """ตรวจค่าของช่องในทะเบียนก่อนเขียน คืนสำเนาที่แปลงตัวเลขแล้ว
+
+    nums = {ช่อง: (ชื่อไทย, ต่ำสุด, สูงสุด, ยอมให้ว่าง)} — ต่ำสุดเป็น tuple (ค่า,) = ต้องมากกว่าค่านั้น
+    texts = ช่องข้อความ · free = ช่องที่เก็บเป็นชุดข้อมูล ไม่ตรวจชนิด"""
+    out = dict(body)
+    for k, (th, lo, hi, blank) in nums.items():
+        if k not in body:
+            continue
+        v = body[k]
+        if v is None or (isinstance(v, str) and not v.strip()):
+            if blank:
+                out[k] = None
+                continue
+            raise ApiError(f"ยังไม่ได้กรอก{th}")
+        try:
+            if isinstance(v, bool):
+                raise ValueError
+            x = float(str(v).replace(",", "")) if isinstance(v, str) else float(v)
+        except (TypeError, ValueError, OverflowError):
+            raise ApiError(f"{th}ต้องเป็นตัวเลข (ได้ '{str(v)[:30]}')") from None
+        strict = isinstance(lo, tuple)
+        low = lo[0] if strict else lo
+        if x != x or abs(x) > BIG or x > hi or (x <= low if strict else x < low):
+            rng = (f"มากกว่า {low:g}" if strict else f"ไม่น้อยกว่า {low:g}") + f" และไม่เกิน {hi:g}"
+            raise ApiError(f"{th}ต้อง{rng} (ได้ {str(v)[:30]})")
+        out[k] = x
+    for k in texts:
+        v = body.get(k)
+        if v is None:
+            continue
+        if isinstance(v, (dict, list)):
+            raise ApiError(f"ค่าของช่อง {k} ต้องเป็นข้อความ")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = out[k] = str(v)
+        if not isinstance(v, str) or len(v) > MAX_TEXT:
+            raise ApiError(f"ข้อความในช่อง {k} ยาวเกิน {MAX_TEXT:,} ตัวอักษร หรือไม่ใช่ข้อความ")
+    known = set(nums) | set(texts) | set(free)
+    for k, v in body.items():
+        if k not in known and isinstance(v, (dict, list)):
+            raise ApiError(f"ค่าของช่อง {k} ต้องเป็นตัวเลขหรือข้อความ")
+        if k not in known and isinstance(v, str) and len(v) > MAX_TEXT:
+            raise ApiError(f"ข้อความในช่อง {k} ยาวเกิน {MAX_TEXT:,} ตัวอักษร")
+    return out
+
+
+def _qnum(q, key: str, default, th: str, lo: float, hi: float) -> float:
+    """ตัวเลขจากที่อยู่คำขอ (?thk=…) — ผิดชนิดหรือนอกช่วงแจ้งเป็นภาษาไทย"""
+    v = q.get(key, [default])[0]
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ApiError(f"{th}ต้องเป็นตัวเลข (ได้ '{str(v)[:30]}')") from None
+    if x != x or not lo < x <= hi:
+        raise ApiError(f"{th}ต้องมากกว่า {lo:g} และไม่เกิน {hi:g}")
+    return x
+
+
 # --------------------------------------------------------------- routes
 def api_state(_q, _b):
     st = service.design_state(CON)
@@ -77,6 +172,7 @@ def api_state(_q, _b):
 
 # รุ่น 2.69: หน้าเว็บที่เปิดอยู่ส่งสัญญาณมาเป็นระยะ — เปิดโปรแกรมซ้ำขณะที่ยังมีหน้าเปิดอยู่ จะไม่เปิดแท็บใหม่ซ้อน
 PAGES: dict = {}             # รหัสของแท็บ → เวลาที่ส่งสัญญาณล่าสุด
+PAGES_LOCK = threading.Lock()   # หลายแท็บส่งสัญญาณพร้อมกันได้ (เคยเกิด dictionary changed size during iteration)
 PAGE_LIVE = 75.0             # วินาที: แท็บที่เงียบเกินนี้ถือว่าปิดไปแล้ว (แท็บเบื้องหลังถูกเบราว์เซอร์หน่วงตัวจับเวลาได้ถึง 1 นาที)
 RAISE = {"n": 0}             # นับครั้งที่มีการเปิดโปรแกรมซ้ำ ให้หน้าที่เปิดอยู่บอกผู้ใช้ว่าอยู่แท็บไหน
 
@@ -84,24 +180,30 @@ RAISE = {"n": 0}             # นับครั้งที่มีการ�
 def _page_age() -> float | None:
     """วินาทีตั้งแต่หน้าเว็บส่งสัญญาณล่าสุด — None = ไม่มีหน้าเปิดอยู่"""
     now = time.time()
-    for k in [k for k, t in PAGES.items() if now - t > 10 * PAGE_LIVE]:
-        PAGES.pop(k, None)
-    return round(now - max(PAGES.values()), 1) if PAGES else None
+    with PAGES_LOCK:
+        for k in [k for k, t in PAGES.items() if now - t > 10 * PAGE_LIVE]:
+            PAGES.pop(k, None)
+        return round(now - max(PAGES.values()), 1) if PAGES else None
 
 
 def api_alive(q, _b):
     tab = (q.get("tab", [""])[0] or "")[:40]
     if tab:
-        if q.get("bye", [""])[0]:
-            PAGES.pop(tab, None)
-        else:
-            PAGES[tab] = time.time()
+        with PAGES_LOCK:
+            if q.get("bye", [""])[0]:
+                PAGES.pop(tab, None)
+            elif tab in PAGES or len(PAGES) < 200:
+                PAGES[tab] = time.time()
     return {"raise": RAISE["n"]}
 
 
 def api_raise(_q, _b):
     RAISE["n"] += 1
     return {"raise": RAISE["n"], "page_age": _page_age()}
+
+
+HEAT_NUM = ("mass_kg c si mn p s cr mo ni al als b cu n nb ti v ce_cert pcm_cert ys ts el").split()
+CERT_NUM = ("thk width spec_ys_min spec_ts_min spec_ts_max spec_el_min").split()
 
 
 def api_heats(_q, _b):
@@ -115,6 +217,14 @@ def api_heat_save(_q, body):
         raise ApiError("ต้องระบุ Heat No.")
     if not cert_in.get("cert_no"):
         raise ApiError("ต้องระบุเลขที่ใบเซอร์")
+    if not isinstance(cert_in, dict) or not isinstance(heat_in, dict):
+        raise ApiError("ข้อมูลใบเซอร์ไม่ถูกรูปแบบ")
+    heat_in = _fields(heat_in, {k: (f"ค่า {k} ของ Heat ", 0, 1e7, True) for k in HEAT_NUM},
+                      ("heat_no", "sample_no", "note"), repo.JSON_FIELDS)
+    cert_in = _fields(cert_in, {k: (f"ค่า {k} ของใบเซอร์ ", 0, 1e7, True) for k in CERT_NUM},
+                      ("cert_no", "cert_date", "standard", "grade_name", "order_no", "do_no", "seller", "mill"))
+    if cert_in.get("grade_name") and not repo.grade_get(CON, cert_in["grade_name"]):
+        raise ApiError(f"ยังไม่รู้จักเกรด {cert_in['grade_name']} ในตารางค่ามาตรฐาน")
     cert_in.setdefault("source", "manual")
     cid = repo.cert_upsert(CON, cert_in)
     hid, created = repo.heat_upsert(CON, cid, heat_in)
@@ -123,21 +233,34 @@ def api_heat_save(_q, body):
 
 
 def api_heat_delete(q, _b):
-    repo.heat_delete(CON, int(q["id"][0]))
+    repo.heat_delete(CON, _id(q.get("id", [""])[0], "Heat"))
     CON.commit()
     return {"ok": True}
 
 
+BODY_NUM = {"len_mm": ("ความยาวกระบะ (มม.) ", (0,), 30000, False), "wid_mm": ("ความกว้างกระบะ (มม.) ", (0,), 6000, False),
+            "ht_mm": ("ความสูงกระบะ (มม.) ", 0, 6000, False),
+            "payload_kg": ("น้ำหนักบรรทุก (กก.) ", (0,), 200000, False),
+            "df": ("ตัวคูณออกแบบ ", (0,), 20, False), "design_thk": ("ความหนาแผ่น (มม.) ", (0,), 100, False),
+            "design_span": ("ระยะคาน (มม.) ", (0,), 5000, False)}
+
+
 def api_body_save(_q, body):
+    body = _fields(body, BODY_NUM, ("name", "cargo_key"))
     b = repo.body_update(CON, body)
+    try:                                     # คำนวณให้ผ่านก่อนจึงบันทึก — ค่าที่คำนวณไม่ได้ต้องไม่ค้างในทะเบียน
+        load = service.design_state(CON)["load"]
+    except (ValueError, KeyError, ZeroDivisionError, TypeError) as e:
+        CON.rollback()
+        raise ApiError("บันทึกไม่ได้ — ค่าขนาดกระบะหรือชนิดของบรรทุกคำนวณไม่ได้ ตรวจค่าที่กรอก") from e
     CON.commit()
-    return {"body": b, "load": service.design_state(CON)["load"]}
+    return {"body": b, "load": load}
 
 
 def api_matrix(q, _b):
     st = service.design_state(CON)
-    thk = float(q.get("thk", [st["thk"]])[0])
-    span = float(q.get("span", [st["span"]])[0])
+    thk = _qnum(q, "thk", st["thk"], "ความหนาแผ่น (มม.) ", 0, 200)
+    span = _qnum(q, "span", st["span"], "ระยะคาน (มม.) ", 0, 10000)
     return service.matrix_for(CON, thk, span)
 
 
@@ -149,13 +272,26 @@ def api_materials(_q, _b):
 
 
 def api_material_save(_q, body):
+    body = _fields(body, {"df_mat": ("ตัวคูณวัสดุ ", (0,), 20, True), "heat_id": ("เลขที่ Heat ", 0, 1e15, True)},
+                   ("name", "grade_name", "src", "note"))
+    if not body.get("name"):
+        raise ApiError("ต้องระบุชื่อการ์ดวัสดุ")
+    if body.get("df_mat") is None:
+        body.pop("df_mat", None)
+    if body.get("heat_id") is not None:
+        body["heat_id"] = int(body["heat_id"])
+    if not repo.grade_get(CON, body.get("grade_name")):
+        raise ApiError(f"ยังไม่รู้จักเกรด {body.get('grade_name')} ในตารางค่ามาตรฐาน")
     mid = repo.material_upsert(CON, body)
     CON.commit()
     return {"id": mid}
 
 
 def api_material_delete(q, _b):
-    repo.material_delete(CON, int(q["id"][0]))
+    mid = _id(q.get("id", [""])[0], "การ์ดวัสดุ")
+    if CON.execute("SELECT 1 FROM study WHERE material_id=? LIMIT 1", (mid,)).fetchone():
+        raise ApiError("ลบไม่ได้ — การ์ดวัสดุนี้ยังถูกใช้ในงานวิเคราะห์ (Study) ลบหรือเปลี่ยนวัสดุของงานนั้นก่อน")
+    repo.material_delete(CON, mid)
     CON.commit()
     return {"ok": True}
 
@@ -189,15 +325,23 @@ def api_study_create(_q, body):
     return {"id": sid}
 
 
+STUDY_NUM = ("material_id body_id thk span pressure allow_mpa exp_lo exp_hi defl_lo defl_hi "
+             "fos_actual stress_actual").split()
+
+
 def api_study_patch(_q, body):
-    sid = int(body.pop("id"))
+    sid = _id(body.pop("id", None), "งานวิเคราะห์")
+    if not sid:
+        raise ApiError("ไม่ได้ระบุเลขที่งานวิเคราะห์")
+    body = _fields(body, {k: (f"ค่า {k} ", -BIG, BIG, True) for k in STUDY_NUM},
+                   ("name", "part", "so_no", "customer", "cargo_name", "z3_file", "note"))
     repo.study_patch(CON, sid, body)
     CON.commit()
     return {"ok": True}
 
 
 def api_study_delete(q, _b):
-    repo.study_delete(CON, int(q["id"][0]))
+    repo.study_delete(CON, _id(q.get("id", [""])[0], "งานวิเคราะห์"))
     CON.commit()
     return {"ok": True}
 
@@ -298,7 +442,7 @@ def api_zw3d_reports(_q, _b):
 
 
 def api_zw3d_report_delete(q, _b):
-    repo.zw3d_report_delete(CON, int(q["id"][0]))
+    repo.zw3d_report_delete(CON, _id(q.get("id", [""])[0], "รายงาน"))
     CON.commit()
     return {"ok": True}
 
@@ -317,11 +461,45 @@ def api_import_pdf(_q, body):
     src = Path(body.get("path", "")).expanduser()
     if not src.is_file():
         raise ApiError(f"ไม่พบไฟล์ {src}", 404)
+    try:
+        with open(src, "rb") as f:
+            head = f.read(5)
+    except OSError as e:
+        raise ApiError(f"เปิดไฟล์ {src} ไม่ได้ ({type(e).__name__})") from e
+    if not head.startswith(b"%PDF"):
+        raise ApiError("ไฟล์ที่เลือกไม่ใช่ PDF")
     repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = repo.CERT_DIR / src.name
-    if src.resolve() != dest.resolve():
+    if src.resolve().parent == repo.CERT_DIR.resolve():
+        return _pdf_read(src, False)
+    dest = _pdf_dest(src.stem, src.read_bytes())
+    new = not dest.exists()
+    if new:
         shutil.copy2(src, dest)
-    return service.import_pdf(CON, str(dest), store_as=str(dest))
+    return _pdf_read(dest, new)
+
+
+def _pdf_dest(stem: str, data: bytes) -> Path:
+    """ที่เก็บไฟล์ใบเซอร์ — ชื่อซ้ำแต่เนื้อไฟล์ต่างกันได้ชื่อใหม่ (_2, _3 …) ไม่ทับไฟล์ต้นฉบับของใบเซอร์อื่น (รุ่น 2.70)"""
+    stem = re.sub(r"[^\w.\-]", "_", stem, flags=re.UNICODE)[:120] or "upload"
+    for i in range(1, 1000):
+        dest = repo.CERT_DIR / (f"{stem}.pdf" if i == 1 else f"{stem}_{i}.pdf")
+        if not dest.exists() or (dest.stat().st_size == len(data) and dest.read_bytes() == data):
+            return dest
+    raise ApiError("มีไฟล์ชื่อนี้มากเกินไป เปลี่ยนชื่อไฟล์แล้วลองใหม่")
+
+
+def _pdf_read(dest: Path, new: bool) -> dict:
+    """อ่านใบเซอร์จากไฟล์ที่เก็บแล้ว — อ่านไม่ออกให้ลบไฟล์ที่เพิ่งเก็บ และบอกเป็นภาษาไทย"""
+    try:
+        return service.import_pdf(CON, str(dest), store_as=str(dest))
+    except ApiError:
+        raise
+    except Exception as e:                           # noqa: BLE001 — ตัวอ่าน PDF โยนความผิดพลาดได้หลายชนิด
+        CON.rollback()
+        if new:
+            dest.unlink(missing_ok=True)
+        raise ApiError("อ่านไฟล์ PDF นี้ไม่ได้ — ไฟล์อาจเสียหาย ถูกล็อกรหัส หรือไม่ใช่ใบเซอร์ที่โปรแกรมรู้จัก "
+                       f"({type(e).__name__}) ลองเปิดไฟล์ดูก่อน หรือกรอกค่าด้วยมือ") from e
 
 
 MAX_UPLOAD = 25 * 1024 * 1024
@@ -331,11 +509,12 @@ def api_upload_pdf(name: str, data: bytes):
     """รับไฟล์ PDF ที่ลากวางจากเบราว์เซอร์ — เก็บลง data/certs แล้วอ่านเหมือน import-pdf"""
     if not data.startswith(b"%PDF"):
         raise ApiError("ไฟล์ที่ส่งมาไม่ใช่ PDF")
-    stem = re.sub(r"[^\w.\-]", "_", Path(name).stem, flags=re.UNICODE) or "upload"
     repo.CERT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = repo.CERT_DIR / f"{stem}.pdf"
-    dest.write_bytes(data)
-    return service.import_pdf(CON, str(dest), store_as=str(dest))
+    dest = _pdf_dest(Path(str(name)).stem, data)
+    new = not dest.exists()
+    if new:
+        dest.write_bytes(data)
+    return _pdf_read(dest, new)
 
 
 # ------------------------------------------------------------ RRS FEA
@@ -351,7 +530,11 @@ def _fea_msg(e: Exception) -> str | None:
         s = str(e)
         if s.startswith("could not convert"):                 # float('abc') ที่ยังหลุดการตรวจในฟอร์ม
             return "ค่าที่กรอกต้องเป็นตัวเลข: " + s.split(":", 1)[-1].strip()
+        if not any("\u0e00" <= c <= "\u0e7f" for c in s):     # ข้อความของ Python เอง (invalid literal … / cannot convert float NaN …)
+            return f"ค่าที่กรอกไม่ถูกต้อง — ต้องเป็นตัวเลขปกติ ไม่ว่าง และไม่ใหญ่เกินจริง ({s[:80]})"
         return s
+    if isinstance(e, OverflowError):
+        return "ตัวเลขที่กรอกใหญ่เกินไป — ตรวจหน่วยของค่าที่กรอก (มม. · กก.)"
     if isinstance(e, KeyError):
         k = e.args[0] if e.args else ""
         if isinstance(k, str):
@@ -368,7 +551,7 @@ def _fea_msg(e: Exception) -> str | None:
 def _fea_error(fn):
     try:
         return fn()
-    except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
+    except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError, OverflowError) as e:
         raise ApiError(_fea_msg(e), 507 if isinstance(e, MemoryError) else 400) from e
 
 
@@ -420,7 +603,7 @@ def _job_start(work, text: str = "เริ่มคำนวณ", once: bool = 
                 FEA_LOCK.release()
         except ApiError as e:
             job["error"] = str(e)
-        except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError) as e:
+        except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError, OverflowError) as e:
             job["error"] = _fea_msg(e)
         except Exception as e:                       # noqa: BLE001 — งานเบื้องหลังต้องรายงานทุกความผิดพลาดกลับหน้าจอ
             job["error"] = f"คำนวณไม่สำเร็จ: {e}"
@@ -651,10 +834,10 @@ def api_fea_models(_q, _b):
 def api_fea_model(q, _b):
     """แบบในทะเบียน — ไม่ระบุ rev = ฉบับล่าสุด · ระบุ rev = ฉบับนั้นจากประวัติ"""
     from . import fea_docs
-    row = repo.fea_model_get(CON, int(q["id"][0]))
+    row = repo.fea_model_get(CON, _id(q.get("id", [""])[0]))
     if not row:
         raise ApiError("ไม่พบแบบนี้", 404)
-    rev = int(q.get("rev", ["0"])[0] or 0)
+    rev = _id(q.get("rev", ["0"])[0], "ฉบับ")
     if rev and rev != row["rev"]:
         old = _fea_error(lambda: fea_docs.rev_get(CON, row["id"], rev))
         row.update(name=old["name"], spec=old["spec"], status=old["status"], summary=old["summary"], opened_rev=rev)
@@ -665,7 +848,7 @@ def api_fea_model(q, _b):
 
 def api_fea_revs(q, _b):
     from . import fea_docs
-    mid = int(q.get("id", ["0"])[0] or 0)
+    mid = _id(q.get("id", ["0"])[0])
     return {"revs": fea_docs.revs(CON, mid or None, light=not mid)}
 
 
@@ -681,7 +864,7 @@ def api_fea_carry(_q, body):
 
 def api_fea_images(_q, body):
     from . import fea_docs
-    return _fea_error(lambda: fea_docs.images_save(CON, int(body.get("id") or 0), int(body.get("rev") or 0),
+    return _fea_error(lambda: fea_docs.images_save(CON, _id(body.get("id")), _id(body.get("rev"), "ฉบับ"),
                                                    body.get("images") or []))
 
 
@@ -705,7 +888,12 @@ def api_fea_withdraw(_q, body):
 def _id(v, what="แบบ") -> int:
     """เลขที่จากคำขอ — ไม่ใช่ตัวเลขแจ้งเป็นภาษาไทย (ไม่ใช่ข้อความ invalid literal for int())"""
     try:
-        return int(str(v if v not in (None, "") else 0).strip())
+        if isinstance(v, (dict, list, bool, float)):
+            raise ValueError
+        n = int(str(v if v not in (None, "") else 0).strip())
+        if not 0 <= n < 10 ** 15:
+            raise ValueError
+        return n
     except ValueError:
         raise ApiError(f"เลขที่{what}ไม่ถูกต้อง ('{str(v)[:20]}') — ต้องเป็นตัวเลข") from None
 
@@ -799,7 +987,9 @@ def fea_pack_html(mid: int, rev: int = 0) -> str:
         steel = pack.steel_list({**sp, "materials": service.fea_materials(CON)})
     except Exception as ex:                    # ฉบับเก่าที่ค่าแบบใช้ไม่ได้กับโปรแกรมรุ่นนี้: เอกสารยังพิมพ์ได้ บอกเหตุไว้
         err = _fea_msg(ex)
-    return pack.html(r["summary"], {
+    meas = [{k: x["result"].get(k) for k in ("no", "date", "status", "n", "n_fail")}
+            for x in repo.fea_measures(CON, mid) if x.get("result") and x.get("result_rev") == r["rev"]]
+    return pack.html(r["summary"], {"measures": meas,
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
         "customer": sp.get("customer"), "by": sp.get("by"), "rev": r["rev"], "latest": row["rev"], "id": mid,
@@ -851,21 +1041,30 @@ def fea_tomeasure_html(mid: int, rev: int = 0, who: str = "") -> str:
         "name": sm.get("name"), "kind": sm.get("kind") or sp.get("kind"), "example": sm.get("example"),
         "report_no": service.fea_report_no(mid, r["rev"]), "date": (r["saved_at"] or "")[:10],
         "so_no": sp.get("so_no") or (row.get("so_no") if r["rev"] == row["rev"] else None),
-        "customer": sp.get("customer"), "rev": r["rev"], "latest": row["rev"]}, who))
+        "customer": sp.get("customer"), "rev": r["rev"], "latest": row["rev"], "version": sm.get("program_version")}, who))
 
 
 def api_vehicles(_q, _b):
     return {"vehicles": repo.vehicles_all(CON)}
 
 
+VEH_NUM = {"wheelbase": ("ระยะฐานล้อ (มม.) ", 1000, 8000, True), "kerb_front": ("น้ำหนักรถเปล่าลงเพลาหน้า (กก.) ", 0, 50000, True),
+           "kerb_rear": ("น้ำหนักรถเปล่าลงเพลาหลัง (กก.) ", 0, 50000, True), "gvm": ("น้ำหนักรวมสูงสุด GVM (กก.) ", (0,), 100000, True),
+           "gawr_f": ("พิกัดเพลาหน้า (กก.) ", (0,), 100000, True), "gawr_r": ("พิกัดเพลาหลัง (กก.) ", (0,), 100000, True),
+           "gcm": ("น้ำหนักรวมรถพ่วง GCM (กก.) ", (0,), 200000, True),
+           "body_x0": ("ระยะหน้ากระบะถึงเพลาหน้า (มม.) ", -2000, 10000, True),
+           "crew_kg": ("น้ำหนักคนนั่ง (กก.) ", 0, 2000, True), "kit_kg": ("น้ำหนักอุปกรณ์ (กก.) ", 0, 20000, True)}
+
+
 def api_vehicle_save(_q, body):
+    body = _fields(body, VEH_NUM, ("name", "note"))
     vid = _fea_error(lambda: repo.vehicle_upsert(CON, body))
     CON.commit()
     return {"id": vid}
 
 
 def api_vehicle_delete(q, _b):
-    repo.vehicle_delete(CON, int(q["id"][0]))
+    repo.vehicle_delete(CON, _id(q.get("id", [""])[0], "รุ่นรถ"))
     CON.commit()
     return {"ok": True}
 
@@ -1046,19 +1245,69 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, obj, code=200):
-        self._send(code, json.dumps(obj, ensure_ascii=False, default=str
-                                    ).encode("utf-8"),
-                   "application/json; charset=utf-8")
+        try:
+            s = json.dumps(obj, ensure_ascii=False, default=str, allow_nan=False)
+        except ValueError:                           # มี NaN/Infinity ในผล — เบราว์เซอร์อ่านไม่ได้ทั้งก้อน ส่งเป็นค่าว่างแทน
+            s = json.dumps(_no_nan(obj), ensure_ascii=False, default=str)
+        self._send(code, s.encode("utf-8"), "application/json; charset=utf-8")
+
+    def _clen(self) -> int:
+        """ความยาวเนื้อคำขอ — ค่าที่ไม่ใช่จำนวนเต็ม ≥ 0 ตอบ 400 (ค่าติดลบเคยทำให้เธรดค้างรออ่านตลอดไป)"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            raise ApiError("คำขอไม่ถูกต้อง (Content-Length)")
+        return n
+
+    def _guard(self):
+        """รับเฉพาะคำขอของหน้าโปรแกรมบนเครื่องนี้ (รุ่น 2.70)
+
+        เว็บไซต์อื่นที่เปิดอยู่ในเบราว์เซอร์เดียวกันส่งคำขอมาที่ 127.0.0.1 ได้ — ถ้าไม่กัน หน้าเว็บภายนอกสั่งบันทึก/ลบข้อมูล
+        หรือตั้งที่อยู่โปรแกรม CalculiX ให้รันไฟล์อื่นได้ จึงตรวจ Host (กัน DNS rebinding) และ Origin ของคำขอที่แก้ข้อมูล
+        โปรแกรมอื่นบนเครื่อง (ส่วนเสริม ZW3D · สคริปต์) ไม่ส่ง Origin จึงยังใช้ได้ตามเดิม"""
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host and host not in hosts:
+            raise ApiError("คำขอนี้ไม่ได้มาจากหน้าโปรแกรมบนเครื่องนี้", 403)
+        if self.command in ("GET", "HEAD"):
+            return
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and origin not in {"http://" + h for h in hosts}:
+            raise ApiError("คำขอนี้ไม่ได้มาจากหน้าโปรแกรมบนเครื่องนี้", 403)
+        if not origin and (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+            raise ApiError("คำขอนี้ไม่ได้มาจากหน้าโปรแกรมบนเครื่องนี้", 403)
+
+    def _locked(self, fn, *a):
+        """เรียกงานที่แตะฐานข้อมูลใต้ LOCK — พลาดกลางทางให้ถอยรายการที่เขียนค้างไว้ ไม่ให้คำขอถัดไปบันทึกแทน"""
+        with LOCK:
+            try:
+                return fn(*a)
+            except BaseException:
+                try:
+                    CON.rollback()
+                except Exception:                    # noqa: BLE001
+                    pass
+                raise
 
     def _read_body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+        n = self._clen()
         if not n:
             return {}
-        raw = self.rfile.read(n).decode("utf-8")
+        if n > MAX_JSON:
+            raise ApiError("ข้อมูลที่ส่งมาใหญ่เกินไป", 413)
         try:
-            return json.loads(raw) if raw.strip() else {}
-        except json.JSONDecodeError:
-            raise ApiError("ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง")
+            raw = self.rfile.read(n).decode("utf-8")
+            obj = json.loads(raw) if raw.strip() else {}
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+            raise ApiError("ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง") from None
+        if not isinstance(obj, dict):
+            raise ApiError("ข้อมูลที่ส่งมาต้องเป็นชุดข้อมูล JSON ({…})")
+        if not _finite(obj):
+            raise ApiError("มีตัวเลขที่ใหญ่เกินไปหรือไม่ใช่ตัวเลข (NaN/Infinity) ในข้อมูลที่ส่งมา — ตรวจค่าที่กรอก")
+        return obj
 
     def _static(self, path: str):
         rel = (path.lstrip("/") or "index.html")
@@ -1072,6 +1321,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, f.read_bytes(), ctype)
 
     def _dispatch(self):
+        self._guard()
         u = urlparse(self.path)
         q = parse_qs(u.query)
 
@@ -1097,7 +1347,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.command == "POST" and u.path == "/api/backup/upload":
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._clen()
             if n > MAX_BACKUP:
                 raise ApiError("ไฟล์ใหญ่เกิน 2 GB", 413)
             self._json(backup_upload(q.get("name", ["backup.zip"])[0], self.rfile, n))
@@ -1110,31 +1360,31 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/report":
             with LOCK:
-                page = fea_report_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+                page = fea_report_html(_id(q.get("id", ["0"])[0]), _id(q.get("rev", ["0"])[0], "ฉบับ"))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/pack":
             with LOCK:
-                page = fea_pack_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+                page = fea_pack_html(_id(q.get("id", ["0"])[0]), _id(q.get("rev", ["0"])[0], "ฉบับ"))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/workorder":
             with LOCK:
-                page = fea_workorder_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+                page = fea_workorder_html(_id(q.get("id", ["0"])[0]), _id(q.get("rev", ["0"])[0], "ฉบับ"))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/testsheet":
             with LOCK:
-                page = fea_testsheet_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0))
+                page = fea_testsheet_html(_id(q.get("id", ["0"])[0]), _id(q.get("rev", ["0"])[0], "ฉบับ"))
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/tomeasure":
             with LOCK:
-                page = fea_tomeasure_html(int(q.get("id", ["0"])[0]), int(q.get("rev", ["0"])[0] or 0), q.get("who", [""])[0])
+                page = fea_tomeasure_html(_id(q.get("id", ["0"])[0]), _id(q.get("rev", ["0"])[0], "ฉบับ"), q.get("who", [""])[0])
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
 
@@ -1158,12 +1408,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.command == "POST" and u.path == "/api/upload-pdf":
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._clen()
             if n > MAX_UPLOAD:
                 raise ApiError("ไฟล์ใหญ่เกิน 25 MB", 413)
             data = self.rfile.read(n)
-            with LOCK:
-                self._json(api_upload_pdf(q.get("name", ["upload.pdf"])[0], data))
+            self._json(self._locked(api_upload_pdf, q.get("name", ["upload.pdf"])[0], data))
             return
 
         if self.command in ("GET", "HEAD") and u.path == "/api/fea/measure/photo":
@@ -1180,11 +1429,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.command == "POST" and u.path == "/api/fea/measure/photo":
             from . import photos
-            if int(self.headers.get("Content-Length") or 0) > photos.MAX_REQUEST:
+            if self._clen() > photos.MAX_REQUEST:
                 raise ApiError(f"รูปใหญ่เกิน {photos.MAX_MB} MB — ลดขนาดรูปหรือถ่ายด้วยความละเอียดต่ำลง", 413)
 
         if self.command == "POST" and u.path == "/api/fea/import":
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._clen()
             if n > MAX_CAD:
                 raise ApiError("ไฟล์ใหญ่เกิน 400 MB — ส่งออกเฉพาะชุดประกอบของกระบะ ไม่รวมตัวรถ", 413)
             data = self.rfile.read(n)                # อ่านและแปลงนอก LOCK หน้าจออื่นยังใช้งานได้ระหว่างรอ
@@ -1206,8 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
         if fn in FEA_ROUTES:                     # ถือ LOCK เฉพาะตอนอ่าน/เขียนฐานข้อมูล ไม่ถือตลอดการคำนวณ
             self._json(fn(q, body))
             return
-        with LOCK:
-            self._json(fn(q, body))
+        self._json(self._locked(fn, q, body))
 
     def _run(self):
         try:
@@ -1217,12 +1465,30 @@ class Handler(BaseHTTPRequestHandler):
         except system.Refuse as e:
             self._json({"error": str(e)}, 400)
         except Exception as e:                       # noqa: BLE001
+            import sqlite3
             import traceback
             if "--verbose" in sys.argv:
                 traceback.print_exc()
-            self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            det = f"{type(e).__name__}: {str(e)[:300]}"
+            if isinstance(e, sqlite3.IntegrityError):
+                self._json({"error": "บันทึกหรือลบไม่ได้ — ข้อมูลนี้ยังถูกใช้อยู่ที่อื่น หรือค่าที่จำเป็นยังไม่ครบ"}, 400)
+            elif isinstance(e, (sqlite3.ProgrammingError, sqlite3.InterfaceError, OverflowError)):
+                self._json({"error": "ค่าที่ส่งมาผิดชนิดหรือใหญ่เกินไป — ต้องเป็นตัวเลขหรือข้อความ"}, 400)
+            elif isinstance(e, (ValueError, KeyError, TypeError, ZeroDivisionError, AttributeError)):
+                self._json({"error": f"ค่าที่ส่งมาไม่ถูกต้องหรือไม่ครบ ({det})"}, 400)
+            elif isinstance(e, (BrokenPipeError, ConnectionError)):
+                return                               # หน้าจอปิดการเชื่อมต่อไปก่อน ไม่มีใครรอคำตอบ
+            else:
+                self._json({"error": f"ข้อผิดพลาดภายในโปรแกรม ({det}) — ลองใหม่ ถ้ายังเป็นให้แจ้งผู้ดูแลพร้อมข้อความนี้"}, 500)
+
+    def _nope(self):
+        try:
+            self._json({"error": "โปรแกรมไม่รับคำขอชนิดนี้"}, 405)
+        except Exception:                            # noqa: BLE001
+            pass
 
     do_GET = do_HEAD = do_POST = do_PATCH = do_DELETE = _run
+    do_PUT = do_OPTIONS = do_TRACE = do_CONNECT = _nope
 
 
 def build():
@@ -1321,7 +1587,14 @@ def _handover(url: str) -> str:
                f"แล้วเปิดรุ่น {__version__} อีกครั้ง")
         return "stuck"
     if peer is None:
-        print(f"พอร์ต {PORT} มีโปรแกรมอื่นใช้อยู่ หรือ RRS CAE ที่เปิดไว้ไม่ตอบ")
+        time.sleep(1.0)
+        peer = _peer(url)                    # ตัวที่รันอยู่อาจกำลังยุ่ง — ถามอีกครั้งก่อนสรุปว่าไม่ใช่ RRS CAE
+    if peer is None:
+        # รุ่น 2.70: เดิมบอกว่า "RRS CAE เปิดอยู่แล้ว" แล้วเปิดเบราว์เซอร์ไปที่โปรแกรมอื่นที่ถือพอร์ตนี้
+        _alert(f"เปิด RRS CAE ไม่ได้ — พอร์ต {PORT} ของเครื่องนี้มีโปรแกรมอื่นใช้อยู่ หรือ RRS CAE ที่เปิดค้างไว้ไม่ตอบ\n\n"
+               "ปิดหน้าต่างสีดำของ RRS CAE ที่ค้างอยู่ (ถ้ามี) หรือปิดโปรแกรมที่ใช้พอร์ตนี้ "
+               "หรือรีสตาร์ตเครื่อง แล้วเปิด RRS CAE ใหม่")
+        return "stuck"
     return ""
 
 
@@ -1409,7 +1682,21 @@ def main():
                 if browser:
                     _open_again(url)
             return
-    build()
+    try:
+        build()
+    except Exception as e:                           # noqa: BLE001 — เปิดไม่ขึ้นต้องบอกผู้ใช้ว่าทำอะไรต่อ ไม่ปิดเงียบ
+        import sqlite3
+        SRV.server_close()
+        if isinstance(e, sqlite3.DatabaseError):
+            _alert("เปิด RRS CAE ไม่ได้ — ไฟล์ฐานข้อมูลเสียหายหรืออ่านไม่ได้\n\n"
+                   f"ไฟล์: {repo.DB_PATH}\n({type(e).__name__}: {str(e)[:200]})\n\n"
+                   "วิธีแก้: 1) เปลี่ยนชื่อไฟล์ rrs.db นี้เป็น rrs_เสีย.db (อย่าลบ)  2) เปิด RRS CAE ใหม่ จะได้ข้อมูลตั้งต้น  "
+                   f"3) เมนู ไฟล์ › กู้คืนข้อมูล แล้วเลือกไฟล์สำรองล่าสุดในโฟลเดอร์\n{repo.DATA_DIR / 'backups'}")
+        else:
+            _alert("เปิด RRS CAE ไม่ได้ — เตรียมโฟลเดอร์ข้อมูลไม่สำเร็จ\n\n"
+                   f"โฟลเดอร์: {repo.DATA_DIR}\n({type(e).__name__}: {str(e)[:300]})\n\n"
+                   "ตรวจว่าดิสก์ไม่เต็มและโฟลเดอร์นี้เขียนได้ แล้วเปิดใหม่")
+        sys.exit(1)
     print(f"RRS CAE {__version__}  —  {url}")
     print("ข้อมูล:", repo.DATA_DIR)
     print("ปิดโปรแกรมด้วย Ctrl+C หรือเมนูไฟล์ › ปิดโปรแกรม")

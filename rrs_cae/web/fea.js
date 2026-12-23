@@ -24,9 +24,11 @@ const FEA = (() => {
   const SUP = { rest: "นั่งบนเฟรมล่าง/จุดยึด", lift: "บานพับท้าย + หัวกระบอก", tow: "หัวลาก + ชุดเพลา" };
   const tagc = s => (s === "marginal" ? "warn" : s || "info");
   const tag = s => `<span class="tag ${tagc(s)}">${STL[s] || "ยังไม่วิเคราะห์"}</span>`;
-  const n0 = v => (v == null || !isFinite(v) ? "—" : Math.round(v).toLocaleString());
+  const n0 = v => (v == null || !isFinite(v) ? "—" : Math.round(v).toLocaleString("en-US"));
+  // ค่าความปลอดภัยที่แสดง: ปัดลงเสมอ (ค่าที่ใช้ตัดสินไม่ปัดขึ้น) — เดิม 1.496 แสดงเป็น "1.50" ทั้งที่ไม่ผ่านเกณฑ์ 1.5
+  const sf2 = v => (v == null || v === "" || !isFinite(v) ? "—" : (Math.floor(+v * 100 + 1e-9) / 100).toFixed(2));
   // น้ำหนักที่ยอมให้: ปัดลงทีละ 10 กก. เหมือนการ์ดสรุป (ค่าที่ยอมให้ไม่ปัดขึ้น)
-  const fl10 = v => (v == null || !isFinite(v) ? "—" : (Math.floor(v / 10) * 10).toLocaleString());
+  const fl10 = v => (v == null || !isFinite(v) ? "—" : (Math.floor(v / 10) * 10).toLocaleString("en-US"));
   const govTxt = g => (g === "defl" ? "พื้นยุบ" : "ความเค้นของแผ่นพื้น");
   // ร้อยละเทียบเกณฑ์ออกแบบ: ผ่าน/ก้ำกึ่งปัดลง เกินเกณฑ์ปัดขึ้น — 99.9 % ที่ผ่านไม่แสดงเป็น 100 % (ตรงกับ body.pct)
   const upct = u => (u > 1 ? Math.ceil(u * 100 - 1e-9) : Math.floor(u * 100 + 1e-9));
@@ -49,14 +51,15 @@ const FEA = (() => {
     a[ks[ks.length - 1]] = v;
   }
   // touched = มีค่าที่ผู้ใช้กรอก/นำเข้า/แก้ไว้ ซึ่งยังไม่ได้บันทึกลงทะเบียนแบบ (ใช้ถามก่อนเปิดแบบอื่นทับ)
-  const keep = () => store.set("fea.cur", JSON.stringify({ id: st.id, spec: st.spec, touched: !!st.touched }));
+  const keep = () => store.set("fea.cur", JSON.stringify({ id: st.id, spec: st.spec, touched: !!st.touched,
+    name: st.id ? ((st.models || []).find(m => m.id === st.id) || {}).name ?? null : null }));
 
   /* ---------------------------- โหลดข้อมูล ---------------------------- */
   async function loadDefaults(kind, replace = true) {
     const r = await get(`/api/fea/defaults?kind=${kind}`);
     st.mats = r.materials; st.vehicles = r.vehicles; st.grades = r.stock_grades || st.grades;
     st.stockList = r.stock || st.stockList;
-    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick(); }
+    if (replace) { st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = false; st.wo = st.cap = st.adv = st.ccx = st.meas = st.mount = null; keep(); unpick(); }
   }
   async function loadModels() {
     st.models = (await get("/api/fea/models")).models;
@@ -70,9 +73,21 @@ const FEA = (() => {
   async function init() {
     let cur = null;
     try { cur = JSON.parse(store.get("fea.cur", "null")); } catch (e) { /* ค่าเสีย */ }
+    if (cur && !(cur.spec && typeof cur.spec === "object" && KIND[cur.spec.kind] && cur.spec.floor && typeof cur.spec.floor === "object")) {
+      if (cur.spec) log("ค่าแบบที่ค้างไว้ในเบราว์เซอร์อ่านไม่ได้ — เริ่มจากแบบตัวอย่างแทน", "w");
+      cur = null; store.set("fea.cur", "null");
+    }
     await loadDefaults((cur && cur.spec && cur.spec.kind) || "dump", !(cur && cur.spec));
     if (cur && cur.spec) { st.spec = cur.spec; st.id = cur.id || null; st.dirty = true; st.touched = cur.touched !== false; }
     await loadModels();
+    // รุ่น 2.70: เลขแบบที่ค้างในเบราว์เซอร์อาจไม่ใช่แบบเดิมแล้ว (กู้คืนข้อมูลสำรอง ย้ายเครื่อง ลบแบบ) — ไม่ตรวจ = "บันทึกผล" เขียนฉบับใหม่ทับแบบของคนอื่น
+    if (st.id) {
+      const m = st.models.find(x => x.id === st.id);
+      if (!m || m.kind !== st.spec.kind || (cur.name != null && m.name !== cur.name)) {
+        st.id = null; st.touched = true; keep();
+        log("แบบที่ค้างไว้จากครั้งก่อนไม่ตรงกับแบบในทะเบียนของเครื่องนี้แล้ว — เปิดต่อเป็นแบบที่ยังไม่ได้บันทึก (กดบันทึกผลจะได้แบบใหม่ ไม่ทับของเดิม)", "w");
+      }
+    }
     await loadLib();
   }
   // รุ่น 2.57: คลังชุดยกและคลังกระบอกของเครื่องนี้ (โหลดไม่ได้ = คลังว่าง ฟอร์มยังใช้ได้ตามปกติ)
@@ -81,8 +96,18 @@ const FEA = (() => {
     catch (e) { st.lib = st.lib || { kits: [], cyls: [] }; }
   }
   /* ก่อนเปิดแบบอื่นทับแบบบนจอ: ถ้ามีค่าที่ยังไม่ได้บันทึก ต้องถามก่อน — คืน true = ไปต่อได้ */
+  const working = () => !!(st.busy || st.work);
+  const WAIT_TXT = "กำลังคำนวณอยู่ — รอให้เสร็จก่อน";
+  // ฟอร์มกำหนดค่าที่เปิดอยู่มีค่าที่พิมพ์แล้วแต่ยังไม่ได้กด ✓ หรือไม่ (ช่องที่กรอกผิดนับว่ามี)
+  function formTyped() {
+    const fb = formBody();
+    if (!fb || !st.spec) return false;
+    try { const c = collect(fb); return c.errs.length > 0 || specSig(c.s) !== specSig(st.spec); }
+    catch (e) { return true; }
+  }
   async function leaveOk(what) {
-    if (!st.spec || !st.touched || st.busy) return !st.busy;
+    if (working()) { toast(WAIT_TXT, 4000); return false; }
+    if (!st.spec || (!st.touched && !formTyped())) return true;
     const a = await ask({
       title: "แบบที่ทำอยู่ยังไม่ได้บันทึก",
       text: `"${st.spec.name || KIND[st.spec.kind]}" มีค่าที่กรอกหรือแก้ไว้ ซึ่งยังไม่ได้บันทึกลงทะเบียนแบบ — ถ้า${what} ค่าเหล่านี้จะหายไป`,
@@ -99,10 +124,11 @@ const FEA = (() => {
     log(`แบบใหม่: ${KIND[kind]} — แก้ค่าตามแบบจริงแล้วกด ✓ เพื่อวิเคราะห์`, "o");
   }
   async function openModel(id, rev = 0) {
-    if ((id !== st.id || rev) && !(await leaveOk("เปิดแบบอื่นจากทะเบียน"))) return;
+    // รุ่น 2.70: ถามเสมอ — เดิมกด "เปิด" ที่แบบซึ่งเปิดอยู่แล้ว ฉบับที่บันทึกไว้ถูกโหลดทับค่าที่แก้ไว้โดยไม่ถาม
+    if (!(await leaveOk(id === st.id && !rev ? "โหลดฉบับที่บันทึกไว้ทับค่าบนจอ" : "เปิดแบบอื่นจากทะเบียน"))) return;
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}${rev ? `&rev=${rev}` : ""}`);
-    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep();
+    st.spec = r.spec; st.id = r.id; st.res = null; st.dirty = false; st.touched = !!r.opened_rev; st.wo = st.cap = st.adv = st.ccx = st.meas = st.mount = null; keep();
     unpick();
     if (r.opened_rev) log(`เปิดฉบับเก่า R${r.opened_rev} ของ "${r.name}" (ฉบับล่าสุดคือ R${r.rev}) — ถ้ากดบันทึกผล จะเป็นฉบับใหม่ R${r.rev + 1} โดยฉบับเดิมทุกฉบับยังอยู่ในประวัติ`, "w");
     openDoc("fea");
@@ -114,7 +140,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const r = await get(`/api/fea/model?id=${id}`);
     st.spec = { ...r.spec, name: `${r.spec.name || r.name} (สำเนา)` }; st.id = null; st.res = null; st.dirty = true; st.touched = true;
-    st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
+    st.wo = st.cap = st.adv = st.ccx = st.meas = st.mount = null; keep(); unpick();
     log(`ทำสำเนาจาก "${r.name}" — แก้ชื่อและค่าในฟอร์ม แล้วกด ✓ จากนั้นกด "บันทึกผล" เพื่อเก็บเป็นแบบใหม่`, "o");
     openDoc("fea"); openCmd("feaspec");
   }
@@ -154,6 +180,11 @@ const FEA = (() => {
     if (!st.spec || st.busy) return false;
     const open = !!formBody();
     if (!(await takeForm())) return false;
+    if (save && st.id && st.res && st.res.saved && st.res.id === st.id && !st.dirty && !st.wo) {
+      const v = await ask({ title: "ฉบับล่าสุดในทะเบียนตรงกับค่าบนจออยู่แล้ว", text: `${st.res.report_no || "ฉบับล่าสุด"} เก็บค่าและผลชุดนี้ไว้แล้ว — ไม่จำเป็นต้องบันทึกซ้ำ ถ้าบันทึกอีกจะได้ฉบับใหม่ที่เหมือนเดิมทุกค่า`,
+        buttons: [["", "ไม่บันทึกซ้ำ", "primary"], ["go", "บันทึกเป็นฉบับใหม่อยู่ดี"]] });
+      if (v !== "go") return false;
+    }
     if (save && !(await saveOverOk())) return false;
     const good = await run(save);
     if (good && open && formBody()) closeCmd();
@@ -186,7 +217,9 @@ const FEA = (() => {
   const SW_MEAS = [["คำนวณโมเดลตามการทดสอบ", 0], ["เทียบค่าที่วัดกับค่าของโมเดล", 96]];
   const SW_CAL = [["ปรับค่าแล้วคำนวณซ้ำจนตรงผลวัด", 0], ["สรุปค่าที่ปรับเทียบ", 96]];
   const SW_IMP = [["ส่งไฟล์เข้าโปรแกรม", 0], ["อ่านชิ้นงานจากไฟล์ STEP", 10], ["จำแนกพื้น คาน หน้าตัด และเตรียมภาพ", 70]];
-  const swSub = () => (st.spec ? `${st.spec.name || KIND[st.spec.kind] || ""} · พื้น ${n0(st.spec.L)} × ${n0(st.spec.W)} มม. · Mesh ${f(st.spec.mesh, 0)} มม.` : "");
+  // Mesh นอกช่วง 20–200 โปรแกรมปรับเข้าช่วง (2.70): หน้าต่างสถานะบอกทั้งค่าที่กรอกและค่าที่ใช้จริง
+  const swMesh = m => { const v = +m, u = Math.min(Math.max(v, 20), 200); return isFinite(v) && v >= 1 && u !== v ? `${f(v, 0)} → ${f(u, 0)}` : f(m, 0); };
+  const swSub = () => (st.spec ? `${st.spec.name || KIND[st.spec.kind] || ""} · พื้น ${n0(st.spec.L)} × ${n0(st.spec.W)} มม. · Mesh ${swMesh(st.spec.mesh)} มม.` : "");
   function swPct(w) {
     if (w.done) return 100;
     if (w.err) return w.shown || 0;
@@ -295,23 +328,34 @@ const FEA = (() => {
     swOpen(o);
     try {
       const { job } = await post(url, { ...body, job: true });
-      for (;;) {
+      for (let miss = 0; ;) {
         await sleep(220);
-        const j = await get(`/api/fea/job?id=${job}`);
+        let j;
+        try { j = await get(`/api/fea/job?id=${job}`); miss = 0; }
+        catch (e) {
+          if (!e.net || ++miss > 12) {
+            if (e.net) e.message = "ติดต่อโปรแกรมไม่ได้ระหว่างรอผล — งานอาจเสร็จไปแล้ว ตรวจทะเบียนแบบก่อนสั่งบันทึกซ้ำ";
+            throw e;
+          }
+          await sleep(Math.min(250 * miss, 2000));
+          continue;
+        }
         swSet(j.progress || {});
         if (!j.done) continue;
         if (j.error) throw new Error(j.error);
         return j.result;
       }
-    } catch (e) { e.shown = swFail(e.message); throw e; }
+    } catch (e) { e.shown = swFail(e.message); if (e.net) { try { await loadModels(); } catch (x) { /* ยังติดต่อไม่ได้ */ } } throw e; }
   }
   // แจ้งข้อผิดพลาดครั้งเดียว: ในหน้าต่างสถานะถ้ายังเปิดอยู่ ไม่เช่นนั้นเป็นแถบข้อความ
   const oops = (e, ms = 6000) => { if (e.shown === undefined) e.shown = swFail(e.message); if (!e.shown) toast(e.message, ms); };
   async function run(save, quick) {
     if (!st.spec || st.busy) return false;
+    if (st.work) { toast(WAIT_TXT, 4000); return false; }
     let good = false;
     st.busy = true; openDoc("fea");
     prompt_("กำลังสร้าง Mesh และแก้สมการ…");
+    delete st.spec.mesh_asked;             // 2.70: ค่าที่เซิร์ฟเวอร์จดไว้ว่า Mesh ถูกปรับเข้าช่วง — ให้เซิร์ฟเวอร์ดูจากค่าที่ส่งรอบนี้
     try {
       const r = await jobRun("/api/fea/run", { id: st.id, spec: st.spec, save: !!save, ...(save && st.wo ? { workorder: st.wo } : {}) },
         { title: save ? "กำลังวิเคราะห์และบันทึกผล" : "กำลังวิเคราะห์โครงสร้าง", sub: swSub(), steps: SW_RUN, text: "ส่งค่าแบบให้ตัวคำนวณ" });
@@ -1138,13 +1182,14 @@ const FEA = (() => {
       const w = k.want;
       if (w) li.push(w.why === "linkage" ? `มุมยกที่ต้องการ ${w.deg}°: <b>ชุดแขนไปไม่ถึง</b>`
         : `มุมยกที่ต้องการ ${w.deg}°: กระบอกต้องยืดถึง <b>${n0(w.len)} มม.</b> = ระยะชัก <b>${n0(w.stroke)} มม.</b> ${ref} — `
-          + (w.ok === true ? "กระบอกนี้ยกถึง" : w.why === "stroke" ? `<b>กระบอกนี้ยกไม่ถึง ขาด ${n0(w.short)} มม.</b>` : w.why === "stop" ? "<b>ตัวหยุดมุมยกหยุดก่อน</b>" : "กรอกความยาวกระบอกเพื่อเทียบ"));
+          + (w.ok === true ? "กระบอกนี้ยกถึง" : w.why === "stroke" ? `<b>กระบอกนี้ยกไม่ถึง ขาด ${n0(w.short)} มม.</b>` : w.why === "short" ? `<b>กระบอกที่กรอกสั้นเกิน ใส่ไม่ถึงตั้งแต่ตอนกระบะวางราบ (ขาด ${n0(w.short)} มม.)</b>` : w.why === "stop" ? "<b>ตัวหยุดมุมยกหยุดก่อน</b>" : "กรอกความยาวกระบอกเพื่อเทียบ"));
       if (k.push_kg) li.push(`แรงดันของกระบอกที่ ${n0(k.bar)} บาร์: <b>${n0(k.push_kg)} กก.</b>` + (k.pull_kg ? ` · แรงดึงกลับ ${n0(k.pull_kg)} กก.` : "") + ` (Ø${n0(k.bore)}${k.rod ? " / ก้าน Ø" + n0(k.rod) : ""} มม. ${k.cyl_n} ตัว)`);
       if (k.vol_l != null) li.push(`น้ำมันที่ใช้ยกถึงมุมยกสุด <b>${f1(k.vol_l)} ลิตร</b>` + (k.tank_l != null ? ` · ระดับน้ำมันในถังลดลง ${f1(k.tank_l)} ลิตร (ปริมาตรก้านที่ยืดออก)` : "")
         + (k.up_s != null ? ` · เวลายกประมาณ <b>${f1(k.up_s)} วินาที</b> ที่ปั๊ม ${f1(k.pump_lpm)} ลิตร/นาที` : "") + " — ไม่รวมสายและวาล์ว");
       if (k.rod_chk) li.push(`การโก่งของก้านตอนยืดถึง ${n0(k.rod_chk.L)} มม. (ประมาณ): แรงโก่ง ${n0(k.rod_chk.pcr_kg)} กก. = <b>${f1(k.rod_chk.sf)} เท่า</b>ของแรงดันกระบอก 1 ตัว (โปรแกรมใช้ ${k.rod_chk.need} เท่าเป็นเกณฑ์เตือน)`);
       const tb = k.tab.map(q => `<tr${q.end ? ' class="hk-end"' : ""} data-hk-deg="${q.deg}"><td class="r mono">${f1(q.deg)}°${q.end ? " (ยกสุด)" : ""}</td><td class="r mono">${n0(q.len)}</td><td class="r mono">${n0(q.ext)}</td><td class="r mono">${f1(q.rate)}</td></tr>`).join("");
       return `<details class="hk${sim ? " hk-sim" : ""}" ${sim ? "data-hs-stroke open" : `data-hoist-stroke ${k.warn.length || w ? "open" : ""}`}><summary><b>วิเคราะห์ระยะชักของกระบอก (Stroke)</b> — ${k.limit === "none" ? `ยังไม่ได้กรอกความยาวกระบอก (ชุดแขนไปได้ถึง ${f1(k.end)}°)` : k.limit === "nolimit" ? "หามุมยกสุดไม่ได้ — ดูข้อสำคัญข้างใน"
+        : k.limit === "short" ? "กระบอกที่กรอกสั้นเกิน ใส่ไม่ถึง — ดูข้อสำคัญข้างใน"
         : `ยกสุด ${f1(k.end)}° ใช้ระยะชัก ${n0(k.used)} มม.${k.left != null ? ` เหลือ ${n0(k.left)} มม.` : ""} · จำกัดโดย${k.limit === "stroke" ? "ระยะชักของกระบอก" : k.limit === "stop" ? "ตัวหยุดมุมยก" : "ชุดแขน"}`}</summary>
         <ul>${li.map(x => `<li>${x}</li>`).join("")}</ul>${fitHtml(k.fit)}
         <p><button class="btn sm" data-fea-fix="lift.cyl_min" data-hk-edit>กรอก/แก้ข้อมูลกระบอกของคันนี้ ▶</button>
@@ -1946,7 +1991,7 @@ const FEA = (() => {
         ${af.struct_status ? `<div><small>ความแข็งแรง ก่อน → หลังแก้</small><b>${tag(b.struct_status)} → ${tag(af.struct_status)}</b></div>` : ""}
         <div><small>รายการไม่ผ่าน</small><b>${b.fails} → ${af.fails}</b></div>
         <div><small>น้ำหนักโครง</small><b>${n0(b.body_kg)} → ${n0(af.body_kg)} กก.</b><small>${dk >= 0 ? "+" : ""}${n0(dk)} กก.</small></div>
-        <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? f(b.min_sf, 2) : "—"} → ${af.min_sf ? f(af.min_sf, 2) : "—"}</b></div></div>`;
+        <div><small>ค่าความปลอดภัยต่ำสุด</small><b>${b.min_sf ? sf2(b.min_sf) : "—"} → ${af.min_sf ? sf2(af.min_sf) : "—"}</b></div></div>`;
     // รุ่น 2.20: ผู้ช่วยตรวจย้อนแล้วถอดเหล็กที่เพิ่มเกินจำเป็นออก · ปริมาณงานของช่าง (ชิ้น · รอยเชื่อมตลอดแนว)
     const po = a.polish || {}, wk = a.work || {};
     if (a.changes.length && (po.n || wk.pieces)) h += `<p class="note fx-ref" data-adv-work>${po.n ? `<b>ตรวจย้อนแล้ว:</b> ถอดเหล็กที่เพิ่มเกินจำเป็นออก ${po.n} รายการ (เบาลงราว ${n0(po.kg)} กก.) — รายการด้านล่างคือเท่าที่จำเป็น${wk.pieces ? " · " : ""}` : ""}${wk.pieces ? `<b>งานของช่าง:</b> เหล็กใหม่ ${wk.pieces} ชิ้น รวมราว ${n0(wk.total_kg)} กก.${wk.weld_m ? ` · รอยเชื่อมตลอดแนวของชิ้นเสริมราว ${f(wk.weld_m, 1)} ม.` : ""}` : ""}</p>`;
@@ -2441,7 +2486,7 @@ const FEA = (() => {
       const r = await post("/api/fea/jobfile/import", { file: data });
       if (formBody()) closeCmd();
       st.spec = r.spec; st.id = null; st.res = null; st.dirty = true; st.touched = true;
-      st.wo = st.cap = st.adv = st.ccx = st.meas = null; keep(); unpick();
+      st.wo = st.cap = st.adv = st.ccx = st.meas = st.mount = null; keep(); unpick();
       log(`นำเข้างาน "${r.name || KIND[r.spec.kind]}" จากไฟล์ ${file.name}${r.app ? ` (ส่งออกจากรุ่น ${r.app}${r.exported ? ` เมื่อ ${String(r.exported).replace("T", " ")}` : ""})` : ""} — ตรวจค่าในฟอร์ม กด ✓ เพื่อวิเคราะห์ แล้วกด "บันทึกผล" เพื่อเก็บลงทะเบียนแบบของเครื่องนี้`, "o");
       (r.notes || []).forEach(t => log(t, "w"));
       openDoc("fea"); openCmd("feaspec");
@@ -2532,6 +2577,7 @@ const FEA = (() => {
       want = cands.some(c => c[0] === "cur") ? "cur" : same && cands.some(c => c[0] === String(same.id)) ? String(same.id) : "";
     }
     st.impBase = want; i.carry = null; i.carryErr = "";
+    i.baseId = st.id; i.baseSig = propSig();               // ค่าที่ยกมาคิดจากแบบนี้ (2.70: ตรวจอีกครั้งตอนกดใช้ค่า)
     if (!want) return;
     try { i.carry = await post("/api/fea/import/carry", want === "cur" ? { spec: i.spec, base: st.spec } : { spec: i.spec, base_id: +want }); }
     catch (e) { i.carryErr = e.message; }
@@ -2554,6 +2600,12 @@ const FEA = (() => {
   async function importApply(edit) {
     unpick();
     if (!st.imp || !st.imp.spec) return;
+    if (st.impBase === "cur" && st.imp.carry && (st.imp.baseId !== st.id || st.imp.baseSig !== propSig())) {
+      // แบบที่เปิดอยู่ไม่ใช่แบบที่ใช้คิดรายการยกค่าแล้ว — คิดใหม่ให้ผู้ใช้ตรวจก่อน ไม่เขียนค่าของแบบหนึ่งลงอีกแบบ
+      await impBase("cur"); renderDocs();
+      toast("แบบที่เปิดอยู่เปลี่ยนไปจากตอนอ่านไฟล์ — โปรแกรมคิดรายการที่คงไว้ใหม่แล้ว ตรวจอีกครั้งแล้วกดใช้ค่า", 8000);
+      return;
+    }
     const base = st.impBase && st.imp.carry ? st.impBase : "";
     if (st.impBase && !base) { toast("ยกค่าจากแบบเดิมไม่สำเร็จ — เลือก \"แบบใหม่\" หรือเลือกแบบเดิมอีกครั้ง", 6000); return; }
     // แบบแก้ไขของแบบที่เปิดอยู่: ค่าที่ไม่ได้มาจากไฟล์ถูกยกมาแล้ว จึงไม่มีอะไรหาย ไม่ต้องถาม
@@ -2562,7 +2614,7 @@ const FEA = (() => {
     if (formBody()) closeCmd();
     const file = st.imp.file, c = base ? st.imp.carry : null;
     st.spec = c ? c.spec : st.imp.spec; st.id = base === "cur" ? st.id : base ? +base : null;
-    st.res = null; st.dirty = true; st.touched = true; st.wo = st.cap = st.adv = st.ccx = st.meas = null; st.imp = null; keep();
+    st.res = null; st.dirty = true; st.touched = true; st.wo = st.cap = st.adv = st.ccx = st.meas = st.mount = null; st.imp = null; keep();
     st.cad = null; cadWant = ""; st.view.cad = true;
     if (c) log(`แบบแก้ไขของ "${st.spec.name}": รูปทรงตามไฟล์ ${file} · คงค่าเดิม ${c.carried.length} รายการ (น้ำหนักบรรทุก ข้อมูลรถ ฯลฯ)${st.id ? " · บันทึกผลแล้วจะเป็นฉบับถัดไป" : ""}`, "o");
     log(`ใช้ค่าจากแบบ ${file} แล้ว${edit ? " — ตรวจและแก้ค่าในฟอร์ม แล้วกด ✓" : " กำลังวิเคราะห์"}`, "o");
@@ -2663,7 +2715,13 @@ const FEA = (() => {
     r.saved = false; st.touched = true; keep(); renderDocs();
     log(`ยืนยันค่าตั้งต้นแล้ว: ${q.text}`, "o");
   }
+  // รุ่น 2.70: คำแนะนำเก็บค่าแบบทั้งชุดไว้ — ถ้าแบบบนจอไม่ใช่แบบที่ส่งให้ผู้ช่วยแล้ว (แก้ฟอร์ม/เปิดแบบอื่น) ต้องทิ้ง ไม่เช่นนั้นกด "ใช้" จะย้อนค่าที่แก้
+  function advFresh() {
+    if (st.adv && st.advSig && !st.work && st.advSig !== propSig()) { st.adv = null; st.advRun = null; log("ล้างคำแนะนำของผู้ช่วยแล้ว เพราะค่าแบบเปลี่ยนจากตอนที่คำนวณ — กดผู้ช่วยใหม่ได้", "w"); return false; }
+    return true;
+  }
   function applyAdvice() {
+    if (!advFresh()) { toast("คำแนะนำนี้คิดจากค่าก่อนแก้ — กดผู้ช่วยใหม่อีกครั้ง", 6000); renderDocs(); return; }
     if (!st.adv || !st.adv.spec) return;
     // ใบสั่งงานช่าง (2.63): จำคำแนะนำที่กดใช้ + ค่าแบบก่อนแก้ไว้ ส่งไปเก็บกับฉบับตอน "บันทึกผล" (รายการตัดเหล็กเครื่องแม่ข่ายคิดเองจากแบบที่บันทึกจริง)
     const a = st.adv, prev = st.wo;
@@ -2886,7 +2944,7 @@ const FEA = (() => {
   const SPAN_WORD = { full: "เต็ม", in: "ใน", out: "ยื่น" };
   const SPAN_TXT = { full: "เต็มความกว้างพื้น", in: "ระหว่างคานยาว", out: "คานยื่นจากคานยาวถึงขอบพื้น ซ้าย-ขวา" };
   const LIFT_TYPE = { cyl: "กระบอกดันตรง", scissor: "ชุดยกแบบกรรไกร/คานงัดใต้พื้น" };
-  const specSig = o => JSON.stringify(o, (_k, v) => (v === null || v === "" ? undefined : v));
+  const specSig = o => JSON.stringify(o, (k, v) => (v === null || v === "" || (k === "structural" && v === true) || (k === "mesh_asked") || (Array.isArray(v) && !v.length) ? undefined : v));
 
   // รุ่น 2.57: ตัวเลือกของคลังชุดยก/คลังกระบอก · own = แบบนี้มีชุดยกฝังอยู่ (อาจไม่มีในคลังของเครื่องนี้ เช่น งานที่นำเข้าจากเครื่องอื่น)
   const libRows = kind => ((st.lib || {})[kind === "kit" ? "kits" : "cyls"]) || [];
@@ -2942,7 +3000,7 @@ const FEA = (() => {
         + fld("น้ำหนักเพิ่มเฉพาะช่วง (ไม่บังคับ)", XI(), "full") : "")
       + fld("ตัวคูณแรงกระแทกขณะวิ่ง", N("df", "", 0.1))
       + (k === "dump" ? fld("ตัวคูณตอนเริ่มยก", N("df_lift", "", 0.1)) : "")
-      + fld("ขนาด Mesh (ใช้ตัดสินแบบ: ไม่เกิน 75)", N("mesh", "mm", 5)));
+      + fld("ขนาด Mesh (รับ 20–200 · ใช้ตัดสินแบบ: ไม่เกิน 75)", N("mesh", "mm", 5)));
     const wv = gp(s, "floor.weld") || "continuous", wmode = typeof wv === "object" ? "pitch" : wv;
     const WELD = `<div class="unit"><select data-weld>${[["continuous", "เชื่อมตลอดแนวคาน"], ["pitch", "เชื่อมเป็นช่วง ๆ ทุก …"], ["none", "วางเฉย ๆ ไม่ได้เชื่อม"]].map(([k_, t_]) =>
       `<option value="${k_}" ${k_ === wmode ? "selected" : ""}>${t_}</option>`).join("")}</select>
@@ -3270,7 +3328,7 @@ const FEA = (() => {
         const r = pnum(el.value);
         if (r.err) { errs.push([el, r.err]); return; }
         if (r.empty) {
-          if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.cyl_stroke" || p === "lift.cyl_rod" || p === "lift.tilt_want" || p === "lift.pump_lpm" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg" || p === "lift.side_slope" || p === "lift.load_off_y" || p === "lift.hinge_span" || p === "lift.sub_top_d") setp(s, p, null);
+          if (p.startsWith("lift.mech.") || p.startsWith("lift.parts.") || p === "lift.bore" || p === "lift.pressure" || p === "lift.cyl_n" || p === "lift.cyl_min" || p === "lift.cyl_max" || p === "lift.cyl_stroke" || p === "lift.cyl_rod" || p === "lift.tilt_want" || p === "lift.pump_lpm" || p === "lift.tilt_stop" || p === "lift.rated_kg" || p === "lift.cyl_cap_kg" || p === "lift.side_slope" || p === "lift.load_off_y" || p === "lift.hinge_span" || p === "lift.sub_top_d" || p === "lift.load_cg_h" || p === "tow.lap_x") setp(s, p, null);
           else if (root === "adv") { if (gp(s, p) != null) setp(s, p, null); }   // รุ่น 2.67: ว่าง = ค่าอ้างอิง/ตัวอย่างของโปรแกรม
           else if (root === "vehicle" || p === "mounts.k" || root === "chassis" || root === "sub" || p === "sides.kg" || p === "tail.kg") setp(s, p, null);
           else if (p === "cross.pitch") pitchEmpty = el;
@@ -3781,6 +3839,7 @@ const FEA = (() => {
       title: "ขนาดและโครงสร้าง", icon: "mesh", ic: "steel",
       prompt: "กรอกขนาด หน้าตัด และน้ำหนักบรรทุกตามแบบจริง แล้วกด ✓ เพื่อวิเคราะห์",
       html() { this.title = `${KIND[st.spec.kind]} — ขนาดและโครงสร้าง`; return form(); },
+      typed: () => formTyped(),              // 2.70: ปิดฟอร์มด้วย ✕/Esc ขณะมีค่าที่พิมพ์ค้าง ต้องถามก่อน
       wire(body) {
         $$("[data-t=sec]", body).forEach(el => { hint(el); el.addEventListener("input", () => { fldMsg(el, ""); hint(el); }); });
         $$("[data-secpick]", body).forEach(b => b.onclick = () => secPanel($("[data-t=sec]", b.closest(".secf"))));
@@ -4889,6 +4948,7 @@ const FEA = (() => {
   }
 
   function assistHtml(r) {
+    advFresh();
     const dis = st.busy || st.work ? "disabled" : "";
     let h = `<div class="assist"><b>ผู้ช่วย</b>
       <button class="btn ghost" data-fea="cap" ${dis}>${icon("cargo")}บรรทุกได้สูงสุดเท่าไร</button>
@@ -4926,7 +4986,7 @@ const FEA = (() => {
             <td>${esc(x.how || "เปลี่ยนเป็น")}<br><b>${esc(x.to)}</b>${x.sec ? `<br><code>${esc(x.sec)}</code>` : ""}</td><td>${esc(x.why)}</td></tr>`).join("")}
           </tbody></table></div>
           <p>รายการไม่ผ่าน ${a.before.fails} → <b>${a.after.fails}</b> · น้ำหนักโครง ${n0(a.before.body_kg)} → <b>${n0(a.after.body_kg)} กก.</b> (${dk >= 0 ? "+" : ""}${n0(dk)} กก.)
-          ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${f(a.after.min_sf, 2)}` : ""} · คำนวณยืนยัน ${a.runs} รอบ ${a.seconds} วินาที</p>
+          ${a.after.min_sf ? ` · ค่าความปลอดภัยต่ำสุด ${sf2(a.after.min_sf)}` : ""} · คำนวณยืนยัน ${a.runs} รอบ ${a.seconds} วินาที</p>
           ${workHtml(a)}<button class="btn" data-fea="apply">ใช้แบบที่แก้แล้ว และวิเคราะห์ใหม่</button>`;
       if (a.notes.length) h += `<div class="warnbar">ยังเหลือที่เหล็กในสต็อกแก้ไม่ได้:<ul>${a.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
       if ((a.rule_notes || []).length) h += `<div class="infobar"><b>ข้อกำหนดน้ำหนัก (ข้อเสนอแนะแยกจากการแก้ความแข็งแรง):</b><ul>${a.rule_notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${a.weight && a.weight.plan && !a._plan ? "มีข้อเสนอแนะให้น้ำหนักผ่านด้วย — เปิดหน้าต่างสรุปผู้ช่วยเพื่อดู" : ""}</div>`;
@@ -4993,6 +5053,7 @@ const FEA = (() => {
     const pendHtml = (r.example && !card ? `<div class="failbar"><b>ค่าตัวอย่าง ไม่ใช่แบบจริง — ห้ามใช้อ้างอิงการผลิต</b>
         · ค่าในช่องพื้นเหลืองเป็นตัวอย่างของโปรแกรม แก้ให้ตรงแบบที่จะผลิต หรือกด "ค่านี้ถูกแล้ว" ทีละเรื่องเมื่อตรวจแล้ว</div>` : "")
       + (r.mesh_note && !card ? `<div class="warnbar">${esc(r.mesh_note)}</div>` : "")
+      + (r.mesh_clamp_note ? `<div class="warnbar" data-mesh-clamp>${esc(r.mesh_clamp_note)}</div>` : "")
       + (r.floor_mesh_note ? `<div class="warnbar">${esc(r.floor_mesh_note)}</div>` : "")
       + (r.adv && r.adv.warn && r.adv.warn.length ? `<div class="warnbar" data-adv-warn="${r.adv.warn.length}"><b>วิเคราะห์เชิงลึก:</b> มีคำเตือน ${r.adv.warn.length} ข้อ (ความล้า รอยเชื่อม การโก่งเดาะ เฟรมล่าง แรงพลวัต ของบรรทุกเคลื่อนตัว) — ข้อมูลและคำเตือน ไม่รวมในผลตัดสิน <button class="btn sm" data-adv-open>เปิดแท็บวิเคราะห์เชิงลึก ▶</button></div>` : "")
       + (r.yield ? `<div class="failbar" data-yield-warn="${r.yield.rows.length}"><b>ถึงจุดคราก:</b> ${esc(r.yield.text)}<br><small>${esc(r.yield.note)} · บนภาพโหมด “เทียบเกณฑ์ %” บริเวณนี้เป็นสีม่วง</small></div>` : "")
@@ -5016,7 +5077,7 @@ const FEA = (() => {
         <ul>${pend.map((q, i) => `<li>${esc(q.text)} <span class="pend-btns">${q.p && q.p.length ? `<button class="btn sm ghost" data-fea-fix="${esc(q.p[0])}">แก้ค่า</button>` : ""}${q.key === "assumed" ? `<button class="btn sm ghost" data-fea-pend="${i}" title="ยืนยันว่าค่าตั้งต้นนี้ตรงกับของจริงแล้ว">ค่านี้ถูกแล้ว</button>` : ""}</span></li>`).join("")}</ul></div>` : "");
     const stats = `<div class="stats">
       <div class="stat ${r.status}"><b style="font-family:var(--sans)">${STL[r.status]}</b><small>${w ? `${esc(w.label)}: ${esc(w.what)} ${upct(w.util)} % ของเกณฑ์` : "ผลรวม"}</small></div>
-      <div class="stat ${sf ? (sf.value >= sf.required ? "pass" : "fail") : ""}"><b>${sf ? f(sf.value, 2) : "—"}</b><small>ค่าความปลอดภัยต่ำสุด (เกณฑ์ ≥ ${s.limits.sf})${sf ? ` · ${esc(sf.label)}` : ""}</small></div>
+      <div class="stat ${sf ? (sf.value >= sf.required ? "pass" : "fail") : ""}"><b>${sf ? sf2(sf.value) : "—"}</b><small>ค่าความปลอดภัยต่ำสุด (เกณฑ์ ≥ ${s.limits.sf})${sf ? ` · ${esc(sf.label)}` : ""}</small></div>
       <div class="stat"><b>${n0(r.mass.body_kg)} กก.</b><small>น้ำหนักโครงสร้างในโมเดล</small></div>
       <div class="stat"><b>${n0(s.payload_kg)} กก.</b><small>น้ำหนักบรรทุกพิกัดที่ตรวจ</small></div></div>`;
     const parts = M ? [...M.quad_groups, ...(M.box_ghost && !M.quad_groups.includes("box_skin") ? ["box_skin"] : []),
@@ -5161,7 +5222,7 @@ const FEA = (() => {
   function status() {
     const s = st.spec, r = st.res;
     if (!s) return null;
-    return { name: s.name || KIND[s.kind], kind: KIND[s.kind], payload: n0(s.payload_kg), sf: r && r.min_sf ? f(r.min_sf.value, 2) : "",
+    return { name: s.name || KIND[s.kind], kind: KIND[s.kind], payload: n0(s.payload_kg), sf: r && r.min_sf ? sf2(r.min_sf.value) : "",
       cls: st.dirty || !r ? "warn" : r.status, label: !r ? "ยังไม่วิเคราะห์" : st.dirty ? "แก้ค่าแล้ว ยังไม่วิเคราะห์ใหม่" : STL[r.status],
       pending: r && !st.dirty ? (r.pending || []).length : 0 };
   }
@@ -5249,7 +5310,7 @@ const FEA = (() => {
     if (!rows) return `<p class="note">กำลังโหลดประวัติ…</p>`;
     return eventsHtml(m) + `<table class="fea-tbl"><thead><tr><th>เลขรายงาน</th><th>บันทึกเมื่อ</th><th>ผล</th><th class="num">SF ต่ำสุด</th><th class="num">โครง (กก.)</th><th class="num">บรรทุก (กก.)</th><th></th></tr></thead><tbody>
       ${rows.map(v => `<tr><td>${esc(v.report_no)}${v.rev === m.rev ? " <small>(ล่าสุด)</small>" : ""}${m.approval && m.approval.rev === v.rev ? ` <span class="tag appr">รับรองแล้ว</span>` : ""}</td><td>${dt(v.saved_at)}</td><td>${v.status ? tag(v.status) : "—"}${v.old_method ? ` ${OLDTAG}` : ""}</td>
-        <td class="num">${v.min_sf ? f(v.min_sf, 2) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
+        <td class="num">${v.min_sf ? sf2(v.min_sf) : "—"}</td><td class="num">${v.body_kg ? n0(v.body_kg) : "—"}</td><td class="num">${v.payload_kg ? n0(v.payload_kg) : "—"}</td>
         <td><a class="btn sm ghost" href="/api/fea/report?id=${m.id}&rev=${v.rev}" target="_blank">รายงาน</a>
           <a class="btn sm ghost" href="/api/fea/pack?id=${m.id}&rev=${v.rev}" target="_blank">เอกสารผลิต</a>
           ${v.work ? `<a class="btn sm ghost" href="/api/fea/workorder?id=${m.id}&rev=${v.rev}" target="_blank" data-fea-work="${v.rev}" title="ใบสั่งงานช่างจากผู้ช่วยแก้แบบที่เก็บกับฉบับนี้ (อยู่ในเอกสารผลิตด้วย)">ใบสั่งงานช่าง</a>` : ""}
@@ -5302,7 +5363,7 @@ const FEA = (() => {
     : ` <span class="tag warn" data-appr-tag="old" title="รับรองไว้ที่ R${m.approval.rev} โดย ${esc(m.approval.by)} — หลังจากนั้นมีการบันทึกฉบับใหม่">รับรองที่ R${m.approval.rev} · ฉบับล่าสุด R${m.rev} ยังไม่ได้รับรอง</span>`;
   function docModels() {
     const rows = st.models.map(m => `<tr><td><b>${esc(m.name)}</b>${m.customer ? `<br><small>ลูกค้า ${esc(m.customer)}</small>` : ""}</td><td>${KIND[m.kind] || m.kind}</td>
-      <td class="num">${n0(m.payload_kg)}</td><td class="num">${n0(m.body_kg)}</td><td class="num">${m.min_sf ? f(m.min_sf, 2) : "—"}</td>
+      <td class="num">${n0(m.payload_kg)}</td><td class="num">${n0(m.body_kg)}</td><td class="num">${m.min_sf ? sf2(m.min_sf) : "—"}</td>
       <td>${tag(m.status)}${apprTag(m)}${m.old_method ? ` ${OLDTAG}` : ""}${m.pending && m.status !== "fail" ? ` <span class="tag warn" title="มีค่าตั้งต้นที่ยังไม่ได้ยืนยัน หรือยังไม่ได้ตรวจน้ำหนักลงเพลา — เปิดแบบเพื่อดูรายการ">ยังตรวจไม่ครบ ${m.pending}</span>` : ""}${(m.offstock || []).length ? ` <span class="tag fail" title="คำนวณด้วยเหล็กที่ไม่มีในสต็อก">${esc(m.offstock.join(", "))} นอกสต็อก</span>` : ""}</td><td><code>${esc(m.report_no)}</code></td><td>${esc((m.updated_at || "").slice(0, 16).replace("T", " "))}</td>
       <td><button class="btn sm" data-fea-open="${m.id}">เปิด</button>
         <a class="btn sm ghost" href="/api/fea/report?id=${m.id}" target="_blank">รายงาน</a>
@@ -5383,10 +5444,10 @@ const FEA = (() => {
       <p>ให้โปรแกรมหาตำแหน่ง สลักหูยก · จุดหมุนบนเฟรมล่าง · บานพับท้าย จากกระบะ น้ำหนักบรรทุก กระบอก และมุมยกที่ต้องการ — เป็นข้อมูลช่วยตัดสินใจ ไม่ใช่ผลตัดสิน</p></div>`;
     if (!s || s.kind !== "dump") return `${head}</div><div class="empty" data-mt-empty>ใช้ได้กับงานกระบะดั้มพ์ — เปิดหรือสร้างแบบกระบะดั้มพ์ก่อน</div>`;
     const lf = s.lift || {}, mc = lf.mech || {}, sc = lf.type === "scissor";
-    const inp = (k, ph, unit) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-mt="${k}" value="${o[k] ?? ""}" placeholder="${esc(ph == null ? "" : String(ph))}"><span>${unit}</span></div>`;
+    const inp = (k, ph, unit) => `<div class="unit"><input type="text" inputmode="decimal" autocomplete="off" class="mono" data-mt="${k}" value="${esc(String(o[k] ?? ""))}" placeholder="${esc(ph == null ? "" : String(ph))}"><span>${unit}</span></div>`;
     const fld = (l, c) => `<div class="fld"><span>${l}</span>${c}</div>`;
     const pair = (a, pa, b, pb) => `<div class="mt-pair">${inp(a, pa, "มม.")}<i>ถึง</i>${inp(b, pb, "มม.")}</div>`;
-    const stale = !!formBody();
+    const stale = !!formBody(), old = !!r && m.sig !== specSig(s);
     let h = `${head}</div>
       ${stale ? `<div class="warnbar" data-mt-stale>ฟอร์มกำหนดค่ายังเปิดอยู่ — โปรแกรมใช้ค่าของแบบที่กด ✓ ครั้งล่าสุด</div>` : ""}
       <div class="tm-sum" data-mt-in><b>${esc(s.name || "")}</b> · พื้นยาว ${fmt(s.L)} มม. · น้ำหนักบรรทุก ${fmt(s.payload_kg)} กก.
@@ -5415,7 +5476,7 @@ const FEA = (() => {
     const mv = v => v == null || Math.abs(v) < 0.5 ? "เท่าเดิม" : `${v > 0 ? "ไปทางท้าย" : "ไปทางหน้า"} ${f0(Math.abs(v))}`;
     const card = (c, title, i) => `<div class="mt-card" ${i != null ? `data-mt-cand="${i}"` : `data-mt-ref="${esc(title)}"`}>
       <div class="mt-card-h"><b>${esc(title)}</b>${c.peak_ratio ? ` <span class="tag ${c.peak_ratio <= 1 ? "pass" : "warn"}">แรงกระบอก ${c.peak_ratio.toFixed(2)} เท่าของตำแหน่งปัจจุบัน</span>` : ""}
-        ${i != null && c.act ? `<button class="btn sm" data-mt-apply="${i}">เติมตำแหน่งนี้ลงฟอร์ม ▶</button>` : ""}</div>
+        ${i != null && c.act && !old ? `<button class="btn sm" data-mt-apply="${i}">เติมตำแหน่งนี้ลงฟอร์ม ▶</button>` : ""}</div>
       <div class="mt-card-b">${mtSketch(c, r.L)}<div>
         <table class="fea-tbl adv-data"><tbody>
           <tr><td>สลักหูยก ห่างจากหน้า</td><td class="num">${f0(c.pos.cyl_x)} มม.</td><td>${c.move ? mv(c.move.lug) : ""}</td></tr>
@@ -5424,13 +5485,15 @@ const FEA = (() => {
           ${c.pos.knee_x != null ? `<tr><td>สลักหัวเข่า · สลักปลายก้าน (โปรแกรมคิดจากขนาดชุดยก)</td><td class="num">${f0(c.pos.knee_x)} · ${f0(c.pos.knee_d)} / ${f0(c.pos.rod_x)} · ${f0(c.pos.rod_d)}</td><td></td></tr>` : ""}
           ${c.pos.cyl_angle != null ? `<tr><td>มุมกระบอกตอนเริ่มยก</td><td class="num">${f1(c.pos.cyl_angle)}°</td><td>โคนกระบอกอยู่${c.pos.base_side === "rear" ? "หลัง" : "หน้า"}หูยก</td></tr>` : ""}
           <tr><td>ระยะสลักของกระบอกตอนวางราบ</td><td class="num">${f0(c.flat)} มม.</td><td>เหลือจากหดสุด ${f0(Math.max(c.spare || 0, 0))} มม.</td></tr>
-          <tr><td>มุมยกสุด</td><td class="num">${f1(c.tilt)}°</td><td>${c.tilt_by === "stroke" ? "กระบอกสุดระยะชัก" : c.tilt_by === "linkage" ? "ชุดแขนถึงขีดก่อน" : "กระบอกยังไม่สุดระยะชัก (สุดช่วงที่ไล่มุม)"}${c.lim_deg != null ? ` · ขีดของชุดแขน ${f0(c.lim_deg)}°` : ""}</td></tr>
+          <tr><td>มุมยกสุด</td><td class="num">${f1(c.tilt)}°</td><td>${c.tilt_by === "stroke" ? "กระบอกสุดระยะชัก" : c.tilt_by === "linkage" ? "ชุดแขนถึงขีดก่อน" : "กระบอกยังไม่สุดระยะชักแม้ยกถึงมุมนี้ (ไม่มีอะไรหยุดกระบะ)"}${c.lim_deg != null ? ` · ขีดของชุดแขน ${f0(c.lim_deg)}°` : ""}${c.over_deg ? ` · จุดศูนย์ถ่วงอยู่เหนือบานพับที่ประมาณ ${f0(c.over_deg)}°` : ""}</td></tr>
           <tr><td>แรงกระบอกสูงสุดในช่วงยก</td><td class="num">${f0(c.peak)} กก.</td><td>${c.peak != null ? `ที่ ${f0(c.peak_deg)}°${c.cap_pct != null ? ` · ${f0(c.cap_pct)} % ของแรงที่กระบอกดันได้` : ""}` : "ไม่ได้คิด"}</td></tr>
           ${c.used != null && r.goal !== "tilt" ? `<tr><td>ระยะชักที่ใช้ถึงมุมยก ${f0(c.end)}°</td><td class="num">${f0(100 * c.used)} %</td><td></td></tr>` : ""}
         </tbody></table>
         ${(c.fail_txt || []).map(t => `<div class="warnbar" data-mt-fail>${esc(t)}</div>`).join("")}
+        ${c.near_len ? `<div class="warnbar" data-mt-near>กระบอกสุดระยะชักในช่วง 10 % สุดท้ายของระยะยืดที่ชุดแขนรับได้ — หน้าผลวิเคราะห์จะเตือนว่าใกล้ขีดของชุดแขน</div>` : ""}
         ${r.want && r.goal !== "tilt" && c.tilt != null && c.tilt_by !== "linkage" && c.tilt > r.want + 1 && !(c.fail_txt || []).length ? `<p class="tm-note">กระบอกยกเลยมุมที่ต้องการ (${r.want}°) — ต้องมีตัวหยุดมุมยก หรือยอมให้ยกถึง ${f0(c.tilt)}°</p>` : ""}
       </div></div></div>`;
+    if (old) h += `<div class="warnbar" data-mt-old>ผลด้านล่างคิดจากค่าแบบก่อนการแก้ไขล่าสุด — กด "หาตำแหน่งที่แนะนำ" ใหม่ (ปุ่มเติมลงฟอร์มถูกซ่อนไว้จนกว่าจะหาใหม่)</div>`;
     h += `<div class="tm-sum" data-mt-sum="${r.cands.length}">เน้น <b>${esc(r.goal_txt)}</b>${r.want ? ` · มุมยกที่ต้องการ <b>${r.want}°</b>` : ""} · จุดตายตัว: ${esc(r.fixed_txt)}
       · ไล่ ${fmt(r.tried)} ตำแหน่ง พบที่ใช้ได้ ${fmt(r.feasible)} ตำแหน่งในรอบแรก (${r.seconds} วินาที)
       ${r.mass ? ` · น้ำหนักที่ยก ${f0(r.mass.kg)} กก. × ${r.mass.factor} (${esc(r.mass.case)})` : ""}${r.cyl.cap ? ` · กระบอกดันได้ ${f0(r.cyl.cap)} กก.` : ""}</div>`;
@@ -5447,8 +5510,12 @@ const FEA = (() => {
     const m = mtState();
     if (m.busy || !st.spec) return;
     m.busy = true; m.err = ""; renderDocs();
-    try { m.res = await post("/api/fea/mount", { spec: st.spec, opts: m.o }); }
-    catch (e) { m.err = e.message; m.res = null; }
+    const sp = st.spec, sig = specSig(sp);
+    try {
+      const res = await post("/api/fea/mount", { spec: sp, opts: m.o });
+      if (st.mount !== m) return;                           // เปิดแบบอื่นระหว่างรอ: ผลนี้ไม่ใช่ของแบบบนจอ
+      m.res = res; m.sig = sig;
+    } catch (e) { m.err = e.message; m.res = null; }
     m.busy = false; renderDocs();
   }
   function mtApply(i) {

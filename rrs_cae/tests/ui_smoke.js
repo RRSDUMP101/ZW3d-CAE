@@ -638,6 +638,7 @@ const [url, out, channel] = process.argv.slice(2);
       fx.cross.x = s.cross.x.concat([xn]).sort((a, b) => a - b);
       FEA.st.adv = { mode: 'redesign', focus: 'all', ball: 'fix', spec: fx, notes: [], rule_notes: [],
         changes: [{ part: 'คานขวาง', from: s.cross.x.length + ' เส้น', to: fx.cross.x.length + ' เส้น', how: 'เพิ่มคานขวาง', detail: { what: 'เพิ่มคานขวาง 1 เส้น', where: ['ที่ระยะ ' + xn + ' มม.'], check: 'วัดจากขอบหน้าพื้น' } }] };
+      FEA.st.advSig = JSON.stringify(s);      // รุ่น 2.70: คำแนะนำผูกกับค่าแบบตอนที่คิด — คำแนะนำสมมุตินี้คิดจากค่าบนจอตอนนี้
       return xn; });
     await p.evaluate(() => { FEA._applyAdvice(); }); await idle();
     const wo1 = await p.evaluate(() => (FEA.st.wo ? { n: FEA.st.wo.changes.length, base: !!FEA.st.wo.base } : null));
@@ -656,6 +657,28 @@ const [url, out, channel] = process.argv.slice(2);
     const n1 = (await jf('/api/fea/models')).j.models.length;
     await p.evaluate(() => { FEA.st.id = null; FEA.st.touched = false; });
     ok('ถอนการรับรอง (ชื่อ + เหตุผล): การ์ดกลับเป็นยังไม่ได้รับรอง · ลบแบบทดสอบได้ ทะเบียนกลับเท่าเดิม', !c2.cls.includes('approved') && c2.appr && del.s === 200 && n1 === n0, { ...c2, del: del.s, n0, n1 });
+  }
+  // รุ่น 2.70: ปิดฟอร์มด้วย Esc/✕ — ฟอร์มที่ยังไม่ได้พิมพ์อะไรปิดเลย · มีค่าที่พิมพ์ค้างต้องถามก่อนทิ้ง (ไม่วิเคราะห์ ไม่บันทึก)
+  {
+    await p.evaluate(() => { FEA.st.touched = false; FEA.st.dirty = false; });
+    const askT = () => p.evaluate(() => { const d = document.querySelector('dialog.ask[open]'); return d ? d.querySelector('h3').textContent : null; });
+    const mesh0 = await p.evaluate(() => FEA.st.spec.mesh);
+    await p.click('.rbtn:has-text("ขนาดและโครง")'); await p.waitForSelector('#cmdBody [data-p="mesh"]', { timeout: 15000 }); await p.waitForTimeout(500);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(500);
+    const e1 = { form: await p.evaluate(() => !!document.querySelector('#cmdBody [data-p="mesh"]')), ask: await askT() };
+    if (e1.ask) { await p.click('dialog.ask[open] button[data-v="drop"]'); await p.waitForTimeout(300); }
+    await p.click('.rbtn:has-text("ขนาดและโครง")'); await p.waitForSelector('#cmdBody [data-p="mesh"]', { timeout: 15000 }); await p.waitForTimeout(500);
+    await p.fill('#cmdBody [data-p="mesh"]', String(mesh0 === 111 ? 112 : 111));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(600);
+    const e2 = { form: await p.evaluate(() => !!document.querySelector('#cmdBody [data-p="mesh"]')), ask: await askT() };
+    if (e2.ask) { await p.click('dialog.ask[open] button[data-v=""]'); await p.waitForTimeout(300); }
+    const e3 = { form: await p.evaluate(() => !!document.querySelector('#cmdBody [data-p="mesh"]')), ask: await askT() };
+    await p.click('#cmdX'); await p.waitForTimeout(600);
+    const e4 = { ask: await askT() };
+    if (e4.ask) { await p.click('dialog.ask[open] button[data-v="drop"]'); await p.waitForTimeout(400); }
+    const e5 = await p.evaluate(() => ({ form: !!document.querySelector('#cmdBody [data-p="mesh"]'), mesh: FEA.st.spec.mesh, dlg: !!document.querySelector('dialog[open]') }));
+    ok('ปิดฟอร์ม (2.70): ยังไม่ได้พิมพ์ = Esc ปิดเลย · พิมพ์ค่าแล้ว = Esc และ ✕ ถามก่อน · กลับไปที่ฟอร์มได้ · ทิ้งค่าแล้วแบบไม่เปลี่ยน',
+      !e1.form && !e1.ask && e2.form && !!e2.ask && e3.form && !e3.ask && !!e4.ask && !e5.form && !e5.dlg && e5.mesh === mesh0, { e1, e2, e3, e4, e5 });
   }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);

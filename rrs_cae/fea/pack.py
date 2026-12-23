@@ -161,7 +161,7 @@ def band_short(summary: dict, meta: dict) -> str:
     return '<div class="band wait"><b>ยังไม่ได้รับรอง</b> — ยังไม่มีบันทึกผู้รับรองของฉบับนี้</div>'
 
 
-def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "", work: dict | None = None, work_rev: int | None = None) -> str:
+def _html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "", work: dict | None = None, work_rev: int | None = None) -> str:
     """ชุดเอกสารส่งฝ่ายผลิต — meta: report_no, date, so_no, customer, by, rev, latest, approval, old_method"""
     sp = summary.get("spec") or {}
     rd = summary.get("ready") or {}
@@ -197,11 +197,20 @@ def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "", wor
     sf = (summary.get("min_sf") or {}).get("value")
     kv = [("ผลการคำนวณ", ST.get(summary.get("status"), "—")),
           ("จุดที่ใช้กำลังมากที่สุด", f'{w.get("label", "")} — {w.get("what", "")} {body.pct(float(w.get("util") or 0))} % ของเกณฑ์' if w else "—"),
-          ("ค่าความปลอดภัยต่ำสุด", _n(sf, 2)), ("น้ำหนักบรรทุกพิกัด", f'{_n(sp.get("payload_kg"))} กก.'),
+          ("ค่าความปลอดภัยต่ำสุด", body.sf_txt(sf)), ("น้ำหนักบรรทุกพิกัด", f'{_n(sp.get("payload_kg"))} กก.'),
           ("น้ำหนักกระบะตามโมเดล (รวมน้ำหนักที่กรอกเพิ่ม)", f'{_n((summary.get("mass") or {}).get("body_kg"))} กก.'),
           ("ชุดเกณฑ์ที่ใช้", rd.get("basis") or "—"), ("โปรแกรมรุ่น", summary.get("program_version") or "ก่อน 2.12")]
     sign = "" if stopped else ('<div class="sign"><div>ผู้คำนวณ' + (("<br>" + e(str(meta["by"]))) if meta.get("by") else "")
                                + '</div><div>ผู้ตรวจ</div><div>วิศวกรผู้รับรอง' + (("<br>" + e(ap["by"])) if ap_here else "") + "</div></div>")
+    # รุ่น 2.70: ผลวัดจริงที่เทียบกับฉบับนี้ — เดิมชุดเอกสารขึ้น "รับรองแล้ว" โดยไม่บอกว่ามีผลวัดจริงนอกเกณฑ์ยอมรับ (รายละเอียดอยู่ในรายงานคำนวณ)
+    ms = [m for m in meta.get("measures") or [] if m.get("n")]
+    if ms:
+        bad = [m for m in ms if m.get("status") == "fail" or m.get("n_fail")]
+        band += ('<div class="band meas ' + ("warn" if bad else "fine") + '" data-meas><span class="s"><b>ผลวัดจริงที่เทียบกับฉบับนี้:</b> '
+                 + " · ".join(f'{e(str(m.get("no") or "—"))} ({e(str(m.get("date") or ""))}) — '
+                              + (f'มีจุดนอกเกณฑ์ยอมรับ {int(m.get("n_fail") or 0)} จาก {int(m.get("n") or 0)} จุด' if m in bad
+                                 else f'อยู่ในเกณฑ์ยอมรับทั้ง {int(m.get("n") or 0)} จุด') for m in ms)
+                 + (" — ให้ผู้รับรองทบทวนก่อนใช้ผลิต (ดูตารางในรายงานคำนวณ)" if bad else "") + "</span></div>")
     page1 = (head.format(title="ใบสรุปผลการคำนวณเทียบเกณฑ์ภายใน RRS") + band
              + '<table class="kv">' + "".join(f"<tr><th>{e(k)}</th><td>{e(str(v))}</td></tr>" for k, v in kv) + "</table>"
              + "<h2>รายการสถานะงาน (เดียวกับการ์ดบนจอของฉบับนี้)</h2>"
@@ -256,6 +265,8 @@ table{{border-collapse:collapse;width:100%;margin:5px 0;font-size:11.5px}} th,td
 th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap}} .kv th{{width:34%}} .chk{{width:54px}}
 .head{{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1e3a55;padding-bottom:6px;gap:12px}}
 .band{{font-size:14px;padding:8px 12px;margin:10px 0;border-left:6px solid}} .band .s{{font-size:11.5px}}
+.band.meas{{font-size:12px;padding:5px 12px;margin:-4px 0 10px}} .band.meas.warn{{background:#fdf1d6;border-color:#9a6b00;color:#6b4a00}}
+.band.meas.fine{{background:#eef1f5;border-color:#55606c;color:#333}}
 .band.stop{{background:#f9e1df;border-color:#9c1f18;color:#7c1812}} .band.ok{{background:#dff0e6;border-color:#1d5c3c;color:#174a31}}
 .band.wait{{background:#fbefd9;border-color:#8a5505;color:#6d4304}}
 .sv{{white-space:nowrap;font-weight:600;width:74px}} .sv.block,.sv.nodata{{color:#9c1f18}} .sv.open{{color:#8a5505}} .sv.note{{color:#55606c}}
@@ -272,3 +283,10 @@ th{{background:#eef1f5;font-weight:600}} .r{{text-align:right;white-space:nowrap
 {page2}
 {page3}
 </body></html>'''
+
+
+def html(summary: dict, meta: dict, steel: dict | None, steel_err: str = "", work: dict | None = None, work_rev: int | None = None) -> str:
+    """หน้าเอกสารพร้อมพิมพ์ — เนื้อหาจาก _html() แล้วเติมส่วนพิมพ์ร่วมของทุกใบ (sheet.finish)"""
+    from . import sheet
+    ident = " · ".join(str(x) for x in ((meta or {}).get("report_no"), summary.get("name")) if x)
+    return sheet.finish(_html(summary, meta, steel, steel_err, work, work_rev), ident, None)

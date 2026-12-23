@@ -360,6 +360,10 @@ def restore(con, token: str) -> dict:
     # รูปถ่ายผลวัดที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง: ย้ายไปไว้ในโฟลเดอร์สำรอง (ไม่ลบ) ไม่ให้ค้างแบบลบจากหน้าจอไม่ได้
     ph_dir = BACKUPS / f"before_restore_photos_{_stamp()}"
     try:
+        ph_back = _photos.recover(con, BACKUPS)        # รูปของชุดที่กู้มา ซึ่งการกู้คืนครั้งก่อนย้ายไปเก็บไว้
+    except (OSError, ValueError):
+        ph_back = 0
+    try:
         ph_moved = _photos.prune(con, ph_dir)
     except OSError:
         ph_moved = 0
@@ -372,6 +376,8 @@ def restore(con, token: str) -> dict:
     out = {"ok": True, "summary": summary_con(con), "undo": undo["file"], "from": st["info"]["label"]}
     if ph_moved:
         out["photos_moved"] = {"n": ph_moved, "dir": str(ph_dir)}
+    if ph_back:
+        out["photos_back"] = ph_back
     return out
 
 

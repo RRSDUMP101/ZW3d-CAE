@@ -290,7 +290,7 @@ input[type=radio],input[type=checkbox]{width:auto}
 table{border-collapse:collapse;width:100%;font-size:12.5px}
 th,td{border-bottom:1px solid var(--line-2);padding:4px 8px;text-align:left;white-space:nowrap}
 thead th{background:var(--surface-2);color:var(--ink-2);font-weight:600;font-size:11.5px;
-  position:sticky;top:0;border-right:1px solid var(--line-2)}
+  position:sticky;top:0;z-index:2;border-right:1px solid var(--line-2)}
 td.num,th.num{text-align:right;font-family:var(--mono);font-size:12px}
 tbody tr:hover{background:var(--surface-2)}
 tbody tr.sel{background:var(--accent-soft)}
@@ -438,10 +438,12 @@ textarea.mono{font-family:var(--mono);font-size:11.5px;resize:vertical}
 .fea-tbl tr.pick:hover td{background:var(--surface-2)}
 .fea-tbl tr.here td{background:var(--accent-soft)}
 .fea-tbl small{color:var(--ink-2)}
-.ubar{position:relative;width:92px;height:15px;background:var(--surface-3);border-radius:2px;overflow:hidden}
-.ubar i{position:absolute;inset:0 auto 0 0;background:var(--pass)}
-.ubar.warn i{background:var(--amber)} .ubar.fail i{background:var(--fail)} .ubar.info i{background:var(--accent)}
-.ubar span{position:absolute;inset:0;text-align:center;font:600 10.5px/15px var(--mono);color:var(--ink);
+/* แถบใช้กำลังมีสองแบบ: div.ubar = แถบหนามีตัวเลขทับ (ตารางผล) · span.ubar = แถบบางมีขีดเกณฑ์ (หน้าต่างผู้ช่วย)
+   รุ่น 2.70: แยกตัวเลือกให้ชัด — เดิมสองกฎชื่อเดียวกันทับกัน แถบหนาสูงเหลือ 7px แล้วขีดทับตัวเลข % */
+div.ubar{position:relative;width:92px;height:15px;background:var(--surface-3);border-radius:2px;overflow:hidden}
+div.ubar i{position:absolute;inset:0 auto 0 0;background:var(--pass)}
+div.ubar.warn i{background:var(--amber)} div.ubar.fail i{background:var(--fail)} div.ubar.info i{background:var(--accent)}
+div.ubar span{position:absolute;inset:0;text-align:center;font:600 10.5px/15px var(--mono);color:var(--ink);
   text-shadow:0 0 2px var(--surface)}
 .sec-hint{display:block;font-size:10.5px;color:var(--ink-3);font-family:var(--mono);min-height:13px}
 .sec-hint b{display:block;font-family:var(--sans);font-size:11.5px;font-weight:600;color:var(--ink-2)}
@@ -911,12 +913,12 @@ a{color:var(--accent)}
 .dlg-tbl tr.left td{background:var(--fail-soft)}
 .dlg-tbl .chip{display:inline-block;margin:0 2px 2px 0;font-size:11.5px}
 .dlg-tbl small.hint{display:block;color:var(--fail);margin-top:2px}
-.ubar{display:inline-block;position:relative;width:90px;height:7px;border-radius:4px;background:var(--surface-3);vertical-align:middle;overflow:visible}
-.ubar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--pass)}
-.ubar.warn i{background:var(--amber)}
-.ubar.fail i{background:var(--fail)}
-.ubar em{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink-2)}
-.ubar.none{background:none;width:auto}
+span.ubar{display:inline-block;position:relative;width:90px;height:7px;border-radius:4px;background:var(--surface-3);vertical-align:middle;overflow:visible}
+span.ubar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--pass)}
+span.ubar.warn i{background:var(--amber)}
+span.ubar.fail i{background:var(--fail)}
+span.ubar em{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink-2)}
+span.ubar.none{background:none;width:auto}
 .upct{font-family:var(--mono);font-size:12px;margin:0 2px}
 .fixes{margin:0;padding-left:22px}
 .fixes>li{border:1px solid var(--line-2);border-left:4px solid var(--accent);border-radius:4px;padding:8px 10px;margin:0 0 8px;background:var(--surface)}
@@ -1148,3 +1150,8 @@ details.hk-sim tr.now td { background: var(--accent); color: #fff; }
 .mt-sk .mt-hinge{fill:#b45309}.mt-sk .mt-lug{fill:#15803d}.mt-sk .mt-base{fill:#1d4ed8}.mt-sk .mt-pin{fill:#4b5563}
 .mt-sk .mt-lug.up{fill:none;stroke:#15803d;stroke-width:9}
 .mt-why{margin-top:10px;font-size:12px}
+
+/* รุ่น 2.70: แถบแจ้งขาดการเชื่อมต่อกับโปรแกรม (หายเองเมื่อกลับมาติดต่อได้) */
+.offbar { position: fixed; left: 0; right: 0; top: 0; z-index: 400; padding: 8px 16px; text-align: center;
+  background: #b3261e; color: #fff; font-weight: 600; font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+@media print { .offbar { display: none; } }

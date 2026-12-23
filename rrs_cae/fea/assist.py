@@ -313,6 +313,18 @@ def answers(res: dict) -> list:
                 out[-1]["status"] = "marginal"
             out[-1]["detail"] = (out[-1]["detail"] + " · " if out[-1]["detail"] else "") + "คำเตือนช่วงยก: " + " / ".join(
                 str(w.get("t") or "").split(" — ")[0] for w in hw)
+        hc = res.get("hoist_check") or []
+        if hc:
+            # รุ่น 2.70: ผลตรวจกำลังชิ้นส่วนชุดยก · การชน · ก้านกระบอก เป็นข้อมูล ไม่ใช่เกณฑ์ตัดสิน — แต่คำตอบ "ยกได้" ต้องไม่เงียบเรื่องนี้
+            # (เดิมรายงานตอบว่ายกได้ ทั้งที่หน้าเดียวกันมีชิ้นส่วนชุดยกเกินค่าที่ยอมให้และมีคู่ที่ทับกัน)
+            nm = {"strength": "ชิ้นส่วนชุดยกรับแรงเกินค่าที่ยอมให้", "clash": "ภาพด้านข้างของชิ้นส่วนทับกันระหว่างยก",
+                  "stroke": "ระยะชักของกระบอก", "rod": "ก้านกระบอก"}
+            if out[-1]["status"] in ("pass", "info"):
+                out[-1]["a"] = ("โครงกระบะ แรงกระบอก และพิกัดชุดยกอยู่ในเกณฑ์ที่ตรวจ แต่มีคำเตือนของชุดยกที่ต้องตรวจก่อน"
+                                if out[-1]["status"] == "pass" else "มีคำเตือนของชุดยกที่ต้องตรวจก่อน")
+                out[-1]["status"] = "marginal"
+            out[-1]["detail"] = (out[-1]["detail"] + " · " if out[-1]["detail"] else "") + "คำเตือนชุดยก: " + " / ".join(
+                dict.fromkeys(nm.get(w.get("k"), "ชุดยก") for w in hc))
     hoist = lambda k: "กระบอก" in k["what"] or str(k.get("key") or "").startswith("cyl_")
     rules = [k for k in res["rules"] if k["status"] != "info" and not hoist(k)]
     if kind == "trailer":

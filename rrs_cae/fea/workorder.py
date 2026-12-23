@@ -356,7 +356,7 @@ def title(data: dict) -> str:
     return f'ใบสั่งงานช่าง — {MODES.get(data.get("mode"), MODES["redesign"])}'
 
 
-def html(summary: dict, meta: dict, data: dict, band: str = "") -> str:
+def _html(summary: dict, meta: dict, data: dict, band: str = "") -> str:
     """หน้าเดี่ยวของใบสั่งงานช่างของฉบับ — meta: report_no, date, so_no, customer, by, rev, latest, id · band = แถบสถานะ (HTML จาก pack)"""
     sp = summary.get("spec") or {}
     kind = summary.get("kind") or sp.get("kind")
@@ -371,3 +371,10 @@ def html(summary: dict, meta: dict, data: dict, band: str = "") -> str:
             f'{e(summary.get("name") or "")}</title><style>{CSS}</style></head><body>'
             f'<p class="noprint"><button onclick="print()">พิมพ์ / บันทึกเป็น PDF</button>{back}</p>'
             f'{head}{band}{body_html(data, kind)}<div class="foot">{e(NOT_CHECKED)}</div></body></html>')
+
+
+def html(summary: dict, meta: dict, data: dict, band: str = "") -> str:
+    """หน้าเอกสารพร้อมพิมพ์ — เนื้อหาจาก _html() แล้วเติมส่วนพิมพ์ร่วมของทุกใบ (sheet.finish)"""
+    from . import sheet
+    ident = " · ".join(str(x) for x in ((meta or {}).get("report_no"), summary.get("name")) if x)
+    return sheet.finish(_html(summary, meta, data, band), ident, summary.get("program_version"))

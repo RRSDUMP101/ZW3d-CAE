@@ -16,7 +16,7 @@ _AT = {"ring": "รอบขอบพื้น", "sides": "ขอบซ้าย
 _GROUP = {"floor": "แผ่นพื้น", "cross": "คานขวาง", "rails": "คานยาว", "spine": "คานกลางใต้พื้น", "edge": "คานขอบพื้น",
           "inner": "คานยาวคู่ใน", "lower": "คานขวางล่าง", "sides": "ฝาข้าง", "front": "หน้าโปร", "tail": "ฝาท้าย",
           "lift": "ชุดยก", "sub": "เฟรมล่าง", "point": "ของหนักชิ้นเดียว", "bulk": "วัสดุเต็มขอบ", "mounts": "จุดยึดแชสซี", "chassis": "แชสซีรถ",
-          "tow": "ชุดลากและเพลา", "rules": "ข้อกำหนดน้ำหนัก", "vehicle": "รถที่ติดตั้ง", "limits": "เกณฑ์ตัดสิน"}
+          "tow": "ชุดลากและเพลา", "rules": "ข้อกำหนดน้ำหนัก", "vehicle": "รถที่ติดตั้ง", "limits": "เกณฑ์ตัดสิน", "adv": "วิเคราะห์เชิงลึก"}
 _FIELD = {"more": "คานขวางเพิ่มเฉพาะตัว", "between_rails": "อยู่ระหว่างคานยาวเท่านั้น", "type": "แบบชุดยก", "sec": "หน้าตัด", "mat": "วัสดุ", "t": "หนา (มม.)", "h": "สูง (มม.)", "x": "ตำแหน่งจากหน้า (มม.)",
           "spacing": "ระยะห่าง (มม.)", "pitch": "ระยะห่างเท่ากัน (มม.)", "first": "ตัวแรกห่างจากหน้า (มม.)",
           "structural": "เชื่อมติดโครง (รับแรง)", "stacked": "คานขวางวางบนคานยาว", "x0": "เริ่มที่ (มม.)", "x1": "สิ้นสุดที่ (มม.)",
@@ -129,7 +129,9 @@ def _show(v) -> str:
         return f"{float(v):,.10g}"
     if isinstance(v, dict):
         return " ".join(_AT.get(v[k], v[k]) if k == "at" else _SPAN.get(v[k], v[k]) if k == "span" else _show(v[k])
-                        for k in ("kg", "at", "sec", "span", "y", "x0", "x1", "x", "a", "b") if k in v) or str(v)
+                        for k in ("kg", "at", "sec", "span", "y", "x0", "x1", "x", "a", "b") if k in v) or (
+            # รุ่น 2.70: ก้อนค่าอื่น (ตำแหน่งสลัก · ขนาดชิ้นส่วน · ชุดยกจากคลัง) — เดิมพิมพ์เป็นรูปข้อมูลดิบ {'a': 1}
+            " · ".join(f"{_FIELD.get(k, k)} {_show(x)}" for k, x in v.items() if x not in (None, "", {}, [])) or "—")
     if isinstance(v, (list, tuple)):
         return " · ".join(_show(x) for x in v) or "—"
     return str(v)

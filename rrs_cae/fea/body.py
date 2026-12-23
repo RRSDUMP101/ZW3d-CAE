@@ -562,6 +562,10 @@ def hoist_stroke(lift: dict) -> dict | None:
     degs, lens = [r[0] for r in tab], [r[3] for r in tab]
     num = lambda k: float(lift[k]) if lift.get(k) not in (None, "") else None
     flat, cmin, cmax = ht["flat"], ht["min"], ht["max"]
+    # รุ่น 2.70: กระบอกที่ยืดสุดยังสั้นกว่าระยะสลักตอนวางราบ = ใส่ไม่ถึง (hoist_travel ไม่นับเป็นตัวจำกัดมุมยกอยู่แล้ว)
+    # เดิมที่นี่ยังใช้ค่านั้นต่อ ได้คำตัดสินกลับด้าน ("ยาวกว่าที่ชุดแขนใช้") และล้มเมื่อกรอกมุมยกที่ต้องการ
+    short = cmax is not None and cmax < flat - HOIST_FIT_TOL
+    cuse = None if short else cmax
     fits = cmin is not None and cmin <= flat + HOIST_FIT_TOL
     ref = cmin if fits else flat                        # จุดเริ่มนับระยะชัก
     top = degs[-1]                                      # มุมสุดท้ายที่ชุดแขนไปถึงในการไล่มุม
@@ -587,9 +591,9 @@ def hoist_stroke(lift: dict) -> dict | None:
            "tilt": ht["tilt"], "by": ht["by"], "end": end, "end_len": end_len,
            "pre": (flat - cmin) if cmin is not None else None,          # ก้านที่ยืดอยู่แล้วตอนกระบะวางราบ
            "travel": end_len - flat, "used": end_len - ref,
-           "left": (cmax - end_len) if cmax is not None and cmax >= end_len - 1e-6 else None,
-           "pct": (100.0 * (end_len - cmin) / (cmax - cmin)) if fits and cmax is not None and cmax > cmin else None,
-           "warn": [], "warn_k": []}
+           "left": (cuse - end_len) if cuse is not None and cuse >= end_len - 1e-6 else None,
+           "pct": (100.0 * (end_len - cmin) / (cuse - cmin)) if fits and cuse is not None and cuse > cmin else None,
+           "short": short, "warn": [], "warn_k": []}
     rows, d = [], 0.0
     marks = sorted({round(i * HOIST_STROKE_STEP, 3) for i in range(int(end / HOIST_STROKE_STEP) + 1)} | {round(end, 2)})
     for d in marks:
@@ -607,19 +611,28 @@ def hoist_stroke(lift: dict) -> dict | None:
         else:
             w["len"] = at_deg(want)
             w["stroke"] = w["len"] - ref                # ระยะชักที่ต้องมี เมื่อความยาวหดสุดเท่าที่กรอก (หรือเท่าระยะสลักตอนวางราบ)
-            if ht["stop"] is not None and ht["stop"] < want - 1e-9:
+            if short:
+                w["ok"], w["why"], w["short"] = False, "short", w["len"] - cmax
+            elif ht["stop"] is not None and ht["stop"] < want - 1e-9:
                 w["ok"], w["why"] = False, "stop"
-            elif cmax is not None and cmax < w["len"] - 0.5:
-                w["ok"], w["why"], w["short"] = False, "stroke", w["len"] - cmax
-            elif cmax is not None or ht["stop"] is not None:
+            elif cuse is not None and cuse < w["len"] - 0.5:
+                w["ok"], w["why"], w["short"] = False, "stroke", w["len"] - cuse
+            elif cuse is not None or ht["stop"] is not None:
                 w["ok"] = True
         out["want"] = w
         lim_txt = {"straight": "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง", "contact": "กระบอกแตะเพลาหัวเข่า",
                    "dead": "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"}.get(ht["lim_by"], "สุดช่วงที่โปรแกรมไล่มุม")
         if w["why"] == "linkage":
             out["warn_k"].append("want")
-            out["warn"].append(f"ต้องการมุมยก {want:g}° แต่ชุดแขนไปได้ถึง {top:.0f}° ({lim_txt}) — เปลี่ยนกระบอกให้ยาวขึ้นไม่ช่วย "
-                               "ต้องย้ายตำแหน่งสลักของชุดแขน หรือลดมุมยกที่ต้องการ")
+            out["warn"].append(
+                f"ต้องการมุมยก {want:g}° แต่ชุดแขนไปได้ถึง {top:.0f}° ({lim_txt}) — เปลี่ยนกระบอกให้ยาวขึ้นไม่ช่วย "
+                "ต้องย้ายตำแหน่งสลักของชุดแขน หรือลดมุมยกที่ต้องการ" if ht["lim_by"] else
+                f"ต้องการมุมยก {want:g}° แต่โปรแกรมไล่มุมยกถึง {top:.0f}° เท่านั้น — มุมที่ต้องการอยู่นอกช่วงที่โปรแกรมคำนวณ "
+                f"(ชุดแขนยังไม่ถึงขีดก่อน {top:.0f}°) ลดมุมยกที่ต้องการให้ไม่เกิน {top:.0f}°")
+        elif w["why"] == "short":
+            out["warn_k"].append("want")
+            out["warn"].append(f"ต้องการมุมยก {want:g}° แต่กระบอกที่กรอก (ยืดสุด {cmax:,.0f} มม.) ใส่ไม่ถึงตั้งแต่ตอนกระบะวางราบ "
+                               f"— ที่ {want:g}° ระยะสลักของกระบอกต้องยาว {w['len']:,.0f} มม. ต้องใช้กระบอกที่ยืดสุดอย่างน้อยเท่านี้ และหดสุดไม่เกิน {flat:,.0f} มม.")
         elif w["why"] == "stroke":
             out["warn_k"].append("want")
             out["warn"].append(f"ต้องการมุมยก {want:g}° แต่กระบอกสุดระยะชักที่ {ht['tilt']:.0f}° — ที่ {want:g}° ระยะสลักของกระบอกยาว {w['len']:,.0f} มม. "
@@ -638,7 +651,12 @@ def hoist_stroke(lift: dict) -> dict | None:
     # รุ่น 2.55: บอกตรง ๆ ว่าอะไรจำกัดมุมยก และเปลี่ยนกระบอกแล้วอะไรจะเปลี่ยน (ผู้ใช้เปลี่ยนกระบอกแล้วเห็นว่ามุมยกสุดไม่เปลี่ยน)
     lim_t = {"straight": "แขนล่างกับแผ่นแขนบนเหยียดเป็นเส้นตรง", "contact": "กระบอกแตะเพลาหัวเข่า",
              "dead": "กระบอกดันต่อแล้วกระบะไม่ยกขึ้นอีก"}.get(ht["lim_by"], "")
-    if cmax is None and ht["stop"] is None:
+    if short:
+        out["limit"], out["verdict"] = "short", (
+            f"กระบอกที่กรอกยืดสุด {cmax:,.0f} มม. <b>สั้นกว่าระยะสลักโคนกระบอกถึงสลักปลายก้านตอนกระบะวางราบ ({flat:,.0f} มม.) — ใส่ไม่ถึง</b> "
+            f"โปรแกรมจึงไม่ใช้ความยาวนี้หามุมยกสุด · ตรวจความยาวกระบอก (วัดสลักถึงสลัก) และตำแหน่งสลักกับของจริง · "
+            f"ตามตำแหน่งสลักที่กรอก ต้องใช้กระบอกที่หดสุดไม่เกิน {flat:,.0f} มม. และยืดสุดอย่างน้อย {end_len:,.0f} มม. ถ้าจะยกถึง {end:.0f}°")
+    elif cmax is None and ht["stop"] is None:
         out["limit"], out["verdict"] = "none", ("ยังไม่ได้กรอกความยาวกระบอก — กรอกความยาวหดสุดและระยะชัก (หรือยืดสุด) ของกระบอกที่ติดตั้ง "
                                               "เพื่อให้โปรแกรมบอกมุมยกสุดและระยะชักที่เหลือของกระบอกนั้น")
     elif ht["by"] == "stroke":
@@ -770,7 +788,7 @@ def hoist_fit(lift: dict) -> dict | None:
     import json
     if lift.get("tilt_want") in (None, ""):
         return None
-    key = json.dumps({k: lift.get(k) for k in ("type", "hinge_x", "cyl_x", "mech", "parts", "cyl_min", "cyl_max", "tilt_want", "tilt_stop")},
+    key = json.dumps({k: lift.get(k) for k in ("type", "hinge_x", "cyl_x", "mech", "parts", "cyl_min", "cyl_max", "tilt_want", "tilt_stop", "bore")},
                      sort_keys=True, default=str)
     if key in _HOIST_FIT_CACHE:
         return _HOIST_FIT_CACHE[key]
@@ -934,6 +952,7 @@ def _hoist_fit_lines(ft: dict, ht: dict, cmax) -> list:
 # คิดแบบของบรรทุกยังอยู่ครบไม่ไหลออก (ค่าสูงสุดที่เป็นไปได้ของช่วงปลาย) · ไม่คิดแรงเสียดทานของสลักและน้ำหนักของชุดยกเอง
 # เป็นข้อมูลและคำเตือน ไม่ใช่แถวเกณฑ์ผ่าน/ไม่ผ่าน
 HOIST_FORCE_STEP = 5.0      # องศา: ระยะห่างของแถวในตารางแรงตลอดช่วงยก
+HOIST_SING = 0.20           # เกณฑ์ของโปรแกรมเอง: คานงัดของชุดแขนเหลือไม่ถึง 20 % ของค่าสูงสุดก่อนหน้า = เข้าช่วงที่แรงพุ่งไม่จำกัด (ใกล้ขีดของชุดแขน)
 HOIST_PEAK_TOL = 1.02       # แรงกระบอกสูงสุดมากกว่าตอนเริ่มยกเกินเท่านี้ = เตือนว่าจุดหนักสุดไม่ได้อยู่ตอนเริ่มยก
 LOAD_CG_FRAC = 0.5          # ไม่ได้กรอกความสูงจุดศูนย์ถ่วงของของบรรทุก: ครึ่งหนึ่งของความสูงฝาข้าง (ของเต็มเสมอขอบ)
 KERB_CG_FRAC = 0.7          # ไม่ได้กรอกความสูงจุดศูนย์ถ่วงของรถเปล่า: สมมติ 0.7 เท่าของความสูงท้องพื้นกระบะจากพื้นดิน
@@ -959,7 +978,7 @@ def hoist_force(lift: dict, m0: float, mb: float, w: float, end: float | None = 
     cr = lambda a, b: a[0] * b[1] - a[1] * b[0]
     top_deg = ht["tab"][-1][0]
     end = top_deg if end is None else min(float(end), top_deg)
-    rows = []
+    rows, sing, tau_ref, den_ref, tau_sgn = [], None, 0.0, 0.0, 0.0
     for deg, A, B, ln_ in ht["tab"]:
         if deg > end + 1e-9:
             break
@@ -970,12 +989,22 @@ def hoist_force(lift: dict, m0: float, mb: float, w: float, end: float | None = 
         ua, ub = ((A[0] - D[0]) / la, (A[1] - D[1]) / la), ((B[0] - D[0]) / lb, (B[1] - D[1]) / lb)
         den = cr((C[0] - A[0], C[1] - A[1]), ua)
         if abs(den) < 1e-6:
+            sing = deg
             break                                          # แขนล่างกับแผ่นแขนบนเหยียดตรง: แรงไม่จำกัด (ขีดของชุดแขน)
         k = cr((B[0] - C[0], B[1] - C[1]), ub) / den
         f = (k * ua[0] + ub[0], k * ua[1] + ub[1])
         tau = cr((C[0] - H[0], C[1] - H[1]), f)            # โมเมนต์รอบบานพับ ต่อแรงกระบอก 1 หน่วย (มม.)
         if abs(tau) < 1e-6:
+            sing = deg
             break                                          # กระบอกดันแล้วไม่มีโมเมนต์ยก: แรงไม่จำกัด (ขีดของชุดแขน)
+        # รุ่น 2.70: ใกล้ขีดของชุดแขน คานงัดลดลงเข้าหาศูนย์ แรงที่ "ต้องใช้" จึงพุ่งไม่จำกัดและกลับเครื่องหมายหลังจุดนั้น
+        # ตัวเลขในช่วงนั้นขึ้นกับขั้นของการไล่มุมเท่านั้น (เคยรายงานเป็นแรงสูงสุดหลายแสน กก.) — หยุดก่อนเข้าช่วงนั้นและบอกเป็นข้อความ
+        if not rows:
+            tau_sgn = tau
+        tau_ref, den_ref = max(tau_ref, abs(tau)), max(den_ref, abs(den))
+        if rows and (tau * tau_sgn < 0 or abs(tau) < HOIST_SING * tau_ref or abs(den) < HOIST_SING * den_ref):
+            sing = deg
+            break
         a_deg = math.radians(deg)
         mom = m0 * math.cos(a_deg) - mb * math.sin(a_deg)  # โมเมนต์ของน้ำหนักรอบบานพับที่มุมนี้ (+ = ต้านการยก)
         P = sgn * mom / tau
@@ -990,7 +1019,7 @@ def hoist_force(lift: dict, m0: float, mb: float, w: float, end: float | None = 
             "hinge_peak": max(rows, key=lambda r: r["hinge"]), "top_peak": max(pos, key=lambda r: r["top"]),
             "arm_peak": max(rows, key=lambda r: abs(r["arm"])),
             "over_deg": over if over is not None and over <= rows[-1]["deg"] + 1e-9 else None, "over_at": over,
-            "m0": m0, "mb": mb, "w": w}
+            "sing": sing, "top": top_deg, "m0": m0, "mb": mb, "w": w}
 
 
 def lift_masses(s: dict, c: dict, body_kg: float, cg_x: float, cg_z: float) -> dict | None:
@@ -1237,7 +1266,7 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
     ht = hoist_travel(lift) if hoist_unit(lift) else None
     if ht and ht["tilt"] is not None:
         end, end_by = ht["tilt"], ht["by"]
-    elif ht and ht["lim_deg"] is not None:
+    elif ht and ht["lim_deg"] is not None and (num("tilt_want") or TIP_END_DEF) >= ht["lim_deg"]:
         end, end_by = ht["lim_deg"], "linkage"
     elif num("tilt_stop"):
         end, end_by = num("tilt_stop"), "stop"
@@ -1278,6 +1307,23 @@ def lift_through(s: dict, cases: list, body_kg: float, cg_x: float, cg_z: float)
                   "pressure": num("pressure"), "bore": bore or None, "cyl_n": n_c, "stall": None,
                   "curve": [[r["deg"], round(r["thrust"], 1)] for r in rows[::max(1, int(round(1.0 / HOIST_STEP)))] + [rows[-1]]]}
             st, pk = fo["start"], fo["peak"]
+            fo["sing"] = hf["sing"]
+            if hf["sing"] is not None:
+                W({"k": "sing", "t": f"ชุดแขนเข้าใกล้ขีดที่มุมยกประมาณ {hf['top']:.0f}°: ตั้งแต่ราว {hf['sing']:.0f}° คานงัดของชุดแขนเหลือไม่ถึง "
+                                     f"{HOIST_SING * 100:.0f} % ของช่วงต้น (เกณฑ์ของโปรแกรมเอง) แรงกระบอกและแรงในแขนที่ต้องใช้จะเพิ่มขึ้นไม่จำกัด — "
+                                     f"ตารางแรงและการตรวจกำลังด้านล่างจึงคิดถึง {hf['end']:.0f}° เท่านั้น ของจริงต้องมีกระบอกสุดระยะชักหรือตัวหยุดมุมยก"
+                                     "ก่อนถึงช่วงนี้ (กรอกความยาวกระบอกหรือมุมของตัวหยุด)"})
+            # รุ่น 2.70: แรงที่บานพับของกรณีเริ่มยกอื่น (เช่น ของกองท้าย) อาจมากกว่ากรณีที่แรงกระบอกมากสุด — ใช้ค่ามากสุดของทุกกรณี
+            for c2 in cases:
+                if c2.get("key") in ("lift", "lift_rear", "pallet_lift") and c2 is not best[1]:
+                    lm2 = lift_masses(s, c2, body_kg, cg_x, cg_z)
+                    if not lm2:
+                        continue
+                    f2 = lm2["factor"]
+                    h2 = hoist_force(lift, lm2["m0"] * f2, (lm2["body"]["kg"] * lm2["body"]["b"] + lm2["pay"]["kg"] * lm2["pay"]["b"]) * f2,
+                                     (lm2["body"]["kg"] + lm2["pay"]["kg"]) * f2, hf["end"])
+                    if h2 and h2["hinge_peak"]["hinge"] > fo["hinge_peak"]["hinge"] * 1.001:
+                        fo["hinge_peak"] = row(h2["hinge_peak"], case=lm2["case"])
             if pk["deg"] > 1.0 and pk["thrust"] > HOIST_PEAK_TOL * st["thrust"]:
                 W({"k": "peak", "t": f"แรงกระบอกสูงสุดไม่ได้อยู่ตอนเริ่มยก: สูงสุด {pk['thrust']:,.0f} กก. ที่มุมยก {pk['deg']:.0f}° "
                                      f"(มากกว่าตอนเริ่มยก {100 * (pk['thrust'] / st['thrust'] - 1):.0f} %) — แถวแรงกระบอกตอนเริ่มยกในตารางเกณฑ์ไม่ได้ครอบคลุมจุดนี้"})
@@ -1450,7 +1496,8 @@ def hoist_extra_rows(s: dict, lt: dict | None, sf: float) -> list:
          "util": 0.0, "status": "info", "kind": "rule", "lower": None, "key": q["k"], "where": where, **kw})
     used = {"hinge_s_pin": ("hinge_pin_d", "pin_mat"), "hinge_s_lug": ("hinge_t", "hinge_w", "mat"),
             "base_s_lug": ("base_t", "pin_d", "mat"), "base_s_beam": ("width", "mat")}
-    strength = ([(q, f"แรงที่บานพับ {hp['hinge']:,.0f} กก. ที่มุมยก {hp['deg']:.0f}°") for q in hinge_strength(lift, hp["hinge"], sf)]
+    strength = ([(q, f"แรงที่บานพับ {hp['hinge']:,.0f} กก. ที่มุมยก {hp['deg']:.0f}°" + (f" (กรณี{hp['case']})" if hp.get("case") else ""))
+                 for q in hinge_strength(lift, hp["hinge"], sf)]
                 + [(q, f"แรงลงจุดหมุน {tp['top']:,.0f} กก. ที่มุมยก {tp['deg']:.0f}°")
                    for q in base_strength(s, tp["top"], tp["fx"], tp["fz"], pk["thrust"], ak["arm"], sf)])
     for q, frc in strength:
@@ -2147,7 +2194,8 @@ def _num(s: dict, path: str, label: str, lo=None, hi=None, lo_open=False, hi_ope
     bad_hi = hi is not None and (x >= hi if hi_open else x > hi)
     if bad_lo or bad_hi:
         # ค่าเล็กมาก (ตัวคูณ 0.00001) เขียนเป็นทศนิยม ไม่ใช่ 1e-05
-        g = lambda v: f"{v:,.4g}" if v == 0 or abs(v) >= 1e-3 else np.format_float_positional(v, precision=4, fractional=False, trim="-")
+        g = lambda v: (f"{v:,.0f}" if abs(v) >= 1e4 and float(v).is_integer() else f"{v:,.4g}") if v == 0 or abs(v) >= 1e-3 \
+            else np.format_float_positional(v, precision=4, fractional=False, trim="-")
         if lo is not None and hi is not None:
             want = f"อยู่ในช่วง {g(lo)}–{g(hi)}{u}"
         elif lo is not None:
@@ -2189,8 +2237,22 @@ def normalize(spec: dict) -> dict:
     s["floor"]["weld"] = _weld(s)
     if s["payload_kg"] < 0 or s["df"] < 1:
         raise ValueError("น้ำหนักบรรทุกต้องไม่ติดลบ และตัวคูณแรงกระแทกต้องไม่น้อยกว่า 1")
+    if not 1 <= s["mesh"] <= 2000:
+        raise ValueError(f"ขนาด Mesh ต้องอยู่ในช่วง 20–200 มม. (กรอกไว้ {s['mesh']:g})")
+    if not 20.0 <= s["mesh"] <= 200.0:                         # รุ่น 2.70: ปรับเข้าช่วงแล้วต้องบอกผู้ใช้ (เดิมปรับเงียบ ๆ)
+        s["mesh_asked"] = s["mesh"]
+    elif s.get("mesh_asked") is not None:                      # แบบที่ผ่าน normalize มาแล้วรอบหนึ่ง: คงไว้ถ้ายังเป็นค่าที่ปรับจากที่กรอก
+        try:
+            if min(max(float(s["mesh_asked"]), 20.0), 200.0) != s["mesh"] or 20.0 <= float(s["mesh_asked"]) <= 200.0:
+                s.pop("mesh_asked")
+        except (TypeError, ValueError):
+            s.pop("mesh_asked")
     s["mesh"] = min(max(s["mesh"], 20.0), 200.0)
-    s["limits"] = _merge(LIMITS, s.get("limits") or {})
+    if s["payload_kg"] > 200000 or s["df"] > 20:
+        raise ValueError("น้ำหนักบรรทุกต้องไม่เกิน 200,000 กก. และตัวคูณแรงกระแทกต้องไม่เกิน 20 — ตรวจหน่วยของค่าที่กรอก")
+    if not isinstance(s.get("limits") or {}, dict):
+        raise ValueError("เกณฑ์ (limits) ไม่ถูกรูปแบบ")
+    s["limits"] = _merge(LIMITS, {k: v for k, v in (s.get("limits") or {}).items() if v not in (None, "")})   # ว่าง = ใช้ค่าตั้งต้นของเกณฑ์
     if s.get("stage") not in ("new", "built"):                 # สถานะงาน (2.20): ไม่ตอบ = ไม่มีคีย์ โปรแกรมไม่เดาให้
         s.pop("stage", None)
     if kind == "trailer":
@@ -2204,11 +2266,35 @@ def normalize(spec: dict) -> dict:
         if b0 >= b1:
             raise ValueError(f"แรงกดลูกบอลต่ำสุด ({b0:g} %) ต้องน้อยกว่าสูงสุด ({b1:g} %) — มาตรฐาน 10–15 %")
         ru["ball_min"], ru["ball_max"] = b0, b1
+        # รุ่น 2.70: เกณฑ์น้ำหนักและท้ายตกต้องเป็นค่าบวก — ค่าติดลบเคยได้ผล "ผ่าน" และค่า 0 เคยปิดการตรวจเงียบ ๆ
+        for k, lab in (("gross_max", "น้ำหนักรวมสูงสุดของหางลาก"), ("tare_max", "น้ำหนักหางเปล่าสูงสุด")):
+            if ru.get(k) in (None, "", 0, 0.0):
+                ru.pop(k, None)                              # ไม่กรอก = ไม่มีแถวเกณฑ์นี้ (ตามเดิม)
+            else:
+                ru[k] = _num(s, f"rules.{k}", lab, lo=0, lo_open=True, hi=100000, unit="กก.")
+        if ru.get("tail_drop") in (None, ""):
+            ru["tail_drop"] = 20.0
+        ru["tail_drop"] = _num(s, "rules.tail_drop", "เกณฑ์ท้ายตกสูงสุด", lo=0, lo_open=True, hi=500, unit="มม.",
+                               hint="เว้นว่าง = 20 มม.")
     L, W = s["L"], s["W"]
-    _num(s, "limits.sf", "ค่าความปลอดภัยที่ต้องการ", lo=1.0, unit="")
+    s["limits"]["sf"] = _num(s, "limits.sf", "ค่าความปลอดภัยที่ต้องการ", lo=1.0, hi=20, unit="", need=True)
     for k, lab in (("floor_ratio", "เกณฑ์ระยะยุบแผ่นพื้น (ช่วง/…)"), ("beam_ratio", "เกณฑ์ระยะยุบคาน (ช่วง/…)"),
                    ("cantilever_ratio", "เกณฑ์ระยะยุบปลายยื่น (ระยะยื่น/…)")):
-        _num(s, f"limits.{k}", lab, lo=0, lo_open=True, unit="")
+        s["limits"][k] = _num(s, f"limits.{k}", lab, lo=0, lo_open=True, hi=100000, unit="", need=True)
+    # รุ่น 2.70: ข้อมูลรถที่ใช้คิดน้ำหนักลงเพลา — ค่าที่เป็นไปไม่ได้ (ฐานล้อ 0 · กรอกเป็นเมตร · น้ำหนักติดลบ) เคยผ่านเข้าไปคำนวณ
+    if isinstance(s.get("vehicle"), dict):
+        for k, lab, lo, hi, u in (("wheelbase", "ระยะฐานล้อของรถ", 1000, 8000, "มม."), ("kerb_front", "น้ำหนักรถเปล่าลงเพลาหน้า", 0, 50000, "กก."),
+                                  ("kerb_rear", "น้ำหนักรถเปล่าลงเพลาหลัง", 0, 50000, "กก."), ("body_x0", "ระยะหน้ากระบะถึงเพลาหน้า", -2000, 10000, "มม."),
+                                  ("crew_kg", "น้ำหนักคนนั่ง", 0, 2000, "กก."), ("kit_kg", "น้ำหนักอุปกรณ์บนรถ", 0, 20000, "กก.")):
+            v_ = _num(s, f"vehicle.{k}", lab, lo=lo, hi=hi, unit=u)
+            if v_ is not None:
+                s["vehicle"][k] = v_
+        for k, lab in (("gvm", "น้ำหนักรวมสูงสุดของรถ (GVM)"), ("gawr_f", "พิกัดเพลาหน้า"), ("gawr_r", "พิกัดเพลาหลัง"), ("gcm", "น้ำหนักรวมรถพ่วง (GCM)")):
+            if s["vehicle"].get(k) in ("", 0, 0.0):
+                s["vehicle"][k] = None                       # ไม่กรอก = ไม่มีแถวเกณฑ์นี้
+            v_ = _num(s, f"vehicle.{k}", lab, lo=0, lo_open=True, hi=200000, unit="กก.")
+            if v_ is not None:
+                s["vehicle"][k] = v_
     _num(s, "extra_kg", "น้ำหนักส่วนที่ไม่ได้อยู่ในโมเดล", lo=0, unit="กก.")
     _num(s, "unsprung_kg", "น้ำหนักล้อ เพลา แหนบ", lo=0, unit="กก.")
     _extra_check(s)
@@ -2227,7 +2313,7 @@ def normalize(spec: dict) -> dict:
             raise ValueError(f"ไม่รู้จักวัสดุ '{m}' ของ{lab} — เลือกจากรายการวัสดุในฟอร์ม")
     # คานขวาง: ระยะห่างต้องเป็นบวก (0 หารด้วยศูนย์ · ติดลบได้คานขวางสองตัวโดยไม่มีใครรู้)
     if not (s.get("cross") or {}).get("x"):
-        _num(s, "cross.pitch", "ระยะห่างคานขวาง", lo=0, lo_open=True, need=True)
+        _num(s, "cross.pitch", "ระยะห่างคานขวาง", lo=20, hi=14000, need=True)
         _num(s, "cross.first", "ระยะคานขวางตัวแรกจากหน้า", lo=0, hi=L / 2, hi_open=True)
     rl = s.get("rails") or {}
     _num(s, "rails.spacing", "ระยะห่างคานยาว", lo=0, hi=W, lo_open=True, need=True,
@@ -2270,7 +2356,7 @@ def normalize(spec: dict) -> dict:
     for g, lab in (("sides", "ฝาข้าง"), ("front", "หน้าโปร"), ("tail", "ฝาท้าย")):
         if not isinstance(s.get(g), dict):
             continue
-        h = _num(s, f"{g}.h", f"ความสูง{lab}", lo=0, hint="ใส่ 0 ถ้าไม่มี")
+        h = _num(s, f"{g}.h", f"ความสูง{lab}", lo=0, hi=4000, hint="ใส่ 0 ถ้าไม่มี")
         if h and h > 0:
             _num(s, f"{g}.t", f"ความหนา{lab}", lo=0.5, hi=25, need=True)
         _num(s, f"{g}.kg", f"น้ำหนัก{lab}", lo=0, unit="กก.")
@@ -2698,6 +2784,9 @@ def _mats(s: dict) -> dict:
     for name, v in (s.get("materials") or {}).items():
         table[name] = (v["E"], v["nu"], v["density"], v["fy"])
     return {n: material(n, *v) for n, v in table.items()}
+
+
+GRID_SNAP = 1.5     # มม.: ตำแหน่งที่ห่างจากเส้นกริดไม่เกินเท่านี้ ถือว่าอยู่บนเส้นนั้น (เส้นกริดที่ห่างกันไม่ถึง 1 มม. ถูกรวมเป็นเส้นเดียว)
 
 
 def _lines(points, h: float) -> np.ndarray:
@@ -3287,8 +3376,18 @@ def build(spec: dict):
         raise ValueError("Mesh ละเอียดเกินไปสำหรับขนาดนี้ — เพิ่มขนาด Mesh")
     ix = {round(float(v), 3): i for i, v in enumerate(xs)}
     iy = {round(float(v), 3): j for j, v in enumerate(ys)}
-    I = lambda x: ix[round(float(x), 3)]
-    J = lambda y: iy[round(float(y), 3)]
+
+    def _at(tab, arr, v):
+        # รุ่น 2.70: ตำแหน่งบังคับสองค่าที่ห่างกันไม่ถึง 1 มม. (เช่น คานขวางที่ 833.333 กับหูยกที่ 833) ใช้เส้นกริดเดียวกัน
+        # เดิมค่าที่สองหาเส้นกริดไม่เจอ การวิเคราะห์ล้มพร้อมข้อความว่า "ตำแหน่งอาจอยู่นอกพื้น" ซึ่งไม่ใช่สาเหตุ
+        k = tab.get(round(float(v), 3))
+        if k is None:
+            k = int(np.argmin(np.abs(arr - float(v))))
+            if abs(float(arr[k]) - float(v)) > GRID_SNAP:
+                raise KeyError(float(v))
+        return k
+    I = lambda x: _at(ix, xs, x)
+    J = lambda y: _at(iy, ys, y)
 
     m = Model()
     fm = mats[s["floor"]["mat"]]
@@ -3818,6 +3917,9 @@ def _cases(m: Model, meta: dict):
         x1 = L if x1 is None else x1
         y0 = -W / 2 if y0 is None else y0
         y1 = W / 2 if y1 is None else y1
+        # รุ่น 2.70: ขอบกรอบที่ห่างจากเส้นกริดไม่ถึง 1.5 มม. (ตำแหน่งบังคับสองค่าเกือบทับกัน) ให้ใช้เส้นกริดนั้น
+        snap = lambda arr, v: (lambda k: float(arr[k]) if abs(float(arr[k]) - float(v)) <= GRID_SNAP else float(v))(int(np.argmin(np.abs(arr - float(v)))))
+        x0, x1, y0, y1 = snap(xs, x0), snap(xs, x1), snap(ys, y0), snap(ys, y1)
         area = (x1 - x0) * (y1 - y0)
         if kg <= 0:
             return
@@ -3961,6 +4063,14 @@ FAIL_AT, MARGINAL_AT = 1.0, 0.9     # เกณฑ์เดียวกันท
 
 def _status(util: float) -> str:
     return "fail" if util > FAIL_AT else "marginal" if util >= MARGINAL_AT else "pass"
+
+
+def sf_txt(v, d: int = 2) -> str:
+    """ค่าความปลอดภัยที่แสดง: ปัดลงเสมอ — ค่าที่เทียบกับเกณฑ์ขั้นต่ำต้องไม่ปัดขึ้น (รุ่น 2.70: เดิม 1.496 แสดงเป็น 1.50 ทั้งที่ไม่ผ่านเกณฑ์ 1.5)"""
+    if v is None:
+        return "—"
+    k = 10 ** d
+    return f"{math.floor(float(v) * k + 1e-9) / k:,.{d}f}"
 
 
 def pct(util: float) -> int:
@@ -4798,7 +4908,10 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     out["asbuilt_avail"] = {g: str(_get(sn, ps[0])) for g, ps in ASBUILT_PATHS.items()
                             if ps and _get(sn, ps[0]) not in (None, "") and not isinstance(_get(sn, ps[0]), dict)}
     judged = [c for c in checks if c["status"] != "info"] + [r for r in out["rules"] if r["status"] != "info"]
-    worst = max(judged, key=lambda c: c["util"], default=None)
+    # รุ่น 2.70: ผลรวม = สถานะที่แย่ที่สุดของทุกแถวที่ตัดสิน (ไม่ผ่าน > ก้ำกึ่ง > ผ่าน) — เดิมใช้สถานะของแถวที่ใช้ไปมากสุด
+    # แถวข้อกำหนดน้ำหนัก (ผ่านได้ถึง 95–100 %) ที่ใช้ไปมากกว่าแถวโครงสร้างที่ก้ำกึ่ง (90 % ขึ้นไป) จึงเคยทำให้ผลรวมขึ้นว่า "ผ่าน"
+    sev = {"fail": 2, "marginal": 1}
+    worst = max(judged, key=lambda c: (sev.get(c["status"], 0), c["util"]), default=None)
     out["status"] = worst["status"] if worst else "pass"
     out["worst"] = worst
     out["status_label"] = STATUS_LABEL[out["status"]]
@@ -4816,8 +4929,14 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         out["mesh"] = _mesh_out(m, meta, res, lim["sf"], hot_by, nl_by)
     say(PROG["end"], "รวบรวมผล")
     if s["mesh"] > COARSE_MESH:
-        out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นของคานอาจต่ำกว่าจริงราว 15–20 % "
+        # รุ่น 2.70: ข้อความเดิมบอกว่าความเค้นคานต่ำกว่าจริง 15–20 % — ลองไล่ Mesh 150→35 กับแบบตัวอย่างทั้งสามชนิดแล้ว
+        # ความเค้นคานเปลี่ยนไม่ถึง 2 % ส่วนที่ต่ำกว่าจริงมากคือความเค้นแผ่นพื้น (30–40 %)
+        out["mesh_note"] = (f"Mesh {s['mesh']:g} มม. หยาบเกินไปสำหรับใช้ตัดสินแบบ — ความเค้นแผ่นพื้นอาจต่ำกว่าจริงราว 30–40 % "
+                            "(ความเค้นคานและระยะยุบเปลี่ยนตาม Mesh น้อย ราว 2 % · ตัวเลขจากการลองกับแบบตัวอย่างของโปรแกรม) "
                             f"ใช้ Mesh ไม่เกิน {COARSE_MESH:g} มม. ก่อนใช้ผลนี้")
+    if s.get("mesh_asked") is not None:
+        out["mesh_clamp_note"] = (f"ขนาด Mesh ที่กรอก {s['mesh_asked']:g} มม. อยู่นอกช่วงที่โปรแกรมรับ (20–200 มม.) "
+                                  f"— ผลนี้คำนวณด้วย Mesh {s['mesh']:g} มม.")
     yl = yield_warn(out["cases"])                # รุ่น 2.66: ชิ้นที่ผลคำนวณถึงหรือเกินจุดคราก (คำเตือน — ผลตัดสินมาจากแถวเกณฑ์เดิม)
     if yl:
         out["yield"] = yl
@@ -4873,7 +4992,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
         out["floor_mesh_note"] = (f"Mesh {s['mesh']:g} มม.: ความเค้นแผ่นพื้นกระบะดั้มพ์ (ตอนยก) อาจต่ำกว่าค่าจริงถึงราว 30 % "
                                   f"(แผ่นพื้นใช้ไป {fu * 100:.0f} % ของเกณฑ์) — ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh {DUMP_FLOOR_MESH:g} มม.")
     elif s["kind"] != "dump" and s["mesh"] > FLOOR_MESH and fu >= 0.7:
-        out["floor_mesh_note"] = (f"Mesh {s['mesh']:g} มม.: ความเค้นแผ่นพื้นอาจต่ำกว่าค่าจริงราว 10–20 % "
+        out["floor_mesh_note"] = (f"Mesh {s['mesh']:g} มม.: ความเค้นแผ่นพื้นอาจต่ำกว่าค่าจริงราว 15–40 % (ขึ้นกับความหนาแผ่นและระยะคานรองรับ) "
                                   f"(แผ่นพื้นใช้ไป {fu * 100:.0f} % ของเกณฑ์) — ก่อนตัดสินแผ่นพื้น ให้คำนวณซ้ำด้วย Mesh 40–{FLOOR_MESH:g} มม.")
     if meta["weld"] != "continuous" and meta["shadow"] and s["mesh"] > WELD_MESH:
         out["weld_mesh_note"] = (f"แผ่นพื้นไม่ได้เชื่อมตลอดแนว: ที่ Mesh {s['mesh']:g} มม. ความเค้นแผ่นพื้นอาจต่ำกว่าค่าที่ Mesh 25 มม. ราว 10–20 % "
@@ -5089,6 +5208,15 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
         if tot > pay + 0.5:
             t += f" · รวมแล้วมากกว่าพิกัดบรรทุก {tot - pay:,.0f} กก. — น้ำหนักรวมรถและน้ำหนักลงเพลาในหน้านี้คิดที่พิกัดบรรทุก ไม่ได้คิดที่ของหนักชุดนี้"
         out.append({"k": "pallets", "t": t})
+    if kind in ("flat", "trailer") and s.get("pallets"):
+        # รุ่น 2.70: รายการพาเลทรวมไม่เท่าพิกัดบรรทุก — ผลหน้าเดียวกันมีน้ำหนักของสองค่า ต้องบอกผู้ใช้
+        tot = sum(p[1] for p in meta["patches"] if p[0].startswith("pallet"))
+        pay = float(s.get("payload_kg", 0))
+        if tot > 0 and abs(tot - pay) > max(0.5, 0.01 * pay):
+            out.append({"k": "pallets_mismatch",
+                        "t": f"รายการพาเลทรวม {tot:,.0f} กก. แต่น้ำหนักบรรทุกพิกัดที่กรอก {pay:,.0f} กก. — กรณีพาเลทคิดที่ {tot:,.0f} กก. "
+                             f"ส่วนข้อกำหนดน้ำหนัก (น้ำหนักรวม · น้ำหนักลงเพลา · แรงกดลูกบอล) และกรณีบรรทุกแผ่เต็มพื้นคิดที่ {pay:,.0f} กก. "
+                             "แก้สองค่านี้ให้ตรงกันก่อนใช้ผล"})
     if kind == "flat" and meta.get("pallets_default"):
         n = sum(1 for p in meta["patches"] if p[0].startswith("pallet"))
         out.append({"k": "pallets", "t": f"น้ำหนักบรรทุกเป็นพาเลท 1.2 × 1.0 ม. {n} ใบ วางเรียงกลางพื้น (ตั้งต้น) — ถ้าของจริงวางต่างจากนี้ ให้กรอกพาเลทตามจริง"})
@@ -5359,7 +5487,8 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
         return rows
     lift = s.get("lift") or {}
     hu = hoist_unit(lift) if s["kind"] == "dump" else None
-    if s["kind"] == "dump" and (lift.get("cyl_cap_kg") or lift.get("rated_kg") or hu) and "lift" in by:
+    cap_dir = None if hu or lift.get("cyl_cap_kg") else hoist_cap(lift)     # รุ่น 2.70: กระบอกดันตรงที่กรอกลูกสูบ × ความดัน แทนช่องแรงยกของกระบอก
+    if s["kind"] == "dump" and (lift.get("cyl_cap_kg") or lift.get("rated_kg") or hu or cap_dir) and "lift" in by:
         ang = math.radians(float(lift.get("cyl_angle", 90)))
         scissor = lift.get("type") == "scissor"
         cap, top = hoist_cap(lift), None
@@ -5406,6 +5535,11 @@ def _rules_raw(s: dict, cases: list, body_kg: float, cg_x: float) -> list:
                 _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang),
                           float(lift["cyl_cap_kg"]), "กก.",
                           note=f"กระบอกเอียง {float(lift.get('cyl_angle', 90)):g}° จากแนวนอนตอนเริ่มยก", key=f"cyl_{key}")
+            elif rz > 0 and not scissor and cap_dir:
+                # เดิมกรอกลูกสูบและความดันแล้วไม่มีแถวตรวจเลย (กระบอกเล็กเกินก็ผ่าน) ทั้งที่ฟอร์มบอกว่าจะเทียบให้
+                _rule_row(rows, f"แรงกระบอกที่ต้องใช้ — {c['title']}", rz * c["factor"] / math.sin(ang), cap_dir, "กก.",
+                          note=f"กระบอกเอียง {float(lift.get('cyl_angle', 90)):g}° จากแนวนอนตอนเริ่มยก · แรงที่กระบอกดันได้คิดจากลูกสูบ "
+                               f"Ø{float(lift['bore']):g} มม. {max(1, int(float(lift.get('cyl_n') or 1)))} ตัว ที่ {float(lift['pressure']):g} บาร์", key=f"cyl_{key}")
         if top:
             # แรงในชิ้นส่วนชุดยกและแรงที่ส่งลงเฟรมล่าง ของกรณีที่แรงกระบอกมากที่สุด — เป็นข้อมูล ไม่ตัดสิน (ยังไม่ตรวจกำลังของชิ้นส่วน)
             th, c, rzf = top
