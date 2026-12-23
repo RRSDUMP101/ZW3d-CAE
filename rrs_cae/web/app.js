@@ -121,14 +121,28 @@ let ZWREPORTS = [];    // /api/zw3d/reports
 let ribbonTab = "fea";   // เปิดที่หน้าวิเคราะห์โครงสร้างทุกครั้ง ไม่จำแท็บเดิม (เคยทำให้เข้าใจว่าเป็นรุ่นเก่า)
 let mgrTab = "study";
 let cmd = null;        // คำสั่งที่เปิดอยู่ใน Manager
-let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none", fixed: true }];
+// "3d" = พื้นหลังของพื้นที่งาน (อยู่ในรายการเสมอ) · แท็บ "พื้นกระบะ" ของมันมีเฉพาะตอน floorOpen
+let docs = [{ id: "3d", title: "พื้นกระบะ", icon: "none" }];
 let activeDoc = "3d";
+// รุ่น 2.72: ภาพพื้นกระบะแบบคำนวณมือเป็นของส่วน Simulation เดิม ไม่เปิดเองอีกแล้ว — เดิมแท็บ "พื้นกระบะ" ค้างอยู่ทุกหน้า
+// กดเข้าไประหว่างทำงาน FEA แล้วเห็นแผ่นพื้นของ Study เก่าที่ไม่เกี่ยวกับแบบบนจอ
+//   floorOpen = แท็บ "พื้นกระบะ" เปิดอยู่ (เปิดเมื่อเข้าแท็บ Simulation หรือสั่งดูภาพนั้น · ปิดด้วย × หรือเมื่อกลับมาหน้างานโครงสร้าง FEA)
+//   ไม่มีแท็บไหนเปิด = หน้าว่าง (blankDoc)
+//   wsTab = แท็บบนแถบคำสั่งล่าสุดที่ไม่ใช่ "มุมมอง" (แท็บมุมมองใช้ร่วมกันทั้งสองหน้างาน จึงไม่เปลี่ยนหน้างาน)
+let floorOpen = false;
+let wsTab = "fea";
+let feaReady = false;                      // FEA.init() เสร็จแล้ว — ก่อนหน้านั้นแผงซ้ายยังเป็นของส่วนเดิม
+const simWs = () => wsTab !== "fea";
+const blankDoc = () => activeDoc === "3d" && !floorOpen;
+const FEA_DOCS = new Set(["fea", "feamodels", "featm", "feaadv", "feamount"]);
+function setRibbon(k) { ribbonTab = k; if (k !== "view") wsTab = k; }
 let selNode = null;
 const collapsed = new Set(["studies", "fea:g:saved"]);
 // หน้าโครงสร้าง FEA เปิดอยู่: แผงซ้ายและแถบสถานะต้องเป็นของแบบ FEA — ผลคำนวณมือของส่วน Simulation เดิมห้ามขึ้นคู่กัน
 // หน้าคู่มือเป็นกลาง: คงแผงซ้ายของงานที่ทำอยู่ก่อนเปิดคู่มือ
 let feaLast = true;
-const feaCtx = () => { if (activeDoc !== "help") feaLast = activeDoc === "fea" || activeDoc === "feamodels" || activeDoc === "featm" || activeDoc === "feaadv" || activeDoc === "feamount"; return feaLast; };
+// หน้าว่างนับเป็นหน้างานตามแท็บบนแถบคำสั่ง: อยู่ฝั่งโครงสร้าง FEA แผงซ้ายยังเป็นต้นไม้ของแบบ FEA
+const feaCtx = () => { if (activeDoc !== "help") feaLast = FEA_DOCS.has(activeDoc) || (feaReady && blankDoc() && !simWs()); return feaLast; };
 
 async function refresh(what = "all") {
   const jobs = [];
@@ -145,6 +159,8 @@ async function refresh(what = "all") {
 /* ============================ Ribbon ============================ */
 const dl = href => () => { const a = document.createElement("a"); a.href = href; a.download = ""; document.body.appendChild(a); a.click(); a.remove(); };
 const vpOn = (k, v) => () => Viewport.opts[k] === v;
+// ปุ่มที่ปรับภาพพื้นกระบะ: เปิดแท็บ "พื้นกระบะ" ให้เห็นผลด้วย (รุ่น 2.72 แท็บนี้ปิดได้ จึงอาจไม่ได้เปิดอยู่)
+const vpDo = o => () => { setVp(typeof o === "function" ? o() : o); openFloor(); };
 
 const RIBBON = {
   fea: FEA.ribbon,
@@ -170,9 +186,9 @@ const RIBBON = {
         { label: "ตารางความหนา", icon: "matrix", ic: "blue", tip: "ความหนา × ระยะคาน — กดช่องเพื่อเลือกแบบ", run: () => openDoc("matrix") },
         { label: "กรณีบรรทุก", icon: "cargo", ic: "amber", tip: "Pressure ของทุกกรณีบรรทุก", run: () => openDoc("loads") }] },
       { name: "ผลลัพธ์", btns: [
-        { label: "Stress", icon: "stress", tip: "แสดงความเค้นโดยประมาณบน Viewport", run: () => setVp({ result: "stress" }), on: vpOn("result", "stress") },
-        { label: "Displace", icon: "disp", ic: "blue", tip: "แสดงระยะยุบโดยประมาณและรูปร่างเสียรูป", run: () => setVp({ result: "disp" }), on: vpOn("result", "disp") },
-        { label: "รูปทรง", icon: "none", ic: "steel", tip: "แสดงรูปทรงอย่างเดียว", run: () => setVp({ result: "none" }), on: vpOn("result", "none") }] },
+        { label: "Stress", icon: "stress", tip: "แสดงความเค้นโดยประมาณบน Viewport", run: vpDo({ result: "stress" }), on: vpOn("result", "stress") },
+        { label: "Displace", icon: "disp", ic: "blue", tip: "แสดงระยะยุบโดยประมาณและรูปร่างเสียรูป", run: vpDo({ result: "disp" }), on: vpOn("result", "disp") },
+        { label: "รูปทรง", icon: "none", ic: "steel", tip: "แสดงรูปทรงอย่างเดียว", run: vpDo({ result: "none" }), on: vpOn("result", "none") }] },
       { name: "ส่งออก", btns: [
         { label: "ใบตั้งค่า", icon: "sheet", ic: "steel", tip: "ใบตั้งค่า Study สำหรับคีย์ตามใน ZW3D", run: () => openDoc("setup") },
         { label: "ส่งออกไป ZW3D", icon: "export", ic: "green", tip: "เขียนค่าทั้งหมดที่ ZW3D ใช้ทำ Simulation ลงโฟลเดอร์ชื่อเดียวกับ Study", run: () => openCmd("export") },
@@ -221,20 +237,20 @@ const RIBBON = {
   },
   view: {
     label: "มุมมอง", groups: [
-      { name: "ทิศมุมมอง", btns: [
+      { name: "ทิศมุมมอง", when: simWs, btns: [
         { label: "Isometric", icon: "iso", ic: "blue", run: () => view("iso") },
         { label: "Top", icon: "top", ic: "blue", run: () => view("top") },
         { label: "Front", icon: "front", ic: "blue", run: () => view("front") },
         { label: "Right", icon: "right", ic: "blue", run: () => view("right") },
         { label: "Zoom All", icon: "fit", ic: "steel", run: () => view("fit") }] },
-      { name: "การแสดงผล", btns: [
-        { label: "Shaded", icon: "shaded", ic: "steel", run: () => setVp({ display: "shaded" }), on: vpOn("display", "shaded") },
-        { label: "Mesh", icon: "mesh", ic: "steel", run: () => setVp({ display: "mesh" }), on: vpOn("display", "mesh") },
-        { label: "Wireframe", icon: "wire", ic: "steel", run: () => setVp({ display: "wire" }), on: vpOn("display", "wire") }] },
-      { name: "แสดง/ซ่อน", btns: [
-        { label: "Load", icon: "pressure", ic: "red", run: () => setVp({ loads: !Viewport.opts.loads }), on: () => Viewport.opts.loads },
-        { label: "Constraint", icon: "fixed", ic: "green", run: () => setVp({ cons: !Viewport.opts.cons }), on: () => Viewport.opts.cons },
-        { label: "ผนังกระบะ", icon: "walls", ic: "steel", run: () => setVp({ walls: !Viewport.opts.walls }), on: () => Viewport.opts.walls }] },
+      { name: "การแสดงผล", when: simWs, btns: [
+        { label: "Shaded", icon: "shaded", ic: "steel", run: vpDo({ display: "shaded" }), on: vpOn("display", "shaded") },
+        { label: "Mesh", icon: "mesh", ic: "steel", run: vpDo({ display: "mesh" }), on: vpOn("display", "mesh") },
+        { label: "Wireframe", icon: "wire", ic: "steel", run: vpDo({ display: "wire" }), on: vpOn("display", "wire") }] },
+      { name: "แสดง/ซ่อน", when: simWs, btns: [
+        { label: "Load", icon: "pressure", ic: "red", run: vpDo(() => ({ loads: !Viewport.opts.loads })), on: () => Viewport.opts.loads },
+        { label: "Constraint", icon: "fixed", ic: "green", run: vpDo(() => ({ cons: !Viewport.opts.cons })), on: () => Viewport.opts.cons },
+        { label: "ผนังกระบะ", icon: "walls", ic: "steel", run: vpDo(() => ({ walls: !Viewport.opts.walls })), on: () => Viewport.opts.walls }] },
       { name: "หน้าต่าง", btns: [
         { label: "Manager", icon: "panel", ic: "steel", run: toggleManager, on: () => !$("#main").classList.contains("no-mgr") },
         { label: "ข้อความ", icon: "output", ic: "steel", run: () => toggleOutput(), on: () => !$("#output").classList.contains("min") }] },
@@ -251,12 +267,19 @@ function renderRibbon() {
   $("#ribbonTabs").innerHTML = Object.entries(RIBBON).map(([k, t]) =>
     `<button role="tab" aria-selected="${k === ribbonTab}" data-rt="${k}">${t.label}</button>`).join("");
   $$("#ribbonTabs button").forEach(b => b.onclick = () => {
-    ribbonTab = b.dataset.rt; store.set("ribbon", ribbonTab); renderRibbon();
+    const fromFea = feaCtx(), had = floorOpen;
+    setRibbon(b.dataset.rt); store.set("ribbon", ribbonTab);
     // แท็บบนแถบคำสั่งพาหน้างานไปด้วย: โครงสร้าง FEA ↔ ส่วน Simulation เดิม (ภาพพื้นกระบะ)
-    if (ribbonTab === "fea" && !feaCtx()) openDoc("fea");
-    else if (ribbonTab === "sim" && feaCtx()) openDoc("3d");
+    // ภาพพื้นกระบะเปิดเมื่อเข้าแท็บ Simulation และปิดเองเมื่อกลับมาแท็บโครงสร้าง FEA
+    if (ribbonTab === "fea") floorOpen = false;
+    else if (ribbonTab === "sim") floorOpen = true;
+    renderRibbon();
+    if (ribbonTab === "fea" && (activeDoc === "3d" || !fromFea)) openDoc("fea");
+    else if (ribbonTab === "sim" && fromFea) openDoc("3d");
+    else if (had !== floorOpen) renderDocs();
   });
-  const T = RIBBON[ribbonTab];
+  // when: กลุ่มปุ่มที่มีเฉพาะบางหน้างาน (กลุ่มของภาพพื้นกระบะในแท็บ "มุมมอง" ไม่มีในหน้างานโครงสร้าง FEA)
+  const T = { groups: RIBBON[ribbonTab].groups.filter(g => !g.when || g.when()) };
   $("#ribbon").innerHTML = T.groups.map((g, gi) => `<div class="rgroup">
       <div class="rgroup-btns">${g.btns.map((b, bi) =>
         `<button class="rbtn ${b.on && b.on() ? "on" : ""}" data-b="${gi}.${bi}" title="${esc(b.tip || b.label)}">
@@ -325,8 +348,8 @@ const TREE_ACT = {
   pressure: () => openCmd("pressure"),
   gravity: () => openCmd("gravity"),
   mesh: () => openCmd("mesh"),
-  rstress: () => { setVp({ result: "stress" }); openDoc("3d"); },
-  rdisp: () => { setVp({ result: "disp" }); openDoc("3d"); },
+  rstress: () => { setVp({ result: "stress" }); openFloor(); },
+  rdisp: () => { setVp({ result: "disp" }); openFloor(); },
   rfos: () => openDoc("matrix"),
   studies: () => openDoc("studies"),
   zw3d: () => openDoc("zw3d"),
@@ -867,17 +890,34 @@ function openHelp(sec) {
 function openDoc(id) {
   if (id !== "3d" && !docs.find(d => d.id === id)) docs.push({ id, ...DOCS[id] });
   activeDoc = id;
-  if (id === "fea" && ribbonTab !== "fea" && ribbonTab !== "view") { ribbonTab = "fea"; renderRibbon(); }
+  if (id === "fea" && simWs()) {             // เปิดงาน FEA จากฝั่ง Simulation: กลับหน้างาน FEA และปิดแท็บ "พื้นกระบะ"
+    wsTab = "fea"; floorOpen = false;
+    if (ribbonTab !== "view") ribbonTab = "fea";
+    renderRibbon();
+  }
   renderDocs();
   if (id === "zw3d" && !ZW) loadZw3d().then(() => { if (activeDoc === "zw3d") renderDocs(); });
 }
+// ภาพพื้นกระบะของส่วน Simulation: เปิดแท็บ "พื้นกระบะ" (สั่งจากหน้างาน FEA จะพาแถบคำสั่งไปแท็บ Simulation ด้วย)
+function openFloor() {
+  floorOpen = true;
+  if (!simWs()) { setRibbon("sim"); renderRibbon(); }
+  openDoc("3d");
+}
 function closeDoc(id) {
+  if (id === "3d") {                         // ปิดแท็บ "พื้นกระบะ": ตัวพื้นหลังยังอยู่ในรายการ เหลือเป็นหน้าว่างถ้าไม่มีแท็บอื่น
+    floorOpen = false;
+    if (activeDoc === "3d" && docs.length > 1) activeDoc = docs[docs.length - 1].id;
+    renderDocs();
+    return;
+  }
   docs = docs.filter(d => d.id !== id);
   if (activeDoc === id) activeDoc = docs[docs.length - 1].id;
   renderDocs();
 }
 function renderDocs() {
-  $("#docTabs").innerHTML = docs.map(d => `<div class="dtab" role="tab" tabindex="0"
+  const blank = blankDoc();
+  $("#docTabs").innerHTML = docs.filter(d => d.id !== "3d" || floorOpen).map(d => `<div class="dtab" role="tab" tabindex="0"
       aria-selected="${d.id === activeDoc}" data-doc="${d.id}">${icon(d.icon)}<span>${esc(d.title)}</span>
       ${d.fixed ? "" : `<button class="cl" data-close="${d.id}" title="ปิด">×</button>`}</div>`).join("");
   $$("#docTabs .dtab").forEach(t => {
@@ -886,7 +926,8 @@ function renderDocs() {
   });
   const pg = $("#docPage");
   if (S) renderStatus();
-  if (activeDoc === "3d") { pg.hidden = true; Viewport.redraw(); }
+  $("#viewport").classList.toggle("blank", blank);
+  if (activeDoc === "3d") { pg.hidden = true; Viewport.setBlank(blank); }
   else {
     const top = pg.dataset.doc === activeDoc ? pg.scrollTop : 0;
     pg.hidden = false; pg.dataset.doc = activeDoc;
@@ -1008,6 +1049,11 @@ function docHelp() {
         · เลือกเฉพาะทางที่ผลิตได้จริง: คงชนิดเหล็กเดิม (ท่อกล่องไม่เปลี่ยนเป็นรางพับ) ลึกขึ้นไม่เกิน 50 มม. ชิ้นพับพับได้บนเครื่องพับ
         เสริมได้ชั้นเดียว และคานขวางวางห่างเท่ากันไม่ถี่กว่า 250 มม. (งานเสริมแทรกในช่องเดิมได้ถึง 175 มม.)</li>
       <li><b>เสริมของที่ผลิตแล้ว</b> — สำหรับงานที่<u>สร้างเสร็จแล้ว</u> เสนอการเชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · หางลากที่แรงกดลูกบอลไม่ผ่าน (รุ่น 2.16): ผู้ช่วย<b>ย้ายชุดเพลาให้ด้วย</b> (ตัดย้ายหูแหนบ) บอกตำแหน่งใหม่จากขอบหน้าพื้น แล้วคิดเหล็กเสริมจากตำแหน่งเพลาใหม่</li>
+      <li><b>รุ่น 2.72:</b> แท็บ <b>“พื้นกระบะ”</b> (ภาพแผ่นพื้นแบบคำนวณมือของส่วน Simulation) <b>ไม่เปิดค้างไว้อีกแล้ว</b> —
+        หน้างานโครงสร้าง FEA มีแต่แท็บของงาน FEA ปิดแท็บหมดจะเป็น<b>หน้าว่าง</b> ·
+        ภาพพื้นกระบะเปิดเมื่อกดแท็บ <b>Simulation</b> บนแถบคำสั่ง (หรือปุ่มผลลัพธ์/มุมมองของส่วนนั้น) ปิดได้ด้วย × และปิดเองเมื่อกลับมาแท็บ <b>โครงสร้าง FEA</b> ·
+        แท็บ <b>มุมมอง</b> ระหว่างทำงาน FEA เหลือกลุ่มหน้าต่างและธีม (ปุ่มทิศมุมมองชุดเดิมเป็นของภาพพื้นกระบะ — ภาพโครงสร้าง FEA เปลี่ยนมุมด้วยปุ่มบนภาพ) ·
+        <b>Study ที่บันทึกไว้และผลคำนวณไม่ถูกลบหรือเปลี่ยน</b></li>
       <li><b>รุ่น 2.71:</b> เพิ่มในแท็บ <b>“วิเคราะห์เชิงลึก”</b> (ทั้งหมดเป็นข้อมูลและคำเตือน <b>ไม่รวมในผลตัดสิน</b> ผลตัดสินและตัวเลขของกรณีเดิมไม่เปลี่ยน):
         <b>กรณีเบรกและเข้าโค้งในโมเดล</b> (อยู่ในรายการกรณีโหลดพร้อมป้าย “ข้อมูล” ดูภาพความเค้นได้) ·
         <b>การโก่งด้านข้างของคาน</b> (โมเมนต์วิกฤตเทียบโมเมนต์ใช้งาน ต่ำกว่า 3 เท่า = เตือน เกณฑ์ของโปรแกรมเอง) ·
@@ -1281,6 +1327,9 @@ function docHelp() {
     <p>แท็บ <b>Simulation</b> <b>ZW3D 2027</b> <b>ใบเซอร์ / วัสดุ</b> และ <b>ส่งออก</b> เป็นส่วนทะเบียนใบเซอร์เหล็กและการเตรียมค่าไปตั้ง Study ใน ZW3D Simulation
       ตัวเลขและสีในส่วนนั้นเป็น<b>ค่าประมาณจากสูตรคำนวณมือของแผ่นพื้นอย่างเดียว</b> ไม่ใช่ผลไฟไนต์เอลิเมนต์
       การตัดสินว่าแบบผ่านหรือไม่ให้ใช้ผลจากแท็บ <b>โครงสร้าง FEA</b> เสมอ</p>
+    <p>ภาพแผ่นพื้นของส่วนนั้นอยู่ในแท็บ <b>“พื้นกระบะ”</b> ซึ่งเปิดเมื่อกดแท็บ <b>Simulation</b> บนแถบคำสั่ง ปิดได้ด้วย ×
+      และปิดเองเมื่อกลับมาแท็บ <b>โครงสร้าง FEA</b> (รุ่น 2.72) — ระหว่างทำงาน FEA จึงไม่มีภาพนี้ ถ้าปิดแท็บหมดจะเป็นหน้าว่าง
+      กดแท็บ <b>โครงสร้าง FEA</b> บนแถบคำสั่งเพื่อเปิดหน้างานกลับมา</p>
 
     ${h("faq", "ปัญหาที่พบบ่อย")}
     <ul>
@@ -1629,7 +1678,7 @@ function wireDoc(pg) {
 
 /* ========================= Viewport / Status ========================= */
 function setVp(o) { Viewport.set(o); store.set("vp", JSON.stringify(Viewport.opts)); renderHud(); renderRibbon(); }
-function view(n) { openDoc("3d"); Viewport.view(n); }
+function view(n) { openFloor(); Viewport.view(n); }
 
 function renderHud() {
   const o = Viewport.opts;
@@ -1859,7 +1908,7 @@ function bindChrome() {
     }
     if (e.target.matches("input,select,textarea")) return;
     // รุ่น 2.70: Ctrl+F (ค้นหาของเบราว์เซอร์) และ F ขณะอยู่หน้าอื่น ไม่พาไปหน้า 3D ชุดเก่า
-    if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && typeof activeDoc !== "undefined" && activeDoc === "3d") view("fit");
+    if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && typeof activeDoc !== "undefined" && activeDoc === "3d" && floorOpen) view("fit");
   });
 }
 
@@ -1901,6 +1950,7 @@ function bindChrome() {
   renderHud();
   prompt_(IDLE_PROMPT);
   refresh().then(() => FEA.init()).then(() => {
+    feaReady = true;
     openDoc("fea");
     Sys.boot();
     if (!S.heat_count) log("ทะเบียนใบเซอร์ว่าง — ถ้ามีข้อมูลจากเครื่องอื่นหรือรุ่นเก่า ย้ายมาได้ที่เมนู ไฟล์ › กู้คืนหรือย้ายข้อมูล (การวิเคราะห์ FEA ใช้ได้ตามปกติ)", "w");

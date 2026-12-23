@@ -20,6 +20,34 @@ const [url, out, channel] = process.argv.slice(2);
   const state = await p.evaluate(() => fetch('/api/state').then(r => r.json()));
   ok('เปิดหน้าโปรแกรมได้ และหน้าจอแสดงรุ่นเดียวกับตัวโปรแกรม', !!state.version && (await p.locator('body').innerText()).includes(state.version), state.version);
   await p.screenshot({ path: `${out}/1_home.png` });
+  // รุ่น 2.72: แท็บ "พื้นกระบะ" (ภาพแผ่นพื้นของส่วน Simulation) ไม่เปิดค้างไว้ · ปิดแท็บหมด = หน้าว่าง · กลับแท็บโครงสร้าง FEA แล้วปิดเอง
+  {
+    await p.waitForSelector('#docTabs .dtab[data-doc="fea"]', { timeout: 30000 });
+    const dS = () => p.evaluate(() => {
+      const vis = el => !!el && !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+      const cv = document.querySelector('#vpCanvas'); let ink = 0;
+      try { const px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; for (let i = 3; i < px.length; i += 4 * 97) if (px[i]) ink++; } catch (e) { ink = -1; }
+      return { tabs: [...document.querySelectorAll('#docTabs .dtab')].map(x => x.dataset.doc).join(),
+        act: (document.querySelector('#docTabs .dtab[aria-selected="true"]') || { dataset: {} }).dataset.doc || '',
+        blank: document.querySelector('#viewport').classList.contains('blank'), ink,
+        over: ['#hud', '#legend', '#resultBox', '#vpNote'].filter(q => vis(document.querySelector(q))).join(),
+        x3d: !!document.querySelector('#docTabs .dtab[data-doc="3d"] [data-close]'),
+        mgr: (document.querySelector('#manager .mgr-tabs [data-mt="study"]') || {}).textContent || '' };
+    });
+    const rt = async k => { await p.click(`#ribbonTabs [data-rt="${k}"]`); await p.waitForTimeout(500); };
+    const t0 = await dS();
+    ok('รุ่น 2.72: เปิดโปรแกรมมาไม่มีแท็บ "พื้นกระบะ" (มีแต่แท็บโครงสร้าง FEA)', t0.tabs === 'fea' && t0.act === 'fea', t0);
+    await p.click('#docTabs .dtab[data-doc="fea"] [data-close]'); await p.waitForTimeout(400);
+    const t1 = await dS();
+    ok('รุ่น 2.72: ปิดแท็บหมดเป็นหน้าว่าง — ไม่มีภาพพื้นกระบะ แถบสี หรือกล่องผล และแผงซ้ายยังเป็นของงาน FEA',
+      t1.tabs === '' && t1.blank && t1.ink === 0 && t1.over === '' && t1.mgr === 'แบบที่วิเคราะห์', t1);
+    await rt('sim');
+    const t2 = await dS();
+    ok('รุ่น 2.72: แท็บ Simulation เปิดภาพพื้นกระบะเป็นแท็บที่ปิดได้', t2.tabs === '3d' && t2.act === '3d' && !t2.blank && t2.ink > 0 && t2.x3d && t2.over.includes('#legend'), t2);
+    await rt('fea');
+    const t3 = await dS();
+    ok('รุ่น 2.72: กลับแท็บโครงสร้าง FEA แล้วแท็บ "พื้นกระบะ" ปิดเอง เปิดหน้างาน FEA กลับมา', t3.tabs === 'fea' && t3.act === 'fea' && t3.mgr === 'แบบที่วิเคราะห์', t3);
+  }
   const d = p.locator('#advDlg');
   // หางลาก: วิเคราะห์ แล้วใช้ผู้ช่วยความแข็งแรงทั้งสองแบบ
   await p.click('.rbtn:has-text("หางลาก")'); await p.waitForTimeout(900);

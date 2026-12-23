@@ -22,6 +22,7 @@ const Viewport = (() => {
   let cam = { ...VIEWS.iso, zoom: 1, px: 0, py: 0 };
   let opt = { result: "stress", display: "shaded", loads: true, cons: true, walls: true };
   let M = null;          // ข้อมูลโมเดล
+  let blank = false;     // หน้าว่าง (รุ่น 2.72): ไม่วาดโมเดล — แท็บ "พื้นกระบะ" ปิดอยู่และไม่มีแท็บอื่นเปิด
   let prims = [];        // primitive ที่ฉายแล้วและเรียงแล้ว
   let fitScale = 1;
 
@@ -202,7 +203,7 @@ const Viewport = (() => {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    if (!M) return;
+    if (!M || blank) { prims = []; if (els.probe) els.probe.hidden = true; return; }
     build();
     const ink = getComputedStyle(cv).color || "#1E2B38";
     ctx.lineJoin = "round";
@@ -350,7 +351,7 @@ const Viewport = (() => {
   }
   function probe(e) {
     const el = els.probe;
-    if (!el || opt.result === "none") return;
+    if (!el || blank || opt.result === "none") return;
     const rect = cv.getBoundingClientRect();
     const pt = [e.clientX - rect.left, e.clientY - rect.top];
     for (let i = prims.length - 1; i >= 0; i--) {
@@ -406,6 +407,7 @@ const Viewport = (() => {
       draw();
     },
     redraw: draw,
+    setBlank(on) { blank = !!on; draw(); },
     BANDS,
   };
 })();

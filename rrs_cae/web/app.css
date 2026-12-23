@@ -234,6 +234,9 @@ input[type=radio],input[type=checkbox]{width:auto}
   touch-action:none}
 .viewport canvas{display:block;width:100%;height:100%;cursor:grab}
 .viewport canvas.drag{cursor:grabbing}
+/* หน้าว่าง (รุ่น 2.72): ไม่มีแท็บไหนเปิด — ไม่วาดภาพพื้นกระบะ และซ่อนแถบเครื่องมือ แถบสี และกล่องผลของภาพนั้นด้วย */
+.viewport.blank .hud,.viewport.blank .legend,.viewport.blank .result-box,.viewport.blank .probe,.viewport.blank .vp-note{display:none}
+.viewport.blank canvas,.viewport.blank canvas.drag{cursor:default}
 .hud{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:1px;
   background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:2px;
   box-shadow:0 1px 4px rgba(0,0,0,.12);max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none}
