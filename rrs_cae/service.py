@@ -932,7 +932,8 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     from types import SimpleNamespace
     try:
         proc = subprocess.Popen([exe, job], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                creationflags=flags, errors="replace")
+                                creationflags=flags, errors="replace",
+                                env=calculix.run_env())   # 2.75: ตัวแก้สมการของ CalculiX เธรดเดียว (หลายเธรดผิดเป็นครั้งคราว)
     except OSError as e:
         raise ValueError(f"เรียก CalculiX ไม่ได้: {e}") from e
     try:

@@ -446,7 +446,7 @@ if ccx:
     r = solver.solve(m)["lift"]
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "j.inp").write_text(inp, encoding="ascii")
-        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=calculix.run_env())   # 2.75: เรียกแบบเดียวกับโปรแกรม
         d = calculix.read_dat(Path(tmp, "j.dat").read_text())
     lab = meta["sup"]["lift"]["labels"]
     for name in ("บานพับท้าย", "หัวกระบอก"):
@@ -902,7 +902,21 @@ ok("RRS: ดึงคานที่ศูนย์อยู่ต่ำกว�
    f"uz {_ur[2]:.3f} uy {_ur[1]:.3f}")
 # ccx 2.21 ที่รันหลายเธรดให้ความเค้นผิดเป็นครั้งคราวกับไฟล์ .inp เดียวกัน (วัดบนเครื่องทดสอบลินุกซ์: แผ่น 64 เอลิเมนต์ข้างล่าง
 # ผิด 5 จาก 150 รอบที่ 4 เธรด · ถูกทั้ง 150 รอบที่เธรดเดียว) — โมเดลเล็กสองตัวนี้จึงรันเธรดเดียวเหมือนจุดอื่นในไฟล์
+# รุ่น 2.75: วัดซ้ำกับโมเดลใหญ่ขึ้น (1,024 และ 3,136 เอลิเมนต์) ก็ผิดเป็นครั้งคราวเช่นกัน (5 จาก 100 · 3 จาก 40 รอบ) ต้นเหตุคือ
+# ตัวแก้สมการที่รันหลายเธรด — โปรแกรมจึงเรียก ccx ด้วย calculix.run_env() (ตัวแก้สมการเธรดเดียว) เสมอ
+# ระหว่างทำรุ่น 2.75 ชุดทดสอบนี้เองเจอค่าผิดกับโมเดลขนาดจริง: ดั้มพ์ตอนยก ความเค้นแผ่นพื้นจาก ccx ได้ 52,659 MPa
+# ในการรันรอบหนึ่ง (รอบอื่นได้ 24.5 MPa) — ข้อที่เรียก ccx โดยไม่กำหนดตัวแปร จึงเปลี่ยนมาเรียกด้วย calculix.run_env() ทั้งหมด
 _ccx1 = dict(__import__("os").environ, OMP_NUM_THREADS="1")
+_base75 = {"PATH": "x", "OMP_NUM_THREADS": "4"}
+_env75 = calculix.run_env(_base75)
+ok("2.75 เรียก CalculiX: ตัวแก้สมการเธรดเดียว (CCX_NPROC_EQUATION_SOLVER=1) ส่วนอื่นคงจำนวนเธรดเดิม · ไม่ทับค่าที่ผู้ใช้ตั้งเอง · ไม่แก้ตัวแปรของโปรแกรมเอง",
+   _env75 == {"PATH": "x", "OMP_NUM_THREADS": "4", "CCX_NPROC_EQUATION_SOLVER": "1"}
+   and calculix.run_env({"CCX_NPROC_EQUATION_SOLVER": "3"})["CCX_NPROC_EQUATION_SOLVER"] == "3"
+   and calculix.run_env()["CCX_NPROC_EQUATION_SOLVER"] == __import__("os").environ.get("CCX_NPROC_EQUATION_SOLVER", "1")
+   and "CCX_NPROC_EQUATION_SOLVER" not in _base75, str(sorted(_env75)))
+import inspect as _insp75                                                # noqa: E402
+from rrs_cae import service as _svc75                                    # noqa: E402
+ok("2.75 หน้า \"ตรวจซ้ำด้วย CalculiX\" เรียก ccx ด้วยตัวแปรชุดนี้", "env=calculix.run_env()" in _insp75.getsource(_svc75.fea_ccx))
 if ccx:
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "j.inp").write_text(_cinp, encoding="ascii")
@@ -945,7 +959,7 @@ if ccx:
     _finp = calculix.to_inp(m, "lift", "fl", shell_print=("floor",), shell_ids=_sid)
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "j.inp").write_text(_finp, encoding="ascii")
-        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600)
+        subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=600, env=calculix.run_env())   # 2.75: เรียกแบบเดียวกับโปรแกรม
         _FS = calculix.read_stress(Path(tmp, "j.dat").read_text())
     _fr = {x["key"]: x for x in _svc._ccx_floor_rows(m, meta, _lc, r, _FS, _sid, _lc.info["gf"])}
     ok("ตรวจซ้ำด้วย CalculiX (ดั้มพ์ยกเท): เทียบความเค้นแผ่นพื้นนอกจุดต่อ ต่างกันไม่เกิน 20 % · ยอดที่จุดต่อเป็นข้อมูล",
@@ -1271,7 +1285,13 @@ if ccx:
     # 2.73: คานยาวเหล็กฉากซ้าย–ขวาสะท้อนกันแล้ว ยอดที่ปลายคานขวางฝั่งขวา (x=687: RRS 40.3 / ccx 39.6 ในรุ่น 2.72)
     #   หายไปทั้งสองโปรแกรม (29.7 / 30.2) ค่าสูงสุดของคานขวางจึงย้ายไปช่วงสั้นติดคานยาวที่ x=1939 ซึ่งสองโปรแกรม
     #   ต่างกัน 7.0 % (รุ่น 2.72 ที่คานตัวเดียวกันต่าง 7.5 % แต่ไม่ใช่ค่าสูงสุด จึงไม่ถูกเทียบ) — ยอมของคานขวางเป็น 8 %
-    for _kind, _case, _grp in (("flat", "road", (("cross", 8.0), ("rail", 6.0), ("spine", 6.0))), ("trailer", "uniform", (("rail", 3.0),))):
+    # 2.75: หาสาเหตุของผลต่างนี้ได้แล้ว — ไฟล์ที่ส่งให้ CalculiX ประกอบหน้าตัดจากคานสี่เหลี่ยมหลายตัวที่ผูกแข็งกันทุกจุดต่อ
+    #   หน้าตัดจึงบิดงอ (warping) ไม่ได้ ความแข็งบิดของหน้าตัดเปิดสูงกว่าค่า St-Venant ราว 1,500–3,000 เท่า (ข้อวัดคานยื่นข้างล่าง)
+    #   ส่วน RRS ใช้ค่า St-Venant ของหน้าตัดเปิด (อ่อน) และรุ่น 2.75 คิดศูนย์เฉือนของรางที่เชื่อมติดพื้นด้วย ซึ่งไฟล์ CalculiX ไม่มี
+    #   ค่าของ RRS จึงสูงกว่า: คานขวาง +6.4 % คานกลาง +4.9 % (รุ่น 2.73: +7.0 % / +4.0 %) — ยอมของคานขวาง 10 % คานกลาง 8 %
+    #   เมื่อให้ RRS ใช้สมมติฐานเดียวกับไฟล์ CalculiX (ข้อ "สมมติฐานเดียวกัน" ข้างล่าง) สองโปรแกรมต่างกัน
+    #   คานขวาง +2.5 % คานยาว −0.5 % คานกลาง −0.5 % คานขอบ −4.7 % (ค่าจริงของคานขอบ: RRS 52.0 เทียบ CalculiX 22.6 MPa)
+    for _kind, _case, _grp in (("flat", "road", (("cross", 10.0), ("rail", 6.0), ("spine", 8.0))), ("trailer", "uniform", (("rail", 3.0),))):
         _m3, _ = body.build({"kind": _kind})
         _r3 = solver.solve(_m3)[_case]
         _fit = _ccx_beam_fit(_m3, _case)
@@ -1279,6 +1299,31 @@ if ccx:
             _ks = [k for k, b_ in enumerate(_m3.beams) if b_.group == _g and not b_.rigid and k in _fit]
             near(f"CalculiX เทียบ RRS ({_kind} {_case}): ความเค้นตั้งฉากสูงสุด {_g}",
                  max(_rrs_normal(_m3, _r3, k) for k in _ks), max(_fit[k] for k in _ks), _tol)
+        if _kind == "flat":
+            import dataclasses as _dc3
+            from rrs_cae.fea import elements as _el3
+            _open3 = ("angle", "channel", "c", "hat")
+            _mx3 = lambda m_, r_, g_, f_=None: max((f_[k] if f_ is not None else _rrs_normal(m_, r_, k))
+                                                   for k, b_ in enumerate(m_.beams) if b_.group == g_ and not b_.rigid and k in _fit)
+            _real3 = {g_: _mx3(_m3, _r3, g_) for g_ in ("cross", "rail", "spine", "edge")}
+            _ccx3 = {g_: _mx3(_m3, None, g_, _fit) for g_ in _real3}
+            _el3.SHEAR_CENTRE = False
+            try:
+                _m3s, _ = body.build({"kind": _kind})
+                for b_ in _m3s.beams:
+                    if not b_.rigid and b_.sec.kind in _open3:
+                        b_.sec = _dc3.replace(b_.sec, J=b_.sec.J * 1000.0)
+                _r3s = solver.solve(_m3s)[_case]
+            finally:
+                _el3.SHEAR_CENTRE = True
+            _same3 = {g_: _mx3(_m3s, _r3s, g_) for g_ in _real3}
+            for _g, _tol in (("cross", 4.0), ("rail", 2.0), ("spine", 3.0), ("edge", 8.0)):
+                near(f"2.75 CalculiX เทียบ RRS สมมติฐานเดียวกัน (หน้าตัดเปิดแข็งบิด ×1000 ไม่คิดศูนย์เฉือน): ความเค้นตั้งฉากสูงสุด {_g}",
+                     _same3[_g], _ccx3[_g], _tol)
+            ok("2.75 ผลต่างกับ CalculiX มาจากการบิดของหน้าตัดเปิด: ค่าจริงของ RRS สูงกว่า CalculiX ทุกกลุ่มที่ต่าง (คานขวาง คานกลาง คานขอบ) "
+               "และลดลงมาใกล้ CalculiX เมื่อใช้สมมติฐานเดียวกัน",
+               all(_real3[g_] > _ccx3[g_] * 1.03 and abs(_same3[g_] - _ccx3[g_]) < abs(_real3[g_] - _ccx3[g_]) for g_ in ("cross", "spine", "edge")),
+               " · ".join(f"{g_} จริง {_real3[g_]:.1f} / เดียวกัน {_same3[g_]:.1f} / ccx {_ccx3[g_]:.1f}" for g_ in _real3))
         # 2.73: ไฟล์ที่ส่งออกพาหน้าตัดที่กลับด้านไปด้วย — CalculiX ก็ได้การแอ่นซ้าย–ขวาเท่ากัน (รุ่น 2.72: พื้นเรียบต่างกัน 0.018 มม.)
         _uc3, _X3 = _ccx_beam_fit.u, _m3.coords
         _ur3 = np.asarray(_r3["u"], float).reshape(-1, 6)
@@ -1289,6 +1334,38 @@ if ccx:
         _dr3 = max(abs(_ur3[a_, 2] - _ur3[b_, 2]) for a_, b_ in _pr3)
         ok(f"2.73 CalculiX ({_kind} {_case}): การแอ่นซ้าย–ขวาเท่ากันทั้งสองโปรแกรม (ต่างไม่เกิน 0.002 มม.)",
            len(_pr3) > 100 and _dc3 < 2e-3 and _dr3 < 1e-3, f"จุดคู่ {len(_pr3)} · CalculiX {_dc3:.5f} · RRS {_dr3:.7f} มม.")
+
+    # 2.75: วัดความแข็งบิดของคานในไฟล์ที่ส่งให้ CalculiX — คานยื่น 1 ม. ปลายมีแขนแข็งยื่นสองข้าง รับแรงคู่ (แรงบิด 10 นิวตัน·ม.)
+    #   มุมบิด = ผลต่างระยะตั้งของปลายแขน / ระยะระหว่างปลายแขน · RRS ต้องตรงสูตร T·L/(G·J) · CalculiX บิดน้อยกว่าหลายร้อยเท่า
+    #   สำหรับหน้าตัดเปิด (หน้าตัดประกอบจากคานสี่เหลี่ยมที่ผูกแข็งกันทุกจุดต่อ บิดงอไม่ได้) แต่ใกล้กันสำหรับกล่อง
+    def _twist75(code_, n_=10):
+        sec_, arm_ = sx.parse(code_), sx.parse("box 150x150x12")
+        m_ = Model()
+        ids_ = [m_.node(1000.0 * i / n_, 0, 0) for i in range(n_ + 1)]
+        for i in range(n_):
+            m_.beam(ids_[i], ids_[i + 1], sec_, ST, "cross")
+        a1_, a2_ = m_.node(1000.0, 200.0, 0), m_.node(1000.0, -200.0, 0)
+        for a_ in (a1_, a2_):
+            m_.beam(ids_[-1], a_, arm_, ST, "rail", up=(1.0, 0.0, 0.0))
+        m_.fix(ids_[0], "x y z rx ry rz")
+        lc_ = m_.case("t")
+        lc_.force(a1_, fz=25.0)
+        lc_.force(a2_, fz=-25.0)
+        ur_ = np.asarray(solver.solve(m_)["t"]["u"], float).reshape(-1, 6)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "j.inp").write_text(calculix.to_inp(m_, "t", "j"), encoding="ascii")
+            subprocess.run([ccx, "j"], cwd=tmp, capture_output=True, timeout=300, env=_ccx1)
+            uc_ = calculix.read_dat(Path(tmp, "j.dat").read_text())["u"]
+        return sec_, float(ur_[a1_, 2] - ur_[a2_, 2]) / 400.0, float(uc_[a1_][2] - uc_[a2_][2]) / 400.0
+
+    _tw75 = {c_: _twist75(c_) for c_ in ("angle 102x92x2", "channel 99x68x2", "hat 77x95x1.5", "box 50x50x2.3")}
+    for c_, (sec_, tr_, tc_) in _tw75.items():
+        near(f"2.75 คานยื่นรับแรงบิด {c_}: มุมบิดของ RRS = T·L/(G·J)", tr_, 10000.0 * 1000.0 / (E / (2 * (1 + NU)) * sec_.J), 0.5)
+    ok("2.75 ไฟล์ที่ส่งให้ CalculiX: หน้าตัดเปิด (ฉาก ราง ตัวยู) แข็งบิดกว่าค่า St-Venant เกิน 500 เท่า — สาเหตุของผลต่างความเค้นคานขวาง/คานกลาง/คานขอบ",
+       all(_tw75[c_][1] / _tw75[c_][2] > 500 for c_ in ("angle 102x92x2", "channel 99x68x2", "hat 77x95x1.5")),
+       " · ".join(f"{c_.split()[0]} {_tw75[c_][1] / _tw75[c_][2]:,.0f} เท่า" for c_ in _tw75))
+    ok("2.75 ไฟล์ที่ส่งให้ CalculiX: หน้าตัดปิด (กล่อง) ความแข็งบิดใกล้กับ RRS (ต่างไม่เกิน 30 %)",
+       0.7 < _tw75["box 50x50x2.3"][1] / _tw75["box 50x50x2.3"][2] < 1.3, f"{_tw75['box 50x50x2.3'][1] / _tw75['box 50x50x2.3'][2]:.2f} เท่า")
 
     # 2.13 ขั้น 2: หางลากมีผนังตู้ แบบแผ่นผนังช่วยรับ (แผ่นผนัง + เสา + ขอบบนเยื้องศูนย์) — ท้ายตกและคานยาวช่วงเพลา
     _bsk = body._box_as_skin(body.normalize({"kind": "trailer", "mesh": 100, "box": {}}))
@@ -1617,9 +1694,16 @@ _f0n = body.analyze({"kind": "flat"}, detail=False, bounds=False)
 ok("ช่วงแชสซีไม่เปลี่ยนผลตัดสิน (ทุกรายการ util และสถานะเท่าเดิม)",
    [(k["util"], k["status"]) for c in _f0n["cases"] for k in c["checks"]]
    == [(k["util"], k["status"]) for c in _f0["cases"] for k in c["checks"]] and _f0n["status"] == _f0["status"])
-ok("ค่าบนเกินเกณฑ์ = ขึ้น \"ต้องมีข้อมูลแชสซี\" (พาเลท × 1.5: ค่าบน 102 %)",
-   "ต้องมีข้อมูลแชสซี" in (_f0.get("chassis_note") or "") and _row(_f0, "pallet_road", "rail").get("needs") == "chassis",
-   (_f0.get("chassis_note") or "")[:90])
+# แบบตั้งต้นเฉียดเกณฑ์พอดี: ค่าบนของคานยาวกรณีพาเลท 163.6 MPa ในรุ่น 2.73 (100.2 % ของเกณฑ์ 163.3 — ขึ้นคำเตือน) และ 162.9 MPa
+# ในรุ่น 2.75 (99.7 % — ไม่ขึ้น) จึงทดสอบด้วยน้ำหนักบรรทุก 2,200 กก. ที่ค่าบนเกินเกณฑ์ชัดเจน (ราว 108 %)
+_f0h = body.analyze({"kind": "flat", "payload_kg": 2200}, detail=False)
+_rh0 = _row(_f0h, "pallet_road", "rail")
+_cb0 = [k_ for c_ in _f0["cases"] for k_ in c_["checks"] if (k_.get("bound") or {}).get("kind") == "chassis"]
+ok("ค่าบนเกินเกณฑ์ = ขึ้น \"ต้องมีข้อมูลแชสซี\" (บรรทุก 2,200 กก. พาเลท × 1.5: ค่าบนราว 108 %) · ค่าบนไม่เกินเกณฑ์ = ไม่ขึ้น",
+   "ต้องมีข้อมูลแชสซี" in (_f0h.get("chassis_note") or "") and _rh0.get("needs") == "chassis" and _rh0["bound"]["util"] > body.FAIL_AT
+   and len(_cb0) > 0 and all((k_.get("needs") == "chassis") == (k_["bound"]["util"] > body.FAIL_AT) for k_ in _cb0)
+   and ("ต้องมีข้อมูลแชสซี" in (_f0.get("chassis_note") or "")) == any(k_.get("needs") == "chassis" for k_ in _cb0),
+   (_f0h.get("chassis_note") or "")[:90])
 _chb = body.chassis_bound(body.normalize({"kind": "flat"}))
 ok("แชสซีสมมติ: ราง channel 150x60x4 ฐานล้อ 3,220 เพลาหลังที่ 0.55 L", _chb["sec"] == "channel 150x60x4"
    and _chb["wheelbase"] == 3220 and _chb["rear_axle_x"] == round(0.55 * 2670) and _chb["assumed"])
@@ -1959,7 +2043,8 @@ if ccx:
     for _md in plate_nl.MODES:
         with tempfile.TemporaryDirectory() as _d:
             Path(_d, "b.inp").write_text(plate_nl.bay_inp(_A, _BA, _T, 12, _md, [_Q]))
-            subprocess.run([ccx, "b"], cwd=_d, capture_output=True, timeout=300, env={**__import__("os").environ, "OMP_NUM_THREADS": "2"})
+            subprocess.run([ccx, "b"], cwd=_d, capture_output=True, timeout=300,
+                           env=calculix.run_env({**__import__("os").environ, "OMP_NUM_THREADS": "2"}))   # 2.75: ตัวแก้สมการเธรดเดียว
             _w, _top, _bot = plate_nl.bay_centre(Path(_d, "b.dat").read_text(), 12, _BA)[-1]
         _ms_, _ml_, _bs_, _bl_ = plate_nl.centre_strain(_xl, _BA, _md)
         _tab = [(_ms_ - _bs_) * _kk, (_ml_ - _bl_) * _kk, (_ms_ + _bs_) * _kk, (_ml_ + _bl_) * _kk]
@@ -5719,19 +5804,36 @@ _keep73 = body._face_out
 body._face_out = lambda m_, l_: 0                       # โมเดลแบบรุ่น 2.72: ทุกชิ้นหันตามที่พิมพ์
 try:
     _po73 = _pairs73({"kind": "flat", "mesh": 120})
-    _do73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+    _do75 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
     _fo73 = body.build({"kind": "flat"})[0]
     _so73 = solver.solve(_fo73)["road"]
+    body.ATTACH_LINE = False                            # โมเดลแบบรุ่น 2.73: ศูนย์ถ่วงอยู่ตรงแนวที่กรอก ไม่คิดศูนย์เฉือน
+    try:
+        _do73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+    finally:
+        body.ATTACH_LINE = True
 finally:
     body._face_out = _keep73
-ok("2.73 ข้อทดสอบจับได้จริง: ปิดการกลับด้าน (แบบรุ่น 2.72) แล้วพบคู่ที่ไม่สะท้อนกัน", _po73[1] > 20 and _po73[3] == 0, f"ไม่สะท้อน {_po73[1]}")
-_dn73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+# รุ่น 2.75: ชิ้นใต้พื้นแบบราง/ฉากวางแนวเอว/ขาตั้งตรงแนวที่กรอก — เมื่อไม่กลับด้าน ชิ้นซ้ายกับขวาเลื่อนไปทางเดียวกัน
+# แนวศูนย์ถ่วงจึงไม่สมมาตร ข้อทดสอบนับเป็น "ชิ้นไร้คู่" (เดิมนับเป็นคู่ที่หน้าตัดไม่สะท้อนกัน)
+ok("2.73 ข้อทดสอบจับได้จริง: ปิดการกลับด้าน (แบบรุ่น 2.72) แล้วพบคู่ที่ไม่สะท้อนกันหรือชิ้นไร้คู่", _po73[1] + _po73[2] > 20 and _po73[3] == 0,
+   f"ไม่สะท้อน {_po73[1]} · ไร้คู่ {_po73[2]}")
 _cv73 = lambda o_: {(c_["key"], k_["part"], k_["key"]): k_["value"] for c_ in o_["cases"] for k_ in c_["checks"]}      # noqa: E731
+body.ATTACH_LINE = False
+try:
+    _dn73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+finally:
+    body.ATTACH_LINE = True
 _va73, _vb73 = _cv73(_dn73), _cv73(_do73)
-ok("2.73 กระบะดั้มพ์ตั้งต้น (กล่อง + รางขอบ — Iyz = 0): ผลตรวจทุกข้อเท่ากับตอนไม่กลับด้าน",
+ok("2.73 กระบะดั้มพ์ตั้งต้น (กล่อง + รางขอบ — Iyz = 0) เมื่อศูนย์ถ่วงอยู่ตรงแนวที่กรอก (โมเดลแบบรุ่น 2.73): ผลตรวจทุกข้อเท่ากับตอนไม่กลับด้าน",
    set(_va73) == set(_vb73) and len(_va73) > 30
    and all(abs(_va73[q_] - _vb73[q_]) <= 1e-6 * max(1.0, abs(_vb73[q_])) for q_ in _va73) and _dn73["status"] == _do73["status"],
-   f"ข้อ {len(_va73)} · ต่างสูงสุด {max(abs(_va73[q_] - _vb73[q_]) for q_ in _va73):.2e}")
+   f"ข้อ {len(_va73)} · ต่างสูงสุด {max([abs(_va73[q_] - _vb73[q_]) for q_ in _va73 if q_ in _vb73] or [0.0]):.2e}")
+_dn73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+_vc75, _vd75 = _cv73(_dn73), _cv73(_do75)
+_df75 = max([abs(_vc75[q_] - _vd75[q_]) / max(1e-9, abs(_vc75[q_])) for q_ in _vc75 if q_ in _vd75] or [0.0])
+ok("2.75 รางขอบวางแนวเอวตรงขอบพื้น: ทิศหันของรางมีผลต่อผลแล้ว (หันเอวออกนอกทั้งสองข้าง ต่างจากหันทางเดียวกัน) — เดิมหน้าตัดที่ Iyz = 0 หันทางไหนผลก็เท่ากัน",
+   _df75 > 0.01, f"ข้อตรวจที่ต่างมากสุด {_df75 * 100:.0f} %")
 ok("2.73 ผลบอกข้อสมมุติเรื่องทิศหันของหน้าตัด และวิธีกลับ (@m)",
    any(a_.get("k") == "facing" and "@m" in a_["t"] and "สะท้อน" in a_["t"] for a_ in _dn73["assumptions"]))
 
@@ -5796,6 +5898,216 @@ finally:
 ok("2.73 ยกเลิก: ตัวแก้สมการหยุดที่จุดพักแรก", _e73 == "cancelled")
 _ok73 = body.analyze({"kind": "trailer", "mesh": 150}, detail=False, bounds=False)
 ok("2.73 ยกเลิก: เลิกเฝ้าแล้วงานถัดไปคำนวณได้ตามปกติ", _ok73["status"] in ("pass", "warn", "fail") and _cn73.check() is None, _ok73["status"])
+
+# ---------------------------------------------------------------- รุ่น 2.75
+print("\n[2.75] ศูนย์เฉือนของราง/ฉาก · แนวที่ชิ้นใต้พื้นเชื่อมกับพื้น")
+from rrs_cae.fea import elements as _el75      # noqa: E402
+from rrs_cae.fea import sections as _sx75      # noqa: E402
+from rrs_cae.fea.model import Model as _M75, material as _mat75      # noqa: E402
+
+# ศูนย์เฉือนของรางตามตำรา (เส้นกึ่งกลางผนัง): e = 3 b² / (h + 6 b) วัดจากเส้นกึ่งกลางเอวออกไปนอกเอว
+for _h, _b, _t in ((100.0, 50.0, 3.0), (150.0, 75.0, 4.5), (200.0, 80.0, 6.0)):
+    _bc, _hc = _b - _t / 2, _h - _t
+    _pts = [(_b, _h - _t / 2), (_t / 2, _h - _t / 2), (_t / 2, _t / 2), (_b, _t / 2)]
+    _e = _t / 2 - _sx75.shear_centre(_pts, _t)[0]
+    near(f"2.75 ศูนย์เฉือนของราง {_h:g}×{_b:g}×{_t:g} อยู่นอกเอวตามสูตรตำรา", _e, 3 * _bc * _bc / (_hc + 6 * _bc), 0.01)
+_c75, _a75 = _sx75.parse("channel 100x50x3"), _sx75.parse("angle 100x75x6")
+_yc75 = _c75.y_max and (50.0 - _c75.y_max)          # ศูนย์ถ่วงห่างผิวนอกของเอว
+ok("2.75 ราง: ศูนย์เฉือนอยู่ฝั่งเอว เลยเอวออกไป (ys ติดลบ ไกลกว่าผิวเอว) และอยู่บนแกนสมมาตร (zs = 0)",
+   _c75.ys < -_yc75 and _c75.zs == 0.0 and abs(_c75.ya + (_yc75 - 1.5)) < 1e-6, f"ys {_c75.ys:.2f} ya {_c75.ya:.2f} ศูนย์ถ่วงห่างผิวเอว {_yc75:.2f}")
+ok("2.75 ฉาก: ศูนย์เฉือนอยู่ที่มุมพับ (จุดตัดเส้นกึ่งกลางขา) และแนวขาตั้งผ่านจุดเดียวกัน",
+   abs(_a75.ys - (3.0 - (75.0 - _a75.y_max))) < 1e-6 and abs(_a75.zs - (3.0 - _a75.z_bot)) < 1e-6 and _a75.ya == _a75.ys,
+   f"ys {_a75.ys:.2f} zs {_a75.zs:.2f}")
+ok("2.75 กล่อง ท่อ ไอ แบน ตัวยู และหน้าตัดประกอบ: ศูนย์เฉือนถือว่าอยู่ที่ศูนย์ถ่วง",
+   all(q.ys == 0.0 and q.zs == 0.0 and q.ya == 0.0 for q in map(_sx75.parse, (
+       "box 100x50x3", "pipe 60x3", "ibeam 150x75x5x7", "flat 50x6", "hat 60x80x3", "hat 60x80x3 @180", "box 100x50x3 + box 75x38x3 ^62.5 >44"))))
+_cm75, _cr75, _af75 = _sx75.parse("channel 100x50x3 @m"), _sx75.parse("channel 100x50x3 @90"), _sx75.parse("angle 100x75x6 @180")
+ok("2.75 กลับด้าน (@m) ศูนย์เฉือนและแนวเอวย้ายไปอีกข้าง · วางนอน (@90) ศูนย์เฉือนย้ายไปแกนตั้ง ไม่มีแนวเอวด้านข้าง · คว่ำ (@180) กลับแกนตั้ง",
+   abs(_cm75.ys + _c75.ys) < 1e-9 and abs(_cm75.ya + _c75.ya) < 1e-9 and _cr75.ys == 0.0 and abs(_cr75.zs - _c75.ys) < 1e-9
+   and _cr75.ya == 0.0 and abs(_af75.zs + _a75.zs) < 1e-9 and _af75.ys == _a75.ys,
+   f"@m {_cm75.ys:.2f} · @90 zs {_cr75.zs:.2f} · @180 zs {_af75.zs:.2f}")
+ok("2.75 คุณสมบัติหน้าตัดที่ส่งให้หน้าจอมีศูนย์เฉือนและแนวเอว", all(k in _c75.to_dict() for k in ("ys", "zs", "ya")))
+
+_MT75 = _mat75("S", 200000.0, 0.3, 7850.0, 245.0)
+_G75 = 200000.0 / 2.6
+
+
+def _cant75(sec_, off_=(0.0, 0.0, 0.0), udl_=None, n_=8, L_=1000.0, sc_="sec"):
+    """คานยื่น 1 ม. ยึดแน่นที่โคน — แรง 100 นิวตันกดลงที่จุดต่อปลายคาน หรือแรงแผ่ตลอดคาน
+    sc_: ศูนย์เฉือนที่คานใช้ (Beam.sc) — "sec" = ศูนย์เฉือนจริงของหน้าตัด · None = ไม่กำหนด (ค่าตั้งต้นของ Model.beam)"""
+    m_ = _M75()
+    ns_ = [m_.node(L_ * i / n_, 0.0, 0.0) for i in range(n_ + 1)]
+    for i in range(n_):
+        if sc_ is None:
+            m_.beam(ns_[i], ns_[i + 1], sec_, _MT75, "b", off=off_)
+        else:
+            m_.beam(ns_[i], ns_[i + 1], sec_, _MT75, "b", off=off_, sc=(sec_.ys, sec_.zs) if sc_ == "sec" else sc_)
+    m_.fix(ns_[0], "x y z rx ry rz")
+    lc_ = m_.case("p")
+    if udl_:
+        for k_ in range(n_):
+            lc_.beam_udl.append((k_, udl_))
+    else:
+        lc_.node_forces.append((ns_[-1], (0.0, 0.0, -100.0, 0.0, 0.0, 0.0)))
+    r_ = solver.solve(m_)["p"]
+    return np.asarray(r_["u"], float).reshape(-1, 6)[ns_[-1]], r_, m_
+
+
+_u75, _r75, _m75 = _cant75(_c75)
+_th75 = -100.0 * abs(_c75.ys) * 1000.0 / (_G75 * _c75.J)
+near("2.75 รางยื่น แรงกดผ่านศูนย์ถ่วง: มุมบิดปลายคาน = P·e·L / (G·J) (e = ระยะศูนย์ถ่วง–ศูนย์เฉือน)", float(_u75[3]), _th75, 0.01)
+_un75 = _cant75(_c75, sc_=None)[0]
+ok("2.75 คานที่ผู้สร้างโมเดลไม่ได้กำหนดศูนย์เฉือน (ค่าตั้งต้นของ Model.beam): แรงเฉือนผ่านศูนย์ถ่วงแบบเดิม รางยื่นไม่บิด — โมเดลที่สร้างเองไม่เปลี่ยน",
+   abs(float(_un75[3])) < 1e-12 and _m75.beams[0].sc == (_c75.ys, _c75.zs) and _cant75(_c75, sc_=None)[2].beams[0].sc == (0.0, 0.0),
+   f"θ {float(_un75[3]):.2e}")
+_uy75 = _cant75(_a75, sc_=(_a75.ys, 0.0))[0]
+near("2.75 ฉากยื่น คิดศูนย์เฉือนเฉพาะระยะตามแนวนอน (แบบที่โมเดลกระบะใช้): แรงกดตั้งผ่านศูนย์ถ่วง มุมบิดเท่ากับเมื่อคิดเต็ม",
+     float(_uy75[3]), float(_cant75(_a75)[0][3]), 0.01)
+_el75.SHEAR_CENTRE = False
+try:
+    _u74o = _cant75(_c75)[0]
+finally:
+    _el75.SHEAR_CENTRE = True
+ok("2.75 ปิดการคิดศูนย์เฉือน (แบบรุ่น 2.73): รางยื่นไม่บิด และระยะโก่งจากการดัดเท่ากับเมื่อแรงผ่านศูนย์เฉือน",
+   abs(float(_u74o[3])) < 1e-12 and abs(float(_u74o[2]) - float(_cant75(_c75, off_=(0.0, -_c75.ys, 0.0))[0][2])) < 1e-9,
+   f"θ {float(_u74o[3]):.2e} · โก่ง {float(_u74o[2]):.4f} มม.")
+_u74s = _cant75(_c75, off_=(0.0, -_c75.ys, 0.0))[0]
+ok("2.75 รางยื่น แรงกดผ่านศูนย์เฉือน (จุดต่ออยู่บนแนวศูนย์เฉือน): ไม่บิด", abs(float(_u74s[3])) < 1e-9 * abs(_th75), f"θ {float(_u74s[3]):.2e}")
+near("2.75 รางกลับด้าน (@m): บิดกลับทิศ ขนาดเท่าเดิม", float(_cant75(_cm75)[0][3]), -_th75, 0.01)
+_u74a = _cant75(_a75, off_=(0.0, -_a75.ys, -_a75.zs))[0]
+ok("2.75 ฉากยื่น แรงกดผ่านมุมพับ: ไม่บิด แต่โก่งเฉียง (แกนหลักของฉากเอียง)", abs(float(_u74a[3])) < 1e-9 and abs(float(_u74a[1])) > 0.05,
+   f"θ {float(_u74a[3]):.2e} · เบี่ยงข้าง {float(_u74a[1]):.3f} มม.")
+near("2.75 ฉากยื่น แรงกดผ่านศูนย์ถ่วง: มุมบิด = P·e·L / (G·J)", float(_cant75(_a75)[0][3]), -100.0 * abs(_a75.ys) * 1000.0 / (_G75 * _a75.J), 0.01)
+_u74q, _r74q, _m74q = _cant75(_c75, udl_=(0.0, 0.0, -0.5))
+near("2.75 รางยื่น แรงแผ่กระทำที่ศูนย์ถ่วง (น้ำหนักตัวเอง): มุมบิดปลายคาน = q·e·L² / (2·G·J)", float(_u74q[3]),
+     -0.5 * abs(_c75.ys) * 1000.0 ** 2 / 2 / (_G75 * _c75.J), 0.01)
+_rc75 = np.asarray(next(iter(_r74q["reactions"].values())), float)
+ok("2.75 รางยื่น แรงแผ่: แรงที่จุดยึด = แรงที่ใส่ และไม่มีโมเมนต์บิดรอบแนวจุดต่อ (แรงผ่านแนวจุดต่อ) · โมเมนต์บิดในคาน = แรงเฉือน × e",
+   abs(_rc75[2] - 500.0) < 1e-6 and abs(_rc75[3]) < 1e-6 and abs(_rc75[4] + 250000.0) < 1e-3
+   and abs(abs(float(_r74q["beam_force"][0][3])) - 500.0 * abs(_c75.ys)) < 1e-3,
+   f"Rz {_rc75[2]:.3f} · Mx {_rc75[3]:.2e} · บิดในคาน {float(_r74q['beam_force'][0][3]):.1f} นิวตัน·มม.")
+_as75 = solver._assemble(_m75)
+_R75, _L75, _K75, _T75, _d75 = _as75["beams"][3]
+_Kg75 = _T75.T @ _K75 @ _T75
+_X75 = _m75.coords
+_b75 = _m75.beams[3]
+_md75 = []
+for _d in range(3):
+    _v = np.zeros(12)
+    _v[_d] = _v[6 + _d] = 1.0
+    _md75.append(_v)
+    _w = np.zeros(3)
+    _w[_d] = 1.0
+    _v = np.zeros(12)
+    for _e, _nn in ((0, _b75.n1), (6, _b75.n2)):
+        _v[_e:_e + 3] = np.cross(_w, _X75[_nn])
+        _v[_e + 3:_e + 6] = _w
+    _md75.append(_v)
+ok("2.75 เอลิเมนต์คานที่คิดศูนย์เฉือน: ขยับ/หมุนทั้งชิ้นแบบแข็งเกร็งไม่เกิดแรง (6 โหมด)",
+   max(float(np.abs(_Kg75 @ v).max()) for v in _md75) < 1e-9 * float(np.abs(_Kg75).max()))
+
+# โมเดลกระบะ: ชิ้นใต้พื้นแบบราง/ฉากที่เชื่อมติดพื้น วางแนวเอว/ขาตั้งตรงแนวที่กรอก (เดิมวางศูนย์ถ่วงตรงแนว) และคิดศูนย์เฉือน
+_sp75 = body.defaults("flat")                                                  # คานยาวเหล็กฉากซ้อนใต้คานขวาง · คานขอบเป็นราง
+_sa75 = dict(_sp75, rails=dict(_sp75["rails"], sec="angle 102x92x2", stacked=False))      # คานยาวเหล็กฉากเชื่อมติดพื้น
+_sc75 = dict(_sp75, rails=dict(_sp75["rails"], sec="channel 100x50x3", stacked=False))    # คานยาวรางเชื่อมติดพื้น
+_mf75, _mt75 = body.build(_sp75)
+_ma75, _mta75 = body.build(_sa75)
+_mc75, _mtc75 = body.build(_sc75)
+
+
+def _cy75(m_, grp_):
+    """ค่า y ของ (แนวจุดต่อ, ศูนย์ถ่วง, แนวเอว/ขาตั้ง, ศูนย์เฉือน) และคาน ของชิ้นตามยาวฝั่งขวา (+y) กลุ่ม grp_"""
+    X_ = m_.coords
+    for b_ in m_.beams:
+        if b_.group == grp_ and not b_.rigid and abs(X_[b_.n1][1] - X_[b_.n2][1]) < 1e-6 and X_[b_.n1][1] > 1:
+            R_, _l = _el75.beam_axes(X_[b_.n1] + np.asarray(b_.off), X_[b_.n2] + np.asarray(b_.off), b_.up)
+            yc_ = float(X_[b_.n1][1] + b_.off[1])
+            return (float(X_[b_.n1][1]), yc_, yc_ + b_.sec.ya * float(R_[1][1]),
+                    yc_ + b_.sec.ys * float(R_[1][1]) + b_.sec.zs * float(R_[2][1]), b_)
+    return None
+
+
+_ed75, _rl75, _ra75, _rc75 = _cy75(_mf75, "edge"), _cy75(_mf75, "rail"), _cy75(_ma75, "rail"), _cy75(_mc75, "rail")
+ok("2.75 พื้นเรียบตั้งต้น: คานขอบข้าง (ราง) เอวอยู่ตรงขอบพื้น ศูนย์ถ่วงอยู่ด้านในขอบ (เดิมศูนย์ถ่วงอยู่ตรงขอบ รางยื่นพ้นขอบพื้น) · คิดศูนย์เฉือนเฉพาะระยะตามแนวนอน",
+   _ed75 is not None and abs(_ed75[2] - _ed75[0]) < 1e-6 and _ed75[1] < _ed75[0] - 5 and abs(_ed75[0] - _sp75["W"] / 2) < 1e-6
+   and _ed75[4].sc == (_ed75[4].sec.ys, 0.0),
+   f"ขอบ {_ed75[0]:.1f} · ศูนย์ถ่วง {_ed75[1]:.1f} · เอว {_ed75[2]:.1f}" if _ed75 else "ไม่พบคานขอบ")
+ok("2.75 คานยาวเหล็กฉากที่เชื่อมติดพื้น: ขาตั้งอยู่ตรงแนวที่กรอก ศูนย์เฉือน (มุมพับ) อยู่ใต้แนวนั้นพอดี",
+   _ra75 is not None and abs(_ra75[2] - _ra75[0]) < 1e-6 and abs(_ra75[1] - _ra75[0]) > 5 and abs(_ra75[3] - _ra75[0]) < 1e-6
+   and _ra75[4].sc == (_ra75[4].sec.ys, 0.0) and abs(_ra75[4].sec.zs) > 5,
+   f"แนวที่กรอก {_ra75[0]:.1f} · ศูนย์ถ่วง {_ra75[1]:.1f} · ศูนย์เฉือน {_ra75[3]:.1f}" if _ra75 else "ไม่พบคานยาว")
+ok("2.75 คานยาวที่ซ้อนใต้คานขวาง (แบบตั้งต้น — ไม่ได้เชื่อมติดพื้น โมเดลไม่รู้แนวที่แรงลงหน้าตัด): คงแบบเดิม ศูนย์ถ่วงตรงแนวที่กรอก ไม่คิดศูนย์เฉือน",
+   _rl75 is not None and abs(_rl75[1] - _rl75[0]) < 1e-9 and _rl75[4].sc == (0.0, 0.0) and bool(_rl75[4].sec.ya))
+ok("2.75 คานยาวแบบราง (มีจุดยึด — แรงปฏิกิริยาก้อนใหญ่ที่ไม่รู้แนว): คงแบบเดิมแม้เชื่อมติดพื้น · คานขอบและคานขวางของแบบเดียวกันยังปรับตามปกติ",
+   _rc75 is not None and abs(_rc75[1] - _rc75[0]) < 1e-9 and _rc75[4].sc == (0.0, 0.0) and _mtc75["attach"] > 0
+   and _mta75["attach"] > _mtc75["attach"] == _mt75["attach"], f"ปรับ {_mtc75['attach']} ท่อน (คานยาวฉาก {_mta75['attach']})")
+ok("2.75 ชิ้นที่เลื่อนแนวคือชิ้นที่คิดศูนย์เฉือน (ไปด้วยกันเสมอ) และเป็นชิ้นที่จุดต่ออยู่บนแผ่นพื้นเท่านั้น",
+   all(mt_["attach"] == mt_["shear_centre"] > 0 for mt_ in (_mt75, _mta75, _mtc75))
+   and all((b_.group in body.ATTACH_GROUPS or b_.group in body.ATTACH_ONLINE) and not b_.rigid and bool(b_.sec.ya)
+           and abs(m_.coords[b_.n1][2]) < 1e-9 and abs(m_.coords[b_.n2][2]) < 1e-9
+           for m_ in (_mf75, _ma75, _mc75) for b_ in m_.beams if any(b_.sc)),
+   f"ตั้งต้น {_mt75['attach']} · คานยาวฉากติดพื้น {_mta75['attach']} ท่อน")
+_dp75 = body.defaults("dump")
+_dp75["sides"] = dict(_dp75["sides"], post="channel 75x40x3", top="channel 75x40x3")
+_md75d, _mtd75 = body.build(_dp75)
+_wl75 = [b_ for b_ in _md75d.beams if not b_.rigid and b_.group in ("post", "top") and b_.sec.kind == "channel"]
+ok("2.75 กระบะดั้มพ์ที่เสาและขอบบนเป็นราง: ชิ้นผนัง/โครงบนไม่คิดศูนย์เฉือน (โมเดลไม่รู้แนวที่แรงลงหน้าตัด) — คิดเฉพาะคานขอบใต้พื้น",
+   len(_wl75) > 50 and all(b_.sc == (0.0, 0.0) and b_.sec.ys for b_ in _wl75) and _mtd75["shear_centre"] == _mtd75["attach"] > 0
+   and all(b_.group == "edge" for b_ in _md75d.beams if any(b_.sc)),
+   f"ชิ้นผนังแบบราง {len(_wl75)} ท่อน · คิดศูนย์เฉือน {_mtd75['shear_centre']} ท่อน (คานขอบ)")
+body.ATTACH_LINE = False
+try:
+    _mo75, _mto75 = body.build(_sp75)
+finally:
+    body.ATTACH_LINE = True
+_eo75 = _cy75(_mo75, "edge")
+ok("2.75 ปิดการเลื่อนแนว (แบบรุ่น 2.73): ศูนย์ถ่วงของคานขอบอยู่ตรงแนวที่กรอก", _mto75["attach"] == 0 and abs(_eo75[1] - _eo75[0]) < 1e-9)
+
+
+def _run75(spec_, sc_, at_):
+    _el75.SHEAR_CENTRE, body.ATTACH_LINE = sc_, at_
+    try:
+        r_ = body.analyze(dict(spec_), detail=False, bounds=False)
+        m_ = body.build(dict(spec_))[0]
+        s_ = solver.solve(m_)
+    finally:
+        _el75.SHEAR_CENTRE, body.ATTACH_LINE = True, True
+    rn_ = sorted({n_ for b_ in m_.beams if b_.group == "rail" and not b_.rigid for n_ in (b_.n1, b_.n2)})
+    tw_ = max(float(np.degrees(np.abs(np.asarray(s_[k_]["u"], float).reshape(-1, 6)[rn_, 3]).max())) for k_ in ("road", "corner"))
+    return {c["key"]: c for c in r_["cases"]}, r_, tw_
+
+
+_n75, _rn75, _tn75 = _run75(_sp75, True, True)
+_o75, _ro75, _to75 = _run75(_sp75, False, False)
+_s75, _rs75, _ts75 = _run75(_sp75, False, True)
+_ve75 = [val(c_["road"], "edge", "stress") for c_ in (_n75, _o75, _s75)]
+ok("2.75 พื้นเรียบตั้งต้น ขณะวิ่ง: คานขอบแบบราง (แรงจากพื้นลงที่เอว ห่างศูนย์เฉือน) ความเค้นสูงขึ้นจากแบบเดิม — ออกทางปลอดภัย",
+   _ve75[0] > 1.1 * _ve75[1], f"ใหม่ {_ve75[0]:.1f} · เดิม {_ve75[1]:.1f} MPa")
+ok("2.75 แนวเชื่อมกับศูนย์เฉือนต้องไปด้วยกัน: เลื่อนให้พื้นกดที่เอวแต่ยังถือว่าศูนย์เฉือนอยู่ที่ศูนย์ถ่วง แรงจากพื้นบิดรางกลับทิศ ความเค้นคานขอบต่ำกว่าแบบเดิม",
+   _ve75[2] < 0.9 * _ve75[1], f"เลื่อนอย่างเดียว {_ve75[2]:.1f} · เดิม {_ve75[1]:.1f} · เลื่อนและคิดศูนย์เฉือน {_ve75[0]:.1f} MPa")
+ok("2.75 พื้นเรียบตั้งต้น: คานยาว (ซ้อนใต้คานขวาง — ไม่ปรับ) ความเค้นขณะวิ่งและเข้าโค้งต่างจากแบบเดิมไม่เกิน 2 % · ผลรวมไม่เปลี่ยน",
+   all(abs(val(_n75[k_], "rail", "stress") - val(_o75[k_], "rail", "stress")) <= 0.02 * val(_o75[k_], "rail", "stress") for k_ in ("road", "corner"))
+   and _rn75["status"] == _ro75["status"],
+   f"ขณะวิ่ง {val(_n75['road'], 'rail', 'stress'):.1f} / {val(_o75['road'], 'rail', 'stress'):.1f} · เข้าโค้ง {val(_n75['corner'], 'rail', 'stress'):.1f} / {val(_o75['corner'], 'rail', 'stress'):.1f} MPa")
+_na75, _rna75, _tna75 = _run75(_sa75, True, True)
+_oa75, _roa75, _toa75 = _run75(_sa75, False, False)
+# กรณีเข้าโค้ง: ถ้าใช้ระยะเยื้องตามแนวตั้งของศูนย์เฉือนเหล็กฉากด้วย คานยาวบิด 10° (ผิดธรรมชาติ — คานในโมเดลไม่มีอะไรต้านการบิด
+# นอกจากค่า J) จึงคิดเฉพาะระยะตามแนวนอน: คานยาวต้องบิดไม่เกิน 0.5° และความเค้นขยับจากแบบเดิมไม่เกิน 30 %
+ok("2.75 คานยาวเหล็กฉากเชื่อมติดพื้น: ขณะวิ่งและเข้าโค้ง คานยาวบิดไม่เกิน 0.5° · ความเค้นสูงกว่าแบบเดิมแต่ไม่เกิน 30 % (ทางเดียวกับที่โมเดลแผ่นชี้)",
+   _tna75 < 0.5 and all(val(_oa75[k_], "rail", "stress") < val(_na75[k_], "rail", "stress") < 1.3 * val(_oa75[k_], "rail", "stress") for k_ in ("road", "corner")),
+   f"บิด {_tna75:.3f}° · ขณะวิ่ง {val(_na75['road'], 'rail', 'stress'):.1f} / {val(_oa75['road'], 'rail', 'stress'):.1f} · เข้าโค้ง {val(_na75['corner'], 'rail', 'stress'):.1f} / {val(_oa75['corner'], 'rail', 'stress'):.1f} MPa")
+_nc75, _rnc75, _tnc75 = _run75(_sc75, True, True)
+_oc75, _roc75, _toc75 = _run75(_sc75, False, False)
+# คานยาวแบบรางถ้าปรับด้วย: แรงปฏิกิริยาที่จุดยึด × ระยะเอว–ศูนย์เฉือน บิดคานที่ต้านด้วยค่า J อย่างเดียว (แบบซ้อน 38 → 281 MPa บิด 5.6°)
+ok("2.75 คานยาวแบบราง: ไม่มีแรงบิดเกินจริงจากแรงปฏิกิริยาที่จุดยึด — ความเค้นคานยาวต่างจากแบบเดิมไม่เกิน 3 % บิดไม่เกิน 0.5°",
+   _tnc75 < 0.5 and all(abs(val(_nc75[k_], "rail", "stress") - val(_oc75[k_], "rail", "stress")) <= 0.03 * val(_oc75[k_], "rail", "stress") for k_ in ("road", "corner")),
+   f"บิด {_tnc75:.3f}° · ขณะวิ่ง {val(_nc75['road'], 'rail', 'stress'):.1f} / {val(_oc75['road'], 'rail', 'stress'):.1f} MPa")
+ok("2.75 ข้อสมมติในผลบอกเรื่องศูนย์เฉือน แนวเอว/ขาตั้ง และว่ายังไม่ได้ทวนกับผลวัดจริง",
+   any(a_.get("k") == "shear_centre" and "ยังไม่ได้ทวนกับผลวัดจริง" in a_["t"] and "แนวเอว/ขาตั้ง" in a_["t"] for a_ in _rn75["assumptions"])
+   and not any(a_.get("k") == "shear_centre" for a_ in _ro75["assumptions"]))
+_tr75 = body.build({"kind": "trailer"})[1]
+ok("2.75 หางลากตั้งต้น (กล่องและหน้าตัดประกอบล้วน): ไม่มีชิ้นใดถูกเลื่อนแนวหรือคิดศูนย์เฉือน ผลจึงเท่ารุ่นก่อน",
+   _tr75["attach"] == 0 and _tr75["shear_centre"] == 0)
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

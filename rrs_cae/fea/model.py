@@ -26,6 +26,8 @@ class Beam:
     up: tuple = (0.0, 0.0, 1.0)
     off: tuple = (0.0, 0.0, 0.0)      # ระยะเยื้องจากจุดต่อถึงศูนย์ถ่วงหน้าตัด (แกนรวม)
     rigid: bool = False               # ตัวต่อแข็งเกร็ง ไม่คิดน้ำหนักและความเค้น
+    sc: tuple = (0.0, 0.0)            # รุ่น 2.75: ศูนย์เฉือนที่ใช้คำนวณ วัดจากศูนย์ถ่วง ตามแกนหน้าตัด (y, z) มม.
+    #                                   (0, 0) = แรงเฉือนผ่านศูนย์ถ่วงแบบเดิม · ผู้สร้างโมเดลกำหนดเมื่อรู้แนวที่แรงลงหน้าตัด
 
 
 @dataclass
@@ -91,10 +93,10 @@ class Model:
         return np.asarray(self.xyz, float)
 
     # ---- เอลิเมนต์
-    def beam(self, n1, n2, sec, mat, group, up=(0.0, 0.0, 1.0), off=(0.0, 0.0, 0.0)) -> int:
+    def beam(self, n1, n2, sec, mat, group, up=(0.0, 0.0, 1.0), off=(0.0, 0.0, 0.0), sc=(0.0, 0.0)) -> int:
         if n1 == n2:
             raise ValueError("คานต้องมีจุดต่อสองจุดที่ต่างกัน")
-        self.beams.append(Beam(n1, n2, sec, mat, group, tuple(up), tuple(off)))
+        self.beams.append(Beam(n1, n2, sec, mat, group, tuple(up), tuple(off), sc=tuple(float(v) for v in sc)))
         return len(self.beams) - 1
 
     def link(self, n1, n2, mat, group="link") -> int:

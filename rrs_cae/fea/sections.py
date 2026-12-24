@@ -7,6 +7,9 @@ Iy = ความเฉื่อยรอบแกน y ใช้กับกา
 เขียน 'box 100x50x3 r6' เพื่อกำหนดรัศมีมุมนอกเอง (r0 = มุมฉาก เช่น กล่องเชื่อมจากแผ่น) · เหล็กพับรัศมีในเท่าความหนา
 ชิ้นสี่เหลี่ยม (parts) แบ่งตามรูปจริง: ผนังตรง + มุมโค้ง (ก้อนเล็กที่ศูนย์ถ่วงของส่วนโค้ง พื้นที่เท่ากัน)
 ค่า A, Iy, Iz, Iyz รวมจากชิ้นเหล่านี้ จึงตรงกับที่ส่งออกไป CalculiX
+ศูนย์เฉือน (รุ่น 2.75): จุดที่แรงตามขวางผ่านแล้วหน้าตัดไม่บิด — กล่อง ท่อ ไอ แบน อยู่ที่ศูนย์ถ่วง ·
+ราง/C อยู่นอกเอว · ฉากอยู่ที่มุมพับ คิดจากเส้นกึ่งกลางผนังแบบผนังบาง (shear_centre) ·
+ตัวยูและหน้าตัดประกอบถือว่าอยู่ที่ศูนย์ถ่วง (ตัวยูเชื่อมปิดกับแผ่นกลายเป็นหน้าตัดปิด — ข้อจำกัดที่บอกไว้ในเอกสาร)
 """
 from __future__ import annotations
 
@@ -36,6 +39,9 @@ class Section:
     parts: list = field(default_factory=list)   # สี่เหลี่ยมที่ประกอบเป็นหน้าตัด (กว้าง y, สูง z, y, z) วัดจากศูนย์ถ่วง
     Iyz: float = 0.0    # มม.⁴ ผลคูณความเฉื่อย ∫y·z dA
     draw: list = field(default_factory=list)    # รูปสำหรับวาด (ว่าง = วาดจาก parts) [กว้าง, สูง, y, z, หนาผนัง, กลม]
+    ys: float = 0.0     # มม. ศูนย์เฉือนวัดจากศูนย์ถ่วง แนวนอน (2.75)
+    zs: float = 0.0     # มม. ศูนย์เฉือนวัดจากศูนย์ถ่วง แนวตั้ง
+    ya: float = 0.0     # มม. แนวเอว/ขาตั้ง (แนวที่เชื่อมกับแผ่นด้านบน) วัดจากศูนย์ถ่วง แนวนอน · 0 = ถือว่าเชื่อมตรงแนวศูนย์ถ่วง (2.75)
 
     @property
     def Zy(self) -> float:
@@ -52,14 +58,17 @@ class Section:
     def to_dict(self) -> dict:
         return {"name": self.name, "kind": self.kind, "h": self.h, "b": self.b, "t": self.t,
                 "A": self.A, "Iy": self.Iy, "Iz": self.Iz, "Iyz": self.Iyz, "J": self.J,
-                "Zy": self.Zy, "Zz": self.Zz, "kg_m": self.mass_per_m()}
+                "Zy": self.Zy, "Zz": self.Zz, "kg_m": self.mass_per_m(),
+                "ys": self.ys, "zs": self.zs, "ya": self.ya}
 
 
-def _compose(name, kind, h, b, t, rects, J, Wt, dims, shear_rects=None, draw=None) -> Section:
+def _compose(name, kind, h, b, t, rects, J, Wt, dims, shear_rects=None, draw=None, sc=None, att=None) -> Section:
     """rects = [(กว้าง y, สูง z, ศูนย์ y, ศูนย์ z)] วัดจากมุมล่างซ้ายของกรอบหน้าตัด
 
     shear_rects = ชิ้นที่ใช้คิดพื้นที่รับแรงเฉือน (ค่าเดิมแบบมุมฉาก: เอวเต็มระหว่างปีก) ถ้าไม่ให้ใช้ rects
     draw = สี่เหลี่ยมสำหรับวาด (กรอบเดียวกับ rects) ถ้าไม่ให้วาดจาก rects
+    att = แนวเอว/ขาตั้งที่เชื่อมกับแผ่นด้านบน (ค่า y ในกรอบเดียวกับ rects) · ไม่ให้ = เชื่อมตรงแนวศูนย์ถ่วง
+    sc = ศูนย์เฉือน (y, z) ในกรอบเดียวกับ rects · ไม่ให้ = อยู่ที่ศูนย์ถ่วง (หน้าตัดสมมาตรสองแกน)
     """
     A = sum(w * d for w, d, _, _ in rects)
     yc = sum(w * d * cy for w, d, cy, _ in rects) / A
@@ -80,7 +89,50 @@ def _compose(name, kind, h, b, t, rects, J, Wt, dims, shear_rects=None, draw=Non
     return Section(name, kind, h, b, t, A, Iy, Iz, J, Wt, Asy, Asz,
                    top - zc, zc - bot, max(yc - left, right - yc), dims,
                    [(w, d, cy - yc, cz - zc) for w, d, cy, cz in rects], Iyz,
-                   [[w, d, cy - yc, cz - zc, 0.0, 0] for w, d, cy, cz in draw] if draw else [])
+                   [[w, d, cy - yc, cz - zc, 0.0, 0] for w, d, cy, cz in draw] if draw else [],
+                   *((_tidy(sc[0] - yc), _tidy(sc[1] - zc)) if sc else (0.0, 0.0)),
+                   _tidy(att - yc) if att is not None else 0.0)
+
+
+def _tidy(v: float) -> float:
+    """ค่าที่ควรเป็นศูนย์จากความสมมาตร (เหลือเศษจากการปัดเลข) ให้เป็นศูนย์จริง"""
+    return 0.0 if abs(v) < 1e-9 else float(v)
+
+
+def shear_centre(pts, t: float) -> tuple[float, float]:
+    """ศูนย์เฉือนของหน้าตัดเปิดผนังบาง หนา t สม่ำเสมอ ที่เส้นกึ่งกลางผนังเป็นเส้นหักต่อเนื่อง pts — คืน (y, z) กรอบเดียวกับ pts
+
+    วิธีพิกัดเซกทอเรียล (Vlasov): ω = ∫(y·dz − z·dy) วัดรอบศูนย์ถ่วง แล้วหาจุด S ที่ทำให้ ∫ω_S·y dA = ∫ω_S·z dA = 0
+        −Iyz·ys + Iz·zs = −∫ω·y dA      −Iy·ys + Iyz·zs = −∫ω·z dA      (Iy = ∫z² dA · Iz = ∫y² dA)
+    เส้นกึ่งกลางคิดเป็นมุมฉาก (ไม่คิดรัศมีพับ — ศูนย์เฉือนของเหล็กพับรัศมีใน = t ต่างจากนี้ไม่ถึง 2 % ของระยะจากเอว)
+    ตรวจกับสูตรตำรา: รางไม่มีขอบ e = 3b²/(h + 6b) วัดจากเส้นกึ่งกลางเอวออกไปด้านนอก · ฉาก = จุดตัดเส้นกึ่งกลางขา
+    """
+    P = [(float(a), float(b)) for a, b in pts]
+    seg = [(P[k], P[k + 1]) for k in range(len(P) - 1)]
+    L = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in seg]
+    A = sum(L) * t
+    yc = sum(l * (a[0] + b[0]) / 2 for l, (a, b) in zip(L, seg)) * t / A
+    zc = sum(l * (a[1] + b[1]) / 2 for l, (a, b) in zip(L, seg)) * t / A
+    Q = [(a - yc, b - zc) for a, b in P]
+    om = [0.0]
+    for k in range(len(Q) - 1):
+        om.append(om[-1] + Q[k][0] * Q[k + 1][1] - Q[k][1] * Q[k + 1][0])
+
+    def lin(f1, f2, g1, g2, l):          # ∫ f·g ตลอดท่อนตรง (f, g เปลี่ยนเชิงเส้น) × ความหนา
+        return t * l * ((f1 * g1 + f2 * g2) / 3 + (f1 * g2 + f2 * g1) / 6)
+
+    Iy = Iz = Iyz = Wy = Wz = 0.0
+    for k, l in enumerate(L):
+        (y1, z1), (y2, z2) = Q[k], Q[k + 1]
+        Iy += lin(z1, z2, z1, z2, l)
+        Iz += lin(y1, y2, y1, y2, l)
+        Iyz += lin(y1, y2, z1, z2, l)
+        Wy += lin(om[k], om[k + 1], y1, y2, l)
+        Wz += lin(om[k], om[k + 1], z1, z2, l)
+    det = Iy * Iz - Iyz * Iyz                 # ดีเทอร์มิแนนต์ของ [[−Iyz, Iz], [−Iy, Iyz]]
+    ys = (-Wy * Iyz + Wz * Iz) / det
+    zs = (Iyz * Wz - Iy * Wy) / det
+    return yc + ys, zc + zs
 
 
 def _bent(pts, t: float, rc: float, closed: bool = False) -> tuple[list, float, float]:
@@ -192,7 +244,7 @@ def channel(h: float, b: float, t: float, lip: float = 0.0, name: str | None = N
     J = length * t ** 3 / 3
     nm = name or (f"C {h:g}×{b:g}×{lip:g}×{t:g}" if lip > t else f"ราง {h:g}×{b:g}×{t:g}")
     return _compose(nm, "channel", h, b, t, rects, J, J / t, {"h": h, "b": b, "t": t, "lip": lip},
-                    shear_rects=square, draw=square)
+                    shear_rects=square, draw=square, sc=(shear_centre(pts, t)[0], h / 2), att=t / 2)
 
 
 def cee(h: float, b: float, lip: float, t: float, name: str | None = None) -> Section:
@@ -217,6 +269,8 @@ def hat(h: float, b: float, t: float, flange: float = 0.0, name: str | None = No
     nm = name or (f"ตัวยูมีปีก {h:g}×{b:g}×{t:g} ปีก {flange:g}" if flange > 0 else f"ตัวยู {h:g}×{b:g}×{t:g}")
     return _compose(nm, "hat", h, b + 2 * flange, t, rects, J, J / t,
                     {"h": h, "b": b, "t": t, "flange": flange}, shear_rects=square, draw=square)
+    # ศูนย์เฉือน: ถือว่าอยู่ที่ศูนย์ถ่วง — ตัวยูเชื่อมปากกับแผ่นจึงเป็นช่องปิดร่วมกับแผ่น ศูนย์เฉือนของ
+    # หน้าตัดเปิด (อยู่ใต้ท้องตัวยู — shear_centre(pts, t)) ไม่ตรงกับสภาพนั้น และแรงแนวตั้งผ่านแกนสมมาตรอยู่แล้ว
 
 
 def flat(h: float, t: float, name: str | None = None) -> Section:
@@ -236,7 +290,7 @@ def angle(h: float, b: float, t: float, name: str | None = None) -> Section:
     rects, length, _ = _bent([(t / 2, h), (t / 2, t / 2), (b, t / 2)], t, 1.5 * t)
     J = length * t ** 3 / 3
     return _compose(name or f"ฉาก {h:g}×{b:g}×{t:g}", "angle", h, b, t, rects, J, J / t,
-                    {"h": h, "b": b, "t": t}, shear_rects=square, draw=square)
+                    {"h": h, "b": b, "t": t}, shear_rects=square, draw=square, sc=(t / 2, t / 2), att=t / 2)
 
 
 def ibeam(h: float, b: float, tw: float, tf: float, name: str | None = None) -> Section:
@@ -295,7 +349,8 @@ def rotated(s: Section) -> Section:
         ym = max(max(abs(cy - w / 2), abs(cy + w / 2)) for w, _, cy, _ in parts)
     return Section(s.name + " (นอน)", s.kind, s.b, s.h, s.t, s.A, s.Iz, s.Iy, s.J, s.Wt,
                    s.Asz, s.Asy, zt, zb, ym, dict(s.dims, rot=1), parts, s.Iyz,
-                   [[d, w, cz, cy, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
+                   [[d, w, cz, cy, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw], s.zs, s.ys,
+                   s.zs if s.kind == "angle" else 0.0)      # ฉากวางนอนยังเป็นฉาก (ขาสลับกัน) แนวขาตั้งผ่านมุมฉาก · รางวางนอน: สมมาตรซ้าย-ขวา
 
 
 def flipped(s: Section) -> Section:
@@ -307,7 +362,7 @@ def flipped(s: Section) -> Section:
     return Section(s.name + " (คว่ำ)", s.kind, s.h, s.b, s.t, s.A, s.Iy, s.Iz, s.J, s.Wt,
                    s.Asy, s.Asz, s.z_bot, s.z_top, s.y_max, dict(s.dims, flip=1),
                    [(w, d, cy, -cz) for w, d, cy, cz in s.parts], -s.Iyz,
-                   [[w, d, cy, -cz, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
+                   [[w, d, cy, -cz, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw], s.ys, -s.zs if s.zs else 0.0, s.ya)
 
 
 def mirrored(s: Section, name: str | None = None) -> Section:
@@ -328,7 +383,8 @@ def mirrored(s: Section, name: str | None = None) -> Section:
     return Section(name, s.kind, s.h, s.b, s.t, s.A, s.Iy, s.Iz, s.J, s.Wt,
                    s.Asy, s.Asz, s.z_top, s.z_bot, s.y_max, d,
                    [(w, dd, -cy, cz) for w, dd, cy, cz in s.parts], -s.Iyz if s.Iyz else 0.0,
-                   [[w, dd, -cy, cz, hol, rnd] for w, dd, cy, cz, hol, rnd in s.draw])
+                   [[w, dd, -cy, cz, hol, rnd] for w, dd, cy, cz, hol, rnd in s.draw], -s.ys if s.ys else 0.0, s.zs,
+                   -s.ya if s.ya else 0.0)
 
 
 def symmetric(s: Section, axis: str = "y") -> bool:

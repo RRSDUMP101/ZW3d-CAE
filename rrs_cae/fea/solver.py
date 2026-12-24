@@ -27,6 +27,7 @@ def _assemble(m: Model) -> dict:
 
     # คาน
     bdata = []
+    bsc: list = []
     for b in m.beams:
         R, L = el.beam_axes(X[b.n1] + np.asarray(b.off), X[b.n2] + np.asarray(b.off), b.up)
         E = b.mat["E"]
@@ -34,6 +35,14 @@ def _assemble(m: Model) -> dict:
         s = b.sec
         Kl = el.beam_k_local(L, E, G, s.A, s.Iy, s.Iz, s.J, s.Asy, s.Asz, getattr(s, "Iyz", 0.0))
         T = el.beam_transform(R, b.off, b.off)
+        # ศูนย์เฉือนไม่อยู่ที่ศูนย์ถ่วง (ราง/C และเหล็กฉาก ที่ผู้สร้างโมเดลกำหนด Beam.sc — รุ่น 2.75): การแอ่นจากแรงเฉือนและการบิด
+        # อ้างแกนผ่านศูนย์เฉือน T จึงพาค่าที่จุดต่อไปเป็น (u ที่ศูนย์ถ่วง · v, w ที่ศูนย์เฉือน · มุมหมุน)
+        ys, zs = getattr(b, "sc", (0.0, 0.0)) if el.SHEAR_CENTRE and not b.rigid else (0.0, 0.0)
+        if ys or zs:
+            T = el.beam_sc(ys, zs) @ T
+            bsc.append(el.beam_sc(-ys, -zs).T)          # S⁻ᵀ: แรงที่ศูนย์ถ่วง (น้ำหนักตัวเอง แรงแผ่) → แรงในพิกัดเดียวกับ T
+        else:
+            bsc.append(None)
         Kg = T.T @ Kl @ T
         dofs = np.r_[6 * b.n1 + np.arange(6), 6 * b.n2 + np.arange(6)]
         rows.append(np.repeat(dofs, 12))
@@ -93,7 +102,7 @@ def _assemble(m: Model) -> dict:
     if not rows:
         raise ValueError("โมเดลไม่มีเอลิเมนต์")
     return {"nn": nn, "rows": np.concatenate(rows), "cols": np.concatenate(cols),
-            "vals": np.concatenate(vals), "beams": bdata, "sgroups": sgroups,
+            "vals": np.concatenate(vals), "beams": bdata, "beam_sc": bsc, "sgroups": sgroups,
             "s_conn": s_conn, "s_ngp": s_ngp, "s_rho_t": s_rho_t,
             "stopo": _shell_topology(m, X)}
 
@@ -166,7 +175,9 @@ def _load_vector(m: Model, asm: dict, lc) -> tuple[np.ndarray, list]:
 
     def add_beam(i, w_global):
         R, L, _Kl, T, dofs = asm["beams"][i]
-        f_loc = el.beam_udl_local(L, R @ np.asarray(w_global, float))
+        f_loc = el.beam_udl_local(L, R @ np.asarray(w_global, float))      # แรงแผ่กระทำที่ศูนย์ถ่วงหน้าตัด
+        if asm["beam_sc"][i] is not None:              # ศูนย์เฉือนเยื้องจากศูนย์ถ่วง: แรงที่ศูนย์ถ่วงให้โมเมนต์บิดรอบศูนย์เฉือน
+            f_loc = asm["beam_sc"][i] @ f_loc
         F[dofs] += T.T @ f_loc
         beam_eq[i] = f_loc if beam_eq[i] is None else beam_eq[i] + f_loc
 
