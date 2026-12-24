@@ -1263,6 +1263,62 @@ try:
     st70 = call("/api/state")
     ok("รุ่นของโปรแกรมที่เซิร์ฟเวอร์บอก ตรงกับรุ่นในโค้ด", st70.get("version") == __import__("rrs_cae").__version__ or bool(EXE), str(st70.get("version")))
 
+    # ---- รุ่น 2.73: ยกเลิกงานคำนวณที่กำลังรัน (POST /api/fea/job/cancel)
+    n73 = len(call("/api/fea/models")["models"])
+    sp73 = {"kind": "dump"}              # งานยาวพอให้คำสั่งยกเลิกไปถึงก่อนงานจบ (Mesh ตั้งต้น)
+
+    def end73(jid, limit=180.0):
+        t_, st_ = time.time(), {"done": False}
+        while time.time() - t_ < limit:
+            st_ = call(f"/api/fea/job?id={jid}")
+            if st_["done"]:
+                break
+            time.sleep(0.05)
+        return st_
+
+    j73 = long_post("/api/fea/run", {"spec": sp73, "save": True, "job": True})
+    time.sleep(0.5)
+    c73 = long_post("/api/fea/job/cancel", {"id": j73["job"]})
+    mid73 = call(f"/api/fea/job?id={j73['job']}")
+    s73 = end73(j73["job"])
+    ok("ยกเลิกงาน: สั่งยกเลิกงานวิเคราะห์ที่กำลังรัน งานจบด้วย cancelled ไม่มีผล ไม่มีข้อผิดพลาด",
+       c73["ok"] and c73["cancelling"] and (mid73["done"] or mid73["cancelling"]) and s73["done"] and s73.get("cancelled") is True
+       and not s73.get("result") and not s73.get("error"), str({k_: s73.get(k_) for k_ in ("done", "cancelled", "error")}))
+    ok("ยกเลิกงาน: งานที่สั่งบันทึกด้วย ไม่มีแบบถูกบันทึกลงทะเบียน", len(call("/api/fea/models")["models"]) == n73)
+    try:
+        call(f"/api/fea/job?id={j73['job']}")
+        gone73 = False
+    except urllib.error.HTTPError as e:
+        gone73 = e.code == 404
+    ok("ยกเลิกงาน: งานที่ยกเลิกแล้วไม่ค้างในหน่วยความจำ และสั่งยกเลิกซ้ำไม่เป็นข้อผิดพลาด",
+       gone73 and long_post("/api/fea/job/cancel", {"id": j73["job"]}) == {"ok": False, "done": True, "cancelling": False}
+       and long_post("/api/fea/job/cancel", {"id": "ไม่มีงานนี้"})["ok"] is False and long_post("/api/fea/job/cancel", {})["ok"] is False)
+    _j73, a73, _s73 = job_wait("/api/fea/run", {"spec": tsp})
+    ok("ยกเลิกงาน: งานถัดไปคำนวณได้ตามปกติ (ไม่มีอะไรล็อกค้าง)", a73["done"] and a73.get("cancelled") is False and not a73["error"]
+       and a73["result"]["status"] == sync["status"], str(a73.get("error")))
+    # งานที่ยังรอคิว: ยกเลิกได้ทันที งานที่รันอยู่ก่อนหน้าไม่ถูกกระทบ
+    q1 = long_post("/api/fea/run", {"spec": sp73, "job": True})
+    q2 = long_post("/api/fea/run", {"spec": sp73, "job": True})
+    time.sleep(0.4)
+    long_post("/api/fea/job/cancel", {"id": q2["job"]})
+    e2 = end73(q2["job"], 30.0)
+    e1 = end73(q1["job"])
+    ok("ยกเลิกงาน: งานที่รอคิวอยู่ถูกยกเลิกได้ งานที่รันอยู่ก่อนหน้าเดินต่อจนได้ผล",
+       e2["done"] and e2.get("cancelled") is True and not e2.get("result")
+       and e1["done"] and e1.get("cancelled") is False and not e1["error"] and e1["result"]["status"] in ("pass", "warn", "fail"),
+       str((e2.get("cancelled"), e1.get("cancelled"), e1.get("error"))))
+    # ผู้ช่วยแก้แบบ (หลายรอบคำนวณ): หยุดกลางทางได้ ไม่มีข้อเสนอค้าง
+    ja73 = long_post("/api/fea/advise", {"spec": weak, "mode": "retrofit"})
+    time.sleep(1.0)
+    long_post("/api/fea/job/cancel", {"id": ja73["job"]})
+    ea73 = end73(ja73["job"])
+    ok("ยกเลิกงาน: ผู้ช่วยแก้แบบหยุดกลางทางได้ ไม่มีข้อเสนอและไม่มีข้อผิดพลาด",
+       ea73["done"] and ea73.get("cancelled") is True and not ea73.get("result") and not ea73.get("error"), str(ea73.get("error")))
+    sy73 = long_post("/api/fea/run", {"spec": tsp})
+    ok("ยกเลิกงาน: หลังยกเลิกหลายงาน คำขอแบบรอคำตอบยังได้ผลเท่าเดิม ทะเบียนแบบไม่เปลี่ยน",
+       sy73["status"] == sync["status"] and abs(sy73["worst"]["util"] - sync["worst"]["util"]) <= 1e-9 * max(1.0, sync["worst"]["util"])
+       and len(call("/api/fea/models")["models"]) == n73)
+
 finally:
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],

@@ -110,8 +110,8 @@ def _norm(text) -> str:
 
 
 def _plain(text) -> str:
-    """ตัดคำวาง '@90' (นอน) และ '@180' (คว่ำ) ออก เหลือแต่ขนาด"""
-    return re.sub(r"@(?:180|90)", "", _norm(text))
+    """ตัดคำวาง '@90' (นอน) '@180' (คว่ำ) และ '@m' (กลับด้านซ้าย-ขวา) ออก เหลือแต่ขนาด"""
+    return re.sub(r"@(?:180|90|m)", "", _norm(text))
 
 
 def _nums(piece: str, kind: str) -> list:
@@ -200,8 +200,8 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
             ผู้ช่วยส่งจำนวนชิ้นของหน้าตัดเดิม เพื่อให้หน้าตัดที่เป็นสองชิ้นมาตั้งแต่ออกแบบยังเสริมได้หนึ่งชั้น (รุ่น 2.20)
     """
     old = _norm(old)
-    base, rot, flip = sx._orient(old)
-    tail = ("@90" if rot else "") + ("@180" if flip else "")          # ชิ้นคว่ำ/วางนอน: ชิ้นแทนวางแบบเดียวกัน
+    base, rot, flip, mir = sx._orient(old)
+    tail = ("@90" if rot else "") + ("@180" if flip else "") + ("@m" if mir else "")   # ชิ้นคว่ำ/วางนอน/กลับด้าน: ชิ้นแทนวางแบบเดียวกัน
     cur = _sec(old)
     out: list = []
     if cur is None:
@@ -211,16 +211,17 @@ def candidates(old: str, stock: dict, mode: str = "redesign", room: float = 50.0
     first = pieces[0][0]
     kind = first.split()[0]
     if not rot and not flip and len(pieces) <= max(1, int(layers)):
+        base_m = base + ("@m" if mir else "")          # ชิ้นที่กลับด้านซ้าย-ขวา (2.73): เสริมใต้ท้องได้เหมือนเดิม โดยชิ้นเดิมยังหันด้านเดิม
         # เสริมใต้ท้อง: ท่อในสต็อก หรือเหล็กแบนตัดจากแผ่น (วางนอน กว้างเท่าท้องชิ้นเดิม) — ชิ้นที่เสริมแล้วไม่เสริมซ้อนอีกชั้น
         for t in tubes:
-            out.append((sx.add_piece(base, t, "under"), "under"))
+            out.append((sx.add_piece(base_m, t, "under"), "under"))
         c1 = _sec(first) if len(pieces) > 1 else cur
         wide = max(25.0, min(round((c1 or cur).b / 5) * 5, 150.0))
         for t in plates:
             if t >= 3.0:
-                out.append((sx.add_piece(base, f"flat {wide:g}x{t:g}@90", "under"), "under"))
+                out.append((sx.add_piece(base_m, f"flat {wide:g}x{t:g}@90", "under"), "under"))
         if kind == "box":
-            out.append((sx.add_piece(base, first, "beside"), "beside"))
+            out.append((sx.add_piece(base_m, first, "beside"), "beside"))
     if mode != "retrofit":
         def put(new_first):
             txt = sx.replace_first(base, new_first) if len(pieces) > 1 else new_first

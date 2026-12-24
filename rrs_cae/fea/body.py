@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 from . import advanced
+from . import cancel
 from . import plate_nl
 from . import sections as sx
 from . import tipping
@@ -3267,6 +3268,66 @@ def calibrate(spec: dict, weighed: dict) -> dict:
 
 
 # ------------------------------------------------------------------ สร้างโมเดล
+FACE_MIN = 0.2          # แกนหน้าตัดต้องชี้ออกนอกกระบะอย่างน้อยเท่านี้ (โคไซน์) จึงถือว่าชิ้นนั้นมีด้านนอก-ด้านใน
+FACE_RING = ("edge", "top")     # ชิ้นรอบนอกที่วางตามขวาง (ขอบหน้า-ท้าย ขอบบนหน้าโปร): ด้านนอก = ทางหน้าหรือทางท้าย
+
+
+def _face_out(m: Model, L: float) -> int:
+    """วางหน้าตัดของชิ้นสองข้างคันให้เป็นภาพสะท้อนกัน (รุ่น 2.73) — คืนจำนวนคานที่กลับด้าน
+
+    ของจริงชิ้นซ้าย-ขวาเป็นภาพสะท้อนกัน: รางของขอบข้างหันเอวออกนอกคันทั้งสองข้าง · เดิมโมเดลวางหน้าตัดทิศเดียวกัน
+    ทั้งสองข้าง ข้างหนึ่งจึงหันปากออกนอก ผิดกับของจริงทั้งในภาพ และในความแข็งของหน้าตัดที่ Iyz ≠ 0
+    (เหล็กฉาก หน้าตัดประกอบที่ชิ้นเยื้องข้าง) ซึ่งทำให้โมเดลที่ควรสมมาตรไม่สมมาตร
+
+    หลัก: ด้านอ้างอิงของหน้าตัดตามที่กรอกหันออกนอกกระบะเสมอ — ด้าน −y ของหน้าตัด (เอวของราง ขาตั้งของฉาก) หรือ
+    ด้าน −z (ท้องหน้าตัด) เมื่อแกน z เป็นแกนที่ชี้ออกนอก (เสาตู้) · ปาก/ขานอนจึงหันเข้าในกระบะ
+    — ต้องการกลับ ให้เติม '@m' ที่หน้าตัด (sections.mirrored)
+      · ชิ้นที่ไม่ได้วางตามขวาง (คานตามยาว ขอบบน เสาผนัง แขนคันลาก): ออกนอก = ห่างจากเส้นกลางคัน
+      · ชิ้นรอบนอกที่วางตามขวาง (FACE_RING): ออกนอก = ทางหน้าเมื่ออยู่ครึ่งหน้าของพื้น ทางท้ายเมื่ออยู่ครึ่งท้าย
+      · คานขวางและชิ้นตามขวางอื่น ไม่มีด้านนอก-ด้านใน คงตามที่กรอก (เอวหันไปทางท้าย) · คานบนเส้นกลางคันคงตามที่กรอก
+      · หน้าตัดที่สมมาตรอยู่แล้ว (กล่อง ท่อ ตัวยูตั้ง) ไม่เปลี่ยน
+    ไม่ขึ้นกับทิศที่โมเดลไล่สร้างคาน เพราะดูจากแกนของหน้าตัดเทียบกับทิศออกนอกโดยตรง
+    """
+    from . import elements as el
+    X = m.coords
+    done: dict = {}
+    n = 0
+    for b in m.beams:
+        if b.rigid or not b.sec.parts:
+            continue
+        sym = done.get(("sym", id(b.sec)))
+        if sym is None:
+            sym = done[("sym", id(b.sec))] = (b.sec, sx.symmetric(b.sec, "y"), sx.symmetric(b.sec, "z"))
+        if sym[1] and sym[2]:
+            continue
+        o = np.asarray(b.off, float)
+        p1, p2 = X[b.n1] + o, X[b.n2] + o
+        R, _L = el.beam_axes(p1, p2, b.up)
+        ym = 0.5 * float(p1[1] + p2[1])
+        g, h = float(R[1][1]), float(R[2][1])          # ส่วนตามขวางของแกน y และแกน z ของหน้าตัด
+        if max(abs(g), abs(h)) >= FACE_MIN:
+            if abs(ym) <= 0.5:
+                continue                               # บนเส้นกลางคัน
+            side = 1.0 if ym > 0 else -1.0
+        elif b.group in FACE_RING:
+            g, h = float(R[1][0]), float(R[2][0])      # ชิ้นรอบนอกตามขวาง: ดูส่วนตามยาวของแกนหน้าตัด
+            if max(abs(g), abs(h)) < FACE_MIN:
+                continue
+            side = 1.0 if 0.5 * float(p1[0] + p2[0]) > 0.5 * L else -1.0
+        else:
+            continue                                   # คานขวาง — ไม่มีด้านนอก-ด้านใน
+        my = abs(g) >= abs(h) and g * side > 0 and not sym[1]
+        mz = abs(g) < abs(h) and h * side > 0 and not sym[2]
+        if not (my or mz):
+            continue
+        ck = (id(b.sec), my, mz)
+        if ck not in done:
+            done[ck] = (b.sec, sx.as_pair(b.sec, my, mz))      # เก็บหน้าตัดเดิมไว้ด้วย: id ไม่ถูกนำไปใช้ซ้ำระหว่างรอบนี้
+        b.sec = done[ck][1]
+        n += 1
+    return n
+
+
 def build(spec: dict):
     s_nom = normalize(spec)
     s = apply_asbuilt(s_nom)           # ความหนา/รัศมี/การเชื่อมที่วัดจากของจริง (2.12 B6) — แบบที่กรอกคงเดิม
@@ -3905,6 +3966,7 @@ def build(spec: dict):
             "mount_k": mount_k, "chassis": chassis, "pallets_default": bool(pals) and not s.get("pallets"),
             "extra_kg": extra, "tail_kg": tail_mass, "area_n": area_n, "extra_placed": placed,
             "sec": {"cross": cm_sec, "rail": rail_sec}, "mats": mats, "box": box_info, "grip": grip}
+    meta["mirrored"] = _face_out(m, L)
     _cases(m, meta)
     return m, meta
 
@@ -4642,6 +4704,7 @@ def analyze(spec: dict, detail: bool = True, bounds: bool = True, progress=None)
     t0 = time.time()
 
     def say(pct, text, to=None):
+        cancel.check()                 # ทุกขั้นเป็นจุดพักที่ยกเลิกงานได้ (2.73) แม้ผู้เรียกไม่ได้ขอความคืบหน้า
         if progress:
             progress(float(pct), text, float(to if to is not None else pct))
 
@@ -5430,6 +5493,12 @@ def _assumptions(s: dict, meta: dict, bound: dict | None) -> list:
             elif kind == "flat":
                 t += " · ยังไม่มีข้อมูลแชสซี: คานยาวแสดงเป็นช่วง จุดยึดแข็ง – " + (chassis_text(bound["chassis"]) if bound else "แชสซีอ่อนตัว")
             out.append({"k": "mounts", "t": t})
+    if meta.get("mirrored"):
+        # รุ่น 2.73: ทิศหันของหน้าตัดที่ไม่สมมาตรซ้าย–ขวา (ราง ฉาก หน้าตัดประกอบที่มีชิ้นประกบข้าง)
+        out.append({"k": "facing", "t": "หน้าตัดที่ไม่สมมาตรซ้าย–ขวา (ราง ฉาก หน้าตัดประกอบที่มีชิ้นประกบข้าง) ของชิ้นตามยาว เสา "
+                                        "และชิ้นรอบขอบ วางให้ด้านเอว/ขาตั้งหันออกนอกตัวกระบะทั้งสองข้าง ซ้าย–ขวาจึงเป็นภาพสะท้อนกัน "
+                                        "(คานขวางภายในวางตามที่พิมพ์) · ของจริงที่หันเข้าใน ให้ติ๊ก \"กลับด้าน\" ในแผงเลือกหน้าตัด "
+                                        "หรือพิมพ์ @m ต่อท้ายรหัส"})
     ab = (s.get("asbuilt") or {})
     if ab.get("members") or ab.get("weld") or ab.get("serial"):
         t = "ค่าตามของที่ผลิตจริง" + (f" หมายเลข {ab['serial']}" if ab.get("serial") else "") + ": " + (

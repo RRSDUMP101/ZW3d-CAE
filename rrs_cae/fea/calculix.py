@@ -97,9 +97,12 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
 
     # คาน: แยกชุดตามหน้าตัด ทิศ และระยะเยื้อง แล้วแตกเป็นชิ้นสี่เหลี่ยม
     beams: dict[tuple, list] = {}
+    shapes: dict = {}                       # id(หน้าตัด) → (หน้าตัด, ตำแหน่งชิ้นสี่เหลี่ยม) — ชิ้นคู่ฝั่งขวาชื่อเดียวกันแต่กลับด้าน (2.73)
     for k, b in enumerate(m.beams):
         R, _L = el.beam_axes(X[b.n1] + np.asarray(b.off), X[b.n2] + np.asarray(b.off), b.up)
-        key = (b.group, b.sec.name, b.mat["name"], b.mat["E"], tuple(np.round(R[1:].ravel(), 4)),
+        if id(b.sec) not in shapes:
+            shapes[id(b.sec)] = (b.sec, tuple(tuple(round(float(v), 3) + 0.0 for v in q) for q in b.sec.parts))
+        key = (b.group, (b.sec.name, shapes[id(b.sec)][1]), b.mat["name"], b.mat["E"], tuple(np.round(R[1:].ravel(), 4)),
                tuple(np.round(b.off, 3)), b.rigid, b.sec.kind == "link" and b.sec.name == "strut")
         beams.setdefault(key, []).append((k, b, R))
         # CalculiX ขยายคานเป็นก้อนตันและยึดหน้าตัดแข็งเกร็งที่ทุกจุดต่อ (knot) หน้าตัดจึงหดตัวด้านข้างไม่ได้

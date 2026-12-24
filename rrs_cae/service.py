@@ -928,13 +928,28 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     t0 = time.time()
     say(50.0, f"CalculiX กำลังแก้โมเดลเดียวกัน ({len(m.xyz):,} จุด) — โปรแกรมภายนอก ไม่รายงานความคืบหน้าระหว่างทาง", 90.0)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    from .fea import cancel
+    from types import SimpleNamespace
     try:
-        p = subprocess.run([exe, job], cwd=work, capture_output=True, text=True, timeout=timeout,
-                           creationflags=flags, errors="replace")
-    except subprocess.TimeoutExpired as e:
-        raise ValueError(f"CalculiX ใช้เวลาเกิน {timeout} วินาที — ลองเพิ่มขนาด Mesh") from e
+        proc = subprocess.Popen([exe, job], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                creationflags=flags, errors="replace")
     except OSError as e:
         raise ValueError(f"เรียก CalculiX ไม่ได้: {e}") from e
+    try:
+        while True:                                  # รอเป็นช่วงสั้น ๆ: งานถูกยกเลิก (2.73) หรือเกินเวลา = หยุดโปรแกรมภายนอกด้วย
+            try:
+                so, se = proc.communicate(timeout=0.3)
+                break
+            except subprocess.TimeoutExpired:
+                cancel.check()
+                if time.time() - t0 > timeout:
+                    raise ValueError(f"CalculiX ใช้เวลาเกิน {timeout} วินาที — ลองเพิ่มขนาด Mesh") from None
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+        raise
+    p = SimpleNamespace(stdout=so, stderr=se)
     say(90.0, "อ่านผลของ CalculiX และเทียบกับ RRS FEA", 99.0)
     dat = work / f"{job}.dat"
     d = calculix.read_dat(dat.read_text(errors="replace")) if dat.is_file() else {"u": {}, "rf": {}}

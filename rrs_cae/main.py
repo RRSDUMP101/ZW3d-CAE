@@ -578,29 +578,42 @@ def api_fea_defaults(q, _b):
             "stock": {"plates": stock["plates"], "tubes": [{"sec": t, "label": fs.describe(t)["label"]} for t in stock["tubes"]]}}
 
 
-JOBS: dict = {}              # งานคำนวณที่รันเบื้องหลัง: id → {done, progress, result, error}
+JOBS: dict = {}              # งานคำนวณที่รันเบื้องหลัง: id → {done, progress, result, error, cancel, cancelled}
 
 
 def _job_start(work, text: str = "เริ่มคำนวณ", once: bool = False) -> dict:
     """รันงานคำนวณเบื้องหลัง (ทีละงานใต้ FEA_LOCK) ให้หน้าจอถามความคืบหน้าได้ที่ /api/fea/job
 
     work(แจ้ง): ฟังก์ชันงาน รับฟังก์ชัน แจ้ง(dict ความคืบหน้า) · once = ลบงานทิ้งทันทีที่ส่งผลให้หน้าจอแล้ว
-    (ผลวิเคราะห์มีข้อมูล Mesh หลาย MB ไม่เก็บค้างในหน่วยความจำ)"""
+    (ผลวิเคราะห์มีข้อมูล Mesh หลาย MB ไม่เก็บค้างในหน่วยความจำ)
+
+    ยกเลิกได้ (รุ่น 2.73): /api/fea/job/cancel ตั้ง job["cancel"] — ตัวคำนวณหยุดที่จุดพักถัดไป (fea.cancel.check)
+    งานจบด้วย cancelled = True ไม่มีผล ไม่มีอะไรถูกบันทึก · งานที่รอคิวอยู่ถูกยกเลิกได้ทันที"""
+    from .fea import cancel
     jid = f"{int(time.time() * 1000):x}{len(JOBS):x}"
     job = JOBS[jid] = {"done": False, "progress": {"text": text, "runs": 0, "pct": 0.0}, "result": None, "error": None,
-                       "t0": time.time(), "once": once}
+                       "t0": time.time(), "once": once, "cancel": False, "cancelled": False}
     for old in [k for k, v in JOBS.items() if v["done"] and time.time() - v["t0"] > 3600]:
         JOBS.pop(old, None)
 
+    def tell(p):
+        cancel.check()                               # ทุกครั้งที่ตัวคำนวณแจ้งความคืบหน้า = จุดพักที่ยกเลิกได้
+        job["progress"] = p
+
     def run():
+        cancel.watch(lambda: job["cancel"])
         try:
             if not FEA_LOCK.acquire(blocking=False):
                 job["progress"] = {"text": "รอคิว — มีงานคำนวณอื่นอยู่ (คำนวณทีละงาน)", "runs": 0, "pct": 0.0}
-                FEA_LOCK.acquire()
+                while not FEA_LOCK.acquire(timeout=0.2):
+                    cancel.check()
             try:
-                job["result"] = work(lambda p: job.__setitem__("progress", p))
+                cancel.check()
+                job["result"] = work(tell)
             finally:
                 FEA_LOCK.release()
+        except cancel.Cancelled:
+            job["cancelled"] = True
         except ApiError as e:
             job["error"] = str(e)
         except (ValueError, KeyError, ZeroDivisionError, IndexError, TypeError, MemoryError, OverflowError) as e:
@@ -661,12 +674,26 @@ def api_fea_job(q, _b):
     job = JOBS.get(q.get("id", [""])[0])
     if not job:
         raise ApiError("ไม่พบงานนี้ (อาจปิดโปรแกรมไปแล้ว) ลองสั่งใหม่", 404)
-    out = {"done": job["done"], "progress": job["progress"], "seconds": round(time.time() - job["t0"], 1)}
+    out = {"done": job["done"], "progress": job["progress"], "seconds": round(time.time() - job["t0"], 1),
+           "cancelling": bool(job.get("cancel")) and not job["done"]}
     if job["done"]:
-        out["result"], out["error"] = job["result"], job["error"]
+        out["result"], out["error"], out["cancelled"] = job["result"], job["error"], bool(job.get("cancelled"))
         if job.get("once"):                      # ส่งผลแล้วไม่เก็บค้าง (ผลวิเคราะห์มี Mesh หลาย MB)
             JOBS.pop(q.get("id", [""])[0], None)
     return out
+
+
+def api_fea_job_cancel(_q, body):
+    """สั่งยกเลิกงานคำนวณที่กำลังรัน (รุ่น 2.73) — งานหยุดที่จุดพักถัดไปของตัวคำนวณ ไม่ใช่ทันทีที่สั่ง
+
+    หน้าจอถาม /api/fea/job ต่อจนงานจบ: cancelled = True คืองานถูกยกเลิก (ไม่มีผล ไม่มีอะไรถูกบันทึก)
+    งานที่จบไปก่อนคำสั่งมีผล (เช่น กำลังบันทึกอยู่พอดี) จบตามปกติพร้อมผล"""
+    job = JOBS.get(str((body or {}).get("id") or ""))
+    if not job:                 # งานจบและถูกเก็บไปแล้ว (หรือเลขงานผิด): ไม่มีอะไรให้ยกเลิก — ไม่ถือเป็นข้อผิดพลาด
+        return {"ok": False, "done": True, "cancelling": False}
+    if not job["done"] and "cancel" in job:
+        job["cancel"] = True
+    return {"ok": True, "done": job["done"], "cancelling": bool(job.get("cancel")) and not job["done"]}
 
 
 # ---- นำเข้าไฟล์แบบจาก ZW3D (STEP)
@@ -1170,6 +1197,7 @@ ROUTES = {
     ("POST", "/api/fea/mount"): api_fea_mount,
     ("POST", "/api/fea/advise"): api_fea_advise,
     ("GET", "/api/fea/job"): api_fea_job,
+    ("POST", "/api/fea/job/cancel"): api_fea_job_cancel,
     ("POST", "/api/fea/import/again"): api_fea_import_again,
     ("GET", "/api/fea/stock"): api_fea_stock,
     ("POST", "/api/fea/stock"): api_fea_stock_save,

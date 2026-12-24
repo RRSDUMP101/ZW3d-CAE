@@ -310,16 +310,64 @@ def flipped(s: Section) -> Section:
                    [[w, d, cy, -cz, hol, rnd] for w, d, cy, cz, hol, rnd in s.draw])
 
 
-def _orient(txt: str) -> tuple[str, bool, bool]:
-    """ตัดคำวางท้ายข้อความหน้าตัด: '@90' วางนอน · '@180' คว่ำ → (ข้อความ, นอน, คว่ำ)"""
-    rot = flip = False
+def mirrored(s: Section, name: str | None = None) -> Section:
+    """ภาพสะท้อนซ้าย-ขวาของหน้าตัด (กลับด้านแกน y) — รุ่น 2.73
+
+    ใช้สองที่: ผู้ใช้สั่งกลับด้านเองด้วย '@m' (รางหันปากออก ฉากที่ขานอนชี้ออกนอก) และชิ้นฝั่งขวาของกระบะ
+    ซึ่งของจริงเป็นภาพสะท้อนของชิ้นฝั่งซ้าย (as_pair — คงชื่อเดิม สองข้างเป็นเหล็กรายการเดียวกัน)
+    สะท้อนชิ้นสี่เหลี่ยมแกน y (cy → −cy): A, Iy, Iz, J และระยะถึงผิวเท่าเดิม · ผลคูณความเฉื่อย Iyz กลับเครื่องหมาย
+    """
+    d = dict(s.dims, mirror=0 if s.dims.get("mirror") else 1)
+    if "yc" in d:
+        d["yc"] = -d["yc"]
+    if d.get("draw"):
+        d["draw"] = [[r[0], r[1], -r[2], *r[3:]] for r in d["draw"]]
+    if name is None:               # กลับด้านซ้ำ = หน้าตัดเดิม ชื่อก็กลับเป็นชื่อเดิม
+        tag = " (กลับด้าน)"
+        name = s.name[:-len(tag)] if s.dims.get("mirror") and s.name.endswith(tag) else s.name + tag
+    return Section(name, s.kind, s.h, s.b, s.t, s.A, s.Iy, s.Iz, s.J, s.Wt,
+                   s.Asy, s.Asz, s.z_top, s.z_bot, s.y_max, d,
+                   [(w, dd, -cy, cz) for w, dd, cy, cz in s.parts], -s.Iyz if s.Iyz else 0.0,
+                   [[w, dd, -cy, cz, hol, rnd] for w, dd, cy, cz, hol, rnd in s.draw])
+
+
+def symmetric(s: Section, axis: str = "y") -> bool:
+    """หน้าตัดเหมือนภาพสะท้อนของตัวเองหรือไม่ — axis "y" = ซ้าย-ขวา (กล่อง ท่อ ตัวยู ไอ) · "z" = บน-ล่าง (กล่อง ราง ไอ)"""
+    k = 2 if axis == "y" else 3
+    a = sorted(tuple(round(v, 4) + 0.0 for v in q) for q in s.parts)
+    b = sorted(tuple(round(-v if i == k else v, 4) + 0.0 for i, v in enumerate(q)) for q in s.parts)
+    return a == b
+
+
+def as_pair(s: Section, my: bool, mz: bool) -> Section:
+    """หน้าตัดของชิ้นคู่อีกฝั่งของกระบะ: ภาพสะท้อนในแกน y และ/หรือแกน z ของหน้าตัด โดยคงชื่อเดิม (2.73)"""
+    out = s
+    if my and not symmetric(out, "y"):
+        out = mirrored(out, s.name)
+    if mz and not symmetric(out, "z"):
+        f = flipped(out)
+        d = dict(f.dims)
+        if "zc" in d:
+            d["zc"] = -d["zc"]
+        if d.get("draw"):
+            d["draw"] = [[r[0], r[1], r[2], -r[3], *r[4:]] for r in d["draw"]]
+        f.name, f.dims = s.name, d
+        out = f
+    return out
+
+
+def _orient(txt: str) -> tuple[str, bool, bool, bool]:
+    """ตัดคำวางท้ายข้อความหน้าตัด: '@90' วางนอน · '@180' คว่ำ · '@m' กลับด้านซ้าย-ขวา → (ข้อความ, นอน, คว่ำ, กลับด้าน)"""
+    rot = flip = mir = False
     while True:
         if txt.endswith("@180"):
             txt, flip = txt[:-4].strip(), True
         elif txt.endswith("@90"):
             txt, rot = txt[:-3].strip(), True
+        elif txt.endswith("@m"):
+            txt, mir = txt[:-2].strip(), True
         else:
-            return txt, rot, flip
+            return txt, rot, flip, mir
 
 
 def compound(items: list, name: str | None = None) -> Section:
@@ -397,13 +445,13 @@ def with_t(text: str, t=None, r=None) -> str:
     """ข้อความหน้าตัดเดิม โดยเปลี่ยนความหนาผนังเป็นค่าที่วัดจากของจริง (2.12 B6 — เหล็กขาย 2.3 วัดได้ 2.0)
 
     t = ตัวเลขเดียว (ทุกชิ้น) หรือรายการทีละชิ้นของหน้าตัดประกอบ · r = รัศมีมุมนอกที่วัดได้ (เหล็กกล่องเท่านั้น)
-    คงชนิด ขนาด การวาง (@90/@180) และระยะเยื้องของชิ้นประกอบเดิม · เรียกซ้ำด้วยค่าเดิมได้ผลเดิม"""
+    คงชนิด ขนาด การวาง (@90/@180/@m) และระยะเยื้องของชิ้นประกอบเดิม · เรียกซ้ำด้วยค่าเดิมได้ผลเดิม"""
     items = _split(text) if "+" in str(text) else [(str(text).strip().lower(), 0.0, 0.0)]
     ts = list(t) if isinstance(t, (list, tuple)) else [t] * len(items)
     out = []
     for k, (txt, dy, dz) in enumerate(items):
         tk = ts[k] if k < len(ts) else None
-        body_, rot, flip = _orient(" ".join(txt.replace("×", "x").replace("*", "x").split()))
+        body_, rot, flip, mir = _orient(" ".join(txt.replace("×", "x").replace("*", "x").split()))
         rr = re.match(r"^(.*?)\s+r\s*([0-9.]+)$", body_)
         rad = float(rr.group(2)) if rr else None
         body_ = rr.group(1).strip() if rr else body_
@@ -422,7 +470,7 @@ def with_t(text: str, t=None, r=None) -> str:
         if r not in (None, "") and kind == "box":
             rad = float(r)
         piece = f"{kind} " + "x".join(nums) + (f" r{rad:g}" if rad is not None else "") + \
-            (" @90" if rot else "") + (" @180" if flip else "")
+            (" @90" if rot else "") + (" @180" if flip else "") + (" @m" if mir else "")
         parse(piece)                                   # ความหนาที่วัดได้ต้องยังเป็นหน้าตัดที่มีจริง (ข้อความไทยถ้าไม่ใช่)
         out.append((piece, dy, dz))
     return _join(out) if len(out) > 1 else out[0][0]
@@ -448,10 +496,11 @@ _TH = {"box": "เหล็กกล่อง", "channel": "เหล็กร�
 def _piece(text: str) -> dict:
     """ชิ้นเดียว → ชนิด ค่าแยกช่อง และคำเรียกภาษาไทย (ใช้กับฟอร์มเลือกหน้าตัด)"""
     txt = " ".join(str(text).strip().lower().replace("×", "x").replace("*", "x").split())
-    rot, flip = _orient(txt)[1:]
+    rot, flip = _orient(txt)[1:3]
     sec = parse(txt)
+    mir = bool(sec.dims.get("mirror"))                 # '@m' กับหน้าตัดที่สมมาตรอยู่แล้วไม่มีผล
     kind = re.match(r"[a-z]+", txt).group(0)
-    d = {k: v for k, v in sec.dims.items() if k not in ("rot", "flip")}
+    d = {k: v for k, v in sec.dims.items() if k not in ("rot", "flip", "mirror")}
     if kind == "c" and not d.get("lip"):
         kind = "channel"
     elif kind in ("channel", "c"):
@@ -473,8 +522,9 @@ def _piece(text: str) -> dict:
         d.pop("lip", None)
     if not d.get("flange"):
         d.pop("flange", None)
-    return {"kind": kind, "dims": d, "rot": rot, "flip": flip,
-            "label": f"{_TH[kind]} {size}" + (" วางนอน" if rot else "") + (" คว่ำ (ปากลง)" if flip else "")}
+    return {"kind": kind, "dims": d, "rot": rot, "flip": flip, "mir": mir,
+            "label": f"{_TH[kind]} {size}" + (" วางนอน" if rot else "") + (" คว่ำ (ปากลง)" if flip else "")
+            + (" กลับด้าน" if mir else "")}
 
 
 def describe(spec) -> dict:
@@ -518,7 +568,7 @@ def _sane(kind: str, d: dict, spec) -> None:
 def parse(spec) -> Section:
     """สร้างหน้าตัดจากข้อความ เช่น 'box 100x50x2.3' · 'c 180x70x20x3' · 'hat 60x80x3' · 'flat 50x6'
 
-    เติม '@90' ต่อท้ายเพื่อวางนอน · '@180' เพื่อคว่ำ (ตัวยูปากลง) หรือส่ง dict {"kind": "box", "h": 100, "b": 50, "t": 2.3}
+    เติม '@90' ต่อท้ายเพื่อวางนอน · '@180' เพื่อคว่ำ (ตัวยูปากลง) · '@m' เพื่อกลับด้านซ้าย-ขวา (2.73) หรือส่ง dict {"kind": "box", "h": 100, "b": 50, "t": 2.3}
     """
     if isinstance(spec, Section):
         return spec
@@ -534,14 +584,15 @@ def parse(spec) -> Section:
         _sane(kind, d, spec)
         s = fn(*vals, r=d["r"]) if "r" in d else fn(*vals)
         s = rotated(s) if spec.get("rot") else s
-        return flipped(s) if spec.get("flip") else s
+        s = flipped(s) if spec.get("flip") else s
+        return mirrored(s) if spec.get("mirror") and not symmetric(s, "y") else s
     txt = str(spec).strip().lower().replace("×", "x").replace("*", "x")
     if "+" in txt:          # หน้าตัดประกอบ: "box 100x50x3 + box 75x38x3 ^62.5 >44" (^ = สูงขึ้น, > = เยื้องข้าง มม.)
         pieces = _split(txt)
         if abs(pieces[0][1]) > 1e-9 or abs(pieces[0][2]) > 1e-9:
             raise ValueError("ชิ้นแรกของหน้าตัดประกอบเป็นจุดอ้างอิง ใส่ระยะเยื้องได้เฉพาะชิ้นถัดไป")
         return compound([(parse(t), dy, dz) for t, dy, dz in pieces])
-    txt, rot, flip = _orient(txt)
+    txt, rot, flip, mir = _orient(txt)
     rr = re.match(r"^(.*?)\s+r\s*([0-9.]+)$", txt)        # รัศมีมุมนอกของเหล็กกล่อง: 'box 100x50x3 r6'
     radius = None
     if rr:
@@ -574,4 +625,5 @@ def parse(spec) -> Section:
     _sane(kind, d, spec)
     s = fn(*nums, r=radius) if radius is not None else fn(*nums)
     s = rotated(s) if rot else s
-    return flipped(s) if flip else s
+    s = flipped(s) if flip else s
+    return mirrored(s) if mir and not symmetric(s, "y") else s      # กล่อง ท่อ ตัวยู: กลับด้านแล้วเหมือนเดิม

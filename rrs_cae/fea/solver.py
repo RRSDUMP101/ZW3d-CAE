@@ -10,6 +10,7 @@ import os
 
 import numpy as np
 
+from . import cancel
 from . import elements as el
 from .model import Model
 
@@ -401,6 +402,7 @@ def _solve_contact(m: Model, asm_s: dict, X, fixed: np.ndarray, F: np.ndarray, c
         one_by_one = False
         y = np.zeros(0)
         for _it in range(CONTACT_MAX_ITER):
+            cancel.check()
             o = np.flatnonzero(open_)
             if len(o):
                 A = np.diag(1.0 / kk[o]) - G[np.ix_(o, o)]
@@ -456,7 +458,9 @@ def solve(m: Model, progress=None) -> dict:
 
     progress(ส่วนที่เสร็จ 0–1, ส่วนที่จะเสร็จเมื่อจบขั้นถัดไป): เรียกหลังประกอบสมการ และหลังแก้การรองรับแต่ละแบบ
     (หน้าต่างสถานะ รุ่น 2.16)"""
+    cancel.check()                 # จุดพักที่ยกเลิกงานได้ (2.73) — ไม่มีผลกับการเรียกที่ไม่ได้เป็นงานเบื้องหลัง
     asm = _assemble(m)
+    cancel.check()
     n_sup = len({lc.support for lc in m.cases})
     if progress:
         progress(0.06, 0.06 + 0.94 / max(1, n_sup))
@@ -467,6 +471,7 @@ def solve(m: Model, progress=None) -> dict:
     for lc in m.cases:
         by_support.setdefault(lc.support, []).append(lc)
     for i_sup, (sup, cases) in enumerate(by_support.items()):
+        cancel.check()
         fixed = np.zeros(ndof, bool)
         for node, dofs in m.supports.get(sup, {}).items():
             for d in dofs:
@@ -487,6 +492,7 @@ def solve(m: Model, progress=None) -> dict:
         if cont:
             Rf -= Rf_open                          # ผิวสัมผัสที่แยกออกไม่ส่งแรง
         for k, lc in enumerate(cases):
+            cancel.check()
             out[lc.name] = _post(m, asm, lc, U[:, k], Rf[:, k] - F[:, k], fixed, F[:, k], loads[k][1])
             if cont:
                 _mark_contact(m, lc, out[lc.name], cont, opened[k])
@@ -537,12 +543,14 @@ def beam_fibre_stress(s, f, cache: dict | None = None) -> float:
     — ผิวที่ถูกดึงจากแรงตามแนว (ทำงานร่วมกับพื้น) กับผิวที่ถูกกดจากโมเมนต์ไม่บวกกันผิดที่อีกต่อไป
     แรงเฉือนคิดที่จุดเดียวกัน: บิด T/Wt ทุกจุด + Vz/Asz ที่เอว หรือ Vy/Asy ที่ปีก แล้วรวม √(σ² + 3τ²)
     ท่อกลมใช้สูตรเดิม (ชิ้นสี่เหลี่ยมของท่อเป็นกล่องเทียบเท่า ไม่ใช่ผิวจริง)
-    ชิ้นซ้าย-ขวาของกระบะจริงเป็นภาพสะท้อนกัน แต่โมเดลวางหน้าตัดทิศเดียวกันทั้งสองข้าง:
+    ชิ้นซ้าย-ขวาของกระบะจริงเป็นภาพสะท้อนกัน — ตั้งแต่รุ่น 2.73 โมเดลวางหน้าตัดของชิ้นคู่เป็นภาพสะท้อนกันจริง
+    (body._face_out) ความเค้นจึงคิดตามหน้าตัดที่วางอยู่ ส่วนที่ยังคิดเผื่อไว้:
     - หน้าตัดที่ Iyz = 0 (กล่อง ตัวยู ราง): โมเมนต์ด้านข้าง Mz ไม่ได้เกิดจากหน้าตัดเอง จึงคิดเผื่อทั้งสองทิศ
-      (ภาพสะท้อน y → −y ที่รับแรงชุดเดียวกัน) เท่ากับขอบเขต |Mz| แบบเดิม — หน้าตัดสมมาตรซ้าย-ขวาได้ค่าเท่าเดิม
+      (ภาพสะท้อน y → −y ที่รับแรงชุดเดียวกัน) เท่ากับขอบเขต |Mz| แบบเดิม — ผลของหน้าตัดกลุ่มนี้จึงไม่ขึ้นกับ
+      ทิศที่หัน (รางที่กลับด้านได้ค่าเท่าเดิม) · คานขวางที่ไม่มีด้านนอก-ด้านในก็ครอบทั้งสองทิศด้วยวิธีนี้
     - หน้าตัดที่ Iyz ≠ 0 (ฉาก หน้าตัดประกอบเยื้องข้าง): Mz ส่วนใหญ่เกิดจากพื้นยึดไม่ให้คานเบี่ยงข้าง ซึ่งกลับทิศ
       ไปพร้อมกับหน้าตัด การสะท้อนโดยใช้แรงชุดเดิมจึงไม่ถูก (เกินจริง 15–40 % เทียบ CalculiX) — คิดตามที่วาง
-      และคานคู่ซ้าย-ขวาในโมเดลวางทิศเดียวกัน ข้างหนึ่งจึงเป็นภาพสะท้อนของอีกข้าง ค่าสูงสุดของกลุ่มครอบทั้งสองแบบ
+      (ก่อนรุ่น 2.73 คานคู่วางทิศเดียวกันทั้งสองข้าง โมเดลที่ควรสมมาตรจึงแอ่นซ้าย-ขวาไม่เท่ากัน)
     """
     if s.kind == "pipe" or not s.parts:
         worst = 0.0

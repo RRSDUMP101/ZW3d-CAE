@@ -732,6 +732,47 @@ const [url, out, channel] = process.argv.slice(2);
       && (!t1.locks || (t2.keys.includes('rrs.fea.cur.' + t1.id) && t2.keys.includes('rrs.fea.cur.' + t2.id))) && t3.id === t1.id && t3.L === t1.L && t3.kind === t1.kind,
       { t1, t2, t3 });
   }
+  // รุ่น 2.73: ช่อง "กลับด้าน" ในแผงเลือกหน้าตัด · ปุ่มยกเลิกงานคำนวณ
+  {
+    await p.click('.rbtn:has-text("ขนาดและโครง")'); await p.waitForSelector('#cmdBody [data-p="mesh"]', { timeout: 15000 }); await p.waitForTimeout(400);
+    const q73 = '#cmdBody [data-t="sec"]';
+    const v73 = await p.inputValue(q73);
+    const setSec = async (t, kind) => {
+      await p.evaluate(([q, v]) => { const el = document.querySelector(q), d = el.closest('details'); if (d) d.open = true; el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, [q73, t]);
+      if (kind) await p.waitForFunction(([q, k]) => { const el = document.querySelector(q); return !!(el._sec && el._sec.pieces && el._sec.pieces[0] && el._sec.pieces[0].kind === k); }, [q73, kind], { timeout: 20000 }).catch(() => { });
+      await p.waitForTimeout(300);
+    };
+    // เปิดแผงเลือกหน้าตัดใหม่ทุกครั้ง (แผงที่เปิดค้างยังเป็นของหน้าตัดก่อนหน้า) แล้วอ่านช่อง "กลับด้าน"
+    const panel73 = () => p.evaluate(q => { const f = document.querySelector(q).closest('.secf'), bx = f.querySelector('.sec-pick'), bt = f.querySelector('[data-secpick]');
+      if (!bx.hidden) bt.click(); bt.click(); const c = bx.querySelector('[data-sk-mir]'); return { has: !!c, on: !!(c && c.checked) }; }, q73);
+    const tick73 = async () => { await p.evaluate(q => document.querySelector(q).closest('.secf').querySelector('[data-sk-mir]').click(), q73); await p.waitForTimeout(400); return p.inputValue(q73); };
+    await setSec('channel 100x50x3', 'channel');
+    const a1 = await panel73();
+    const t1 = a1.has ? await tick73() : '';
+    const a2 = await panel73();
+    const t2 = a2.has ? await tick73() : '';
+    await setSec('box 100x50x3', 'box');
+    const a3 = await panel73();
+    await p.evaluate(q => { const f = document.querySelector(q).closest('.secf'); if (!f.querySelector('.sec-pick').hidden) f.querySelector('[data-secpick]').click(); }, q73);
+    await setSec(v73);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(500);
+    if (await p.locator('dialog.ask[open]').count()) { await p.click('dialog.ask[open] button[data-v="drop"]'); await p.waitForTimeout(300); }
+    ok('แผงเลือกหน้าตัด (2.73): รางมีช่อง "กลับด้าน" · ติ๊กแล้วรหัสได้ @m ต่อท้าย เอาออกแล้วหาย · เหล็กกล่อง (สมมาตร) ไม่มีช่องนี้',
+      a1.has && !a1.on && /@m$/.test(t1) && a2.on && !/@m/.test(t2) && !a3.has, { a1, t1, a2, t2, a3 });
+    // ยกเลิกงานคำนวณ: ปุ่มขึ้นระหว่างงาน กดแล้วหน้าจอกลับมาว่างงาน — งานที่จบไปก่อนคำสั่งถึงเครื่องจะจบตามปกติพร้อมผล (ยอมทั้งสองแบบ)
+    const r0 = await p.evaluate(() => ({ st: FEA.st.res ? FEA.st.res.status : null, n: FEA.st.models.length }));
+    await p.evaluate(() => { if (typeof openDoc === 'function') openDoc('fea'); }); await p.waitForTimeout(600);      // กลับหน้างานหลัก (ข้อก่อนหน้าอาจค้างที่แท็บเอกสารอื่น)
+    if (await p.locator('[data-fea="run"]:not([disabled])').count()) await p.click('[data-fea="run"]'); else await p.evaluate(() => { FEA.run(false); });
+    const seen = await p.waitForSelector('#swCancel:not([hidden])', { timeout: 30000 }).then(() => true).catch(() => false);
+    const strip = await p.evaluate(() => !!document.querySelector('[data-fea="jobcancel"]'));
+    if (seen) await p.evaluate(() => { const c = document.querySelector('#swCancel'); if (c && !c.hidden) c.click(); });
+    await idle();
+    const r1 = await p.evaluate(() => ({ busy: !!FEA.st.busy, job: FEA.st.jobId || null, strip: !!document.querySelector('[data-fea="jobcancel"]'), st: FEA.st.res ? FEA.st.res.status : null,
+      n: FEA.st.models.length, toast: document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent }));
+    await p.evaluate(() => { const x = document.querySelector('#swDlg [data-sw="hide"]'); if (x) x.click(); }); await p.waitForTimeout(300);
+    ok('ยกเลิกงาน (2.73): ระหว่างวิเคราะห์มีปุ่มยกเลิกในหน้าต่างสถานะและบนหน้าเอกสาร · กดแล้วหน้าจอกลับมาว่างงาน ผลเดิมไม่เปลี่ยน ไม่มีแบบถูกบันทึก',
+      seen && strip && !r1.busy && !r1.job && !r1.strip && r1.n === r0.n && (/ยกเลิกงานคำนวณแล้ว/.test(r1.toast) ? r1.st === r0.st : !!r1.st), { r0, r1, seen, strip });
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

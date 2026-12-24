@@ -1166,9 +1166,12 @@ ok("A3 ค่าเดิม |N|/A+|M|/Zy สูงกว่าค่ามี�
 #   แผ่ทั่วพื้นแบบเดิมยังได้ค่าเดิม (ตรวจด้านล่าง)
 _fl = body.analyze({"kind": "flat"}, detail=False)
 _flc = {c["key"]: c for c in _fl["cases"]}
-near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 43.4, 3.0)
-near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 102.4, 3.0)
-near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 23.3, 3.0)
+# 2.73: คานยาวเหล็กฉากซ้าย–ขวาเป็นภาพสะท้อนกัน (เดิมหันทางเดียวกันทั้งสองข้าง โมเดลที่ควรสมมาตรจึงแอ่นซ้าย–ขวาไม่เท่ากัน)
+#   คานขวาง 43.4 → 43.25 · คานยาว 102.4 → 102.0 · คานกลาง 23.3 → 24.7 MPa
+#   (CalculiX ขยับทางเดียวกัน: ความเค้นตั้งฉากคานกลาง 21.0 → 22.0 — ดูข้อเทียบ CalculiX ด้านล่าง)
+near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 43.25, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 102.0, 3.0)
+near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 24.7, 3.0)
 _flf = body.analyze({"kind": "flat", "extra_at": "floor"}, detail=False)
 near("กระบะแบน แผ่ทั่วพื้นแบบเดิม: คานยาวขณะวิ่งเท่าค่าเดิม", val({c["key"]: c for c in _flf["cases"]}["road"], "rail", "stress"), 91.4, 3.0)
 _tr = body.analyze({"kind": "trailer"}, detail=False)
@@ -1265,14 +1268,27 @@ if ccx:
         f_[[1, 2, 3, 7, 8, 9]] = 0.0            # ความเค้นตั้งฉากอย่างเดียว เทียบกับ ccx
         return solver.beam_fibre_stress(m_.beams[k_].sec, f_)
 
-    for _kind, _case, _grp, _tol in (("flat", "road", ("cross", "rail", "spine"), 6.0), ("trailer", "uniform", ("rail",), 3.0)):
+    # 2.73: คานยาวเหล็กฉากซ้าย–ขวาสะท้อนกันแล้ว ยอดที่ปลายคานขวางฝั่งขวา (x=687: RRS 40.3 / ccx 39.6 ในรุ่น 2.72)
+    #   หายไปทั้งสองโปรแกรม (29.7 / 30.2) ค่าสูงสุดของคานขวางจึงย้ายไปช่วงสั้นติดคานยาวที่ x=1939 ซึ่งสองโปรแกรม
+    #   ต่างกัน 7.0 % (รุ่น 2.72 ที่คานตัวเดียวกันต่าง 7.5 % แต่ไม่ใช่ค่าสูงสุด จึงไม่ถูกเทียบ) — ยอมของคานขวางเป็น 8 %
+    for _kind, _case, _grp in (("flat", "road", (("cross", 8.0), ("rail", 6.0), ("spine", 6.0))), ("trailer", "uniform", (("rail", 3.0),))):
         _m3, _ = body.build({"kind": _kind})
         _r3 = solver.solve(_m3)[_case]
         _fit = _ccx_beam_fit(_m3, _case)
-        for _g in _grp:
+        for _g, _tol in _grp:
             _ks = [k for k, b_ in enumerate(_m3.beams) if b_.group == _g and not b_.rigid and k in _fit]
             near(f"CalculiX เทียบ RRS ({_kind} {_case}): ความเค้นตั้งฉากสูงสุด {_g}",
                  max(_rrs_normal(_m3, _r3, k) for k in _ks), max(_fit[k] for k in _ks), _tol)
+        # 2.73: ไฟล์ที่ส่งออกพาหน้าตัดที่กลับด้านไปด้วย — CalculiX ก็ได้การแอ่นซ้าย–ขวาเท่ากัน (รุ่น 2.72: พื้นเรียบต่างกัน 0.018 มม.)
+        _uc3, _X3 = _ccx_beam_fit.u, _m3.coords
+        _ur3 = np.asarray(_r3["u"], float).reshape(-1, 6)
+        _pos3 = {(round(float(_X3[i][0]), 1), round(float(_X3[i][1]), 1), round(float(_X3[i][2]), 1)): i for i in _uc3}
+        _pr3 = [(i, _pos3.get((round(float(_X3[i][0]), 1), round(float(-_X3[i][1]), 1), round(float(_X3[i][2]), 1)))) for i in _uc3 if _X3[i][1] > 1]
+        _pr3 = [(a_, b_) for a_, b_ in _pr3 if b_ is not None]
+        _dc3 = max(abs(_uc3[a_][2] - _uc3[b_][2]) for a_, b_ in _pr3)
+        _dr3 = max(abs(_ur3[a_, 2] - _ur3[b_, 2]) for a_, b_ in _pr3)
+        ok(f"2.73 CalculiX ({_kind} {_case}): การแอ่นซ้าย–ขวาเท่ากันทั้งสองโปรแกรม (ต่างไม่เกิน 0.002 มม.)",
+           len(_pr3) > 100 and _dc3 < 2e-3 and _dr3 < 1e-3, f"จุดคู่ {len(_pr3)} · CalculiX {_dc3:.5f} · RRS {_dr3:.7f} มม.")
 
     # 2.13 ขั้น 2: หางลากมีผนังตู้ แบบแผ่นผนังช่วยรับ (แผ่นผนัง + เสา + ขอบบนเยื้องศูนย์) — ท้ายตกและคานยาวช่วงเพลา
     _bsk = body._box_as_skin(body.normalize({"kind": "trailer", "mesh": 100, "box": {}}))
@@ -1423,7 +1439,7 @@ ok("ตัวยูคว่ำ: ระยะผิวบน/ล่างสล�
    and "คว่ำ" in _h1.name and _h1.dims.get("flip") == 1, f"{_h1.z_top:.2f}/{_h1.z_bot:.2f}")
 near("ตัวยู 50x38x3 คว่ำ: Iy (ตรวจด้วย OCC 10.1e4)", sx.parse("hat 50x38x3@180").Iy, 9.85e4, 1.0)
 ok("หมุน 90 และคว่ำ ใช้ร่วมกันได้ทั้งสองลำดับ", sx.parse("angle 50x50x5@180@90").A == sx.parse("angle 50x50x5@90@180").A
-   and sx._orient("hat 50x50x1.5@180") == ("hat 50x50x1.5", False, True))
+   and sx._orient("hat 50x50x1.5@180") == ("hat 50x50x1.5", False, True, False))
 _dn = recognize.recognize(step.read(stepgen.flat_tray({"cross_down": True})))
 ok("แบบมีคานขวางตัวยูคว่ำ (ท้องแนบพื้น) → อ่านเป็น @180", _dn["spec"]["cross"]["sec"] == "hat 60x50x2x20@180"
    and sp["cross"]["sec"] == "hat 60x50x2x20", _dn["spec"]["cross"]["sec"])
@@ -2140,8 +2156,10 @@ def _bxv(o, case, part="rail", key="beam"):
 
 # (1) หางลากตั้งต้นไม่มีตู้: ค่าเท่ารุ่น 2.12 (ไม่มีผนังตู้ ไม่มีช่วง)
 _T0 = body.analyze({"kind": "trailer"}, detail=False)
-near("หางลากไม่มีตู้: ท้ายตก (พาเลท) เท่ารุ่น 2.12 (มม.)", _bxv(_T0, "pallet", key="tail_drop"), 52.87, 0.05)
-near("หางลากไม่มีตู้: ความเค้นคานยาว (วิ่ง) เท่ารุ่น 2.12 (MPa)", _bxv(_T0, "road"), 434.8, 0.05)
+# 2.73: คานแม่ประกอบ (กล่องประกบข้าง) ซ้าย–ขวาเป็นภาพสะท้อนกัน — เดิมชิ้นประกบอยู่ฝั่งเดียวกันทั้งสองราง
+#   โมเดลจึงแอ่นซ้าย–ขวาต่างกัน 1.7 มม. ใต้น้ำหนักสมมาตร · ค่าของรุ่น 2.12–2.72: 52.87 มม. / 434.8 MPa
+near("หางลากไม่มีตู้: ท้ายตก (พาเลท) ค่าตรึงของโมเดลไม่มีตู้ (มม.)", _bxv(_T0, "pallet", key="tail_drop"), 52.966, 0.05)
+near("หางลากไม่มีตู้: ความเค้นคานยาว (วิ่ง) ค่าตรึงของโมเดลไม่มีตู้ (MPa)", _bxv(_T0, "road"), 432.65, 0.05)
 ok("หางลากไม่มีตู้: ไม่มีผลผนังตู้ ไม่มีช่วงขอบเขต", "box" not in _T0 and "box_note" not in _T0
    and not any(k.get("bound", {}).get("kind") == "box" for c in _T0["cases"] for k in c["checks"]))
 
@@ -5606,6 +5624,178 @@ _tm71r = _tm71.build({**_r71["dump"], "example": True})
 _tr71 = [q_ for g_ in _tm71r["groups"] for q_ in g_["rows"]] if "groups" in _tm71r else _tm71r["rows"]
 ok("2.71 ค่าที่ต้องวัดจริง ดั้มพ์: มีแถวจับเวลายกกระบะ", any(str(q_.get("p")) == "adv.lift_s" for q_ in _tr71),
    str(sorted(str(q_.get("p")) for q_ in _tr71 if str(q_.get("p")).startswith("adv."))))
+
+
+# ---------------------------------------------------------------- รุ่น 2.73
+print("\n[2.73] คานคู่ซ้าย–ขวาเป็นภาพสะท้อนกัน · ยกเลิกงานคำนวณ")
+from rrs_cae.fea import cancel as _cn73                # noqa: E402
+from rrs_cae.fea import calculix as _cx73              # noqa: E402
+from rrs_cae.fea import elements as _el73              # noqa: E402
+
+# --- หน้าตัดกลับด้าน (@m)
+_a73, _am73 = sx.parse("angle 50x50x5"), sx.parse("angle 50x50x5@m")
+ok("2.73 หน้าตัดกลับด้าน (@m): พื้นที่ Iy Iz เท่าเดิม · Iyz กลับเครื่องหมาย · ชิ้นย้ายไปอีกข้าง · ชื่อบอกว่ากลับด้าน",
+   abs(_am73.A - _a73.A) < 1e-9 and abs(_am73.Iy - _a73.Iy) < 1e-6 and abs(_am73.Iz - _a73.Iz) < 1e-6
+   and abs(_am73.Iyz + _a73.Iyz) < 1e-6 and abs(_a73.Iyz) > 1.0
+   and max(abs(q_ - r_) for q_, r_ in zip(sorted(p_[2] for p_ in _a73.parts), sorted((-p_[2] for p_ in _am73.parts)))) < 1e-9
+   and max(abs(p_[2]) for p_ in _a73.parts) > 1.0
+   and "กลับด้าน" in _am73.name and bool(_am73.dims.get("mirror")), _am73.name)
+_b73 = sx.parse("box 100x50x3@m")
+ok("2.73 หน้าตัดสมมาตรซ้าย–ขวา (กล่อง) ใส่ @m แล้วไม่เปลี่ยน ชื่อไม่ติดคำว่ากลับด้าน",
+   _b73.name == sx.parse("box 100x50x3").name and not _b73.dims.get("mirror") and sx.symmetric(_b73, "y") and sx.symmetric(_b73, "z")
+   and not sx.symmetric(_a73, "y"), _b73.name)
+ok("2.73 @m ใช้ร่วมกับ @90 และ @180 ได้ทุกลำดับ",
+   sx._orient("angle 50x50x5@180@m@90") == ("angle 50x50x5", True, True, True)
+   and sx._orient("angle 50x50x5@m") == ("angle 50x50x5", False, False, True)
+   and abs(sx.parse("channel 100x50x3@m@180").Iyz - sx.parse("channel 100x50x3@180@m").Iyz) < 1e-6
+   and abs(sx.parse("angle 50x50x5@m@180").Iyz - _a73.Iyz) < 1e-6, str(sx._orient("angle 50x50x5@180@m@90")))
+_mm73 = sx.mirrored(sx.mirrored(_a73))
+ok("2.73 กลับด้านสองครั้ง = หน้าตัดเดิม (ชื่อกลับเป็นชื่อเดิมด้วย)", abs(_mm73.Iyz - _a73.Iyz) < 1e-9 and not _mm73.dims.get("mirror") and _mm73.name == _a73.name
+   and max(abs(q_[2] - r_[2]) for q_, r_ in zip(_mm73.parts, _a73.parts)) < 1e-9, _mm73.name)
+_wt73 = sx.with_t("channel 100x50x3@m", 4)
+ok("2.73 เปลี่ยนความหนา (ผู้ช่วย) คงการกลับด้านไว้", "@m" in _wt73 and bool(sx.parse(_wt73).dims.get("mirror"))
+   and abs(sx.parse(_wt73).t - 4) < 1e-9, _wt73)
+_ds73 = sx.describe("angle 50x50x5@m")
+ok("2.73 คำอธิบายหน้าตัดบอกว่ากลับด้าน และแผงเลือกหน้าตัดอ่านค่ากลับได้",
+   "กลับด้าน" in _ds73["label"] and _ds73["pieces"][0]["mir"] is True and sx.describe("angle 50x50x5")["pieces"][0]["mir"] is False
+   and "mirror" not in _ds73["pieces"][0]["dims"], _ds73["label"])
+ok("2.73 กรอกหน้าตัดแบบรายการ: mirror = True เท่ากับพิมพ์ @m",
+   abs(sx.parse({"kind": "angle", "h": 50, "b": 50, "t": 5, "mirror": True}).Iyz - _am73.Iyz) < 1e-9)
+_ap73 = sx.as_pair(_a73, True, False)
+ok("2.73 หน้าตัดของชิ้นคู่ (โมเดลกลับให้เอง): ชื่อคงเดิม รายการเหล็กไม่แตกเป็นสองรายการ",
+   _ap73.name == _a73.name and abs(_ap73.Iyz + _a73.Iyz) < 1e-6 and sx.as_pair(_b73, True, True) is _b73, _ap73.name)
+
+
+def _pairs73(spec):
+    """(จำนวนคู่ซ้าย–ขวา · คู่ที่หน้าตัดไม่เป็นภาพสะท้อนกัน · ชิ้นข้างขวาที่ไม่มีคู่ · ชิ้นที่โมเดลกลับด้านให้ · เอวหันเข้าใน)
+
+    เทียบตำแหน่งชิ้นสี่เหลี่ยมของหน้าตัดในพิกัดรวม — ไม่ขึ้นกับแกนของคานหรือทิศที่โมเดลไล่สร้าง"""
+    m_, meta_ = body.build(spec)
+    X_ = m_.coords
+    mir_ = np.array([1.0, -1.0, 1.0])
+    ks_ = [k for k, b_ in enumerate(m_.beams) if not b_.rigid and b_.sec.parts]
+    e1_ = np.array([X_[m_.beams[k].n1] + np.asarray(m_.beams[k].off, float) for k in ks_])
+    e2_ = np.array([X_[m_.beams[k].n2] + np.asarray(m_.beams[k].off, float) for k in ks_])
+
+    def rects(k):
+        b_ = m_.beams[k]
+        o_ = np.asarray(b_.off, float)
+        p1, p2 = X_[b_.n1] + o_, X_[b_.n2] + o_
+        r_, _l = _el73.beam_axes(p1, p2, b_.up)
+        return np.array([np.concatenate([(p1 + p2) / 2 + cy * r_[1] + cz * r_[2], np.abs(w / 2 * r_[1]) + np.abs(d / 2 * r_[2])])
+                         for w, d, cy, cz in b_.sec.parts]), r_
+    n = bad = lone = inward = 0
+    for i_, k in enumerate(ks_):
+        if e1_[i_][1] + e2_[i_][1] <= 1.0:
+            continue
+        t1, t2 = e1_[i_] * mir_, e2_[i_] * mir_
+        d_ = np.minimum(np.maximum(np.abs(e1_ - t1).max(1), np.abs(e2_ - t2).max(1)), np.maximum(np.abs(e1_ - t2).max(1), np.abs(e2_ - t1).max(1)))
+        j_ = int(d_.argmin())
+        if d_[j_] > 0.05:
+            lone += 1
+            continue
+        n += 1
+        ra, r_ = rects(k)
+        rb = rects(ks_[j_])[0] * np.array([1.0, -1.0, 1.0, 1.0, 1.0, 1.0])
+        if len(ra) != len(rb) or max(np.abs(rb - q_).max(1).min() for q_ in ra) > 0.05:
+            bad += 1
+        b_ = m_.beams[k]
+        if b_.sec.kind in ("channel", "c", "angle") and b_.group in ("edge", "rail", "post", "top", "drawbar"):
+            lat = [(cy * r_[1][1] + cz * r_[2][1], abs(w * r_[1][1]) + abs(d * r_[2][1])) for w, d, cy, cz in b_.sec.parts]
+            if max(abs(q_[0]) for q_ in lat) > 1e-6 and min(lat, key=lambda q_: q_[1])[0] < 0:      # ชิ้นที่บางสุดทางขวาง = เอว/ขาตั้ง
+                inward += 1
+    return n, bad, lone, int(meta_.get("mirrored") or 0), inward
+
+
+for _k73 in ("dump", "flat", "trailer"):
+    _p73 = _pairs73({"kind": _k73, "mesh": 120})
+    ok(f"2.73 {_k73}: ชิ้นซ้าย–ขวาทุกคู่วางหน้าตัดเป็นภาพสะท้อนกัน ไม่มีชิ้นไร้คู่ · เอวของรางและฉากหันออกนอกทั้งสองข้าง",
+       _p73[0] > 50 and _p73[1] == 0 and _p73[2] == 0 and _p73[3] > 0 and _p73[4] == 0,
+       f"คู่ {_p73[0]} · ไม่สะท้อน {_p73[1]} · ไร้คู่ {_p73[2]} · โมเดลกลับด้านให้ {_p73[3]} ชิ้น · เอวเข้าใน {_p73[4]}")
+_pm73 = _pairs73({"kind": "flat", "mesh": 120, "rails": {"sec": "angle 102x92x2@m"}})
+ok("2.73 พื้นเรียบ คานยาวฉากใส่ @m: ยังสะท้อนกันทุกคู่ แต่ขาตั้งของคานยาวหันเข้าในทั้งสองข้าง",
+   _pm73[1] == 0 and _pm73[2] == 0 and _pm73[4] > 0, f"ไม่สะท้อน {_pm73[1]} · เอวเข้าใน {_pm73[4]}")
+_keep73 = body._face_out
+body._face_out = lambda m_, l_: 0                       # โมเดลแบบรุ่น 2.72: ทุกชิ้นหันตามที่พิมพ์
+try:
+    _po73 = _pairs73({"kind": "flat", "mesh": 120})
+    _do73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+    _fo73 = body.build({"kind": "flat"})[0]
+    _so73 = solver.solve(_fo73)["road"]
+finally:
+    body._face_out = _keep73
+ok("2.73 ข้อทดสอบจับได้จริง: ปิดการกลับด้าน (แบบรุ่น 2.72) แล้วพบคู่ที่ไม่สะท้อนกัน", _po73[1] > 20 and _po73[3] == 0, f"ไม่สะท้อน {_po73[1]}")
+_dn73 = body.analyze({"kind": "dump", "mesh": 150}, detail=False, bounds=False)
+_cv73 = lambda o_: {(c_["key"], k_["part"], k_["key"]): k_["value"] for c_ in o_["cases"] for k_ in c_["checks"]}      # noqa: E731
+_va73, _vb73 = _cv73(_dn73), _cv73(_do73)
+ok("2.73 กระบะดั้มพ์ตั้งต้น (กล่อง + รางขอบ — Iyz = 0): ผลตรวจทุกข้อเท่ากับตอนไม่กลับด้าน",
+   set(_va73) == set(_vb73) and len(_va73) > 30
+   and all(abs(_va73[q_] - _vb73[q_]) <= 1e-6 * max(1.0, abs(_vb73[q_])) for q_ in _va73) and _dn73["status"] == _do73["status"],
+   f"ข้อ {len(_va73)} · ต่างสูงสุด {max(abs(_va73[q_] - _vb73[q_]) for q_ in _va73):.2e}")
+ok("2.73 ผลบอกข้อสมมุติเรื่องทิศหันของหน้าตัด และวิธีกลับ (@m)",
+   any(a_.get("k") == "facing" and "@m" in a_["t"] and "สะท้อน" in a_["t"] for a_ in _dn73["assumptions"]))
+
+
+def _lr73(m_, r_):
+    """ส่วนต่างสูงสุดของการแอ่น (uz) ระหว่างจุดคู่ซ้าย–ขวา (มม.)"""
+    X_ = m_.coords
+    u_ = np.asarray(r_["u"], float).reshape(-1, 6)
+    pos = {(round(float(q_[0]), 1), round(float(q_[1]), 1), round(float(q_[2]), 1)): i for i, q_ in enumerate(X_)}
+    pr = [(i, pos.get((round(float(q_[0]), 1), round(float(-q_[1]), 1), round(float(q_[2]), 1)))) for i, q_ in enumerate(X_) if q_[1] > 1]
+    pr = [(a_, b_) for a_, b_ in pr if b_ is not None]
+    return max(abs(u_[a_, 2] - u_[b_, 2]) for a_, b_ in pr), len(pr)
+
+
+_fn73 = body.build({"kind": "flat"})[0]
+_lf73 = _lr73(_fn73, solver.solve(_fn73)["road"])
+_lo73 = _lr73(_fo73, _so73)
+ok("2.73 พื้นเรียบ (คานยาวเหล็กฉาก) น้ำหนักสมมาตร: แอ่นซ้าย–ขวาเท่ากัน (รุ่น 2.72 ต่างกัน 0.027 มม.)",
+   _lf73[1] > 200 and _lf73[0] < 1e-3 and _lo73[0] > 0.01, f"จุดคู่ {_lf73[1]} · ใหม่ {_lf73[0]:.7f} · แบบเดิม {_lo73[0]:.4f} มม.")
+_tn73 = body.build({"kind": "trailer"})[0]
+_lt73 = _lr73(_tn73, solver.solve(_tn73)["uniform"])
+ok("2.73 หางลาก (คานแม่ประกอบ ชิ้นประกบข้าง) น้ำหนักแผ่สม่ำเสมอ: แอ่นซ้าย–ขวาเท่ากัน (รุ่น 2.72 ต่างกัน 0.8 มม.)",
+   _lt73[1] > 200 and _lt73[0] < 1e-3, f"จุดคู่ {_lt73[1]} · {_lt73[0]:.7f} มม.")
+
+# --- ส่งออก CalculiX: หน้าตัดที่กลับด้านเป็นคนละชุดคานกับตัวที่ไม่กลับ (ชื่อหน้าตัดเดียวกัน)
+_ib73 = _re.findall(r"\*ELEMENT, TYPE=B3\w+, ELSET=(\w+)", _cx73.to_inp(_fn73, "road", "s73"))
+_io73 = _re.findall(r"\*ELEMENT, TYPE=B3\w+, ELSET=(\w+)", _cx73.to_inp(_fo73, "road", "s73"))
+ok("2.73 ส่งออก CalculiX: คานที่กลับด้านแยกเป็นชุดคานของตัวเอง (ชุดคานมากกว่าตอนไม่กลับ)", len(_ib73) > len(_io73) > 0,
+   f"{len(_io73)} → {len(_ib73)} ชุด")
+
+# --- ยกเลิกงานคำนวณ: จุดพักในตัวแก้และตัววิเคราะห์
+ok("2.73 ยกเลิก: ไม่ได้เฝ้างาน = ไม่มีผล (เรียกตรงจากโปรแกรมอื่นทำงานตามปกติ)", _cn73.check() is None)
+_n73 = {"n": 0}
+
+
+def _ask73():
+    _n73["n"] += 1
+    return _n73["n"] > 3
+
+
+_cn73.watch(_ask73)
+_e73 = ""
+try:
+    body.analyze({"kind": "trailer", "mesh": 150}, detail=False, bounds=False)
+    _e73 = "จบโดยไม่ถูกยกเลิก"
+except _cn73.Cancelled:
+    _e73 = "cancelled"
+except Exception as ex_:                                 # noqa: BLE001
+    _e73 = f"ข้อผิดพลาดอื่น: {ex_}"
+finally:
+    _cn73.watch(None)
+ok("2.73 ยกเลิก: สั่งหยุดกลางงานวิเคราะห์ งานหยุดที่จุดพักถัดไป (ไม่ถูกจับเป็นข้อผิดพลาดของแบบ)",
+   _e73 == "cancelled" and _n73["n"] >= 4 and not issubclass(_cn73.Cancelled, Exception), f"{_e73} · ถามไป {_n73['n']} ครั้ง")
+_cn73.watch(lambda: True)
+_e73 = ""
+try:
+    solver.solve(_tn73)
+except _cn73.Cancelled:
+    _e73 = "cancelled"
+finally:
+    _cn73.watch(None)
+ok("2.73 ยกเลิก: ตัวแก้สมการหยุดที่จุดพักแรก", _e73 == "cancelled")
+_ok73 = body.analyze({"kind": "trailer", "mesh": 150}, detail=False, bounds=False)
+ok("2.73 ยกเลิก: เลิกเฝ้าแล้วงานถัดไปคำนวณได้ตามปกติ", _ok73["status"] in ("pass", "warn", "fail") and _cn73.check() is None, _ok73["status"])
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

@@ -298,7 +298,7 @@ const FEA = (() => {
     clearTimeout(swOpen.t);
     const now = Date.now();
     st.sw = { title: o.title, sub: o.sub || "", icon: o.icon || "study", steps: o.steps || [], note: o.note || "", pct: 0, to: 3, at: now, t0: now,
-              text: o.text || "เริ่มคำนวณ", shown: 0, hidden: false, done: false, err: "", res: "" };
+              text: o.text || "เริ่มคำนวณ", shown: 0, hidden: false, done: false, err: "", res: "", job: null, cancel: false };
     let d = $("#swDlg");
     if (!d) {
       d = document.createElement("div");
@@ -306,7 +306,8 @@ const FEA = (() => {
       d.innerHTML = `<div class="dlg sw" role="dialog" aria-modal="true" aria-labelledby="swT" tabindex="-1"></div>`;
       document.body.appendChild(d);
       d.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); swHide(); } }, true);
-      d.addEventListener("click", e => { if (st.sw && st.sw.done) swClose(); else if (e.target.closest("[data-sw]")) swHide(); });
+      d.addEventListener("click", e => { const b = e.target.closest("[data-sw]");
+        if (st.sw && st.sw.done) swClose(); else if (b && b.dataset.sw === "cancel") jobCancel(); else if (b) swHide(); });
     }
     if (d.hidden) swOpen.back = document.activeElement;
     d.hidden = false;
@@ -329,7 +330,7 @@ const FEA = (() => {
         ${w.steps.length ? `<ol class="sw-steps" id="swSteps">${w.steps.map((s, i) => `<li><span>${i + 1}</span>${esc(s[0])}</li>`).join("")}</ol>` : ""}
         ${w.note ? `<p class="sw-note">${esc(w.note)}</p>` : ""}
       </div>
-      <div class="dlg-foot"><button class="btn ghost" data-sw="hide" id="swBtn"></button></div>`;
+      <div class="dlg-foot"><button class="btn ghost" data-sw="cancel" id="swCancel" hidden title="หยุดงานนี้ — แบบและผลที่มีอยู่เดิมไม่ถูกแตะ ไม่มีอะไรถูกบันทึก"></button><button class="btn ghost" data-sw="hide" id="swBtn"></button></div>`;
     swTick();
   }
   function swTick() {
@@ -340,12 +341,13 @@ const FEA = (() => {
     $("#swPct").innerHTML = `${Math.floor(pc + 1e-6)}<small>%</small>`;
     $("#swBar").style.width = `${pc.toFixed(1)}%`;
     $("#swBarBox").setAttribute("aria-valuenow", Math.floor(pc));
-    $("#swState").textContent = w.err ? "หยุดทำงาน" : w.done ? "เสร็จแล้ว" : "กำลังทำงาน";
+    $("#swState").textContent = w.err ? "หยุดทำงาน" : w.done ? "เสร็จแล้ว" : w.cancel ? "กำลังยกเลิก" : "กำลังทำงาน";
     const head = w.err ? `${w.title.replace(/^กำลัง/, "")} — ไม่สำเร็จ` : w.done ? `${w.title.replace(/^กำลัง/, "")} — เสร็จแล้ว` : w.title;
     if ($("#swT").textContent !== head) $("#swT").textContent = head;
     $("#swSec").textContent = `เวลาที่ใช้ ${f(((w.end || Date.now()) - w.t0) / 1000, 0)} วินาที`;
     const now = w.err ? `<span class="sw-x">✕</span><span><b>ทำไม่สำเร็จ</b><br>${esc(w.err)}</span>`
-      : w.done ? `<span class="sw-v">✓</span><span>${w.res || "เสร็จแล้ว"}</span>` : `<span class="spin"></span><span>${esc(w.text || "กำลังคำนวณ")}</span>`;
+      : w.done ? `<span class="sw-v">✓</span><span>${w.res || "เสร็จแล้ว"}</span>`
+      : w.cancel ? `<span class="spin"></span><span>กำลังยกเลิก — รอให้ขั้นที่ทำอยู่จบ (ปกติไม่กี่วินาที)</span>` : `<span class="spin"></span><span>${esc(w.text || "กำลังคำนวณ")}</span>`;
     const el = $("#swNow");
     if (el.dataset.k !== now) { el.innerHTML = now; el.dataset.k = now; }
     $$("#swSteps li", d).forEach((li, i) => {
@@ -353,6 +355,10 @@ const FEA = (() => {
       if (li.className !== c) { li.className = c; $("span", li).textContent = c === "done" ? "✓" : c === "stop" ? "✕" : i + 1; }
     });
     $("#swBtn").textContent = w.err || w.done ? "ปิด" : "ซ่อนหน้าต่าง (คำนวณต่อเบื้องหลัง)";
+    const cb = $("#swCancel");                 // ยกเลิกได้เฉพาะงานคำนวณที่เครื่องรับเป็นงานเบื้องหลังแล้ว (2.73)
+    cb.hidden = !(w.job && !w.err && !w.done);
+    cb.disabled = !!w.cancel;
+    cb.textContent = w.cancel ? "กำลังยกเลิก…" : "ยกเลิกงานนี้";
     if (w.err || w.done) clearInterval(swOpen.tick);
   }
   // ความคืบหน้าจากเครื่อง: ร้อยละไม่ถอยหลัง · to = ร้อยละเมื่อจบขั้นที่กำลังทำ
@@ -388,11 +394,27 @@ const FEA = (() => {
     swTick();
     return true;
   }
+  // ยกเลิกงานคำนวณที่กำลังรัน (2.73): เครื่องหยุดงานที่จุดพักถัดไป แล้วงานจบด้วย cancelled — หน้าจอกลับสู่สภาพก่อนกด
+  // ไม่มีอะไรถูกบันทึก · งานที่เสร็จไปก่อนคำสั่งมีผลจะจบตามปกติพร้อมผล
+  function jobCancel() {
+    const id = st.jobId;
+    if (!id || st.jobStop) return;
+    st.jobStop = true;
+    if (st.sw) { st.sw.cancel = true; swTick(); }
+    if (st.dlg) dlgRender();
+    renderDocs();
+    post("/api/fea/job/cancel", { id }).catch(() => { /* งานจบไปแล้ว หรือยังติดต่อไม่ได้ — รอบถามผลถัดไปจะบอกเอง */ });
+  }
+  const jobBegin = id => { st.jobId = id; st.jobStop = false; if (st.sw) st.sw.job = id; renderDocs(); };      // วาดใหม่: ปุ่มยกเลิกบนหน้าเอกสารขึ้นเมื่อเครื่องรับงานแล้ว
+  const jobEnd = () => { st.jobId = null; st.jobStop = false; };
+  const stopped = () => { const e = new Error("ยกเลิกงานคำนวณแล้ว"); e.cancel = true; return e; };
+  const CANCEL_TXT = "ยกเลิกงานคำนวณแล้ว — แบบและผลเดิมยังอยู่ครบ ไม่มีอะไรถูกบันทึก";
   // สั่งงานคำนวณแบบเบื้องหลังแล้วตามความคืบหน้าในหน้าต่างสถานะ — คืนผลของงาน
   async function jobRun(url, body, o) {
     swOpen(o);
     try {
       const { job } = await post(url, { ...body, job: true });
+      jobBegin(job);
       for (let miss = 0; ;) {
         await sleep(220);
         let j;
@@ -407,13 +429,17 @@ const FEA = (() => {
         }
         swSet(j.progress || {});
         if (!j.done) continue;
+        if (j.cancelled) throw stopped();
         if (j.error) throw new Error(j.error);
         return j.result;
       }
-    } catch (e) { e.shown = swFail(e.message); if (e.net) { try { await loadModels(); } catch (x) { /* ยังติดต่อไม่ได้ */ } } throw e; }
+    } catch (e) {
+      if (e.cancel) { swClose(); e.shown = true; toast(CANCEL_TXT, 5000); throw e; }
+      e.shown = swFail(e.message); if (e.net) { try { await loadModels(); } catch (x) { /* ยังติดต่อไม่ได้ */ } } throw e;
+    } finally { jobEnd(); }
   }
   // แจ้งข้อผิดพลาดครั้งเดียว: ในหน้าต่างสถานะถ้ายังเปิดอยู่ ไม่เช่นนั้นเป็นแถบข้อความ
-  const oops = (e, ms = 6000) => { if (e.shown === undefined) e.shown = swFail(e.message); if (!e.shown) toast(e.message, ms); };
+  const oops = (e, ms = 6000) => { if (e.cancel) return; if (e.shown === undefined) e.shown = swFail(e.message); if (!e.shown) toast(e.message, ms); };
   async function run(save, quick) {
     if (!st.spec || st.busy) return false;
     if (st.work) { toast(WAIT_TXT, 4000); return false; }
@@ -448,7 +474,7 @@ const FEA = (() => {
       swDone(`<b>วิเคราะห์เสร็จ</b> · ผลรวม ${tag(r.status)}${w ? `<br><small>ใกล้เกณฑ์สุด: ${esc(w.label)} — ${esc(w.what)} ${upct(w.util)} % ของเกณฑ์</small>` : ""}`
         + (save && r.saved ? `<br><small>บันทึกเป็น ${esc(r.report_no)}</small>` : ""), quick);
     } catch (e) {
-      oops(e); log(`FEA: ${e.message}`, "e");
+      oops(e); log(e.cancel ? "ยกเลิกการวิเคราะห์แล้ว — ผลบนหน้าจอยังเป็นผลเดิม" : `FEA: ${e.message}`, e.cancel ? "w" : "e");
     } finally {
       st.busy = false; prompt_(IDLE_PROMPT); renderDocs();
     }
@@ -461,7 +487,7 @@ const FEA = (() => {
     if (!st.spec || st.busy || st.work) return;
     if (!(await fresh())) return;
     st.work = label; openDoc("fea"); prompt_(label);
-    try { await fn(); } catch (e) { oops(e, 7000); log(`${label} ${e.message}`, "e"); }
+    try { await fn(); } catch (e) { oops(e, 7000); log(e.cancel ? `ยกเลิกแล้ว: ${label.replace(/^กำลัง/, "").replace(/…$/, "")}` : `${label} ${e.message}`, e.cancel ? "w" : "e"); }
     finally { st.work = ""; st.prog = null; prompt_(IDLE_PROMPT); renderDocs(); showView(".assist"); }
   }
   const capacity = () => assist("กำลังหาน้ำหนักบรรทุกสูงสุด…", async () => {
@@ -486,6 +512,7 @@ const FEA = (() => {
     dlgOpen(); renderDocs();
     try {
       const { job } = await post("/api/fea/advise", { spec: st.spec, mode, focus, ball });
+      jobBegin(job);
       for (;;) {
         await sleep(700);
         const j = await get(`/api/fea/job?id=${job}`);
@@ -497,16 +524,23 @@ const FEA = (() => {
         dlgRender();
         if (!j.done) continue;
         st.prog = null;
+        if (j.cancelled) throw stopped();
         if (j.error) throw new Error(j.error);
         st.adv = st.advBase = j.result; st.advSig = sig0;
         break;
       }
-    } catch (e) { st.prog = null; st.advRun.err = e.message; dlgRender(); throw e; }
+    } catch (e) {
+      st.prog = null;
+      if (e.cancel) { st.advRun = null; dlgClose(); toast(CANCEL_TXT, 5000); throw e; }      // ยกเลิก: ปิดหน้าต่าง กลับสู่หน้าผลเดิม
+      st.advRun.err = e.message; dlgRender(); throw e;
+    } finally { jobEnd(); }
     dlgRender();
     const a = st.adv;
     log(a.changes.length ? `ผู้ช่วยแก้แบบ (${MODE_TH[a.mode]}): ${a.changes.length} รายการ → ${STL[a.after.status]} · น้ำหนักโครง ${n0(a.before.body_kg)} → ${n0(a.after.body_kg)} กก. · คำนวณ ${a.runs} รอบ ${a.seconds} วินาที`
       : (a.before.status === "fail" ? "ผู้ช่วยแก้แบบ: ไม่มีทางแก้จากเหล็กในสต็อก" : "ผู้ช่วยแก้แบบ: แบบนี้ผ่านอยู่แล้ว"), a.after.status === "fail" ? "w" : "o");
   });
+  // ปุ่มยกเลิกบนหน้าเอกสาร — ใช้เมื่อซ่อนหน้าต่างสถานะ/หน้าต่างผู้ช่วยไปแล้ว (2.73)
+  const jobStopBtn = () => (st.jobId ? `<button class="btn ghost sm" data-fea="jobcancel" ${st.jobStop ? "disabled" : ""} title="หยุดงานคำนวณที่กำลังรัน — แบบและผลเดิมไม่ถูกแตะ">${st.jobStop ? "กำลังยกเลิก…" : "ยกเลิก"}</button>` : "");
   function progHtml() {
     const p = st.prog;
     if (!p) return "";
@@ -1383,14 +1417,15 @@ const FEA = (() => {
         ${a.changes.length && a.text && a.changes.some(x => locOf(x)) ? `<button class="btn ghost" data-dlg="copyimg" title="คัดลอกภาพตำแหน่งของทุกข้อเป็นรูปแผ่นเดียว — วางในไลน์ต่อจากข้อความได้">${icon("body")}คัดลอกภาพตำแหน่ง</button>` : ""}
         ${a.after.status === "fail" ? `<button class="btn ghost" data-dlg="edit">${icon("body")}แก้ค่าแบบ / ข้อกำหนดเอง</button>` : ""}
         <button class="btn ghost" data-dlg="close">ปิด</button>`
-      : `<button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
+      : `${!run.err && st.jobId ? `<button class="btn ghost" data-dlg="cancel" ${st.jobStop ? "disabled" : ""} title="หยุดผู้ช่วย — แบบและผลที่มีอยู่เดิมไม่ถูกแตะ">${st.jobStop ? "กำลังยกเลิก…" : "ยกเลิกการคำนวณ"}</button>` : ""}
+        <button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
     box.innerHTML = `<div class="dlg-head">${icon(run.mode === "retrofit" ? "link" : "help")}<div><h2 id="advDlgT">${title}</h2>
         <small>${run.mode === "retrofit" ? "งานที่ผลิตแล้ว: เชื่อมเหล็กเสริมจากสต็อก ไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้" : "แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก"}${st.spec && st.spec.name ? ` · ${esc(st.spec.name)}` : ""}</small></div>
         <button class="okx x" data-dlg="close" title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
       ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
     const nb = $(".dlg-body", box);
     if (nb && a) nb.scrollTop = 0; else if (nb) nb.scrollTop = keepScroll;
-    const acts = { close: dlgClose, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice, copyimg: copyLocSheet,
+    const acts = { close: dlgClose, cancel: jobCancel, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice, copyimg: copyLocSheet,
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
     $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
@@ -3377,7 +3412,7 @@ const FEA = (() => {
     return h + `<p class="cmd-note" style="padding:0 10px 10px"><b>ช่องหน้าตัดเหล็ก:</b> กด <b>เลือก…</b> ข้างช่อง เพื่อเลือกขนาดที่มีในสต็อก หรือเลือกชนิดเหล็กแล้วกรอกขนาดทีละช่อง
       โปรแกรมเขียนรหัสให้เอง และบอกใต้ช่องว่าเป็นเหล็กอะไร มีในสต็อกหรือไม่ · พิมพ์รหัสเองก็ได้ รูปแบบ <code>ชนิด ขนาด</code> เช่น
       <code>box 100x50x3.2</code> · <code>c 180x70x20x3</code> · <code>channel 100x50x5</code> ·
-      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน · <code>@180</code> = คว่ำ (ตัวยูปากลง)
+      <code>hat 60x60x3</code> · <code>flat 50x6</code> · <code>angle 50x50x4</code> · เติม <code>@90</code> = วางนอน · <code>@180</code> = คว่ำ (ตัวยูปากลง) · <code>@m</code> = กลับด้าน (รางหรือฉากที่หันปาก/ขานอนออกนอกกระบะ)
       · เหล็กกล่องคิดมุมโค้งรัศมีนอก 2 เท่าความหนาให้เอง ถ้าวัดได้ต่างให้เติม <code>r6</code> (มุมนอก 6 มม.) หรือ <code>r0</code> = มุมฉาก
       · สองชิ้นเชื่อมคู่กัน: <code>box 100x50x3 + box 75x38x3 ^62.5 >44</code> (^ = ชิ้นที่สองสูงกว่า, > = เยื้องข้าง มม.)</p>`;
   }
@@ -3624,11 +3659,13 @@ const FEA = (() => {
     rear: "ขอบท้าย (ประตู ฝาท้าย)", rails: "ตามแนวคานยาว", floor: "แผ่ทั่วพื้น" };
   const EXTRA_WORD = { ring: "รอบขอบ", sides: "ข้าง", front: "หน้า", rear: "ท้าย", rails: "คานยาว", floor: "พื้น" };
   const FLIPS = ["hat", "channel", "c", "angle"];                 // หน้าตัดที่คว่ำแล้วต่างจากเดิม (2.12: '@180')
+  // หน้าตัดที่กลับด้านซ้าย-ขวาแล้วต่างจากเดิม (2.73: '@m'): ฉากทุกแบบ · รางตั้ง · ตัวยูวางนอน
+  const mirOk = v => v.kind === "angle" || ((v.kind === "channel" || v.kind === "c") && !v.rot) || (v.kind === "hat" && v.rot);
   function secPanel(el) {
     const box = $(".sec-pick", el.closest(".secf"));
     if (!box.hidden) { box.hidden = true; return; }
     const cur = (el._sec && el._sec.pieces) || [], one = cur.length === 1 ? cur[0] : null;
-    const v = { kind: one ? one.kind : "box", d: one ? { ...one.dims } : {}, rot: !!(one && one.rot), flip: !!(one && one.flip) };
+    const v = { kind: one ? one.kind : "box", d: one ? { ...one.dims } : {}, rot: !!(one && one.rot), flip: !!(one && one.flip), mir: !!(one && one.mir) };
     const stk = st.stockList || { plates: [], tubes: [] };
     const put = () => {
       const vals = [];
@@ -3640,7 +3677,7 @@ const FEA = (() => {
         if (r.err || r.empty || !(r.v > 0)) return;
         vals.push(r.v);
       }
-      el.value = `${v.kind} ${vals.join("x")}${rad}${v.rot ? "@90" : ""}${v.flip && FLIPS.includes(v.kind) ? "@180" : ""}`;
+      el.value = `${v.kind} ${vals.join("x")}${rad}${v.rot ? "@90" : ""}${v.flip && FLIPS.includes(v.kind) ? "@180" : ""}${v.mir && mirOk(v) ? "@m" : ""}`;
       el.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const draw = () => {
@@ -3652,15 +3689,18 @@ const FEA = (() => {
         ${FROM_PLATE.includes(v.kind) ? `<div class="sec-chips"><span>ความหนาแผ่นที่มีในสต็อก (กดเพื่อใช้)</span>${stk.plates.map(t => `<button type="button" class="${+v.d.t === t ? "on" : ""}" data-sk-t="${t}">${t}</button>`).join("")}</div>` : ""}
         <label class="chk"><input type="checkbox" data-sk-rot ${v.rot ? "checked" : ""}> วางนอน (หมุน 90°)</label>
         ${FLIPS.includes(v.kind) ? `<label class="chk" title="ตัวยูที่ปากคว่ำลง (ท้องแนบใต้พื้น) · ฉากหรือรางที่ขานอนอยู่บน"><input type="checkbox" data-sk-flip ${v.flip ? "checked" : ""}> คว่ำ (ปากลง)</label>` : ""}
+        ${mirOk(v) ? `<label class="chk" title="ปกติโปรแกรมวางรางและฉากของชิ้นรอบนอกและคานตามยาวให้เอว (ขาตั้ง) หันออกนอกกระบะทั้งสองข้าง ปากหรือขานอนหันเข้าใน · คานขวางหันเอวไปทางท้าย — ติ๊กเมื่อของจริงหันกลับกัน แล้วดูผลในภาพ 3D"><input type="checkbox" data-sk-mir ${v.mir ? "checked" : ""}> กลับด้าน (หันปาก/ขานอนออกนอก)</label>` : ""}
         <div class="sec-btns"><button type="button" class="btn sm" data-sk-close>เสร็จ</button>
           <button type="button" class="btn sm ghost" data-sk-clear title="ใช้กับช่องที่เขียนว่า ว่าง = ไม่มี">ล้างช่อง (ไม่มีชิ้นนี้)</button></div>`;
       $("[data-sk-stock]", box).onchange = e => { if (e.target.value) { el.value = e.target.value; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; } };
       $("[data-sk-kind]", box).onchange = e => { v.kind = e.target.value; draw(); put(); };
       $$("[data-sk-d]", box).forEach(i => i.oninput = () => { v.d[i.dataset.skD] = i.value; put(); });
       $$("[data-sk-t]", box).forEach(b => b.onclick = () => { v.d.t = +b.dataset.skT; draw(); put(); });
-      $("[data-sk-rot]", box).onchange = e => { v.rot = e.target.checked; put(); };
+      $("[data-sk-rot]", box).onchange = e => { v.rot = e.target.checked; draw(); put(); };
       const fl = $("[data-sk-flip]", box);
       if (fl) fl.onchange = e => { v.flip = e.target.checked; put(); };
+      const mi = $("[data-sk-mir]", box);
+      if (mi) mi.onchange = e => { v.mir = e.target.checked; put(); };
       $("[data-sk-close]", box).onclick = () => { box.hidden = true; el.focus(); };
       $("[data-sk-clear]", box).onclick = () => { el.value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); box.hidden = true; };
     };
@@ -5032,7 +5072,7 @@ const FEA = (() => {
       <button class="btn ghost" data-fea="meas" ${dis} title="บันทึกผลชั่ง/วัดของคันที่ผลิตจริง แล้วเทียบกับค่าที่โปรแกรมคำนวณ">${icon("result")}ผลวัดจริง</button>
       <button class="btn ghost" data-fea="ccx" ${dis}>${icon("report")}ตรวจซ้ำด้วย CalculiX</button>
       <small class="assist-note"><b>แก้แบบให้ผ่าน</b> = แบบที่ยังไม่ผลิต เปลี่ยนขนาดชิ้นส่วนได้ · <b>เสริมของที่ผลิตแล้ว</b> = งานที่สร้างเสร็จแล้ว เชื่อมเหล็กเพิ่มโดยไม่รื้อของเดิม · ทั้งสองใช้เฉพาะเหล็กใน "สต็อกเหล็ก"</small>
-      ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>${st.advRun && !st.dlg ? `<button class="btn ghost sm" data-fea="advdlg">หน้าต่างผู้ช่วย</button>` : ""}` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}</div>`;
+      ${st.prog ? `<span id="feaProg" class="prog">${progHtml()}</span>${st.advRun && !st.dlg ? `<button class="btn ghost sm" data-fea="advdlg">หน้าต่างผู้ช่วย</button>` : ""}` : st.work ? `<span class="working">${esc(st.work)}</span>` : ""}${(st.prog || st.work) ? jobStopBtn() : ""}</div>`;
     h += stockHtml();
     h += measHtml();
     const c = st.cap;
@@ -5098,7 +5138,7 @@ const FEA = (() => {
     const btns = `<div class="fea-btns">
       <button class="btn ghost" data-fea="imppick" title="นำเข้าไฟล์แบบ .stp ที่ส่งออกจาก ZW3D">${icon("import")}นำเข้าจาก ZW3D</button>
       <button class="btn ghost" data-fea="edit">${icon("mesh")}แก้ค่า</button>
-      <button class="btn" data-fea="run" ${st.busy ? "disabled" : ""}>${icon("study")}${st.busy ? "กำลังคำนวณ…" : "วิเคราะห์"}</button>
+      <button class="btn" data-fea="run" ${st.busy ? "disabled" : ""}>${icon("study")}${st.busy ? "กำลังคำนวณ…" : "วิเคราะห์"}</button>${st.busy ? jobStopBtn() : ""}
       <button class="btn ghost" data-fea="save" ${st.busy ? "disabled" : ""}>${icon("export")}บันทึกผล</button>
       <button class="btn ghost" data-fea="report">${icon("sheet")}รายงาน</button></div>`;
     if (!r) {
@@ -5683,7 +5723,7 @@ const FEA = (() => {
                    impedit: () => importApply(true), cmprun: cmpRun, workprint: workPrint, savecopy: saveCopy,
                    impsolid: () => { const r = pnum(($("#impSolidT", pg) || {}).value); if (r.err || r.empty || !(r.v > 0)) toast("ใส่ความหนาผนังเหล็กกล่องเป็นตัวเลข เช่น 3", 5000); else importAgain({ solid_t: r.v }); },
                    impflip: () => importAgain({ flip: !st.imp.info.flip }),
-                   ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
+                   ccx: ccxCheck, apply: applyAdvice, advdlg: dlgOpen, jobcancel: jobCancel, inp: inpDownload, ccxpath: () => ccxPath(($("#ccxPath", pg) || {}).value || "") };
     $$("[data-fea]", pg).forEach(b => b.onclick = () => acts[b.dataset.fea]());
     $$("[data-fea-fix]", pg).forEach(b => b.onclick = () => editAt(b.dataset.feaFix));
     // รุ่น 2.66: แท็บค่าที่ต้องวัดจริง
