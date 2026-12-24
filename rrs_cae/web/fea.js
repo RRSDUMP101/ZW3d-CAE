@@ -1383,14 +1383,39 @@ const FEA = (() => {
     }
     d.hidden = false;
     st.dlg = true;
+    st.dlgSide = false;                                      // เปิดใหม่ = เต็มหน้าต่างเสมอ
     dlgRender();
     $(".dlg", d).focus();
   }
-  function dlgClose() { const d = $("#advDlg"); if (d) d.hidden = true; st.dlg = false; renderDocs(); }
+  function dlgClose() { const d = $("#advDlg"); if (d) { d.hidden = true; d.classList.remove("side"); } st.dlg = st.dlgSide = false; renderDocs(); }
+  /* รุ่น 2.74: หน้าต่างผู้ช่วยไม่ปิดเองเมื่อไปดูภาพ 3 มิติ — ย่อไปอยู่ข้างภาพแทน (ฉากหลังโปร่ง คลิกทะลุถึงภาพได้)
+     เนื้อหาเดิมอยู่ครบ (ตำแหน่งที่เลื่อนอ่านและภาพที่กางไว้) · หน้าต่างหายก็ต่อเมื่อกดปิดเอง (✕ ปุ่มปิด หรือ Esc) หรือกดใช้แบบที่แก้แล้ว */
+  const sideTip = () => st.dlgSide ? "ขยายหน้าต่างผู้ช่วยกลับเต็มขนาด" : "ย่อหน้าต่างนี้ไปไว้ด้านข้าง เพื่อดูและหมุนภาพ 3 มิติไปพร้อมกัน — หน้าต่างยังอยู่จนกว่าจะกดปิด";
+  function dlgPlace() {
+    const d = $("#advDlg");
+    if (!d || d.hidden || !st.dlgSide) return;
+    const pg = $("#docPage"), cv = $("#feaCanvas"), p = pg && pg.getBoundingClientRect(), c = cv && cv.getBoundingClientRect();
+    const free = c && c.width > 200 && c.left > 372 ? c.left - 20 : Math.min(window.innerWidth * 0.44, 560);   // กว้างเท่าที่ไม่บังภาพ 3 มิติ
+    d.style.setProperty("--side-top", `${Math.max(8, Math.round(p ? p.top : 8))}px`);
+    d.style.setProperty("--side-w", `${Math.round(Math.max(340, Math.min(free, 720)))}px`);
+  }
+  function dlgSide(on) {
+    const d = $("#advDlg");
+    if (!d || d.hidden) return;
+    st.dlgSide = !!on;
+    d.classList.toggle("side", st.dlgSide);
+    const box = $(".dlg", d), b = $('[data-dlg="side"]', box);
+    box.setAttribute("aria-modal", st.dlgSide ? "false" : "true");
+    if (b) { b.textContent = st.dlgSide ? "ขยายเต็ม" : "ย่อไว้ข้างภาพ"; b.title = sideTip(); b.setAttribute("aria-pressed", String(st.dlgSide)); }
+    dlgPlace();
+  }
+  window.addEventListener("resize", dlgPlace);
   function dlgRender() {
     const d = $("#advDlg");
     if (!d || d.hidden) return;
     const box = $(".dlg", d), keepScroll = ($(".dlg-body", box) || {}).scrollTop || 0;
+    d.classList.toggle("side", !!st.dlgSide);
+    box.setAttribute("aria-modal", st.dlgSide ? "false" : "true");
     const run = st.advRun || { mode: (st.adv && st.adv.mode) || "redesign", log: [], start: [] };
     const a = st.adv, step = run.err ? 0 : dlgStep(), sOnly = (a ? a.focus : run.focus) === "strength",
       title = sOnly ? `ผู้ช่วยความแข็งแรง — ${run.mode === "retrofit" ? "เสริมของที่ผลิตแล้ว" : "แก้แบบ"} (${(a ? a.ball : run.ball) === "info" ? "คงตำแหน่งชุดเพลา · ไม่คิดเกณฑ์น้ำหนักและแรงกดลูกบอล" : "ไม่คิดเกณฑ์น้ำหนัก"})` : run.mode === "retrofit" ? "ผู้ช่วยเสริมของที่ผลิตแล้ว" : "ผู้ช่วยแก้แบบให้ผ่าน";
@@ -1421,14 +1446,16 @@ const FEA = (() => {
         <button class="btn ghost" data-dlg="close">${run.err ? "ปิด" : "ปิดหน้าต่าง (คำนวณต่อเบื้องหลัง)"}</button>`;
     box.innerHTML = `<div class="dlg-head">${icon(run.mode === "retrofit" ? "link" : "help")}<div><h2 id="advDlgT">${title}</h2>
         <small>${run.mode === "retrofit" ? "งานที่ผลิตแล้ว: เชื่อมเหล็กเสริมจากสต็อก ไม่รื้อชิ้นเดิม · หางลาก: ตัดย้ายชุดเพลาได้" : "แบบที่ยังไม่ผลิต: เปลี่ยนขนาดชิ้นส่วนได้ ใช้เฉพาะเหล็กในสต็อก"}${st.spec && st.spec.name ? ` · ${esc(st.spec.name)}` : ""}</small></div>
+        <button class="btn ghost sm dlg-side" data-dlg="side" aria-pressed="${st.dlgSide ? "true" : "false"}" title="${sideTip()}">${st.dlgSide ? "ขยายเต็ม" : "ย่อไว้ข้างภาพ"}</button>
         <button class="okx x" data-dlg="close" title="ปิด (Esc)" aria-label="ปิด">✕</button></div>
       ${steps}<div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
     const nb = $(".dlg-body", box);
     if (nb && a) nb.scrollTop = 0; else if (nb) nb.scrollTop = keepScroll;
-    const acts = { close: dlgClose, cancel: jobCancel, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice, copyimg: copyLocSheet,
+    dlgPlace();
+    const acts = { close: dlgClose, side: () => dlgSide(!st.dlgSide), cancel: jobCancel, apply: () => { dlgClose(); applyAdvice(); }, print: workPrint, copy: copyAdvice, copyimg: copyLocSheet,
                    edit: () => { dlgClose(); openCmd("feaspec"); } };
     $$("[data-dlg]", box).forEach(b => b.onclick = () => acts[b.dataset.dlg]());
-    $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { dlgClose(); st.view.case = b.dataset.dlgPick; renderDocs(); showView(); });
+    $$("[data-dlg-pick]", box).forEach(b => b.onclick = () => { st.view.case = b.dataset.dlgPick; renderDocs(); showView(); dlgSide(true); });   // 2.74: ไม่ปิดหน้าต่าง
     $$("[data-prop-open]", box).forEach(b => b.onclick = () => propOpen(false, true));
     $$("[data-adv-plan]", box).forEach(b => b.onclick = () => advPlan(b.dataset.advPlan === "1"));
     $$("[data-fx-loc]", box).forEach(b => b.onclick = () => {
@@ -4379,15 +4406,15 @@ const FEA = (() => {
     if (!L) return `<p class="note">ชิ้นนี้ไม่มีในภาพโมเดลของแบบปัจจุบัน</p>`;
     return `<div class="fx-loc-imgs">${imgs.map(m => `<figure><img src="${m.data}" alt="${esc(m.title)}"><figcaption>${esc(m.title)}</figcaption></figure>`).join("")}</div>
       <p class="fx-loc-leg"><span><i class="hl"></i>ชิ้นที่ต้องแก้: <b>${esc(L.label)}</b></span>${L.marks.some(m => !m.old && !m.tag) ? `<span><i class="nw"></i>ตำแหน่งใหม่ (ระยะจากขอบหน้าพื้น มม.)</span>` : ""}${L.marks.some(m => m.old) ? `<span><i class="od"></i>ตำแหน่งเดิม</span>` : ""}<span><i class="dm"></i>ชิ้นอื่น (ไม่ต้องแก้ในข้อนี้)</span>
-        <button class="btn sm ghost" data-fx-goto="${i}" title="ปิดหน้าต่างนี้แล้วไปที่ภาพ 3 มิติของหน้าผล — หมุน ขยาย และดูมุมอื่นได้">หมุนดูในภาพ 3 มิติ ▶</button></p>
+        <button class="btn sm ghost" data-fx-goto="${i}" title="ไปที่ภาพ 3 มิติของหน้าผล — หมุน ขยาย และดูมุมอื่นได้ · หน้าต่างนี้ย่อไปอยู่ด้านข้าง ไม่ปิด (กด ขยายเต็ม เพื่อกลับมา)">หมุนดูในภาพ 3 มิติ ▶</button></p>
       <p class="note">ภาพจากโมเดลของแบบปัจจุบัน (ก่อนแก้) — ใช้บอกว่าต้องแก้ชิ้นไหน ตรงไหนของคัน · ขนาดและระยะให้ยึดตัวเลขในข้อนี้</p>`;
   }
   function locGoto(x) {
     const L = locOf(x);
     if (!L) return;
-    dlgClose();
     if (pickPart(L.path, L.label)) st.view.marks = L.marks;
     renderDocs(); showView();
+    dlgSide(true);                                            // 2.74: หน้าต่างผู้ช่วยย่อไปอยู่ข้างภาพ ไม่ปิด
   }
   // ผลใหม่ของแบบเดิม: กรอบชิ้นที่เลือกต้องอ่านจากโมเดลใหม่ (ขนาดอาจเปลี่ยน) · ชิ้นนั้นไม่มีแล้ว = เลิกเลือก
   function repick(M) {

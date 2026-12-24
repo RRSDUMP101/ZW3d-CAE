@@ -96,6 +96,37 @@ const [url, out, channel] = process.argv.slice(2);
   ok('หน้าต่างผู้ช่วยแสดงทางแก้ครบทุกข้อ และตารางน้ำหนักแบบข้อมูล 4 แถว', await d.locator('.fx-h').count() >= a1.n && await d.locator('[data-adv-winfo] tbody tr').count() === 4,
     await d.locator('.fx-h').count());
   await p.screenshot({ path: `${out}/4_move_axle.png` });
+  // รุ่น 2.74: กด "หมุนดูในภาพ 3 มิติ" แล้วหน้าต่างผู้ช่วยไม่ปิด — ย่อไปอยู่ข้างภาพ เนื้อหาอยู่ครบ ภาพ 3 มิติกดได้ · ปิดเมื่อกดปิดเอง
+  {
+    const dS = () => p.evaluate(() => {
+      const w = document.querySelector('#advDlg'), box = w.querySelector('.dlg'), cv = document.querySelector('#feaCanvas');
+      const r = box.getBoundingClientRect(), c = cv ? cv.getBoundingClientRect() : null, at = c ? document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2) : null;
+      const btn = box.querySelector('[data-dlg="side"]');
+      return { open: !w.hidden && getComputedStyle(w).display !== 'none' && r.width > 0, side: w.classList.contains('side'), away: w.classList.contains('away'), w: Math.round(r.width),
+        over: c ? Math.round(Math.max(0, Math.min(r.right, c.right) - Math.max(r.left, c.left))) : -1, free: !!at && !at.closest('#advDlg'), boxes: box.querySelectorAll('[data-fx-box]:not([hidden])').length,
+        btn: btn ? btn.textContent : '', modal: box.getAttribute('aria-modal'), pick: !!FEA.st.view.pick, dlg: !!FEA.st.dlg };
+    });
+    const g0 = await dS();
+    await d.locator('[data-fx-loc]').first().click(); await p.waitForTimeout(1200);
+    await d.locator('[data-fx-goto]').first().click(); await p.waitForTimeout(1200);
+    const g1 = await dS();
+    await d.locator('[data-dlg="side"]').click(); await p.waitForTimeout(400);
+    const g2 = await dS();
+    await d.locator('[data-dlg-pick]').first().click(); await p.waitForTimeout(1200);
+    const g3 = await dS();
+    ok('รุ่น 2.74: กด "หมุนดูในภาพ 3 มิติ" / "ดูบนภาพ" แล้วหน้าต่างผู้ช่วยไม่ปิด — ย่อไปอยู่ข้างภาพ ไม่บังภาพ 3 มิติ ภาพตำแหน่งที่กางไว้ยังอยู่ · ปุ่ม "ขยายเต็ม" กลับเป็นหน้าต่างเต็ม',
+      g0.open && !g0.side && g0.btn === 'ย่อไว้ข้างภาพ' && g0.modal === 'true'
+      && g1.open && g1.side && g1.dlg && g1.over === 0 && g1.free && g1.boxes === 1 && g1.pick && g1.btn === 'ขยายเต็ม' && g1.modal === 'false' && g1.w < g0.w
+      && g2.open && !g2.side && g2.boxes === 1 && g2.w === g0.w && g3.open && g3.side && g3.free, JSON.stringify([g0, g1, g2, g3]));
+    await p.evaluate(() => openDoc('help')); await p.waitForTimeout(500);
+    const g4 = await p.evaluate(() => { const w = document.querySelector('#advDlg'); return { shown: getComputedStyle(w).display !== 'none', away: w.classList.contains('away'), dlg: !!FEA.st.dlg }; });
+    await p.evaluate(() => openDoc('fea')); await p.waitForTimeout(700);
+    const g5 = await dS();
+    await d.locator('[data-dlg="side"]').click(); await p.waitForTimeout(400);
+    const g6 = await dS();
+    ok('รุ่น 2.74: หน้าต่างผู้ช่วยที่ย่อไว้ ซ่อนชั่วคราวเมื่อเปิดหน้าอื่น กลับหน้าโครงสร้าง FEA แล้วแสดงต่อ (ไม่ได้ปิด) และขยายกลับได้',
+      !g4.shown && g4.away && g4.dlg && g5.open && g5.side && !g5.away && g5.dlg && g6.open && !g6.side, JSON.stringify([g4, g5, g6]));
+  }
   await d.locator('[data-dlg="apply"]').click(); await idle();
   const r = await p.evaluate(() => ({ struct: FEA.st.res.cases.flatMap(c => c.advisory ? [] : c.checks).filter(k => k.status === 'fail').length, ball: FEA.st.res.rules.filter(q => String(q.key).startsWith('ball_')).map(q => q.status) }));
   ok('กด "ใช้แบบที่แก้แล้ว": วิเคราะห์ใหม่แล้วความแข็งแรงไม่มีข้อไม่ผ่าน แรงกดลูกบอลผ่านทุกกรณี', r.struct === 0 && r.ball.length === 3 && r.ball.every(x => x !== 'fail'), r);

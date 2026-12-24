@@ -773,6 +773,12 @@ a{color:var(--accent)}
 /* หน้าต่างผู้ช่วย (แก้แบบให้ผ่าน / เสริมของที่ผลิตแล้ว): สถานะ → ผลลัพธ์ → ทางแก้ → ทางเลือก */
 .dlg-back{position:fixed;inset:0;z-index:60;background:rgba(10,18,28,.5);display:flex;align-items:center;justify-content:center;padding:16px}
 .dlg-back[hidden]{display:none}
+/* รุ่น 2.74: หน้าต่างผู้ช่วยย่อไว้ข้างภาพ 3 มิติ — ฉากหลังโปร่งและคลิกทะลุได้ ตัวหน้าต่างชิดซ้าย กว้างเท่าที่ไม่บังภาพ */
+.dlg-back.side{background:none;pointer-events:none;align-items:stretch;justify-content:flex-start;padding:var(--side-top,8px) 8px 8px}
+.dlg-back.side .dlg{pointer-events:auto;width:var(--side-w,min(44vw,560px));max-width:calc(100vw - 16px);max-height:none}
+.dlg-back.side .dlg-steps{display:none}
+.dlg-back.side.away{display:none}
+.dlg-head .dlg-side{flex:none;white-space:nowrap}
 .dlg{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;box-shadow:0 18px 50px rgba(0,0,0,.35);
   width:min(1040px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;outline:none}
 .dlg-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line-2);background:var(--surface-2);border-radius:6px 6px 0 0}
