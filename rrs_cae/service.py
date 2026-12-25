@@ -887,7 +887,7 @@ def fea_inp(con, spec: dict, case: str) -> dict:
     import re
     body = _fea_body()
     from .fea import calculix
-    m, meta = body.build(_fea_spec(con, spec))
+    m, meta = body.build(_fea_spec(con, spec), inner_dofs=False)     # 2.77: ไฟล์ CalculiX แทนได้เฉพาะโมเดลคานแบบไม่มีองศาอิสระภายใน
     name = re.sub(r"[^A-Za-z0-9_-]", "_", f"rrs_fea_{meta['spec']['kind']}_{case}")
     return {"name": name + ".inp", "text": calculix.to_inp(m, case, name)}
 
@@ -908,7 +908,9 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     from .fea import calculix, solver
     say = progress or (lambda *_a: None)
     say(3.0, "สร้าง Mesh ของแบบนี้", 8.0)
-    m, meta = body.build(full)
+    # 2.77: เทียบบนโมเดลแบบเดียวกัน — CalculiX ไม่มีกติกาเอว/ขาตั้งงอได้และการบิดงอของปีก จึงสร้างโมเดลแบบไม่มีองศาอิสระภายในของคาน
+    # (inner_dofs=False = โมเดลแบบรุ่น 2.75) ทั้งฝั่ง RRS และไฟล์ .inp · ผลของโมเดลเต็มแสดงเป็นแถวข้อมูลท้ายตาราง
+    m, meta = body.build(full, inner_dofs=False)
     lc = next((c for c in m.cases if c.name == case), None)
     if lc is None:
         raise ValueError(f"ไม่พบกรณีโหลด '{case}'")
@@ -951,6 +953,7 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
         proc.communicate()
         raise
     p = SimpleNamespace(stdout=so, stderr=se)
+    secs = round(time.time() - t0, 1)                # เวลาของ CalculiX อย่างเดียว (ไม่รวมการแก้โมเดลเต็มของ RRS ข้างล่าง)
     say(90.0, "อ่านผลของ CalculiX และเทียบกับ RRS FEA", 99.0)
     dat = work / f"{job}.dat"
     d = calculix.read_dat(dat.read_text(errors="replace")) if dat.is_file() else {"u": {}, "rf": {}}
@@ -980,6 +983,16 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     rows.append({"what": "ระยะเคลื่อนตัวสูงสุดทั้งโมเดล", "unit": "มม.", "rrs": float(np.abs(ur).max()) / gf,
                  "ccx": float(np.abs(uc).max()) / gf})
     rows += _ccx_floor_rows(m, meta, lc, r, calculix.read_stress(dat.read_text(errors="replace")), sids, gf)
+    note = ""
+    mf, metaf = body.build(full)
+    inn = metaf.get("inner") or {}
+    if inn.get("leg") or inn.get("warp"):
+        rf = solver.solve(mf)[case]
+        rows.append({"what": "ระยะเคลื่อนตัวสูงสุด — โมเดลเต็มของ RRS (เอว/ขาตั้งงอได้ · การบิดงอของปีก) เทียบค่า CalculiX ข้างบน",
+                     "unit": "มม.", "rrs": float(np.abs(rf["u"][:, :3]).max()) / gf, "ccx": float(np.abs(uc).max()) / gf, "info": True})
+        note = ("การเทียบนี้ใช้โมเดลคานแบบที่ CalculiX แทนได้ (หน้าตัดหมุนตามจุดต่อทั้งก้อน ไม่คิดเอว/ขาตั้งงอและการบิดงอของปีก) "
+                "ทั้งสองโปรแกรม จึงเป็นการตรวจตัวแก้สมการ ไม่ได้ตรวจกติกาคานของรุ่น 2.77 — ผลในตารางตรวจของงานใช้โมเดลเต็ม "
+                "ซึ่งต่างจากค่าที่เทียบตรงนี้ได้ (ดูแถวข้อมูลท้ายตาราง)")
     for row in rows:
         ref = max(abs(row["rrs"]), abs(row["ccx"]))
         row["diff_pct"] = 100 * (row["ccx"] - row["rrs"]) / ref if ref > 1e-9 else 0.0
@@ -987,8 +1000,8 @@ def fea_ccx(con, spec: dict, case: str, timeout: int = 600, db=None, progress=No
     worst = max(abs(x["diff_pct"]) for x in rows if not x.get("info"))
     return {"case": case, "title": lc.title, "rows": rows, "shape_ratio": rms, "max_diff_pct": worst,
             "agree": "good" if worst <= 5 else "fair" if worst <= 15 else "poor",
-            "exe": exe, "seconds": round(time.time() - t0, 1), "file": str(work / f"{job}.inp"),
-            "nodes": len(m.xyz)}
+            "exe": exe, "seconds": secs, "file": str(work / f"{job}.inp"),
+            "nodes": len(m.xyz), "note": note}
 
 
 CCX_HOT_R = 100.0       # มม. — รัศมีรอบจุดต่อแข็งเกร็งและจุดรองรับที่ความเค้นแผ่นขึ้นกับ Mesh (ยอดเฉพาะจุด) ไม่นำมาเทียบ

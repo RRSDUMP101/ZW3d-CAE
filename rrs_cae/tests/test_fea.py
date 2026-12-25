@@ -435,7 +435,9 @@ print("\n[10] ส่งออก CalculiX (.inp) และตรวจซ้ำ�
 import shutil                                       # noqa: E402
 import subprocess                                   # noqa: E402
 import tempfile                                     # noqa: E402
-m, meta = body.build({"kind": "dump", "mesh": 100})
+# 2.77: ข้อเทียบกับ CalculiX ใช้โมเดลแบบที่ไฟล์ CalculiX แทนได้ (inner_dofs=False: ไม่มีองศาอิสระภายในของคาน
+#   = เอว/ขาตั้งงอได้และการบิดงอของปีก ซึ่งไฟล์ .inp ไม่มี) ทั้งฝั่ง RRS และไฟล์ — โปรแกรมทำแบบเดียวกันใน service.fea_ccx
+m, meta = body.build({"kind": "dump", "mesh": 100}, inner_dofs=False)
 inp = calculix.to_inp(m, "lift", "test")
 ok("ไฟล์ .inp มีจุดต่อ แผ่น คาน วัสดุ จุดรองรับ และโหลด",
    all(k in inp for k in ("*NODE", "TYPE=S8R", "TYPE=B32R", "*SHELL SECTION", "*BEAM SECTION", "*BOUNDARY",
@@ -1184,7 +1186,12 @@ _flc = {c["key"]: c for c in _fl["cases"]}
 #   คานขวาง 43.4 → 43.25 · คานยาว 102.4 → 102.0 · คานกลาง 23.3 → 24.7 MPa
 #   (CalculiX ขยับทางเดียวกัน: ความเค้นตั้งฉากคานกลาง 21.0 → 22.0 — ดูข้อเทียบ CalculiX ด้านล่าง)
 near("กระบะแบน ขณะวิ่ง: คานขวาง (ตัวยู 77×95×1.5) ความเค้นรวม", val(_flc["road"], "cross", "stress"), 43.25, 3.0)
-near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 102.0, 3.0)
+# 2.77: คานขอบ (ราง 99×68×2 เชื่อมติดพื้น) เอวงอได้และคิดการบิดงอของปีกแล้ว ไม่หมุนตามพื้นทั้งก้อนอย่างเดิม
+#   คานยาว 102.0 → 101.8 MPa (ตัวคานยาวเองเป็นฉากซ้อนใต้คานขวาง กติกาไม่เปลี่ยน) · ระหว่างพัฒนา ตอนที่ยังไม่มีกติการอยต่อ
+#   ค่านี้เคยลงไป 94.9 เพราะคานขอบที่ปล่อยมุมหมุนไว้ทุกจุดไม่รับโมเมนต์จากชิ้นที่มาต่อ — กติการอยต่อ (body._joints: ตัวต่อแข็งจับหน้าตัด
+#   ทั้งก้อน · ปลายคานขวางที่เชื่อมชนเอว) ทำให้คานขอบกลับมารับแรงร่วม ค่าของคานยาวจึงกลับมาใกล้ค่าเดิมของรุ่น 2.75
+#   คานขวาง (ตัวยู) และคานกลาง (กล่อง) กติกาไม่เปลี่ยน ค่าแทบเท่าเดิม (ตรวจด้วยค่าตรึงเดิม)
+near("กระบะแบน ขณะวิ่ง: คานยาว (ฉาก 102×92×2 คิด Iyz) ความเค้นรวม", val(_flc["road"], "rail", "stress"), 101.8, 3.0)
 near("กระบะแบน ขณะวิ่ง: คานกลาง ความเค้นรวม", val(_flc["road"], "spine", "stress"), 24.7, 3.0)
 _flf = body.analyze({"kind": "flat", "extra_at": "floor"}, detail=False)
 near("กระบะแบน แผ่ทั่วพื้นแบบเดิม: คานยาวขณะวิ่งเท่าค่าเดิม", val({c["key"]: c for c in _flf["cases"]}["road"], "rail", "stress"), 91.4, 3.0)
@@ -1195,7 +1202,8 @@ near("หางลาก บรรทุกเต็ม: ท้ายตก", ma
      57.3, 2.0)
 _du = body.analyze({"kind": "dump"}, detail=False)
 _duc = {c["key"]: c for c in _du["cases"]}
-near("ดั้มพ์ ขณะวิ่ง: คานขวาง (ตัวยู 60×60×3) ความเค้นรวม", val(_duc["road"], "cross", "stress"), 25.8, 3.0)
+# 2.77: คานขอบของดั้มพ์ (ราง เชื่อมติดพื้น) เอวงอได้แล้ว จึงไม่ช่วยจับปลายคานขวางไม่ให้หมุนเท่าเดิม คานขวาง 25.8 → 28.6 MPa
+near("ดั้มพ์ ขณะวิ่ง: คานขวาง (ตัวยู 60×60×3) ความเค้นรวม", val(_duc["road"], "cross", "stress"), 28.6, 3.0)
 near("ดั้มพ์ ยกเท: คานรับกระบอก (กล่องมุมโค้ง) ความเค้นรวม", val(_duc["lift"], "cyl", "stress"), 145.7, 2.0)
 
 if ccx:
@@ -1292,7 +1300,9 @@ if ccx:
     #   เมื่อให้ RRS ใช้สมมติฐานเดียวกับไฟล์ CalculiX (ข้อ "สมมติฐานเดียวกัน" ข้างล่าง) สองโปรแกรมต่างกัน
     #   คานขวาง +2.5 % คานยาว −0.5 % คานกลาง −0.5 % คานขอบ −4.7 % (ค่าจริงของคานขอบ: RRS 52.0 เทียบ CalculiX 22.6 MPa)
     for _kind, _case, _grp in (("flat", "road", (("cross", 10.0), ("rail", 6.0), ("spine", 8.0))), ("trailer", "uniform", (("rail", 3.0),))):
-        _m3, _ = body.build({"kind": _kind})
+        # 2.77: ไฟล์ CalculiX ไม่มีองศาอิสระภายในของคาน (เอว/ขาตั้งงอได้ การบิดงอของปีก) จึงเทียบบนโมเดลแบบที่ไฟล์แทนได้
+        #   (inner_dofs=False = โมเดลคานแบบรุ่น 2.75) — เป็นการตรวจตัวแก้สมการ ส่วนกติกาคานใหม่ตรวจกับสูตรปิดและโมเดลแผ่นในหัวข้อ 2.77
+        _m3, _ = body.build({"kind": _kind}, inner_dofs=False)
         _r3 = solver.solve(_m3)[_case]
         _fit = _ccx_beam_fit(_m3, _case)
         for _g, _tol in _grp:
@@ -1309,7 +1319,7 @@ if ccx:
             _ccx3 = {g_: _mx3(_m3, None, g_, _fit) for g_ in _real3}
             _el3.SHEAR_CENTRE = False
             try:
-                _m3s, _ = body.build({"kind": _kind})
+                _m3s, _ = body.build({"kind": _kind}, inner_dofs=False)
                 for b_ in _m3s.beams:
                     if not b_.rigid and b_.sec.kind in _open3:
                         b_.sec = _dc3.replace(b_.sec, J=b_.sec.J * 1000.0)
@@ -1369,7 +1379,7 @@ if ccx:
 
     # 2.13 ขั้น 2: หางลากมีผนังตู้ แบบแผ่นผนังช่วยรับ (แผ่นผนัง + เสา + ขอบบนเยื้องศูนย์) — ท้ายตกและคานยาวช่วงเพลา
     _bsk = body._box_as_skin(body.normalize({"kind": "trailer", "mesh": 100, "box": {}}))
-    _m4, _mt4 = body.build(_bsk)
+    _m4, _mt4 = body.build(_bsk, inner_dofs=False)        # 2.77: เทียบกับ CalculiX บนโมเดลแบบที่ไฟล์แทนได้
     _r4 = solver.solve(_m4)["pallet"]
     _fit4 = _ccx_beam_fit(_m4, "pallet")
     _u4c = np.array([_ccx_beam_fit.u.get(i, [0.0, 0.0, 0.0]) for i in range(len(_m4.coords))])
@@ -1743,7 +1753,7 @@ except ValueError as _e:
     ok("ข้อมูลแชสซีใช้กับพื้นเรียบเท่านั้น: หางลากแจ้งเป็นภาษาไทย", "พื้นเรียบเท่านั้น" in str(_e))
 ok("หางลาก/ดั้มพ์ไม่มีข้อมูลแชสซี: ค่าที่ใช้ไม่มีช่อง chassis (แบบที่บันทึกไว้เดิมเท่าเดิม)",
    "chassis" not in body.normalize({"kind": "trailer"}) and "chassis" not in body.normalize({"kind": "dump"}))
-_sm, _smeta = body.build({"kind": "flat", "mesh": 100, "mounts": {"k": 5000}})
+_sm, _smeta = body.build({"kind": "flat", "mesh": 100, "mounts": {"k": 5000}}, inner_dofs=False)   # 2.77: เทียบกับ CalculiX
 _si = calculix.to_inp(_sm, "static", "flatk")
 ok("พื้นเรียบจุดยึดยุบได้: ไฟล์ .inp มีสปริง SPRING1 ที่จุดยึด 8 จุด", _si.count("TYPE=SPRING1") == 1
    and len(_smeta["sup"]["rest"]["labels"]) == 8)
@@ -1772,8 +1782,12 @@ ok("เชื่อมทุก 10 มม. (ถี่กว่า Mesh = ทุ�
 _cw = [_row(_fw[w], "road", "cross")["value"] for w in _fw]
 ok("คานขวาง: เชื่อมห่างขึ้น/ไม่เชื่อม รับแรงมากขึ้น (ตลอดแนว ≤ ทุก 200 ≤ ไม่เชื่อม) 43 → 60 → 113 MPa",
    _cw[0] <= _cw[2] <= _cw[3] and _cw[3] > 2 * _cw[0], " → ".join(f"{v:.1f}" for v in _cw))
-near("คานยาว (ใต้คานขวาง ยึดที่จุดต่อคาน) แทบไม่เปลี่ยนเมื่อไม่เชื่อม", _row(_fw["none"], "road", "rail")["value"],
-     _row(_f0n, "road", "rail")["value"], 3.0)
+# 2.77: ตอนเชื่อม คานขอบ (ราง เชื่อมติดพื้น) เอวงอได้แล้ว คานยาวจึงต่ำลงราว 7 % (102 → 95 MPa) ส่วนตอนไม่เชื่อม
+#   คานอยู่บนจุดต่อของตัวเอง ไม่ได้เชื่อมติดพื้น กติกานี้ไม่ถูกใช้ (103 MPa เท่ารุ่นก่อน) — สองค่าจึงห่างกัน 8–9 % (เดิมไม่เกิน 3 %)
+near("คานยาว (ใต้คานขวาง ยึดที่จุดต่อคาน) เปลี่ยนไม่เกิน 12 % เมื่อไม่เชื่อม", _row(_fw["none"], "road", "rail")["value"],
+     _row(_f0n, "road", "rail")["value"], 12.0)
+ok("คานยาวตอนไม่เชื่อมไม่ต่ำกว่าตอนเชื่อม (ไม่มีพื้นช่วย)", _row(_fw["none"], "road", "rail")["value"] >= 0.99 * _row(_f0n, "road", "rail")["value"],
+   f'{_row(_fw["none"], "road", "rail")["value"]:.1f} / {_row(_f0n, "road", "rail")["value"]:.1f} MPa')
 _wm, _wmeta = body.build({"kind": "flat", "mesh": 100, "floor": {"weld": "none"}})
 _J0 = list(_wmeta["ys"]).index(0.0)
 _wn = set(_wmeta["weld_nodes"]) | set(_wmeta["link_nodes"])
@@ -3402,10 +3416,25 @@ ok("กระดูกพื้นตามยาว: มีชื่อกล�
    and all(abs(_m1[k_] - _m0[k_]) < 0.01 for k_ in _m0 if k_ not in ("rib",)), str({k_: round(_m1[k_] - _m0.get(k_, 0), 2) for k_ in _m1}))
 _st = lambda r_, k_: next(c_ for c_ in r_["cases"] if c_["key"] == k_)
 _sag = lambda r_: next(k_["value"] for k_ in _st(r_, "static")["checks"] if k_["what"].startswith("คานขวางแอ่นระหว่างคานยาว"))
-ok("กระดูกพื้นตามยาว: ช่วยรับพื้นระหว่างคานยาว (คานขวางแอ่นน้อยลง) และมีผลตรวจของกระดูกพื้นเองในทุกกรณีที่ตัดสิน",
-   _sag(_r1) < _sag(_r0) * 0.95
+
+def _sagx36(sp_):
+    """ระยะแอ่นกลางช่วง (ระหว่างคานยาว) ของคานขวางแต่ละตัว กรณีจอดนิ่ง → {x: มม.}"""
+    m_, mt_ = body.build(sp_)
+    wz_ = np.asarray(solver.solve(m_)["static"]["u"], float).reshape(-1, 6)[np.asarray(mt_["N"]), 2]
+    cm_, (a_, b_) = mt_.get("cm_mid", mt_["cm_i"]), mt_["jr"]
+    rel_ = wz_[cm_][:, a_:b_ + 1] - (wz_[cm_][:, [a_]] + wz_[cm_][:, [b_]]) / 2
+    return {round(float(mt_["xs"][i_])): float(np.abs(r_).max()) for i_, r_ in zip(cm_, rel_)}
+
+
+# รุ่น 2.77: คานขอบหน้าแบบรางอ่อนลง (เอวงอได้) กระดูกพื้นแนวกลางซึ่งไปจบที่คานขอบหน้าจึงส่งแรงลงกลางคานขวางตัวแรกมากขึ้น
+# (กลางคานตัวแรกเลื่อนลงราว 0.03 มม. จากเกณฑ์หลายมม.) ค่า "สูงสุดทั้งคัน" จึงไม่ลดลงเหมือนรุ่นก่อน ทั้งที่คานขวางตัวที่แอ่นมากสุด
+# แอ่นลดลงครึ่งหนึ่ง — วัดที่คานขวางตัวนั้นโดยตรง และคุมไม่ให้ค่าสูงสุดทั้งคันเพิ่ม
+_sx0, _sx1 = _sagx36(_b36), _sagx36({**_b36, "ribs": _ribs36})
+_xw36 = max(_sx0, key=_sx0.get)
+ok("กระดูกพื้นตามยาว: ช่วยรับพื้นระหว่างคานยาว (คานขวางตัวที่แอ่นมากสุดแอ่นน้อยลงกว่า 20 % · ค่าสูงสุดทั้งคันไม่เพิ่มเกิน 5 %) และมีผลตรวจของกระดูกพื้นเองในทุกกรณีที่ตัดสิน",
+   _sx1[_xw36] < 0.8 * _sx0[_xw36] and _sag(_r1) < _sag(_r0) * 1.05
    and all(any(k_["part"] == "rib" for k_ in _st(_r1, c_)["checks"]) for c_ in ("road", "static", "lift", "lift_rear")),
-   f"{_sag(_r0):.4f} -> {_sag(_r1):.4f}")
+   f"ที่ x={_xw36}: {_sx0[_xw36]:.4f} -> {_sx1[_xw36]:.4f} · สูงสุดทั้งคัน {_sag(_r0):.4f} -> {_sag(_r1):.4f}")
 _xs36 = body._cross_positions(_n36)
 _xm = round((_xs36[1] + _xs36[2]) / 2)
 _more36 = [{"x": _xm, "sec": "channel 80x35x2.5", "span": "out"}, {"x": _xm, "sec": "box 50x25x2.3", "span": "in"}]
@@ -6006,6 +6035,9 @@ for _d in range(3):
 ok("2.75 เอลิเมนต์คานที่คิดศูนย์เฉือน: ขยับ/หมุนทั้งชิ้นแบบแข็งเกร็งไม่เกิดแรง (6 โหมด)",
    max(float(np.abs(_Kg75 @ v).max()) for v in _md75) < 1e-9 * float(np.abs(_Kg75).max()))
 
+# รุ่น 2.77 เปลี่ยนกติกาของชิ้นกลุ่มนี้ (เอว/ขาตั้งงอได้ · การบิดงอของปีก — ตรวจในหัวข้อ [2.77])
+# การตรวจชุดนี้เป็นกติการุ่น 2.75 จึงรันในโหมดปิดสวิตช์ทั้งสอง = ตรวจไปด้วยว่าปิดสวิตช์แล้วได้โมเดลแบบรุ่น 2.75
+_el75.LEG_FLEX = _el75.WARPING = False
 # โมเดลกระบะ: ชิ้นใต้พื้นแบบราง/ฉากที่เชื่อมติดพื้น วางแนวเอว/ขาตั้งตรงแนวที่กรอก (เดิมวางศูนย์ถ่วงตรงแนว) และคิดศูนย์เฉือน
 _sp75 = body.defaults("flat")                                                  # คานยาวเหล็กฉากซ้อนใต้คานขวาง · คานขอบเป็นราง
 _sa75 = dict(_sp75, rails=dict(_sp75["rails"], sec="angle 102x92x2", stacked=False))      # คานยาวเหล็กฉากเชื่อมติดพื้น
@@ -6108,6 +6140,7 @@ ok("2.75 ข้อสมมติในผลบอกเรื่องศู�
 _tr75 = body.build({"kind": "trailer"})[1]
 ok("2.75 หางลากตั้งต้น (กล่องและหน้าตัดประกอบล้วน): ไม่มีชิ้นใดถูกเลื่อนแนวหรือคิดศูนย์เฉือน ผลจึงเท่ารุ่นก่อน",
    _tr75["attach"] == 0 and _tr75["shear_centre"] == 0)
+_el75.LEG_FLEX = _el75.WARPING = True
 
 # ---- รุ่น 2.76: แท็บผู้ช่วย AI — กฎที่โปรแกรมบังคับเองในโค้ด (ไม่ต่อบริการ ไม่ต้องมีแพ็กเกจ anthropic)
 from rrs_cae.ai import prompt as _aip, tools as _ait      # noqa: E402
@@ -6148,6 +6181,758 @@ for _ch in ([{"path": "limits.sf", "value": 1.0}], [{"path": "df", "value": 1.0}
         pass
 ok("2.76 ผู้ช่วย AI: ค่าที่ไม่อยู่ในรายการ ผิดชนิด ซ้ำ ใช้กับชนิดงานนี้ไม่ได้ หรือหน้าตัดที่โปรแกรมไม่รู้จัก ถูกปฏิเสธทุกแบบ (ไม่มีข้อผิดพลาดชนิดอื่นหลุด)",
    not _bad76, str(_bad76))
+
+
+# ---- รุ่น 2.77: ความแข็งต้านบิดจากการบิดงอของปีก (warping) · เอว/ขาตั้งของราง-ฉากที่เชื่อมติดพื้นงอได้ · คานยาวแบบรางซ้อนใต้คานขวาง
+from rrs_cae.fea import warp as _wp77      # noqa: E402
+import time as _time77                      # noqa: E402
+
+print("\n[2.77] การบิดงอของปีก (warping) · เอว/ขาตั้งงอได้ · คานยาวแบบรางซ้อนใต้คานขวาง")
+_c77, _a77, _i77 = _sx75.parse("channel 100x50x5"), _sx75.parse("angle 102x92x2"), _sx75.parse("ibeam 150x75x5x7")
+_p77 = _wp77.props(_c77)
+# ค่าคงที่การบิดงอตามตำรา (เส้นกึ่งกลางผนัง): ราง Cw = t·b³·h²·(3b + 2h) / (12·(6b + h)) · ไอ Cw = Iz(ปีก)·h² / 4
+_bc77, _hc77 = 50.0 - 2.5, 100.0 - 5.0
+near("2.77 ค่าคงที่การบิดงอของราง 100×50×5 ตามสูตรตำรา", _p77["Cw"],
+     5.0 * _bc77 ** 3 * _hc77 ** 2 * (3 * _bc77 + 2 * _hc77) / (12 * (6 * _bc77 + _hc77)), 0.5)
+near("2.77 ค่าคงที่การบิดงอของไอ 150×75×5×7 ตามสูตรตำรา", _wp77.props(_i77)["Cw"], (2 * 7.0 * 75.0 ** 3 / 12) * (150.0 - 7.0) ** 2 / 4, 0.5)
+ok("2.77 ฉาก กล่อง ท่อ ตัวยู และหน้าตัดประกอบ: ไม่คิดความแข็งจากการบิดงอ (ฉากมีค่าน้อยมาก)",
+   all(_wp77.props(_sx75.parse(q_)) is None for q_ in ("angle 102x92x2", "box 100x50x3", "pipe 60x3", "hat 60x80x3", "flat 50x6",
+                                                        "box 100x50x3 + box 75x38x3 ^62.5 >44")))
+_lf77, _la77 = _wp77.leg_flex(_c77), _wp77.leg_flex(_a77)
+ok("2.77 เอว/ขาตั้งที่งอได้: ราง = ความสูงเอวระหว่างเส้นกึ่งกลางปีก · ฉาก = ขาตั้งถึงเส้นกึ่งกลางขานอน · ส่วนแบ่งค่า J รวมกันเท่ากับ J เมื่อบิดทั้งก้อน",
+   _lf77 is not None and _la77 is not None and abs(_lf77["hw"] - 95.0) < 1e-6 and abs(_la77["hw"] - 101.0) < 1e-6 and _lf77["t"] == 5.0
+   and all(abs(q_["jt"][0] + 2 * q_["jt"][1] + q_["jt"][2] - 1.0) < 1e-9 for q_ in (_lf77, _la77)),
+   f"ราง hw {_lf77['hw']:.1f} · ฉาก hw {_la77['hw']:.1f}" if _lf77 and _la77 else "ไม่มีค่า")
+ok("2.77 ฉากที่ขานอนอยู่บน (@180) รางวางนอน (@90) กล่อง ไอ และตัวยู: ไม่ใช้กติกาเอว/ขาตั้งงอได้",
+   all(_wp77.leg_flex(_sx75.parse(q_)) is None for q_ in ("angle 100x75x6 @180", "channel 100x50x3 @90", "box 100x50x3", "ibeam 150x75x5x7", "hat 60x80x3")))
+
+
+def _tors77(sec_, hold_=True, warp_=True, n_=8, L_=1000.0, T_=10000.0):
+    """คานยื่นรับโมเมนต์บิดที่ปลาย โคนยึดแน่น — hold_: โคนยึดการบิดงอด้วย (ปลายบิดงอได้อิสระเสมอ)"""
+    m_ = _M75()
+    ns_ = [m_.node(L_ * i / n_, 0.0, 0.0) for i in range(n_ + 1)]
+    for i in range(n_):
+        k_ = m_.beam(ns_[i], ns_[i + 1], sec_, _MT75, "b")
+        m_.beams[k_].mem, m_.beams[k_].warp = 0, warp_
+    m_.fix(ns_[0], "x y z rx ry rz")
+    if hold_:
+        m_.hold_warp(0, ns_[0], "default")
+    m_.case("p").node_forces.append((ns_[-1], (0.0, 0.0, 0.0, T_, 0.0, 0.0)))
+    r_ = solver.solve(m_)["p"]
+    return float(np.asarray(r_["u"], float).reshape(-1, 6)[ns_[-1], 3]), r_, m_
+
+
+_lam77 = math.sqrt(_G75 * _c77.J / (200000.0 * _p77["Cw"]))
+_ph77, _r77, _m77 = _tors77(_c77)
+near("2.77 รางยื่นรับแรงบิด โคนยึดการบิดงอ: มุมบิดปลาย = T/(GJ)·(L − tanh(λL)/λ) (ทฤษฎีบิดไม่สม่ำเสมอ)", _ph77,
+     10000.0 / (_G75 * _c77.J) * (1000.0 - math.tanh(_lam77 * 1000.0) / _lam77), 0.1)
+near("2.77 … ไบโมเมนต์ที่โคน = T·tanh(λL)/λ", float(np.abs(_r77["beam_bimoment"]).max()), 10000.0 * math.tanh(_lam77 * 1000.0) / _lam77, 0.1)
+_sw77 = float(np.abs(_r77["beam_bimoment"]).max()) * float(np.abs(_p77["om"]).max()) / _p77["Cw"]
+ok("2.77 … ความเค้นของคานที่โคนรวมความเค้นตั้งฉากจากการบิดงอ σ = B·ω/Cw (ที่ปลายปีก)",
+   0.98 * _sw77 <= float(_r77["beam_stress"][0]) <= 1.15 * _sw77, f"คาน {float(_r77['beam_stress'][0]):.1f} · B·ω/Cw {_sw77:.1f} MPa")
+ok("2.77 … มุมบิดน้อยกว่าแบบไม่คิดการบิดงอชัดเจน (รางหนา 5 มม. ยาว 1 ม.: เหลือราว 2 ใน 3)",
+   0.5 < _ph77 / (10000.0 * 1000.0 / (_G75 * _c77.J)) < 0.8, f"{_ph77 / (10000.0 * 1000.0 / (_G75 * _c77.J)):.3f}")
+near("2.77 รางยื่น ไม่มีอะไรยึดการบิดงอ (ปลายชิ้นบิดงอได้อิสระ — แบบที่โมเดลกระบะใช้): มุมบิด = T·L/(G·J) เท่าเดิม", _tors77(_c77, hold_=False)[0],
+     10000.0 * 1000.0 / (_G75 * _c77.J), 0.01)
+near("2.77 คานที่ไม่ได้เปิดการบิดงอ (Beam.warp = False): มุมบิด = T·L/(G·J) แบบรุ่น 2.75", _tors77(_c77, warp_=False)[0],
+     10000.0 * 1000.0 / (_G75 * _c77.J), 0.01)
+_el75.WARPING = False
+try:
+    _pw77 = _tors77(_c77)[0]
+finally:
+    _el75.WARPING = True
+near("2.77 ปิดสวิตช์การบิดงอ (elements.WARPING = False): ได้แบบรุ่น 2.75 แม้คานเปิดการบิดงอไว้", _pw77, 10000.0 * 1000.0 / (_G75 * _c77.J), 0.01)
+ok("2.77 ผลของตัวแก้สมการตัดองศาอิสระภายในออกแล้ว (จำนวนจุดเท่าโมเดล) และไฟล์ CalculiX ประกอบแบบไม่มีองศาอิสระภายใน",
+   len(np.asarray(_r77["u"]).reshape(-1, 6)) == len(_m77.coords) and solver._assemble(_m77)["nn"] > len(_m77.coords)
+   and solver._assemble(_m77, plain=True)["nn"] == len(_m77.coords) and np.asarray(_r77["beam_twist"]).shape == (len(_m77.beams), 2)
+   and np.asarray(_r77["beam_leg"]).shape == (len(_m77.beams), 2))
+
+
+def _floor77(txt_, shell_, grp_, mesh_=25.0, weld_=False):
+    """พื้น 1200×2000 หนา 2 มม. + คานขวางกล่อง 4 ตัว + ชิ้นตามยาวคู่ซ้าย–ขวา (เอว/ขาตั้งหันออกนอก เชื่อมกับพื้นที่แนวเอว/ขาตั้ง) รับแรงดันกดลง
+    shell_ = True: ชิ้นตามยาวเป็นแผ่นทั้งชิ้น (โมเดลอ้างอิง — รางเชื่อมกับพื้นเฉพาะที่แนวเอว) · False: เป็นคานตามกติกาของโมเดลกระบะ (กลุ่ม grp_)
+    weld_ = True: ปลายคานขวางกล่องเชื่อมชนเอว/ขาตั้งตลอดความลึกของกล่อง (โมเดลแผ่น: ผูกเอวช่วงนั้นกับจุดบนพื้น · โมเดลคาน: สปริงรอยต่อ body._joints)
+    คืนระยะยุบที่แนวเชื่อมกลางช่วง (มม.) ผลของตัวแก้ และโมเดล"""
+    sec_ = _sx75.parse(txt_)
+    h_, b_, t_ = sec_.dims["h"], sec_.dims["b"], sec_.dims["t"]
+    chan_ = sec_.kind == "channel"
+    L_, half_, tf_ = 2000.0, 600.0, 2.0
+    yw_ = half_ - t_ / 2 if chan_ else 300.0
+    xc_, xs_ = (100.0, 700.0, 1300.0, 1900.0), (300.0, 1700.0)
+    cr_ = _sx75.parse("box 50x50x2.3")
+    wb_ = b_ - t_ / 2
+    ny_ = max(2, int(round(wb_ / mesh_)))
+    fl_ = {sg_: [sg_ * yw_ - sg_ * wb_ * k_ / ny_ for k_ in range(ny_ + 1)] for sg_ in (1.0, -1.0)}
+    gx_ = sorted(set(np.round(np.arange(0.0, L_ + 1e-6, mesh_), 6)) | set(xc_) | set(xs_))
+    gy_ = set(np.round(np.arange(-half_, half_ + 1e-6, mesh_), 6)) | {yw_, -yw_}
+    if shell_ and chan_:
+        gy_ |= {v_ for sg_ in fl_ for v_ in fl_[sg_]}
+    gy_ = sorted(gy_)
+    m_ = _M75()
+    for i_ in range(len(gx_) - 1):
+        for j_ in range(len(gy_) - 1):
+            m_.shell(m_.node(gx_[i_], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_ + 1], 0),
+                     m_.node(gx_[i_], gy_[j_ + 1], 0), tf_, _MT75, "floor")
+    lc_ = m_.case("p")
+    for k_ in range(len(m_.shells)):
+        lc_.shell_traction.append((k_, (0.0, 0.0, -0.004)))
+    for x_ in xc_:
+        for j_ in range(len(gy_) - 1):
+            m_.beam(m_.node(x_, gy_[j_], 0), m_.node(x_, gy_[j_ + 1], 0), cr_, _MT75, "cross", off=(0.0, 0.0, -(tf_ / 2 + cr_.z_top)))
+    if shell_:
+        zb_ = -(tf_ / 2 + h_ - t_ / 2)
+        nz_ = max(2, int(round(-zb_ / mesh_)))
+        for sg_ in (1.0, -1.0):
+            fy_ = fl_[sg_]
+            for i_ in range(len(gx_) - 1):
+                x0_, x1_ = gx_[i_], gx_[i_ + 1]
+                for k_ in range(nz_):
+                    m_.shell(m_.node(x0_, fy_[0], zb_ * k_ / nz_), m_.node(x1_, fy_[0], zb_ * k_ / nz_), m_.node(x1_, fy_[0], zb_ * (k_ + 1) / nz_),
+                             m_.node(x0_, fy_[0], zb_ * (k_ + 1) / nz_), t_, _MT75, "railshell")
+                for k_ in range(ny_):
+                    m_.shell(m_.node(x0_, fy_[k_], zb_), m_.node(x1_, fy_[k_], zb_), m_.node(x1_, fy_[k_ + 1], zb_), m_.node(x0_, fy_[k_ + 1], zb_),
+                             t_, _MT75, "railshell")
+                    if chan_:                      # ปีกบนแนบใต้พื้น ต่อกับพื้นเฉพาะที่แนวเอว (จุดร่วมกับพื้น)
+                        zt_ = -(tf_ + t_) / 2
+                        a0_ = m_.node(x0_, fy_[k_], zt_) if k_ else m_.node(x0_, fy_[0], 0.0)
+                        a1_ = m_.node(x1_, fy_[k_], zt_) if k_ else m_.node(x1_, fy_[0], 0.0)
+                        m_.shell(a0_, a1_, m_.node(x1_, fy_[k_ + 1], zt_), m_.node(x0_, fy_[k_ + 1], zt_), t_, _MT75, "railshell")
+        if weld_:
+            for sg_ in (1.0, -1.0):
+                for x_ in xc_:
+                    for k_ in range(1, nz_ + 1):
+                        if -zb_ * k_ / nz_ <= tf_ / 2 + cr_.h + 1e-6:
+                            m_.link(m_.find(x_, fl_[sg_][0], 0.0), m_.find(x_, fl_[sg_][0], zb_ * k_ / nz_), _MT75)
+    else:
+        for sg_, sq_ in ((1.0, _sx75.as_pair(sec_, True, False)), (-1.0, sec_)):
+            for i_ in range(len(gx_) - 1):
+                m_.beam(m_.node(gx_[i_], sg_ * yw_, 0), m_.node(gx_[i_ + 1], sg_ * yw_, 0), sq_, _MT75, grp_, off=(0.0, 0.0, -(tf_ / 2 + sq_.z_top)))
+        body._attach_line(m_)
+        body._inner_members(m_)
+        if weld_:
+            body._joints(m_)
+    for sg_ in (1.0, -1.0):
+        for x_ in xs_:
+            m_.fix(m_.find(x_, sg_ * yw_, 0), "z")
+    m_.fix(m_.find(xs_[0], yw_, 0), "x y")
+    m_.fix(m_.find(xs_[0], -yw_, 0), "x")
+    r_ = solver.solve(m_)["p"]
+    return -float(np.asarray(r_["u"], float).reshape(-1, 6)[m_.find(1000.0, yw_, 0), 2]), r_, m_
+
+
+_t077 = _time77.time()
+for _txt, _grp, _nm in (("angle 102x92x2", "rail", "คานยาวเหล็กฉากบาง 102×92×2"), ("channel 99x68x2", "edge", "คานขอบรางบาง 99×68×2")):
+    _wS = _floor77(_txt, True, _grp)[0]
+    _wB, _rB, _mB = _floor77(_txt, False, _grp)
+    _el75.LEG_FLEX = _el75.WARPING = False
+    try:
+        _wO = _floor77(_txt, False, _grp)[0]
+    finally:
+        _el75.LEG_FLEX = _el75.WARPING = True
+    near(f"2.77 {_nm} เชื่อมติดพื้น: ระยะยุบที่แนวเชื่อมของโมเดลคาน (เอว/ขาตั้งงอได้) เทียบโมเดลแผ่นทั้งชิ้น", _wB, _wS, 5.0)
+    ok(f"2.77 {_nm}: กติการุ่น 2.75 (หน้าตัดหมุนตามพื้นทั้งก้อน) แข็งเกินโมเดลแผ่นกว่า 20 % — สาเหตุที่แก้ในรุ่นนี้",
+       _wO < 0.8 * _wS, f"2.75 {_wO:.3f} · 2.77 {_wB:.3f} · โมเดลแผ่น {_wS:.3f} มม.")
+    _lg77 = [b_ for b_ in _mB.beams if b_.group == _grp]
+    ok(f"2.77 {_nm}: คานได้กติกาเอว/ขาตั้งงอได้จากส่วนสร้างโมเดล (สปริง 3D/h · มุมหมุนของคานเอง · ชิ้นละเลขเดียว) และแรงสมดุล",
+       all(b_.own == (7, 7) and abs(b_.kth - 3 * 200000.0 * 2.0 ** 3 / (12 * (1 - 0.09)) / _wp77.leg_flex(b_.sec)["hw"]) < 1e-6 * b_.kth
+           and b_.sc == (b_.sec.ys, b_.sec.zs) and b_.warp == (_grp == "edge") for b_ in _lg77)
+       and len({b_.mem for b_ in _lg77}) == 2 and _rB["unbalance"] < 0.01 and float(np.asarray(_rB["beam_leg"]).max()) > 0,
+       f"ไม่สมดุล {_rB['unbalance']:.1e} · ดัดเอว/ขาตั้งสูงสุด {float(np.asarray(_rB['beam_leg']).max()):.1f} MPa")
+print(f"       (โมเดลเทียบพื้น + ชิ้นตามยาว 6 ครั้ง ใช้ {_time77.time() - _t077:.0f} วินาที)")
+
+
+def _stack77(txt_, shell_, mesh_=25.0):
+    """รางคู่ (เอวหันออกนอก) ยาว 2 ม. ซ้อนใต้คานขวางกล่อง 4 ตัว · จุดยึดใต้ราง 2 แนว · แรงกดลงตลอดคานขวาง 2 นิวตัน/มม.
+    shell_ = True: รางเป็นแผ่น คานขวางเชื่อมกับปีกบนทั้งความกว้างปีก จุดยึดรับที่ใต้เอว (โมเดลอ้างอิง) · False: รางเป็นคานตามกติกาของโมเดลกระบะ
+    คืน (ระยะยุบกลางช่วงที่แนวศูนย์ถ่วงราง มม., ความเค้นสูงสุดของรางช่วงกลาง x 800–1200 มม. MPa — ห่างจุดยึดและคานขวาง
+    เพราะเหนือจุดยึดโมเดลแผ่นมีความเค้นเฉพาะที่ของเอวซึ่งทฤษฎีคานไม่มี · โมเดลแผ่น: ความเค้นกลางความหนาที่กึ่งกลางเอลิเมนต์)"""
+    sec_ = _sx75.parse(txt_)
+    h_, b_, t_ = sec_.dims["h"], sec_.dims["b"], sec_.dims["t"]
+    L_, yc_, half_ = 2000.0, 300.0, 600.0
+    xc_, xs_ = (100.0, 700.0, 1300.0, 1900.0), (300.0, 1700.0)
+    cr_ = _sx75.parse("box 50x50x2.3")
+    cw_ = -(min(cy_ - w_ / 2 for w_, d_, cy_, cz_ in sec_.parts) + t_ / 2)        # ศูนย์ถ่วง → เส้นกึ่งกลางเอว
+    zt_, zc_, wb_ = h_ / 2 - t_ / 2, h_ / 2 + cr_.h / 2, b_ - t_ / 2
+    ny_, nz_ = max(2, int(round(wb_ / mesh_))), 2 * max(1, int(round(zt_ / mesh_)))
+    gx_ = sorted(set(np.round(np.arange(0.0, L_ + 1e-6, mesh_), 6)) | set(xc_) | set(xs_))
+    fl_ = {sg_: [sg_ * (yc_ + cw_) - sg_ * wb_ * k_ / ny_ for k_ in range(ny_ + 1)] for sg_ in (1.0, -1.0)}
+    gy_ = set(np.round(np.arange(-half_, half_ + 1e-6, 25.0), 6)) | {yc_, -yc_}
+    if shell_:
+        gy_ |= {v_ for sg_ in fl_ for v_ in fl_[sg_]}
+    gy_ = sorted(gy_)
+    m_ = _M75()
+    lc_ = m_.case("p")
+    for x_ in xc_:
+        for j_ in range(len(gy_) - 1):
+            a_, c_ = m_.node(x_, gy_[j_], zc_), m_.node(x_, gy_[j_ + 1], zc_)
+            m_.beam(a_, c_, cr_, _MT75, "cross")
+            for n_ in (a_, c_):
+                lc_.force(n_, fz=-2.0 * (gy_[j_ + 1] - gy_[j_]) / 2)
+    for sg_, sq_ in ((1.0, _sx75.as_pair(sec_, True, False)), (-1.0, sec_)):
+        if shell_:
+            fy_ = fl_[sg_]
+            for i_ in range(len(gx_) - 1):
+                x0_, x1_ = gx_[i_], gx_[i_ + 1]
+                for k_ in range(nz_):
+                    z0_, z1_ = zt_ - 2 * zt_ * k_ / nz_, zt_ - 2 * zt_ * (k_ + 1) / nz_
+                    m_.shell(m_.node(x0_, fy_[0], z0_), m_.node(x1_, fy_[0], z0_), m_.node(x1_, fy_[0], z1_), m_.node(x0_, fy_[0], z1_), t_, _MT75, "railshell")
+                for z_ in (zt_, -zt_):
+                    for k_ in range(ny_):
+                        m_.shell(m_.node(x0_, fy_[k_], z_), m_.node(x1_, fy_[k_], z_), m_.node(x1_, fy_[k_ + 1], z_), m_.node(x0_, fy_[k_ + 1], z_),
+                                 t_, _MT75, "railshell")
+            for x_ in xc_:
+                for y_ in fy_:
+                    m_.link(m_.find(x_, y_, zc_), m_.find(x_, y_, zt_), _MT75)
+            for x_ in xs_:
+                m_.fix(m_.find(x_, fy_[0], -zt_), "z")
+            m_.fix(m_.find(xs_[0], fy_[0], -zt_), "x y" if sg_ > 0 else "x")
+        else:
+            for i_ in range(len(gx_) - 1):
+                m_.beam(m_.node(gx_[i_], sg_ * yc_, 0.0), m_.node(gx_[i_ + 1], sg_ * yc_, 0.0), sq_, _MT75, "rail")
+            for x_ in xc_:
+                m_.link(m_.find(x_, sg_ * yc_, zc_), m_.find(x_, sg_ * yc_, 0.0), _MT75)
+            for x_ in xs_:
+                m_.fix(m_.find(x_, sg_ * yc_, 0.0), "z")
+            m_.fix(m_.find(xs_[0], sg_ * yc_, 0.0), "x y" if sg_ > 0 else "x")
+    if not shell_:
+        body._inner_members(m_)
+    r_ = solver.solve(m_)["p"]
+    u_ = np.asarray(r_["u"], float).reshape(-1, 6)
+    if not shell_:
+        rb_ = [i_ for i_, q_ in enumerate(m_.beams) if q_.group == "rail" and 800.0 <= m_.coords[q_.n1][0] and m_.coords[q_.n2][0] <= 1200.0]
+        return -float(u_[m_.find(1000.0, yc_, 0.0), 2]), float(np.asarray(r_["beam_stress"])[rb_].max()), m_
+    yw_ = fl_[1.0][0]
+    top_, mid_, bot_ = (m_.find(1000.0, yw_, z_) for z_ in (zt_, 0.0, -zt_))
+    tw_ = -(u_[top_, 1] - u_[bot_, 1]) / (2 * zt_)
+    rs_ = np.array([q_.group == "railshell" for q_ in m_.shells])
+    sg_ = np.asarray(r_["shell_eps"]).mean(axis=1) @ _el75.plane_stress(200000.0, 0.3).T
+    vm_ = np.sqrt(sg_[:, 0] ** 2 - sg_[:, 0] * sg_[:, 1] + sg_[:, 1] ** 2 + 3 * sg_[:, 2] ** 2)
+    cx_ = m_.coords[np.array([q_.nodes for q_ in m_.shells])].mean(axis=1)[:, 0]
+    return -float(u_[mid_, 2] - tw_ * cw_), float(vm_[rs_ & (cx_ > 800.0) & (cx_ < 1200.0)].max()), m_
+
+
+_t077 = _time77.time()
+_wS77, _sS77, _q = _stack77("channel 100x50x3", True)
+_wB77, _sB77, _mB77 = _stack77("channel 100x50x3", False)
+_el75.WARPING = False
+try:
+    _wO77, _sO77, _mO77 = _stack77("channel 100x50x3", False)
+finally:
+    _el75.WARPING = True
+ok("2.77 คานยาวแบบรางซ้อนใต้คานขวาง: กติการุ่น 2.75 (แรงผ่านศูนย์เฉือน รางไม่บิด) ยุบน้อยกว่าโมเดลแผ่นเกิน 20 % และความเค้นกลางช่วงต่ำกว่าเกิน 10 %",
+   _wO77 < 0.8 * _wS77 and _sO77 < 0.9 * _sS77, f"ยุบ {_wO77:.3f} / {_wS77:.3f} มม. · ความเค้น {_sO77:.1f} / {_sS77:.1f} MPa")
+ok("2.77 … กติกาใหม่ (ศูนย์เฉือน + การบิดงอ แรงลงที่แนวศูนย์ถ่วง): ยุบและความเค้นกลางช่วงไม่ต่ำกว่าโมเดลแผ่น และสูงกว่าไม่เกิน 35 % / 50 %",
+   _wS77 <= _wB77 <= 1.35 * _wS77 and _sS77 <= _sB77 <= 1.5 * _sS77,
+   f"ยุบ {_wB77:.3f} / {_wS77:.3f} มม. · ความเค้น {_sB77:.1f} / {_sS77:.1f} MPa ({_time77.time() - _t077:.0f} วินาที)")
+_rb77 = [b_ for b_ in _mB77.beams if b_.group == "rail"]
+ok("2.77 … รางที่ซ้อนใต้คานขวาง: คิดศูนย์เฉือนสองแกนและการบิดงอ มุมหมุนยังผูกกับจุดต่อ (ไม่ใช้กติกาเอวงอได้) · ปิดสวิตช์แล้วไม่คิดทั้งสองอย่าง",
+   all(b_.sc == (b_.sec.ys, b_.sec.zs) and b_.warp and b_.own == (0, 0) and b_.mem >= 0 and b_.kth == 0 for b_ in _rb77)
+   and len({b_.mem for b_ in _rb77}) == 2 and all(b_.sc == (0.0, 0.0) and not b_.warp for b_ in _mO77.beams if b_.group == "rail"))
+
+# โมเดลกระบะ: กติกาใหม่จากส่วนสร้างโมเดล
+def _own77(m_, bs_):
+    """ชิ้นเอว/ขาตั้งงอได้: มุมบิดและมุมหมุนดัดเป็นของคานเอง (own = 7) ทุกปลายท่อน ยกเว้นปลายที่กติการอยต่อ (body._joints) ผูกไว้
+    ซึ่งต้องเป็นจุดที่มีชิ้นอื่นหรือตัวต่อแข็งมาต่อจริง (ไม่มีการผูกกลางชิ้น)"""
+    at_ = {}
+    for b_ in m_.beams:
+        for n_ in (b_.n1, b_.n2):
+            at_.setdefault(n_, set()).add(-1 if b_.rigid else (b_.group, b_.mem))
+    return (len(bs_) > 0 and any(b_.own == (7, 7) for b_ in bs_)
+            and all(b_.own[e_] == 7 or len(at_[n_]) > 1 for b_ in bs_ for e_, n_ in enumerate((b_.n1, b_.n2))))
+
+
+_mf77, _mt77 = body.build(_sp75)
+_ed77 = [b_ for b_ in _mf77.beams if b_.group == "edge" and not b_.rigid]
+_rl77 = [b_ for b_ in _mf77.beams if b_.group == "rail" and not b_.rigid]
+ok("2.77 พื้นเรียบตั้งต้น: คานขอบแบบรางใช้กติกาเอวงอได้ + การบิดงอ · จุดที่เชื่อมกับพื้นเคลื่อนตามแนวแกนตามค่า ω ของจุดนั้น",
+   len(_ed77) > 20 and all(b_.kth > 0 and b_.warp and b_.mem >= 0 and b_.om != 0.0 and len(b_.jt) == 3 and b_.leg > 0
+                           and abs(b_.jt[0] + 2 * b_.jt[1] + b_.jt[2] - b_.sec.J) < 1e-9 * b_.sec.J for b_ in _ed77)
+   and _own77(_mf77, _ed77) and sum(b_.own == (7, 7) for b_ in _ed77) > len(_ed77) // 2
+   and _mt77["inner"]["leg"] >= len(_ed77), f"คานขอบ {len(_ed77)} ท่อน · {len({b_.mem for b_ in _ed77})} ชิ้น · inner {_mt77['inner']}")
+ok("2.77 พื้นเรียบตั้งต้น: คานยาวเหล็กฉากที่ซ้อนใต้คานขวางคงแบบเดิม (แรงผ่านศูนย์เฉือน) และมีคำเตือนในข้อสมมติว่าผลอาจต่ำกว่าจริง ไม่ใช่เกณฑ์ตัดสิน",
+   all(b_.own == (0, 0) and not b_.warp and b_.sc == (0.0, 0.0) and b_.mem < 0 for b_ in _rl77) and _mt77["stacked_angle"] is True
+   and any(a_.get("k") == "stacked_angle" and "ไม่ใช่เกณฑ์ตัดสิน" in a_["t"] and "สูงกว่าที่โปรแกรมแสดง" in a_["t"] for a_ in res["flat"]["assumptions"])
+   and not any(a_.get("k") == "stacked_angle" for a_ in res["dump"]["assumptions"] + res["trailer"]["assumptions"]))
+ok("2.77 ข้อสมมติในผลบอกกติกาเอว/ขาตั้งงอได้ (k = 3D/h) การบิดงอ (ปลายชิ้นบิดงอได้อิสระ) และว่าเทียบกับโมเดลแผ่นของโปรแกรมเอง ยังไม่ได้ทวนกับผลวัดจริง",
+   any(a_.get("k") == "shear_centre" and "3D/h" in a_["t"] and "ยังไม่ได้ทวนกับผลวัดจริง" in a_["t"] and "แนวเอว/ขาตั้ง" in a_["t"]
+       for a_ in res["flat"]["assumptions"])
+   and any(a_.get("k") == "warping" and "บิดงอได้อิสระ" in a_["t"] and "ยังไม่ได้ทวนกับผลวัดจริง" in a_["t"] for a_ in res["flat"]["assumptions"])
+   and not any(a_.get("k") in ("warping", "shear_centre") for a_ in res["trailer"]["assumptions"]))
+_lb77 = [c_ for cs_ in res["flat"]["cases"] for c_ in cs_["checks"] if c_["key"] == "leg_bend"]
+ok("2.77 ความเค้นดัดเฉพาะที่ของเอว/ขาตั้งเป็นแถวข้อมูล ไม่นำมาตัดสิน (สถานะ info ทุกแถว มีคำอธิบาย) และไม่อยู่ในผลตัดสินของงาน",
+   len(_lb77) > 0 and all(c_["status"] == "info" and "ไม่นำมาตัดสิน" in c_["what"] and "ไม่ใช้ตัดสิน" in c_.get("sub", "") and c_["value"] > 0 for c_ in _lb77)
+   and res["flat"]["worst"].get("key") != "leg_bend", f"{len(_lb77)} แถว · สูงสุด {max(c_['value'] for c_ in _lb77):.0f} MPa" if _lb77 else "ไม่มีแถว")
+_ss77 = dict(_sp75, rails=dict(_sp75["rails"], sec="channel 100x50x3"))               # คานยาวรางซ้อนใต้คานขวาง
+_ms77, _mts77 = body.build(_ss77)
+_mc77, _mtc77 = body.build(_sc75)                                                      # คานยาวรางเชื่อมติดพื้น
+_ma77, _mta77 = body.build(_sa75)                                                      # คานยาวเหล็กฉากเชื่อมติดพื้น
+_af77 = body.build(dict(_sp75, rails=dict(_sp75["rails"], sec="angle 100x75x6 @180", stacked=False)))[0]
+_rr77 = lambda m_: [b_ for b_ in m_.beams if b_.group == "rail" and not b_.rigid]      # noqa: E731
+ok("2.77 โมเดลกระบะ คานยาวรางซ้อนใต้คานขวาง: คิดศูนย์เฉือนและการบิดงอ ไม่มีคำเตือนเหล็กฉาก · คานยาวรางเชื่อมติดพื้น: เลื่อนให้เอวตรงแนวที่กรอก เอวงอได้",
+   all(b_.sc == (b_.sec.ys, b_.sec.zs) and b_.warp and b_.own == (0, 0) for b_ in _rr77(_ms77)) and _mts77["inner"]["stacked_sc"] == len(_rr77(_ms77)) > 0
+   and not _mts77["stacked_angle"] and all(b_.kth > 0 and b_.warp and b_.om != 0.0 for b_ in _rr77(_mc77)) and _own77(_mc77, _rr77(_mc77))
+   and _mtc77["attach"] == _mta77["attach"] > _mt77["attach"] and abs(_cy75(_mc77, "rail")[2] - _cy75(_mc77, "rail")[0]) < 1e-6,
+   f"ซ้อน {_mts77['inner']} · ติดพื้น {_mtc77['inner']}")
+ok("2.77 โมเดลกระบะ คานยาวเหล็กฉากเชื่อมติดพื้น: ขาตั้งงอได้ คิดศูนย์เฉือนสองแกน ไม่มีการบิดงอ · ฉากที่ขานอนอยู่บน (@180): คงกติการุ่น 2.75",
+   all(not b_.warp and b_.sc == (b_.sec.ys, b_.sec.zs) and b_.kth > 0 for b_ in _rr77(_ma77)) and _own77(_ma77, _rr77(_ma77))
+   and all(b_.own == (0, 0) and b_.kth == 0 and b_.sc == (b_.sec.ys, 0.0) and not b_.jt for b_ in _rr77(_af77)) and len(_rr77(_af77)) > 0)
+_trm77, _tr77 = body.build({"kind": "trailer"})
+ok("2.77 หางลากตั้งต้น (กล่องและหน้าตัดประกอบล้วน): ไม่มีคานใดมีองศาอิสระภายใน ไม่มีสปริงรอยต่อหรือจุดยึดการบิดงอ ผลจึงเท่าเดิม",
+   _tr77["inner"] == {"warp": 0, "leg": 0, "stacked_sc": 0, "joints": 0} and not _trm77.joints and not _trm77.inner_held
+   and all(b_.own == (0, 0) for b_ in _trm77.beams), str(_tr77["inner"]))
+_n77a, _rn77a, _tn77a = _run75(_sa75, True, True)
+_n77s, _rn77s, _tn77s = _run75(_ss77, True, True)
+_el75.LEG_FLEX = _el75.WARPING = False
+try:
+    _o77s = _run75(_ss77, True, True)[0]
+finally:
+    _el75.LEG_FLEX = _el75.WARPING = True
+_n77f = {c_["key"]: c_ for c_ in res["flat"]["cases"]}
+ok("2.77 คานยาวเหล็กฉากบางเชื่อมติดพื้น: ความเค้นคานยาวขณะวิ่งและเข้าโค้งสูงกว่ากติการุ่น 2.75 เกิน 10 % (เดิมออกทางต่ำ) และคานไม่บิดผิดธรรมชาติ",
+   all(val(_n77a[k_], "rail", "stress") > 1.1 * val(_na75[k_], "rail", "stress") for k_ in ("road", "corner")) and _tn77a < 3.0,
+   f"ขณะวิ่ง {val(_n77a['road'], 'rail', 'stress'):.1f} / {val(_na75['road'], 'rail', 'stress'):.1f} MPa · พื้นที่แนวคานหมุนสูงสุด {_tn77a:.2f}°")
+ok("2.77 คานยาวรางซ้อนใต้คานขวาง: ความเค้นคานยาวขณะวิ่งสูงกว่ากติการุ่น 2.75 เกิน 1.5 เท่า (เดิมไม่มีแรงบิดในราง)",
+   val(_n77s["road"], "rail", "stress") > 1.5 * val(_o77s["road"], "rail", "stress") and _tn77s < 3.0,
+   f"{val(_n77s['road'], 'rail', 'stress'):.1f} / {val(_o77s['road'], 'rail', 'stress'):.1f} MPa · บิด {_tn77s:.2f}°")
+ok("2.77 พื้นเรียบตั้งต้น (คานยาวเหล็กฉากซ้อน — ไม่ปรับ): ความเค้นคานยาวขณะวิ่งและเข้าโค้งต่างจากกติการุ่น 2.75 ไม่เกิน 10 % และผลตัดสินของงานเท่าเดิม",
+   all(abs(val(_n77f[k_], "rail", "stress") - val(_n75[k_], "rail", "stress")) <= 0.10 * val(_n75[k_], "rail", "stress") for k_ in ("road", "corner"))
+   and res["flat"]["status"] == _rn75["status"],
+   f"ขณะวิ่ง {val(_n77f['road'], 'rail', 'stress'):.1f} / {val(_n75['road'], 'rail', 'stress'):.1f} MPa")
+
+
+# ตัวแก้สมการ: เกณฑ์ "โมเดลไม่มั่นคง" เทียบ pivot กับค่าทแยงเดิมขององศาอิสระตัวเดียวกัน (เดิมเทียบกับค่าสูงสุดของทั้งเมทริกซ์
+# ซึ่งปนหน่วยแรงกับโมเมนต์ — ความแข็งจากการบิดงอของท่อนสั้นใหญ่กว่าความแข็งตามแนวของจุดอ่อน ๆ ถึง 10¹³ เท่าโดยโมเดลไม่ได้ผิด)
+def _stab77(fixes_):
+    m_ = _M75()
+    ns_ = [m_.node(100.0 * i_, 0.0, 0.0) for i_ in range(11)]
+    for i_ in range(10):
+        m_.beam(ns_[i_], ns_[i_ + 1], _sx75.parse("box 50x50x2.3"), _MT75, "b")
+    for n_, d_ in fixes_:
+        m_.fix(ns_[n_], d_)
+    m_.case("p").node_forces.append((ns_[5], (0.0, 0.0, -100.0, 0.0, 0.0, 0.0)))
+    try:
+        solver.solve(m_)
+        return True
+    except solver.Unstable:
+        return False
+
+
+ok("2.77 ตัวแก้สมการ: คานที่ยึด x y z สองปลาย (ยังหมุนรอบแกนตัวเองได้) และคานที่ยึด x y z ปลายเดียว ต้องแจ้งว่าไม่มั่นคง · ยึดแน่นปลายเดียวแก้ได้",
+   not _stab77([(0, "x y z"), (10, "x y z")]) and not _stab77([(0, "x y z")]) and _stab77([(0, "x y z rx ry rz")]))
+_p177 = body.analyze({"kind": "flat", "mesh": 100, "pallets": [{"kg": 2000, "x": 1335, "a": 1200, "b": 1000}]}, detail=False, bounds=False)
+ok("2.77 ตัวแก้สมการ: พื้นเรียบวางพาเลทใบเดียว (โมเดลที่มีความแข็งจากการบิดงอของท่อนสั้น) แก้ได้ ไม่แจ้งว่าไม่มั่นคงผิด ๆ",
+   _p177["status"] in ("pass", "warn", "fail") and all(c_["unbalance"] < 0.01 for c_ in _p177["cases"] if "unbalance" in c_), _p177["status"])
+
+# โมเดลแบบไม่มีองศาอิสระภายในของคาน — ใช้เทียบกับ CalculiX และส่งออกไฟล์ .inp (ไฟล์ CalculiX ไม่มีกติกาเหล่านี้)
+_md77, _mtd77 = body.build({"kind": "dump", "mesh": 100})
+_mp77, _mtp77 = body.build({"kind": "dump", "mesh": 100}, inner_dofs=False)
+ok("2.77 body.build(inner_dofs=False): ไม่มีคานใดมีองศาอิสระภายใน (ดั้มพ์และพื้นเรียบ) จำนวนจุดของตัวแก้เท่าโมเดล · ค่าตั้งต้นมี",
+   _mtd77["inner"]["leg"] > 0 and _mtp77["inner"] == {"warp": 0, "leg": 0, "stacked_sc": 0, "joints": 0}
+   and not _mp77.joints and not _mp77.inner_held
+   and all(b_.own == (0, 0) and not b_.warp and b_.kth == 0 for b_ in _mp77.beams)
+   and solver._assemble(_mp77)["nn"] == len(_mp77.coords) and solver._assemble(_md77)["nn"] > len(_md77.coords)
+   and _mtp77["attach"] == _mtd77["attach"] and body.build(_sp75, inner_dofs=False)[1]["inner"]["leg"] == 0,
+   f"ตั้งต้น {_mtd77['inner']} · ไม่มีองศาอิสระภายใน {_mtp77['inner']}")
+import inspect as _insp77                                                # noqa: E402
+from rrs_cae import service as _svc77                                    # noqa: E402
+ok("2.77 หน้า \"ตรวจซ้ำด้วย CalculiX\" และไฟล์ .inp ที่ส่งออก สร้างโมเดลแบบที่ CalculiX แทนได้ (inner_dofs=False) และบอกไว้ในผล",
+   "inner_dofs=False" in _insp77.getsource(_svc77.fea_ccx) and "inner_dofs=False" in _insp77.getsource(_svc77.fea_inp)
+   and '"note": note' in _insp77.getsource(_svc77.fea_ccx))
+if ccx:
+    from rrs_cae.db import repo as _repo77                               # noqa: E402
+    _dd77 = _repo77.DATA_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        _repo77.DATA_DIR = Path(tmp)                  # งานของ CalculiX ลงโฟลเดอร์ชั่วคราว ไม่แตะข้อมูลของโปรแกรม
+        _con77 = _repo77.connect(Path(tmp) / "t.db")
+        try:
+            _repo77.init(_con77)
+            _cx77 = _svc77.fea_ccx(_con77, {"kind": "flat", "mesh": 100}, "road")
+            _ct77 = _svc77.fea_ccx(_con77, {"kind": "trailer", "mesh": 100}, "uniform")
+        finally:
+            _con77.close()
+            _repo77.DATA_DIR = _dd77
+    _ir77 = [q_ for q_ in _cx77["rows"] if q_.get("info") and "โมเดลเต็ม" in q_["what"]]
+    _mx77 = next(q_ for q_ in _cx77["rows"] if q_["what"] == "ระยะเคลื่อนตัวสูงสุดทั้งโมเดล")
+    ok("2.77 ตรวจซ้ำด้วย CalculiX (พื้นเรียบ ขณะวิ่ง): เทียบบนโมเดลแบบเดียวกัน ระยะเคลื่อนตัวต่างไม่เกิน 12 % · มีแถวข้อมูลของโมเดลเต็ม "
+       "(ไม่นำมาเทียบ) และหมายเหตุว่าไม่ได้ตรวจกติกาคานรุ่น 2.77",
+       abs(_mx77["diff_pct"]) < 12.0 and len(_ir77) == 1 and _ir77[0]["rrs"] > 0 and "ไม่ได้ตรวจกติกาคานของรุ่น 2.77" in _cx77["note"],
+       f"ต่าง {_mx77['diff_pct']:+.1f} % · โมเดลเต็ม {_ir77[0]['rrs']:.2f} มม." if _ir77 else "ไม่มีแถวข้อมูล")
+    ok("2.77 ตรวจซ้ำด้วย CalculiX (หางลาก — ไม่มีคานที่ใช้กติกาใหม่): ไม่มีแถวข้อมูลเพิ่มและไม่มีหมายเหตุ",
+       _ct77["note"] == "" and not any("โมเดลเต็ม" in q_["what"] for q_ in _ct77["rows"]))
+else:
+    print("  ข้าม  ไม่มี ccx ในเครื่องนี้ (ตรวจซ้ำด้วย CalculiX บนโมเดลแบบไม่มีองศาอิสระภายใน)")
+
+# ---- รุ่น 2.77: รอยต่อที่ชิ้นหนึ่งเชื่อมชนเอว/ขาตั้งของชิ้นที่เอว/ขาตั้งงอได้ (body._joints · Model.joints)
+print("\n[2.77] รอยต่อปลายคาน: ชิ้นที่เชื่อมชนเอว/ขาตั้งของราง-ฉากที่เชื่อมติดพื้น (คานยื่นข้าง · ปลายคานขวาง)")
+# ตัวแก้: สปริงของรอยต่อระหว่างมุมหมุนของปลายคาน a (เป็นของคานเอง) กับมุมบิดของคาน b ที่ถูกจับไว้
+#   = คานยื่นที่โคนเป็นสปริงหมุน k:  δ_ปลาย = P·L³/(3EI) + P·L/(G·As) + P·L²/k
+_jsec = _sx75.parse("box 60x40x3")
+_jL, _jP, _jk = 500.0, 1000.0, 4.0e7
+_jm = _M75()
+_jn0, _jn1, _jn2 = _jm.node(0, 0, 0), _jm.node(0, _jL, 0), _jm.node(200.0, 0, 0)
+_ja = _jm.beam(_jn0, _jn1, _jsec, _MT75, "cross")
+_jb = _jm.beam(_jn0, _jn2, _sx75.parse("channel 100x50x4"), _MT75, "rail")
+_jm.beams[_ja].mem, _jm.beams[_ja].own = 0, (4, 0)
+_jm.beams[_jb].mem, _jm.beams[_jb].own, _jm.beams[_jb].kth = 1, (1, 1), 1.0
+_jm.joints.append((_jn0, _ja, _jb, _jk))
+_jm.fix(_jn0, "x y z rx ry rz")
+_jm.fix(_jn2, "x y z rx ry rz")
+_jm.hold_twist(1, _jn0)
+_jm.hold_twist(1, _jn2)
+_jm.case("p").force(_jn1, fz=-_jP)
+_jr = solver.solve(_jm)["p"]
+_jE, _jG = _MT75["E"], _MT75["E"] / (2 * (1 + _MT75["nu"]))
+_jref = _jP * _jL ** 3 / (3 * _jE * _jsec.Iy) + _jP * _jL / (_jG * _jsec.Asz) + _jP * _jL ** 2 / _jk
+near("2.77 ตัวแก้: คานยื่นที่โคนต่อผ่านสปริงของรอยต่อ — ระยะตกที่ปลาย = PL³/3EI + PL/GAs + PL²/k", -float(np.asarray(_jr["u"], float).reshape(-1, 6)[_jn1, 2]), _jref, 0.2)
+ok("2.77 ตัวแก้: ส่วนของสปริงรอยต่อมีนัยในข้อทดสอบข้างบน (เกิน 1 ใน 4 ของระยะตก) และโมเดลสมดุล",
+   _jP * _jL ** 2 / _jk > 0.25 * _jref and _jr["unbalance"] < 1e-6 * _jP, f"ส่วนของสปริง {_jP * _jL ** 2 / _jk:.3f} จาก {_jref:.3f} มม. · ไม่สมดุล {_jr['unbalance']:.1e}")
+_jm.joints.clear()
+try:
+    solver.solve(_jm)
+    _jun = False
+except solver.Unstable:
+    _jun = True
+ok("2.77 ตัวแก้: เอาสปริงรอยต่อออก คานยื่นข้างบนเป็นกลไก (โคนหมุนอิสระ) — ตัวแก้แจ้งว่าโมเดลไม่มั่นคง", _jun)
+
+
+def _outr77(rail_, out_, mode_, mesh_=25.0):
+    """พื้น 1400×1500 หนา 3 มม. + คานยาวคู่ (เอว/ขาตั้งหันออกนอก เชื่อมติดพื้นที่ y = ±350) + คานขวางกล่อง 3 ตัวระหว่างคานยาว
+    + คานยื่นข้าง 2 แนว (x = 450, 1050) จากเอวคานยาวถึงขอบพื้น · แรงกดลง 0.004 MPa ทั่วพื้น · รองรับใต้แนวคานยาว 4 จุด
+    mode_ = "shell": คานยาวและคานยื่นเป็นแผ่นทั้งชิ้น ปลายคานยื่นเชื่อมกับเอวคานยาว (จุดร่วม) ปลายคานขวางกล่องเชื่อมกับเอวตลอดความลึก
+            "beam": โมเดลคานตามกติกาของโปรแกรม (_attach_line + _inner_members + _joints) · "nojoint": เหมือนกันแต่ไม่มีรอยต่อ
+    คืน (ปลายคานยื่นตกเทียบแนวคานยาว มม., ระยะยุบที่แนวคานยาวกลางช่วง มม., จำนวนรอยต่อ)"""
+    rs_, os_, bx_ = _sx75.parse(rail_), _sx75.parse(out_), _sx75.parse("box 50x50x2.3")
+    hr_, br_, tr_ = rs_.dims["h"], rs_.dims["b"], rs_.dims["t"]
+    ho_, bo_, to_ = os_.dims["h"], os_.dims["b"], os_.dims["t"]
+    L_, half_, tf_, yw_ = 1500.0, 700.0, 3.0, 350.0
+    xin_, xo_, xs_ = (150.0, 750.0, 1350.0), (450.0, 1050.0), (150.0, 1350.0)
+    zbr_, zbo_ = -(tf_ / 2 + hr_ - tr_ / 2), -(tf_ / 2 + ho_ - to_ / 2)
+    wbo_, wbr_ = bo_ - to_ / 2, br_ - tr_ / 2
+    sh_ = mode_ == "shell"
+    nxo_ = max(2, int(round(wbo_ / mesh_)))
+    fx_ = {(x_, sg_): [x_ - sg_ * wbo_ * k_ / nxo_ for k_ in range(nxo_ + 1)] for x_ in xo_ for sg_ in (1.0, -1.0)}   # ปีกชี้ −x ฝั่ง +y (ตรงกับโมเดลคาน)
+    nyr_ = max(2, int(round(wbr_ / mesh_)))
+    fy_ = {sg_: [sg_ * yw_ - sg_ * wbr_ * k_ / nyr_ for k_ in range(nyr_ + 1)] for sg_ in (1.0, -1.0)}
+    gx_ = set(np.round(np.arange(0.0, L_ + 1e-6, mesh_), 6)) | set(xin_) | set(xo_) | set(xs_)
+    gy_ = set(np.round(np.arange(-half_, half_ + 1e-6, mesh_), 6)) | {yw_, -yw_}
+    if sh_:
+        gx_ |= {round(v_, 6) for f_ in fx_.values() for v_ in f_}
+        gy_ |= {round(v_, 6) for f_ in fy_.values() for v_ in f_}
+    gx_, gy_ = sorted(gx_), sorted(gy_)
+    m_ = _M75()
+    for i_ in range(len(gx_) - 1):
+        for j_ in range(len(gy_) - 1):
+            m_.shell(m_.node(gx_[i_], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_ + 1], 0),
+                     m_.node(gx_[i_], gy_[j_ + 1], 0), tf_, _MT75, "floor")
+    lc_ = m_.case("p")
+    for k_ in range(len(m_.shells)):
+        lc_.shell_traction.append((k_, (0.0, 0.0, -0.004)))
+    for x_ in xin_:
+        for j_ in range(len(gy_) - 1):
+            if gy_[j_] >= -yw_ - 1e-6 and gy_[j_ + 1] <= yw_ + 1e-6:
+                m_.beam(m_.node(x_, gy_[j_], 0), m_.node(x_, gy_[j_ + 1], 0), bx_, _MT75, "cross", off=(0.0, 0.0, -(tf_ / 2 + bx_.z_top)))
+    nj_ = 0
+    if sh_:
+        zr_ = {0.0, zbr_, zbo_}
+        k_ = 1
+        while -k_ * mesh_ > zbr_ + 0.4 * mesh_:
+            if all(abs(-k_ * mesh_ - z_) > 0.3 * mesh_ for z_ in zr_):
+                zr_.add(-k_ * mesh_)
+            k_ += 1
+        zr_ = sorted(zr_, reverse=True)
+        zo_ = [z_ for z_ in zr_ if z_ >= zbo_ - 1e-9]
+        for sg_ in (1.0, -1.0):
+            f_ = fy_[sg_]
+            for i_ in range(len(gx_) - 1):
+                x0_, x1_ = gx_[i_], gx_[i_ + 1]
+                for k_ in range(len(zr_) - 1):
+                    m_.shell(m_.node(x0_, f_[0], zr_[k_]), m_.node(x1_, f_[0], zr_[k_]), m_.node(x1_, f_[0], zr_[k_ + 1]), m_.node(x0_, f_[0], zr_[k_ + 1]),
+                             tr_, _MT75, "railshell")
+                for k_ in range(len(f_) - 1):
+                    m_.shell(m_.node(x0_, f_[k_], zbr_), m_.node(x1_, f_[k_], zbr_), m_.node(x1_, f_[k_ + 1], zbr_), m_.node(x0_, f_[k_ + 1], zbr_),
+                             tr_, _MT75, "railshell")
+                    if rs_.kind == "channel":      # ปีกบนแนบใต้พื้น ต่อกับพื้นเฉพาะที่แนวเอว
+                        zt_ = -(tf_ + tr_) / 2
+                        a0_ = m_.node(x0_, f_[k_], zt_) if k_ else m_.node(x0_, f_[0], 0.0)
+                        a1_ = m_.node(x1_, f_[k_], zt_) if k_ else m_.node(x1_, f_[0], 0.0)
+                        m_.shell(a0_, a1_, m_.node(x1_, f_[k_ + 1], zt_), m_.node(x0_, f_[k_ + 1], zt_), tr_, _MT75, "railshell")
+            for x_ in xin_:                        # ปลายคานขวางกล่องเชื่อมกับเอวตลอดความลึกของกล่อง
+                for z_ in zr_[1:]:
+                    if -z_ <= tf_ / 2 + bx_.h + 1e-6:
+                        m_.link(m_.find(x_, f_[0], 0.0), m_.find(x_, f_[0], z_), _MT75)
+            ys_ = sorted([y_ for y_ in gy_ if sg_ * y_ >= yw_ - 1e-6], key=lambda v_: sg_ * v_)
+            for x_ in xo_:                         # คานยื่นแบบราง: เอวอยู่ที่ x ปีกล่างและปลายเอวใช้จุดร่วมกับเอวคานยาว (= เชื่อมชน)
+                f2_ = fx_[(x_, sg_)]
+                for j_ in range(len(ys_) - 1):
+                    y0_, y1_ = ys_[j_], ys_[j_ + 1]
+                    for k_ in range(len(zo_) - 1):
+                        m_.shell(m_.node(x_, y0_, zo_[k_]), m_.node(x_, y1_, zo_[k_]), m_.node(x_, y1_, zo_[k_ + 1]), m_.node(x_, y0_, zo_[k_ + 1]),
+                                 to_, _MT75, "outshell")
+                    for k_ in range(len(f2_) - 1):
+                        m_.shell(m_.node(f2_[k_], y0_, zbo_), m_.node(f2_[k_], y1_, zbo_), m_.node(f2_[k_ + 1], y1_, zbo_), m_.node(f2_[k_ + 1], y0_, zbo_),
+                                 to_, _MT75, "outshell")
+                        zt_ = -(tf_ + to_) / 2
+                        a0_ = m_.node(f2_[k_], y0_, zt_) if k_ else m_.node(x_, y0_, 0.0)
+                        a1_ = m_.node(f2_[k_], y1_, zt_) if k_ else m_.node(x_, y1_, 0.0)
+                        m_.shell(a0_, a1_, m_.node(f2_[k_ + 1], y1_, zt_), m_.node(f2_[k_ + 1], y0_, zt_), to_, _MT75, "outshell")
+    else:
+        for sg_, sq_ in ((1.0, _sx75.as_pair(rs_, True, False)), (-1.0, rs_)):
+            for i_ in range(len(gx_) - 1):
+                m_.beam(m_.node(gx_[i_], sg_ * yw_, 0), m_.node(gx_[i_ + 1], sg_ * yw_, 0), sq_, _MT75, "rail", off=(0.0, 0.0, -(tf_ / 2 + sq_.z_top)))
+            ys_ = sorted([y_ for y_ in gy_ if sg_ * y_ >= yw_ - 1e-6], key=lambda v_: sg_ * v_)
+            for x_ in xo_:
+                for j_ in range(len(ys_) - 1):
+                    m_.beam(m_.node(x_, ys_[j_], 0), m_.node(x_, ys_[j_ + 1], 0), os_, _MT75, "cross", off=(0.0, 0.0, -(tf_ / 2 + os_.z_top)))
+        body._attach_line(m_)
+        body._inner_members(m_)
+        nj_ = body._joints(m_)
+        if mode_ == "nojoint":
+            m_.joints = []
+    for sg_ in (1.0, -1.0):
+        for x_ in xs_:
+            m_.fix(m_.find(x_, sg_ * yw_, 0), "z")
+    m_.fix(m_.find(xs_[0], yw_, 0), "x y")
+    m_.fix(m_.find(xs_[0], -yw_, 0), "x")
+    u_ = np.asarray(solver.solve(m_)["p"]["u"], float).reshape(-1, 6)
+    w_ = lambda x_, y_: -float(u_[m_.find(x_, y_, 0), 2])
+    return w_(xo_[0], half_) - w_(xo_[0], yw_), w_(750.0, yw_), nj_, m_
+
+
+_t077 = _time77.time()
+for _rl, _ot, _nm in (("channel 100x50x4", "channel 80x35x2.5", "คานยาวราง 100×50×4 · คานยื่นราง 80×35×2.5"),
+                      ("angle 102x92x2", "channel 80x35x2.5", "คานยาวเหล็กฉากบาง 102×92×2 · คานยื่นราง 80×35×2.5")):
+    _tS, _wS = _outr77(_rl, _ot, "shell")[:2]
+    _tB, _wB, _nJ, _mJ = _outr77(_rl, _ot, "beam")
+    _tN = _outr77(_rl, _ot, "nojoint")[0]
+    _el75.LEG_FLEX = _el75.WARPING = False
+    try:
+        _tO, _wO, _nO = _outr77(_rl, _ot, "beam")[:3]
+    finally:
+        _el75.LEG_FLEX = _el75.WARPING = True
+    ok(f"2.77 คานยื่นข้างเชื่อมชนเอวคานยาว ({_nm}): ปลายตกของโมเดลคาน ไม่ต่ำกว่าโมเดลแผ่น และสูงกว่าไม่เกิน 35 %",
+       0.99 * _tS <= _tB <= 1.35 * _tS, f"โมเดลแผ่น {_tS:.3f} · โมเดลคาน {_tB:.3f} มม. ({100 * (_tB / _tS - 1):+.1f} %) · รอยต่อ {_nJ}")
+    ok(f"2.77 {_nm}: กติการุ่น 2.75 (ผูกแน่น) ปลายตกต่ำกว่าโมเดลแผ่นกว่า 40 % · ไม่มีรอยต่อเลย สูงกว่ากว่า 50 % — สาเหตุที่ต้องมีสปริงของรอยต่อ",
+       _tO < 0.6 * _tS and _tN > 1.5 * _tS and _nO == 0, f"2.75 {_tO:.3f} ({100 * (_tO / _tS - 1):+.1f} %) · ไม่มีรอยต่อ {_tN:.3f} ({100 * (_tN / _tS - 1):+.1f} %) · โมเดลแผ่น {_tS:.3f} มม.")
+    near(f"2.77 {_nm}: ระยะยุบที่แนวคานยาวกลางช่วง โมเดลคานเทียบโมเดลแผ่น", _wB, _wS, 15.0)
+    _ks = sorted({round(k_) for _, _, _, k_ in _mJ.joints})
+    ok(f"2.77 {_nm}: รอยต่ออยู่เฉพาะจุดที่ชิ้นไม่ขนานกันมาพบชิ้นที่เอว/ขาตั้งงอได้ (โคนคานยื่น 4 จุด × สองทิศ + ปลายคานขวางกล่อง 6 จุด)",
+       _nJ == 14 and len(_mJ.joints) == 14 and all(k_ > 0 for k_ in _ks), f"รอยต่อ {_nJ} · ค่า k {[f'{k_:.3g}' for k_ in _ks]}")
+print(f"       (โมเดลเทียบคานยื่นข้าง 8 ครั้ง ใช้ {_time77.time() - _t077:.0f} วินาที)")
+
+# สูตรของสปริงรอยต่อ: k = k_เอว × ความกว้างของชิ้นที่ชน × (h/c)³ · c = ความสูงเอว − ความลึกของชิ้นที่ชน (ไม่น้อยกว่า JOINT_CMIN × h)
+_jr77, _jo77 = _sx75.parse("channel 100x50x4"), _sx75.parse("channel 80x35x2.5")
+_jlf = _wp77.leg_flex(_jr77)
+_jD = 200000.0 * 4.0 ** 3 / (12 * (1 - 0.09))
+_jc = max(_jlf["hw"] - 80.0, body.JOINT_CMIN * _jlf["hw"])
+_jkx = 3 * _jD / _jlf["hw"] * 35.0 * (_jlf["hw"] / _jc) ** 3
+_jmm = _outr77("channel 100x50x4", "channel 80x35x2.5", "beam", 50.0)[3]
+_jrl = [(n_, a_, b_, k_) for n_, a_, b_, k_ in _jmm.joints if _jmm.beams[b_].group == "rail" and _jmm.beams[a_].sec is _jo77 or
+        (_jmm.beams[b_].group == "rail" and _jmm.beams[a_].sec.kind == "channel" and _jmm.beams[a_].group == "cross")]
+ok("2.77 รอยต่อ: ค่าสปริงตามสูตร k_เอว·b·(h/c)³ ของคานยื่นราง 80×35×2.5 ที่ชนเอวราง 100×50×4 (c ไม่น้อยกว่า 0.2 ของความสูงเอว — ค่าของโปรแกรมเอง)",
+   len(_jrl) == 4 and all(abs(k_ - _jkx) < 1e-6 * _jkx for _, _, _, k_ in _jrl) and body.JOINT_CMIN == 0.2,
+   f"k = {_jkx:.4g} N·มม./เรเดียน · c = {_jc:.1f} มม. · รอยต่อ {len(_jrl)}")
+_el75.LEG_FLEX = False
+try:
+    _jn0_ = body._joints(_jmm)
+finally:
+    _el75.LEG_FLEX = True
+ok("2.77 รอยต่อ: ปิดสวิตช์เอว/ขาตั้งงอได้ หรือสร้างโมเดลแบบ inner_dofs=False = ไม่มีรอยต่อ (โมเดลแบบรุ่น 2.75 ผูกแน่นอยู่แล้ว)",
+   _jn0_ == 0 and _jmm.joints == [] and body.build({"kind": "flat", "mesh": 150}, inner_dofs=False)[1]["inner"]["joints"] == 0
+   and body.build({"kind": "flat", "mesh": 150})[1]["inner"]["joints"] > 0,
+   f'พื้นเรียบตั้งต้น: รอยต่อ {body.build({"kind": "flat", "mesh": 150})[1]["inner"]["joints"]}')
+
+_ja77 = " ".join(a_["t"] for a_ in body.analyze({"kind": "flat", "mesh": 150}, detail=False, bounds=False)["assumptions"] if a_.get("k") == "shear_centre")
+ok("2.77 รอยต่อ: รายการสมมติฐานของผลบอกสปริงหมุนของรอยต่อ ว่าค่ากำหนดเป็นค่าของโปรแกรมเอง และบอกผลเทียบกับโมเดลแผ่น (ไม่ใช่ผลวัดจริง)",
+   all(w_ in _ja77 for w_ in ("สปริงหมุนของรอยต่อ", "ค่าของโปรแกรมเอง", "คานยื่นข้าง", "โมเดลแผ่นของโปรแกรมเอง", "ยังไม่ได้ทวนกับผลวัดจริง")),
+   _ja77[:60])
+# ปลายคานขวางกล่องเชื่อมชนเอว/ขาตั้งของชิ้นตามยาว (โมเดลแผ่นแบบเชื่อม) — ระยะยุบที่แนวเชื่อม
+_t077 = _time77.time()
+for _txt, _grp, _nm in (("angle 102x92x2", "rail", "คานยาวเหล็กฉากบาง 102×92×2"), ("channel 99x68x2", "edge", "คานขอบรางบาง 99×68×2")):
+    _wS = _floor77(_txt, True, _grp, 25.0, True)[0]
+    _wB, _rB, _mB = _floor77(_txt, False, _grp, 25.0, True)
+    _wN = _floor77(_txt, False, _grp)[0]
+    near(f"2.77 {_nm} + ปลายคานขวางกล่องเชื่อมชนเอว/ขาตั้ง: ระยะยุบที่แนวเชื่อมของโมเดลคาน (มีสปริงรอยต่อ) เทียบโมเดลแผ่นแบบเชื่อม", _wB, _wS, 6.0)
+    ok(f"2.77 {_nm}: สปริงรอยต่อทำให้ยุบน้อยลงกว่าตอนไม่มีรอยต่อ และไม่ต่ำกว่าโมเดลแผ่นแบบเชื่อมเกิน 1 %",
+       _wB < _wN and _wB >= 0.99 * _wS and len(_mB.joints) == 8, f"มีรอยต่อ {_wB:.4f} · ไม่มีรอยต่อ {_wN:.4f} · โมเดลแผ่นแบบเชื่อม {_wS:.4f} มม. · รอยต่อ {len(_mB.joints)}")
+print(f"       (โมเดลเทียบปลายคานขวางเชื่อมชนเอว 6 ครั้ง ใช้ {_time77.time() - _t077:.0f} วินาที)")
+
+# ---- รุ่น 2.77: มุมหมุนดัดของชิ้นที่เอว/ขาตั้งงอได้ ณ จุดต่อกับขายึด (ตัวต่อแข็ง) และกับชิ้นที่ต่อเป็นแนวเดียวกัน (body._joints ข้อ 1 และ 3)
+print("\n[2.77] รอยต่อ: ขายึดที่ต่อด้วยตัวต่อแข็ง และชิ้นที่ต่อเป็นแนวเดียวกันคนละหน้าตัด")
+
+
+def _strip77(secs_, mode_, load_, mesh_=25.0):
+    """แถบพื้น 1200×400 หนา 3 มม. + ชิ้นตามยาวหนึ่งแนวที่ y = 0 เชื่อมติดพื้น (secs_ = หน้าตัดของครึ่งหน้าและครึ่งหลัง) รองรับที่ปลายสองข้าง
+    load_ = "bracket": ขายึดเป็นตัวต่อแข็งยาว 200 มม. ห้อยจากกลางช่วง แรงตามยาว 5 kN ที่ปลายขา (= โมเมนต์ 1 kN·ม. เข้าชิ้นตามยาว)
+            "p": แรงกดลง 0.004 MPa ทั่วพื้น
+    mode_ = "beam": กติกาของโปรแกรม · "free": เหมือนกันแต่คืนมุมหมุนดัดให้เป็นของคานเองทุกจุด (ไม่มีกติกาข้อ 1 และ 3) · "old": ปิดสวิตช์ = รุ่น 2.75
+            "shell": ชิ้นตามยาว (ราง) เป็นแผ่นทั้งชิ้น ขายึดเชื่อมกับเอวตลอดความสูง
+    คืน (ระยะเคลื่อนตามยาวของปลายขายึด หรือระยะยุบกลางช่วง มม., โมเดล)"""
+    L_, hw_, tf_ = 1200.0, 200.0, 3.0
+    sq_ = [_sx75.parse(s_) for s_ in secs_]
+    sh_ = mode_ == "shell"
+    gx_ = [float(v_) for v_ in np.arange(0.0, L_ + 1e-6, mesh_)]
+    gy_ = {round(float(v_), 6) for v_ in np.arange(-hw_, hw_ + 1e-6, mesh_)}
+    if sh_:
+        h_, b_ = sq_[0].dims["h"], sq_[0].dims["b"]
+        tt_ = [s_.dims["t"] for s_ in sq_]
+        zb_, wb_ = -(tf_ / 2 + h_ - tt_[0] / 2), b_ - tt_[0] / 2
+        ny_ = max(2, int(round(wb_ / mesh_)))
+        fy_ = [wb_ * k_ / ny_ for k_ in range(ny_ + 1)]                 # ปีกชี้ +y (ตรงกับโมเดลคานของหน้าตัดที่ไม่กลับด้าน)
+        gy_ |= {round(v_, 6) for v_ in fy_}
+        nz_ = max(3, int(round(-zb_ / mesh_)))
+        zr_ = [zb_ * k_ / nz_ for k_ in range(nz_ + 1)]
+    gy_ = sorted(gy_)
+    m_ = _M75()
+    for i_ in range(len(gx_) - 1):
+        for j_ in range(len(gy_) - 1):
+            m_.shell(m_.node(gx_[i_], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_], 0), m_.node(gx_[i_ + 1], gy_[j_ + 1], 0),
+                     m_.node(gx_[i_], gy_[j_ + 1], 0), tf_, _MT75, "floor")
+    for i_ in range(len(gx_) - 1):
+        x0_, x1_ = gx_[i_], gx_[i_ + 1]
+        k2_ = 0 if x0_ < L_ / 2 - 1e-6 else 1
+        if not sh_:
+            m_.beam(m_.node(x0_, 0, 0), m_.node(x1_, 0, 0), sq_[k2_], _MT75, "rail", off=(0.0, 0.0, -(tf_ / 2 + sq_[k2_].z_top)))
+            continue
+        t_ = tt_[k2_]
+        for k_ in range(nz_):
+            m_.shell(m_.node(x0_, 0, zr_[k_]), m_.node(x1_, 0, zr_[k_]), m_.node(x1_, 0, zr_[k_ + 1]), m_.node(x0_, 0, zr_[k_ + 1]), t_, _MT75, "railshell")
+        zt_ = -(tf_ + t_) / 2
+        for k_ in range(ny_):
+            m_.shell(m_.node(x0_, fy_[k_], zb_), m_.node(x1_, fy_[k_], zb_), m_.node(x1_, fy_[k_ + 1], zb_), m_.node(x0_, fy_[k_ + 1], zb_), t_, _MT75, "railshell")
+            a0_ = m_.node(x0_, fy_[k_], zt_) if k_ else m_.node(x0_, 0.0, 0.0)      # ปีกบนแนบใต้พื้น ต่อกับพื้นเฉพาะที่แนวเอว
+            a1_ = m_.node(x1_, fy_[k_], zt_) if k_ else m_.node(x1_, 0.0, 0.0)
+            m_.shell(a0_, a1_, m_.node(x1_, fy_[k_ + 1], zt_), m_.node(x0_, fy_[k_ + 1], zt_), t_, _MT75, "railshell")
+    lc_ = m_.case("p")
+    tip_ = -1
+    if load_ == "bracket":
+        tip_ = m_.node(L_ / 2, 0, -200.0)
+        m_.link(m_.find(L_ / 2, 0, 0), tip_, _MT75)
+        if sh_:
+            for z_ in zr_[1:]:
+                m_.link(tip_, m_.find(L_ / 2, 0, z_), _MT75)
+        lc_.force(tip_, fx=5000.0)
+    else:
+        for k_ in range(len(m_.shells)):
+            if m_.shells[k_].group == "floor":
+                lc_.shell_traction.append((k_, (0.0, 0.0, -0.004)))
+    sw_ = (_el75.LEG_FLEX, _el75.WARPING)
+    if mode_ == "old":
+        _el75.LEG_FLEX = _el75.WARPING = False
+    try:
+        if not sh_:
+            body._attach_line(m_)
+            body._inner_members(m_)
+            body._joints(m_)
+            if mode_ == "free":
+                for b_ in m_.beams:
+                    if not b_.rigid and b_.kth > 0:
+                        b_.own = (7, 7)
+        m_.fix(m_.find(0, 0, 0), "x y z")
+        m_.fix(m_.find(L_, 0, 0), "y z")
+        m_.fix(m_.find(0, hw_, 0), "z")
+        m_.fix(m_.find(L_, hw_, 0), "z")
+        u_ = np.asarray(solver.solve(m_)["p"]["u"], float).reshape(-1, 6)
+    finally:
+        _el75.LEG_FLEX, _el75.WARPING = sw_
+    return (float(u_[tip_, 0]) if load_ == "bracket" else -float(u_[m_.find(L_ / 2, 0, 0), 2])), m_
+
+
+# ตัวแก้: ยึดการบิดงอแบบ "ทุกชุดจุดรองรับ" (hold_warp(..., "*")) ให้ผลเท่ากับยึดในชุดจุดรองรับนั้นเอง
+_mh77 = _M75()
+_nh77 = [_mh77.node(125.0 * i_, 0.0, 0.0) for i_ in range(9)]
+for i_ in range(8):
+    _kh77 = _mh77.beam(_nh77[i_], _nh77[i_ + 1], _sx75.parse("channel 100x50x5"), _MT75, "b")
+    _mh77.beams[_kh77].mem, _mh77.beams[_kh77].warp = 0, True
+_mh77.fix(_nh77[0], "x y z rx ry rz")
+_mh77.fix(_nh77[0], "x y z rx ry rz", "other")
+_mh77.hold_warp(0, _nh77[0], "*")
+_mh77.case("p").node_forces.append((_nh77[-1], (0.0, 0.0, 0.0, 10000.0, 0.0, 0.0)))
+_mh77.case("q", support="other").node_forces.append((_nh77[-1], (0.0, 0.0, 0.0, 10000.0, 0.0, 0.0)))
+_rh77 = solver.solve(_mh77)
+_ph77 = [float(np.asarray(_rh77[c_]["u"], float).reshape(-1, 6)[_nh77[-1], 3]) for c_ in ("p", "q")]
+_sh77 = _sx75.parse("channel 100x50x5")
+_Gh77 = _MT75["E"] / (2 * (1 + _MT75["nu"]))
+_lh77 = math.sqrt(_Gh77 * _sh77.J / (_MT75["E"] * _wp77.props(_sh77)["Cw"]))
+near('2.77 ตัวแก้: ยึดการบิดงอแบบทุกชุดจุดรองรับ ("*") — มุมบิดปลายรางยื่น = T/(GJ)·(L − tanh(λL)/λ) ในชุดจุดรองรับแรก', _ph77[0],
+     10000.0 / (_Gh77 * _sh77.J) * (1000.0 - math.tanh(_lh77 * 1000.0) / _lh77), 0.1)
+near("2.77 … และในชุดจุดรองรับอื่นได้ค่าเดียวกัน", _ph77[1], _ph77[0], 1e-6)
+
+_t077 = _time77.time()
+for _nm, _sc in (("ราง 100×50×4", "channel 100x50x4"), ("รางบาง 99×68×2", "channel 99x68x2")):
+    _bS = _strip77((_sc, _sc), "shell", "bracket")[0]
+    _bB, _mB = _strip77((_sc, _sc), "beam", "bracket")
+    _bF = _strip77((_sc, _sc), "free", "bracket")[0]
+    _bO = _strip77((_sc, _sc), "old", "bracket")[0]
+    _iB = _mB.find(600.0, 0, 0)
+    _eB = [b_.own[0 if b_.n1 == _iB else 1] for b_ in _mB.beams if not b_.rigid and _iB in (b_.n1, b_.n2)]
+    _oB = [b_.own[1 if b_.n1 == _iB else 0] for b_ in _mB.beams if not b_.rigid and _iB in (b_.n1, b_.n2)]
+    _hB = {(b_.mem, _iB, 2) for b_ in _mB.beams if not b_.rigid and _iB in (b_.n1, b_.n2)}
+    ok(f"2.77 ขายึด (ตัวต่อแข็ง) บน{_nm}: ที่จุดนั้นมุมบิด มุมหมุนดัด และการบิดงอของรางผูกกับขายึด (จุดอื่นของรางยังเป็นของคานเอง)",
+       len(_eB) == 2 and all(o_ == 0 for o_ in _eB) and all(o_ == 7 for o_ in _oB) and _hB <= _mB.inner_held.get("*", set()) and not _mB.joints,
+       f"own ที่ขายึด {_eB} ปลายอีกด้าน {_oB}")
+    ok(f"2.77 … โมเมนต์ 1 kN·ม. จากขายึด: ระยะเคลื่อนของปลายขายึดต่างจากโมเดลแผ่น (ขายึดเชื่อมกับเอวตลอดความสูง) ไม่เกิน −20 … +5 %",
+       0.80 * _bS <= _bB <= 1.05 * _bS, f"คาน {_bB:.4f} แผ่น {_bS:.4f} ({100 * (_bB / _bS - 1):+.1f} %)")
+    ok("2.77 … กติกาแบบรุ่น 2.75 แข็งเกิน (ต่ำกว่าโมเดลแผ่นเกิน 25 %) · ถ้าไม่มีกติกาของขายึด โมเมนต์ไม่เข้าราง (เคลื่อนมากกว่าโมเดลแผ่นเกิน 50 เท่า)",
+       _bO < 0.75 * _bS and _bF > 50 * _bS, f"2.75 {_bO:.4f} ({100 * (_bO / _bS - 1):+.1f} %) · ไม่มีกติกา {_bF:.2f} มม.")
+_pr77 = ("channel 100x50x4", "channel 100x50x6")
+_cS = _strip77(_pr77, "shell", "p")[0]
+_cB, _mC = _strip77(_pr77, "beam", "p")
+_cF = _strip77(_pr77, "free", "p")[0]
+_c1 = _strip77((_pr77[0], _pr77[0]), "beam", "p")[0]
+_c2 = _strip77((_pr77[1], _pr77[1]), "beam", "p")[0]
+_iC = _mC.find(600.0, 0, 0)
+_eC = [b_.own[0 if b_.n1 == _iC else 1] for b_ in _mC.beams if not b_.rigid and _iC in (b_.n1, b_.n2)]
+ok("2.77 รางสองความหนาต่อเป็นแนวเดียวกัน (คนละชิ้น): ที่รอยต่อ มุมหมุนดัดทั้งสองแกนของทั้งสองชิ้นใช้มุมหมุนของจุดต่อ (ความลาดต่อเนื่อง) มุมบิดยังเป็นของคานเอง",
+   len(_eC) == 2 and all(o_ == 1 for o_ in _eC) and len({b_.mem for b_ in _mC.beams if not b_.rigid}) == 2, f"own ที่รอยต่อ {_eC}")
+ok("2.77 … ระยะยุบกลางช่วงอยู่ระหว่างรางบางทั้งเส้นกับรางหนาทั้งเส้น และสูงกว่าโมเดลแผ่นไม่เกิน 30 % (ไม่ต่ำกว่า)",
+   _c2 < _cB < _c1 and _cS <= _cB <= 1.30 * _cS, f"คาน {_cB:.4f} · บางทั้งเส้น {_c1:.4f} · หนาทั้งเส้น {_c2:.4f} · แผ่น {_cS:.4f} ({100 * (_cB / _cS - 1):+.1f} %)")
+ok("2.77 … ถ้าปล่อยมุมหมุนดัดไว้ รอยต่อเป็นข้อหมุน (ยุบมากกว่าเกิน 20 เท่า)", _cF > 20 * _cB, f"{_cF:.2f} มม. เทียบ {_cB:.4f}")
+_cX, _mX = _strip77(("channel 100x50x4", "box 100x50x3.2"), "beam", "p")
+_iX = _mX.find(600.0, 0, 0)
+_eX = sorted(b_.own[0 if b_.n1 == _iX else 1] for b_ in _mX.beams if not b_.rigid and _iX in (b_.n1, b_.n2))
+ok("2.77 รางต่อกับกล่องเป็นแนวเดียวกัน: ปลายรางที่รอยต่อใช้มุมหมุนดัดของจุดต่อ (กล่องเป็นชิ้นธรรมดา) และโมเดลไม่เป็นข้อหมุน",
+   _eX == [0, 1] and _cX < 2.0 * _c1, f"own {_eX} · ยุบ {_cX:.4f} มม.")
+print(f"       (โมเดลเทียบขายึดและรอยต่อแนวเดียวกัน ใช้ {_time77.time() - _t077:.0f} วินาที)")
+
+# โมเดลของโปรแกรม: คันลากที่คานยาวเป็นรางเชื่อมติดพื้น — แขนลากต่อกับคานยาวด้วยตัวต่อแข็ง โมเมนต์ต้องเข้าคานยาว
+_spT = {"kind": "trailer", "rails": {"sec": "channel 150x75x4.5"}, "mesh": 150}
+_mT, _meT = body.build(_spT)
+_lkT = {n_ for b_ in _mT.beams if b_.rigid for n_ in (b_.n1, b_.n2)}
+_rlT = [b_ for b_ in _mT.beams if not b_.rigid and b_.group == "rail"]
+_onT = [b_.own[e_] for b_ in _rlT for e_, n_ in enumerate((b_.n1, b_.n2)) if n_ in _lkT]
+ok("2.77 คันลากคานยาวแบบราง: คานยาวเป็นชิ้นที่เอวงอได้ และทุกจุดที่มีตัวต่อแข็ง (แขนลาก ชุดช่วงล่าง) หน้าตัดผูกกับจุดต่อ + ยึดการบิดงอ",
+   _meT["inner"]["leg"] >= len(_rlT) > 0 and len(_onT) > 0 and all(o_ == 0 for o_ in _onT) and any(b_.own == (7, 7) for b_ in _rlT)
+   and len(_mT.inner_held.get("*", ())) > 0, f"ปลายท่อนที่จุดต่อแข็ง {len(_onT)} · ยึดการบิดงอ {len(_mT.inner_held.get('*', ()))} จุด")
+
+
+def _grp77(sp_, free_=False):
+    """ความเค้นคานสูงสุดรายกลุ่ม (ทุกกรณีโหลด) ของแบบ sp_ · free_: คืนมุมหมุนของคานเอวงอได้ให้เป็นของคานเองทุกจุด (ไม่มีกติกาที่จุดต่อ)"""
+    m_, _ = body.build(sp_)
+    if free_:
+        for b_ in m_.beams:
+            if not b_.rigid and b_.kth > 0:
+                b_.own = (7, 7)
+        m_.inner_held.pop("*", None)
+    r_ = solver.solve(m_)
+    o_ = {}
+    for i_, b_ in enumerate(m_.beams):
+        if not b_.rigid:
+            o_[b_.group] = max(o_.get(b_.group, 0.0), max(float(c_["beam_stress"][i_]) for c_ in r_.values()))
+    return o_
+
+
+_gN = _grp77(_spT)
+_gF = _grp77(_spT, True)
+_el75.LEG_FLEX = _el75.WARPING = False
+try:
+    _gO = _grp77(_spT)
+finally:
+    _el75.LEG_FLEX = _el75.WARPING = True
+ok("2.77 … ความเค้นของชิ้นที่ไม่ใช่ราง (คานขวาง คานขอบ คานกลาง แขนลาก) ต่างจากกติการุ่น 2.75 ไม่เกิน 20 % — โมเมนต์จากแขนลากเข้าคานยาวได้",
+   all(abs(_gN[g_] / _gO[g_] - 1) <= 0.20 for g_ in ("cross", "edge", "spine", "drawbar")),
+   " · ".join(f"{g_} {_gO[g_]:.0f}→{_gN[g_]:.0f}" for g_ in ("cross", "edge", "spine", "drawbar", "rail")))
+ok("2.77 … ถ้าไม่มีกติกาที่จุดต่อ โมเมนต์จากแขนลากไม่เข้าคานยาว ไปลงคานขอบหน้าแทน (ความเค้นคานขอบเกิน 1.5 เท่า)",
+   _gF["edge"] > 1.5 * _gN["edge"], f"คานขอบ {_gN['edge']:.0f} → {_gF['edge']:.0f} MPa")
 
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:

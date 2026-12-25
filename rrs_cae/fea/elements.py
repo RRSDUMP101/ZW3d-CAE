@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 GP = 1.0 / np.sqrt(3.0)
@@ -13,6 +15,8 @@ GAUSS = [(-GP, -GP), (GP, -GP), (GP, GP), (-GP, GP)]      # เรียงต�
 SHEAR_K = 5.0 / 6.0
 DRILL = 1.0e-3
 SHEAR_CENTRE = True      # คิดศูนย์เฉือนของหน้าตัดเปิด (2.75) — False = แบบเดิม: แรงเฉือนและการบิดอ้างศูนย์ถ่วง (ใช้เทียบในชุดทดสอบ)
+WARPING = True           # คิดความแข็งต้านบิดจากการบิดงอของปีก (2.77) ของคานที่ผู้สร้างโมเดลตั้ง Beam.warp — False = บิดแบบ St-Venant ล้วนเหมือนรุ่น 2.75
+LEG_FLEX = True          # เอว/ขาตั้งของคานที่เชื่อมติดพื้นงอได้ (2.77: Beam.own, Beam.kth) — False = หน้าตัดแข็งเกร็งผูกกับมุมหมุนของจุดต่อเหมือนรุ่น 2.75
 
 
 # ------------------------------------------------------------------ คาน
@@ -119,6 +123,74 @@ def beam_sc(ys: float, zs: float) -> np.ndarray:
         S[k + 1, k + 3] = -zs
         S[k + 2, k + 3] = ys
     return S
+
+
+# ------------------------------------------------------------------ คานบิดไม่สม่ำเสมอ (Vlasov) — รุ่น 2.77
+# ตัวไม่ทราบค่า (แกนเฉพาะที่ ผ่านศูนย์เฉือน): [φ1, χ1, φ2, χ2]  χ = dφ/dx · แรงคู่กัน: [−T(0), +B(0), +T(L), −B(L)]
+#   B = −E·Cw·φ″ (ไบโมเมนต์)   T = G·J·φ′ − E·Cw·φ‴   พลังงาน ½∫(G·J·φ′² + E·Cw·φ″²)dx   λ = L·√(G·J/(E·Cw))
+# เมทริกซ์แม่นตรง (ฟังก์ชันรูปร่าง = คำตอบของสมการ 1, x, cosh x/a, sinh x/a) จึงถูกต้องทุกความยาวเอลิเมนต์:
+#   K = E·Cw/L³·[[S1, S2·L, −S1, S2·L], [S2·L, S3·L², −S2·L, S4·L²], [−S1, −S2·L, S1, −S2·L], [S2·L, S4·L², −S2·L, S3·L²]]
+#   D = 2 − 2cosh λ + λ·sinh λ · S1 = λ³sinh λ/D · S2 = λ²(cosh λ − 1)/D · S3 = λ(λcosh λ − sinh λ)/D · S4 = λ(sinh λ − λ)/D
+#   (λ → 0 ได้ 12, 6, 4, 2 เท่าคานดัด) · λ ≤ 2 ใช้อนุกรมของ λ² (ทุกพจน์บวก) · λ > 2 คูณเศษและส่วนด้วย 2e^−λ (ไม่ล้น)
+IDX14 = (3, 12, 9, 13)        # ตำแหน่งของ [φ1, χ1, φ2, χ2] ในเวกเตอร์ 14 ค่า [u v w θx θy θz ×2, χ1, χ2]
+_NS = 16
+_A_SH = [1.0 / math.factorial(2 * j + 1) for j in range(_NS)]                 # sinh λ / λ
+_A_CH = [1.0 / math.factorial(2 * j + 2) for j in range(_NS)]                 # (cosh λ − 1) / λ²
+_A_LC = [(2 * j + 2) / math.factorial(2 * j + 3) for j in range(_NS)]         # (λ·cosh λ − sinh λ) / λ³
+_A_SL = [1.0 / math.factorial(2 * j + 3) for j in range(_NS)]                 # (sinh λ − λ) / λ³
+_A_D = [(2 * j + 2) / math.factorial(2 * j + 4) for j in range(_NS)]          # (2 − 2cosh λ + λ·sinh λ) / λ⁴
+
+
+def _horner(c, x: float) -> float:
+    s = 0.0
+    for a in reversed(c):
+        s = s * x + a
+    return s
+
+
+def _warp_scaled(lam: float) -> tuple:
+    """S1..S4 หารด้วย λ² สำหรับ λ > 2 — เศษและส่วนคูณ 2·e^−λ แล้ว"""
+    q = math.exp(-lam)
+    e1 = -math.expm1(-lam)
+    e2 = -math.expm1(-2.0 * lam)
+    den = lam * e2 - 2.0 * e1 * e1
+    return (lam * e2 / den, e1 * e1 / den, (lam * (1.0 + q * q) - e2) / (lam * den), (e2 - 2.0 * lam * q) / (lam * den))
+
+
+def warp_k(L: float, GJ: float, ECw: float) -> np.ndarray:
+    """ความแข็ง 4×4 แม่นตรงของ [φ1, χ1, φ2, χ2] · GJ = G·J (N·มม.²) · ECw = E·Cw (N·มม.⁴ ต้องมากกว่า 0)"""
+    lam = L * math.sqrt(max(GJ, 0.0) / ECw)
+    if lam <= 2.0:
+        x = lam * lam
+        d = _horner(_A_D, x)
+        k11, k12 = ECw * _horner(_A_SH, x) / d / L ** 3, ECw * _horner(_A_CH, x) / d / L ** 2
+        k22, k24 = ECw * _horner(_A_LC, x) / d / L, ECw * _horner(_A_SL, x) / d / L
+    else:
+        s1, s2, s3, s4 = _warp_scaled(lam)              # E·Cw/L³ = G·J/(L·λ²)
+        k11, k12, k22, k24 = GJ * s1 / L, GJ * s2, GJ * L * s3, GJ * L * s4
+    return np.array([[k11, k12, -k11, k12], [k12, k22, -k12, k24], [-k11, -k12, k11, -k12], [k12, k24, -k12, k22]])
+
+
+def warp_fem(L: float, GJ: float, ECw: float) -> float:
+    """c ของแรงคู่กับ χ ที่ปลายยึด จากโมเมนต์บิดแผ่สม่ำเสมอ m: ±m·L²·c · c = (μ·coth μ − 1)/(4μ²), μ = λ/2 (λ → 0: 1/12)"""
+    lam = L * math.sqrt(max(GJ, 0.0) / ECw)
+    if lam <= 2.0:
+        x = 0.25 * lam * lam
+        return _horner(_A_LC, x) / (4.0 * _horner(_A_SH, x))
+    q = math.exp(-lam)
+    return (0.5 * lam * (1.0 + q) / (-math.expm1(-lam)) - 1.0) / (lam * lam)
+
+
+def beam_k14(K12: np.ndarray, L: float, GJ: float, ECw: float) -> np.ndarray:
+    """ความแข็งคาน 14×14 ในแกนเฉพาะที่: [u v w θx θy θz ที่ปลาย 1, ที่ปลาย 2, χ1, χ2]
+
+    K12 จาก beam_k_local (θx ไม่ผูกกับค่าอื่น แม้ Iyz ≠ 0) · พจน์ St-Venant G·J/L ถูกแทนด้วยบล็อก 4×4 ของ [φ1, χ1, φ2, χ2]
+    """
+    K = np.zeros((14, 14))
+    K[:12, :12] = K12
+    ix = np.array(IDX14)
+    K[np.ix_(ix, ix)] = warp_k(L, GJ, ECw)
+    return K
 
 
 # ------------------------------------------------------------------ Shell

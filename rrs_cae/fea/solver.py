@@ -12,6 +12,7 @@ import numpy as np
 
 from . import cancel
 from . import elements as el
+from . import warp as wp
 from .model import Model
 
 
@@ -20,14 +21,37 @@ class Unstable(Exception):
 
 
 # ------------------------------------------------------------------ ประกอบ
-def _assemble(m: Model) -> dict:
+def _beam_inner(b, plain: bool) -> tuple:
+    """องศาอิสระภายในของคานท่อนนี้ (รุ่น 2.77): (own ปลาย 1, own ปลาย 2, ค่าการบิดงอของหน้าตัด หรือ None)
+
+    plain=True หรือปิดสวิตช์ (elements.LEG_FLEX / WARPING) หรือคานไม่มีเลขชิ้น = ไม่มี — ประกอบแบบรุ่น 2.75 ทุกประการ
+    """
+    if plain or b.rigid or getattr(b, "mem", -1) < 0:
+        return 0, 0, None
+    o1, o2 = (int(v) for v in b.own) if el.LEG_FLEX else (0, 0)
+    if not b.kth > 0:                              # ไม่มีสปริงยึดมุมบิดของคานเอง = กลไกหมุนอิสระ: ไม่ปล่อยมุมบิด
+        o1, o2 = o1 & ~1, o2 & ~1
+    return o1, o2, (wp.props(b.sec) if el.WARPING and b.warp else None)
+
+
+def _assemble(m: Model, plain: bool = False) -> dict:
+    """plain=True: ไม่ใช้องศาอิสระภายในของคาน (ใช้ตอนส่งออกให้ตัวแก้อื่นซึ่งไม่มีองศาอิสระเหล่านี้)"""
     X = m.coords
     nn = len(X)
     rows, cols, vals = [], [], []
+    ghosts: dict = {}                              # (เลขชิ้น, จุดต่อ) → เลขจุดภายใน (ต่อท้ายจุดต่อจริง) ช่อง 0 = φ · 1 = ψz · 2 = χ · 3 = ψy
+
+    def inner(mem: int, node: int, slot: int) -> int:
+        g = ghosts.get((mem, node))
+        if g is None:
+            g = ghosts[(mem, node)] = nn + len(ghosts)
+        return 6 * g + slot
 
     # คาน
     bdata = []
     bsc: list = []
+    bwarp: list = []
+    btw: list = []
     for b in m.beams:
         R, L = el.beam_axes(X[b.n1] + np.asarray(b.off), X[b.n2] + np.asarray(b.off), b.up)
         E = b.mat["E"]
@@ -43,12 +67,106 @@ def _assemble(m: Model) -> dict:
             bsc.append(el.beam_sc(-ys, -zs).T)          # S⁻ᵀ: แรงที่ศูนย์ถ่วง (น้ำหนักตัวเอง แรงแผ่) → แรงในพิกัดเดียวกับ T
         else:
             bsc.append(None)
-        Kg = T.T @ Kl @ T
         dofs = np.r_[6 * b.n1 + np.arange(6), 6 * b.n2 + np.arange(6)]
-        rows.append(np.repeat(dofs, 12))
-        cols.append(np.tile(dofs, 12))
+        o1, o2, wprop = _beam_inner(b, plain)
+        bwarp.append(None)
+        btw.append(None)
+        jt = tuple(getattr(b, "jt", ())) if (o1 | o2) & 1 else ()
+        if jt:                                     # ความแข็งบิด St-Venant ส่วนที่ตามมุมบิดของคานเอง (ส่วนที่เหลือเติมด้านล่าง)
+            Kl = el.beam_k_local(L, E, G, s.A, s.Iy, s.Iz, jt[2], s.Asy, s.Asz, getattr(s, "Iyz", 0.0))
+        if o1 or o2 or wprop:
+            # มุมหมุนที่คานใช้ = มุมหมุนของจุดต่อ โดยส่วนรอบแกนคาน (บิต 1) รอบแกน z ของหน้าตัด (บิต 2) และรอบแกน y ของหน้าตัด (บิต 4)
+            # แทนด้วยค่าของคานเอง:  θ_คาน = (I − ex·exᵀ − ez·ezᵀ − ey·eyᵀ)·θ_จุดต่อ + ex·φ + ez·ψz + ey·ψy
+            #   → คอลัมน์ของ θ ใน T ถูกฉาย และเพิ่มคอลัมน์ของ φ, ψz, ψy
+            # (มุมหมุนของหน้าตัดตามทฤษฎีคานอ้างที่ศูนย์เฉือน ≠ ความลาดของแนวที่เชื่อมกับพื้นเมื่ออัตราบิด φ′ ≠ 0 — ผูกไว้ = ฝืนให้เฉือน)
+            # สปริงของเอว/ขาตั้ง: ½·(kth·L/2)·(φ − ex·θ_จุดต่อ)² ต่อปลาย (รวมเป็นก้อนที่ปลาย)
+            ex, ey, ez = (np.asarray(R[k], float) for k in (0, 1, 2))
+            T = T.copy()
+            add_cols, add_dofs, ties = [], [], []
+            for e, (o, node) in enumerate(((o1, b.n1), (o2, b.n2))):
+                C = T[:, 6 * e + 3:6 * e + 6].copy()
+                P = np.eye(3)
+                if o & 1:
+                    P -= np.outer(ex, ex)
+                    add_cols.append(C @ ex)
+                    add_dofs.append(inner(b.mem, node, 0))
+                    ties.append((e, 12 + len(add_cols) - 1))
+                if o & 2:
+                    P -= np.outer(ez, ez)
+                    add_cols.append(C @ ez)
+                    add_dofs.append(inner(b.mem, node, 1))
+                if o & 4:
+                    P -= np.outer(ey, ey)
+                    add_cols.append(C @ ey)
+                    add_dofs.append(inner(b.mem, node, 3))
+                T[:, 6 * e + 3:6 * e + 6] = C @ P
+            if add_cols:
+                T = np.hstack([T, np.column_stack(add_cols)])
+            if wprop:
+                # การบิดงอ: χ = dφ/dx ที่ปลายทั้งสอง (ใช้ร่วมกันตลอดชิ้น) · จุดต่อเกาะที่จุดซึ่ง ω = om → u ที่ศูนย์ถ่วง += om·χ
+                nc = T.shape[1]
+                T14 = np.zeros((14, nc + 2))
+                T14[:12, :nc] = T
+                T14[12, nc], T14[13, nc + 1] = 1.0, 1.0
+                T14[0, nc], T14[6, nc + 1] = b.om, b.om
+                T = T14
+                add_dofs += [inner(b.mem, b.n1, 2), inner(b.mem, b.n2, 2)]
+                GJ, ECw = G * (jt[2] if jt else s.J), E * wprop["Cw"]
+                Kl = el.beam_k14(Kl, L, GJ, ECw)
+                bwarp[-1] = (GJ, L * L * el.warp_fem(L, GJ, ECw), wprop)
+            dofs = np.r_[dofs, np.array(add_dofs, int)]
+            Kg = T.T @ Kl @ T
+            for e, col in ties:
+                g = np.zeros(len(dofs))
+                g[col] = 1.0
+                g[6 * e + 3:6 * e + 6] = -ex
+                Kg += 0.5 * b.kth * L * np.outer(g, g)
+            if jt:
+                # การบิด St-Venant ของหน้าตัดที่เอว/ขาตั้งงอได้: ชิ้นที่ติดกับพื้น (ปีกบน โคนเอว) บิดตามมุมหมุนของจุดต่อ θ
+                # ชิ้นด้านล่างบิดตามมุมบิดของคาน φ → ½·G/L·[Jθθ·Δθ² + 2·Jθφ·Δθ·Δφ + Jφφ·Δφ²]  (Jφφ อยู่ใน Kl แล้ว)
+                gt = np.zeros(len(dofs))
+                gt[3:6], gt[9:12] = -ex, ex
+                gp = np.zeros(len(dofs))
+                done = set()
+                for e, col in ties:
+                    gp[col] = 1.0 if e else -1.0
+                    done.add(e)
+                for e in (0, 1):
+                    if e not in done:              # ปลายที่มุมบิดผูกกับจุดต่อ: φ = ex·θ
+                        gp[6 * e + 3:6 * e + 6] += ex if e else -ex
+                Kg += G / L * (jt[0] * np.outer(gt, gt) + jt[1] * (np.outer(gt, gp) + np.outer(gp, gt)))
+                btw[-1] = (gt / L, G * s.J)
+        else:
+            Kg = T.T @ Kl @ T
+        nd = len(dofs)
+        rows.append(np.repeat(dofs, nd))
+        cols.append(np.tile(dofs, nd))
         vals.append(Kg.ravel())
         bdata.append((R, L, Kl, T, dofs))
+
+    # รอยต่อที่ชิ้นหนึ่งเชื่อมชนเอว/ขาตั้งของอีกชิ้น (รุ่น 2.77): ½·k·(a·θ_หน้าตัด a − a·θ_หน้าตัด b)²  โดย a = แกนของคาน b
+    # มุมหมุนของหน้าตัด = มุมหมุนของจุดต่อ ยกเว้นส่วนที่เป็นของคานเอง (Beam.own) ซึ่งใช้ค่าขององศาอิสระภายใน
+    if not plain and el.LEG_FLEX:
+        def sect_rot(i: int, node: int, a):
+            b = m.beams[i]
+            o = _beam_inner(b, plain)[0 if b.n1 == node else 1]
+            c, gh = np.array(a, float), []
+            for bit, ax, slot in ((1, 0, 0), (2, 2, 1), (4, 1, 3)):
+                if o & bit:
+                    e = np.asarray(bdata[i][0][ax], float)
+                    c = c - float(a @ e) * e
+                    gh.append((inner(b.mem, node, slot), float(a @ e)))
+            return c, gh
+
+        for node, ia, ib, k in getattr(m, "joints", ()):
+            a = np.asarray(bdata[ib][0][0], float)
+            ca, ga = sect_rot(ia, node, a)
+            cb, gb = sect_rot(ib, node, a)
+            dj = np.array([6 * node + 3, 6 * node + 4, 6 * node + 5] + [d for d, _ in ga] + [d for d, _ in gb], int)
+            g = np.r_[ca - cb, [v for _, v in ga], [-v for _, v in gb]]
+            rows.append(np.repeat(dj, len(dj)))
+            cols.append(np.tile(dj, len(dj)))
+            vals.append((float(k) * np.outer(g, g)).ravel())
 
     # แผ่น — เอลิเมนต์ที่รูปร่าง ทิศ ความหนา และวัสดุเหมือนกันใช้เมทริกซ์ชุดเดียว
     # คำนวณแกนเฉพาะที่ของทุกแผ่นพร้อมกัน แล้วจัดกลุ่มด้วยค่าที่ปัดแล้ว
@@ -101,7 +219,10 @@ def _assemble(m: Model) -> dict:
 
     if not rows:
         raise ValueError("โมเดลไม่มีเอลิเมนต์")
-    return {"nn": nn, "rows": np.concatenate(rows), "cols": np.concatenate(cols),
+    # จุดภายในของคานอยู่ตำแหน่งเดียวกับจุดต่อของมัน (ใช้เรียงชั้นของตัวแก้) — nn รวมจุดภายใน · nn0 = จุดต่อจริงของโมเดล
+    Xall = np.vstack([X, X[[node for (_mem, node) in ghosts]]]) if ghosts else X
+    return {"nn": nn + len(ghosts), "nn0": nn, "X": Xall, "ghosts": ghosts, "beam_warp": bwarp, "beam_tw": btw,
+            "rows": np.concatenate(rows), "cols": np.concatenate(cols),
             "vals": np.concatenate(vals), "beams": bdata, "beam_sc": bsc, "sgroups": sgroups,
             "s_conn": s_conn, "s_ngp": s_ngp, "s_rho_t": s_rho_t,
             "stopo": _shell_topology(m, X)}
@@ -178,6 +299,12 @@ def _load_vector(m: Model, asm: dict, lc) -> tuple[np.ndarray, list]:
         f_loc = el.beam_udl_local(L, R @ np.asarray(w_global, float))      # แรงแผ่กระทำที่ศูนย์ถ่วงหน้าตัด
         if asm["beam_sc"][i] is not None:              # ศูนย์เฉือนเยื้องจากศูนย์ถ่วง: แรงที่ศูนย์ถ่วงให้โมเมนต์บิดรอบศูนย์เฉือน
             f_loc = asm["beam_sc"][i] @ f_loc
+        if T.shape[0] == 14:                           # คานที่คิดการบิดงอ: โมเมนต์บิดแผ่ m ให้แรงคู่กับ χ ที่ปลาย ±m·L²·c ด้วย
+            f14 = np.zeros(14)
+            f14[:12] = f_loc
+            mt = (f_loc[3] + f_loc[9]) / L
+            f14[12], f14[13] = mt * asm["beam_warp"][i][1], -mt * asm["beam_warp"][i][1]
+            f_loc = f14
         F[dofs] += T.T @ f_loc
         beam_eq[i] = f_loc if beam_eq[i] is None else beam_eq[i] + f_loc
 
@@ -307,6 +434,9 @@ def _mem_guard(nD: float, nB: float) -> None:
 
 
 # ------------------------------------------------------------------ แก้สมการ
+PIVOT_TOL = 1e-9          # pivot ÷ ค่าทแยงเดิมขององศาอิสระเดียวกัน ต่ำกว่านี้ = โมเดลไม่มั่นคง (ค่าของโปรแกรมเอง)
+
+
 def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     """แก้ K u = F (F มีหลายคอลัมน์ได้) โดยตรึงองศาอิสระใน fixed เป็นศูนย์"""
     nn = asm["nn"]
@@ -353,13 +483,16 @@ def _solve_block(asm: dict, X, fixed: np.ndarray, F: np.ndarray) -> np.ndarray:
     W, Z = [None] * nblk, [None] * nblk
     S = flatD[offD[0]:offD[1]].reshape(n[0], n[0]).copy()
     g = G[starts[0]:starts[0] + n[0]].copy()
-    scale = np.abs(flatD).max() if flatD.size else 1.0
+    dref = diag[order]                            # ค่าทแยงเดิมขององศาอิสระแต่ละตัว (เรียงตามชั้น) — ตัวเทียบของ pivot
     for i in range(nblk):
         try:
             Lc = np.linalg.cholesky(S)
         except np.linalg.LinAlgError as e:
             raise Unstable("โมเดลไม่มั่นคง: จุดรองรับไม่พอ หรือมีชิ้นส่วนที่ไม่ได้ยึดกับโครง") from e
-        if Lc.diagonal().min() ** 2 < 1e-13 * scale:
+        # รุ่น 2.77: เทียบ pivot กับค่าทแยงเดิมขององศาอิสระตัวเดียวกัน (ไม่ใช่ค่าสูงสุดของทั้งเมทริกซ์ ซึ่งปนหน่วยแรงกับโมเมนต์:
+        # ความแข็งจากการบิดงอของท่อนสั้น ๆ มีค่า N·มม. ใหญ่กว่าความแข็งตามแนว N/มม. ของจุดอ่อน ๆ ถึง 10¹³ เท่าโดยไม่ได้ผิดอะไร)
+        # โมเดลปกติ: อัตราส่วนต่ำสุด 10⁻⁵ ขึ้นไป · โมเดลที่ขยับได้อิสระจริง: 10⁻¹³ ลงมา (หรือแยกตัวประกอบไม่ได้)
+        if float((Lc.diagonal() ** 2 / dref[starts[i]:starts[i] + n[i]]).min()) < PIVOT_TOL:
             raise Unstable("โมเดลไม่มั่นคง: จุดรองรับไม่พอ หรือมีชิ้นส่วนที่ไม่ได้ยึดกับโครง")
         if i < nblk - 1:
             B = flatB[offB[i]:offB[i + 1]].reshape(n[i + 1], n[i])
@@ -475,7 +608,7 @@ def solve(m: Model, progress=None) -> dict:
     n_sup = len({lc.support for lc in m.cases})
     if progress:
         progress(0.06, 0.06 + 0.94 / max(1, n_sup))
-    X = m.coords
+    X = asm["X"]                       # จุดต่อของโมเดล + จุดภายในของคาน (2.77)
     ndof = 6 * asm["nn"]
     out = {}
     by_support: dict[str, list] = {}
@@ -487,6 +620,11 @@ def solve(m: Model, progress=None) -> dict:
         for node, dofs in m.supports.get(sup, {}).items():
             for d in dofs:
                 fixed[6 * node + d] = True
+        held = getattr(m, "inner_held", {})
+        for mem, node, slot in list(held.get(sup, ())) + list(held.get("*", ())):   # มุมบิดของคานเอง/การบิดงอที่ถูกจับไว้ (2.77) · "*" = ทุกชุดจุดรองรับ
+            g = asm["ghosts"].get((mem, node))
+            if g is not None:
+                fixed[6 * g + slot] = True
         loads = [_load_vector(m, asm, lc) for lc in cases]
         F = np.column_stack([f for f, _ in loads])
         asm_s = _with_springs(asm, m.springs_for(sup))
@@ -546,7 +684,7 @@ def _fibres(sec) -> dict:
     return {"y": np.array(Y), "z": np.array(Z), "web": web, "fl": fl, "corner": corner}
 
 
-def beam_fibre_stress(s, f, cache: dict | None = None) -> float:
+def beam_fibre_stress(s, f, cache: dict | None = None, warp: tuple | None = None) -> float:
     """ความเค้นรวมฟอนมิสเซสสูงสุดของคาน 1 ท่อน จากแรงที่ปลาย f (12 ค่า แกนเฉพาะที่)
 
     แรงภายในหน้าตัด: −f ที่ปลาย 1 · +f ที่ปลาย 2 · ความเค้นตั้งฉากคิดมีเครื่องหมายที่มุมของทุกชิ้น
@@ -554,6 +692,9 @@ def beam_fibre_stress(s, f, cache: dict | None = None) -> float:
     — ผิวที่ถูกดึงจากแรงตามแนว (ทำงานร่วมกับพื้น) กับผิวที่ถูกกดจากโมเมนต์ไม่บวกกันผิดที่อีกต่อไป
     แรงเฉือนคิดที่จุดเดียวกัน: บิด T/Wt ทุกจุด + Vz/Asz ที่เอว หรือ Vy/Asy ที่ปีก แล้วรวม √(σ² + 3τ²)
     ท่อกลมใช้สูตรเดิม (ชิ้นสี่เหลี่ยมของท่อเป็นกล่องเทียบเท่า ไม่ใช่ผิวจริง)
+    warp (รุ่น 2.77 คานที่คิดการบิดงอ) = (B ที่ปลายทั้งสอง, T_sv ที่ปลายทั้งสอง, T_w ที่ปลายทั้งสอง, warp.props ของหน้าตัด):
+      σ เพิ่ม B·ω/Cw ที่จุดเดียวกัน (มีเครื่องหมาย) · แรงเฉือนจากการบิดใช้เฉพาะส่วน St-Venant |T_sv|/Wt
+      บวกแรงเฉือนจากการบิดงอ |T_w|·S_ω,max/(Cw·t) ทุกจุด (ค่าสูงสุดของหน้าตัด คิดเผื่อ)
     ชิ้นซ้าย-ขวาของกระบะจริงเป็นภาพสะท้อนกัน — ตั้งแต่รุ่น 2.73 โมเดลวางหน้าตัดของชิ้นคู่เป็นภาพสะท้อนกันจริง
     (body._face_out) ความเค้นจึงคิดตามหน้าตัดที่วางอยู่ ส่วนที่ยังคิดเผื่อไว้:
     - หน้าตัดที่ Iyz = 0 (กล่อง ตัวยู ราง): โมเมนต์ด้านข้าง Mz ไม่ได้เกิดจากหน้าตัดเอง จึงคิดเผื่อทั้งสองทิศ
@@ -582,19 +723,33 @@ def beam_fibre_stress(s, f, cache: dict | None = None) -> float:
     for e, sg in ((0, -1.0), (6, 1.0)):
         N, My, Mz = sg * f[e], sg * f[e + 4], sg * f[e + 5]
         tq = abs(f[e + 3]) / s.Wt
+        sw = 0.0
+        if warp is not None:
+            k, wq = e // 6, warp[3]
+            tq = abs(warp[1][k]) / s.Wt + abs(warp[2][k]) * wq["Sw"] / (wq["Cw"] * wq["t"])
+            sw = warp[0][k] * wq["om_a"] / wq["Cw"]
         tz, ty = abs(f[e + 2]) / s.Asz, abs(f[e + 1]) / s.Asy
         tau = tq + np.where(fb["corner"], max(tz, ty), np.where(fb["web"], tz, 0.0) + np.where(fb["fl"], ty, 0.0))
         for mir in ((1.0,) if Iyz else (1.0, -1.0)):
             yz = mir * Iyz
             a = -(Iy * Mz + yz * My) / det
             b = (Iz * My + yz * Mz) / det
-            sig = N / s.A + a * (mir * fb["y"]) + b * fb["z"]
+            sig = N / s.A + a * (mir * fb["y"]) + b * fb["z"] + sw
             worst = max(worst, float(np.sqrt(sig * sig + 3 * tau * tau).max()))
     return worst
 
 
+def _twist_rate(th: float, ph: float) -> float:
+    """อัตราบิดที่ใช้คิดความเค้นเฉือนจากการบิดของคานที่เอว/ขาตั้งงอได้ — th = θ′ ของจุดต่อ · ph = φ′ ของคาน
+
+    ใช้อัตราบิดของคานเอง φ′ (ค่าเฉลี่ยของเอว) · การบิดเฉพาะที่ของหัวเอว/ปีกบนตามพื้น (θ′ ซึ่งแกว่งแรงตรงจุดที่คานขวางจับพื้น)
+    เป็นความเค้นเฉพาะที่ชนิดเดียวกับการดัดของเอวที่แนวเชื่อม — ไม่รวมในความเค้นของคาน (ดู beam_leg)
+    """
+    return abs(ph)
+
+
 def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
-    nn = asm["nn"]
+    nn = asm["nn0"]                    # จุดต่อจริงของโมเดล — ผลที่คืนไม่รวมจุดภายในของคาน
     X = m.coords
     reactions = {}
     for node in m.supports.get(lc.support, {}):
@@ -608,8 +763,8 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
         if other is None:
             r = reactions.setdefault(node, np.zeros(6))
             r[dof] += -k * du
-    free = ~fixed
-    unbalance = float(np.abs(resid[free]).max()) if free.any() else 0.0
+    free = ~fixed[:6 * nn]             # เฉพาะจุดต่อจริง — องศาอิสระภายในของคาน (ไบโมเมนต์ N·มม.²) หน่วยต่างกัน
+    unbalance = float(np.abs(resid[:6 * nn][free]).max()) if free.any() else 0.0
 
     # คาน: แรงที่ปลายในแกนเฉพาะที่ และความเค้นรวมสูงสุด
     nb = len(m.beams)
@@ -617,15 +772,42 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
     bforce = np.zeros((nb, 12))
     bstress = np.zeros(nb)
     butil = np.zeros(nb)
+    btwist = np.zeros((nb, 2))         # มุมบิดที่คานใช้ ณ ปลายทั้งสอง (เรเดียน รอบแกนคาน) — ของคานเองเมื่อเอว/ขาตั้งงอได้ (2.77)
+    bbim = np.zeros((nb, 2))           # ไบโมเมนต์ที่ปลายทั้งสอง (N·มม.²) ของคานที่คิดการบิดงอ
+    bleg = np.zeros((nb, 2))           # ความเค้นดัดเฉพาะที่ของเอว/ขาตั้งที่แนวเชื่อมกับพื้น ณ ปลายทั้งสอง (MPa) = kth·|θ − φ|·6/t² — ข้อมูล ไม่รวมใน beam_stress
     for i, b in enumerate(m.beams):
         R, L, Kl, T, dofs = asm["beams"][i]
-        f = Kl @ (T @ u[dofs])
+        ul = T @ u[dofs]
+        f = Kl @ ul
         if beam_eq[i] is not None:
             f = f - beam_eq[i]
-        bforce[i] = f
+        bforce[i] = f[:12]
+        btwist[i] = ul[3], ul[9]
         if b.rigid:
             continue
-        worst = beam_fibre_stress(b.sec, f, fibres)
+        if b.kth > 0 and getattr(b, "leg", 0.0) > 0:
+            ex = np.asarray(R[0], float)
+            bleg[i] = [b.kth * b.leg * abs(float(u[6 * n + 3:6 * n + 6] @ ex) - ph) for n, ph in ((b.n1, ul[3]), (b.n2, ul[9]))]
+        wd = asm["beam_warp"][i]
+        tw = asm["beam_tw"][i]
+        winfo = None
+        if wd is not None:
+            # F = [−T1, +B1, +T2, −B2] ที่ตำแหน่ง (3, 12, 9, 13) · T_sv = G·J·χ · T_w = T − T_sv
+            bbim[i] = f[12], -f[13]
+            tsv = (wd[0] * ul[12], wd[0] * ul[13])
+            wq = wd[2]
+            if "om_a" not in wq:
+                wq["om_a"] = np.asarray(wq["om"], float)
+            twm = (-f[3] - tsv[0], f[9] - tsv[1])
+            if tw is not None:                     # เอว/ขาตั้งงอได้: ความเค้นเฉือนจากการบิดคิดจากอัตราบิดของคานเอง (_twist_rate)
+                th = float(tw[0] @ u[dofs])
+                tsv = tuple(tw[1] * _twist_rate(th, c) for c in (ul[12], ul[13]))
+            winfo = (bbim[i], tsv, twm, wq)
+        elif tw is not None:
+            th, ph = float(tw[0] @ u[dofs]), (ul[9] - ul[3]) / L
+            f = f.copy()
+            f[3] = f[9] = tw[1] * _twist_rate(th, ph)
+        worst = beam_fibre_stress(b.sec, f, fibres, winfo)
         bstress[i] = worst
         butil[i] = worst / b.mat["fy"]
 
@@ -666,9 +848,10 @@ def _post(m: Model, asm: dict, lc, u, resid, fixed, F, beam_eq) -> dict:
         node_vm = np.maximum(node_vm, peak)
         gvm[gname] = peak
 
-    return {"case": lc, "u": u.reshape(nn, 6), "reactions": reactions, "springs": springs,
-            "applied": F.reshape(nn, 6)[:, :3].sum(axis=0),
+    return {"case": lc, "u": u.reshape(-1, 6)[:nn], "reactions": reactions, "springs": springs,
+            "applied": F.reshape(-1, 6)[:nn, :3].sum(axis=0),
             "unbalance": unbalance, "beam_force": bforce, "beam_stress": bstress,
+            "beam_twist": btwist, "beam_bimoment": bbim, "beam_leg": bleg,
             "beam_util": butil, "shell_vm": svm, "node_vm": node_vm, "group_node_vm": gvm,
             "shell_eps": seps, "shell_axes": saxes,
             "X": X}

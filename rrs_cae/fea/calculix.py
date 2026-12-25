@@ -63,7 +63,7 @@ def to_inp(m: Model, case_name: str, title: str = "RRS FEA", quadratic: bool = T
     if lc is None:
         raise ValueError(f"ไม่พบกรณีโหลด '{case_name}'")
     X = m.coords
-    asm = solver._assemble(m)
+    asm = solver._assemble(m, plain=True)      # ไฟล์ CalculiX ไม่มีองศาอิสระภายในของคาน (2.77) — แรงที่จุดต่อคิดแบบคานยึดแข็งกับจุดต่อ
     F, _ = solver._load_vector(m, asm, lc)
     out = ["*HEADING", f"{_name(title)} - case {_name(case_name)} - exported from RRS FEA (mm, N, MPa, t)",
            "*NODE, NSET=Nall"]
