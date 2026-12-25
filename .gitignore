@@ -11,3 +11,4 @@ rrs_cae/data/measure_photos/
 rrs_cae/_build.py
 rrs_cae/data/backups/
 rrs_cae/data/install.json
+rrs_cae/data/ai_key.*

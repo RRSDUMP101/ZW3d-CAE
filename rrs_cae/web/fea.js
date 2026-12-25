@@ -2862,6 +2862,19 @@ const FEA = (() => {
     log("ใช้ค่าที่ผู้ช่วยแนะนำแล้ว กำลังวิเคราะห์ใหม่" + (st.wo ? " · ใบสั่งงานช่างจะถูกเก็บกับฉบับเมื่อกด “บันทึกผล”" : ""), "o");
     run(false);
   }
+  // 2.76: ผู้ใช้กดใช้ข้อเสนอบนการ์ดของผู้ช่วย AI และยืนยันแล้ว — ใส่แบบที่เซิร์ฟเวอร์ตรวจซ้ำแล้วลงหน้าจอ แล้ววิเคราะห์ใหม่ด้วยตัวคำนวณปกติ
+  // (ไม่บันทึกลงทะเบียน · ฟอร์มที่เปิดค้างต้องปิดก่อน ไม่อย่างนั้นค่าบนฟอร์มจะถูกเขียนทับกลับมา)
+  function applySpec(spec, note) {
+    if (!spec || typeof spec !== "object" || !spec.kind) return false;
+    if (working()) { toast(WAIT_TXT, 4000); return false; }
+    if (formBody()) closeCmd();
+    st.spec = spec; st.dirty = true; st.touched = true;
+    st.wo = st.cap = st.adv = st.advRun = st.ccx = st.meas = st.mount = null; keep(); unpick();
+    log(note || "ใช้ค่าที่ผู้ช่วย AI เสนอแล้ว กำลังวิเคราะห์ใหม่", "o");
+    openDoc("fea");
+    run(false);
+    return true;
+  }
   const ccxCheck = () => assist("กำลังให้ CalculiX แก้โมเดลเดียวกันเพื่อเทียบผล…", async () => {
     st.ccxInfo = await get("/api/fea/ccx");
     if (!st.ccxInfo.found) { st.ccx = { missing: true }; return; }
@@ -5886,5 +5899,5 @@ const FEA = (() => {
   }
   window.addEventListener("resize", () => { fitView(); redraw(); });
 
-  return { ribbon, cmds, doc, docModels, docToMeasure, docAdvanced, docMount, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
+  return { ribbon, cmds, doc, docModels, docToMeasure, docAdvanced, docMount, wire, init, run, st, tree, treeAct, status, jobExport, jobImportPick, applySpec, _draw: draw, _proj: () => proj, _dlg: dlgOpen, _applyAdvice: applyAdvice };
 })();

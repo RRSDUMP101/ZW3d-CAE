@@ -151,7 +151,7 @@ def seed() -> dict | None:
             return SEEDED
     if (SEED_DIR / "rrs.db").is_file():
         shutil.copytree(SEED_DIR, DATA_DIR, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
-            "backups", "ccx", "cad", "exports", "measure_photos", "install.json", "*.log", "*.db-wal", "*.db-shm"))
+            "backups", "ccx", "cad", "exports", "measure_photos", "install.json", "ai_key.*", "*.log", "*.db-wal", "*.db-shm"))
         SEEDED = {"origin": "seed", "from": ""}
         return SEEDED
     return None

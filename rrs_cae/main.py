@@ -31,6 +31,7 @@ from .export import files as ex
 from .export import zw3d as zx
 from . import service
 from . import system
+from . import ai
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
@@ -1167,6 +1168,56 @@ def backup_upload(name: str, stream, n: int) -> dict:
         tmp.unlink(missing_ok=True)
 
 
+# ---- ผู้ช่วย AI (รุ่น 2.76) — รายละเอียดใน rrs_cae/ai/ · ไม่ถือ LOCK ของฐานข้อมูลระหว่างรอบริการภายนอก (เครื่องมืออ่านฐานข้อมูลเองช่วงสั้น ๆ)
+ai.setup(lambda: CON, LOCK, FEA_LOCK, _fea_msg)
+
+
+def _ai(fn):
+    try:
+        return fn()
+    except ai.AiError as e:
+        raise ApiError(str(e), e.code) from e
+
+
+def api_ai_status(_q, _b):
+    """สถานะผู้ช่วย: ตั้งกุญแจแล้วหรือยัง รุ่นโมเดลที่เลือก กำลังตอบอยู่หรือไม่ — ไม่ต่อออกนอกเครื่อง ไม่มีตัวกุญแจในคำตอบ"""
+    return _ai(ai.status)
+
+
+def api_ai_settings(_q, body):
+    return _ai(lambda: ai.settings_save(body))
+
+
+def api_ai_test(_q, _b):
+    return _ai(ai.test)
+
+
+def api_ai_send(_q, body):
+    """ส่งคำถาม — งานทำเบื้องหลัง หน้าจอถามความคืบหน้าที่ /api/ai/poll (แบบเดียวกับงานคำนวณ)"""
+    return _ai(lambda: ai.send(body))
+
+
+def api_ai_poll(q, _b):
+    return _ai(lambda: ai.poll(q.get("id", [""])[0], q.get("since", ["0"])[0]))
+
+
+def api_ai_stop(_q, body):
+    return _ai(lambda: ai.stop(str((body or {}).get("id") or "")))
+
+
+def api_ai_conversation(q, _b):
+    return _ai(lambda: ai.conversation(q.get("id", [""])[0]))
+
+
+def api_ai_new(_q, body):
+    return _ai(lambda: ai.drop(str((body or {}).get("conversation") or "")))
+
+
+def api_ai_apply(_q, body):
+    """ผู้ใช้กดใช้ข้อเสนอของผู้ช่วย: คืนแบบที่ใส่ค่าใหม่แล้วให้หน้าจอ (หน้าจอเป็นผู้สั่งคำนวณ — ที่นี่ไม่บันทึกอะไร)"""
+    return _ai(lambda: ai.apply(body))
+
+
 ROUTES = {
     ("GET", "/api/state"): api_state,
     ("GET", "/api/alive"): api_alive,
@@ -1241,14 +1292,27 @@ ROUTES = {
     ("POST", "/api/app/open-data"): api_app_open_data,
     ("POST", "/api/backup/stage"): api_backup_stage,
     ("POST", "/api/backup/restore"): api_backup_restore,
+    ("GET", "/api/ai/status"): api_ai_status,
+    ("POST", "/api/ai/settings"): api_ai_settings,
+    ("POST", "/api/ai/test"): api_ai_test,
+    ("POST", "/api/ai/send"): api_ai_send,
+    ("GET", "/api/ai/poll"): api_ai_poll,
+    ("POST", "/api/ai/stop"): api_ai_stop,
+    ("GET", "/api/ai/conversation"): api_ai_conversation,
+    ("POST", "/api/ai/new"): api_ai_new,
+    ("POST", "/api/ai/apply"): api_ai_apply,
 }
 # คำสั่งที่เว็บอื่นต้องสั่งผ่านฟอร์มไม่ได้: ต้องเป็น JSON เบราว์เซอร์จึงถามก่อน (preflight) แล้วถูกปฏิเสธ
 FEA_ROUTES = {api_fea_run, api_fea_capacity, api_fea_ccx, api_fea_measure_compare, api_fea_measure_calibrate,
               api_fea_advise, api_fea_proposal, api_fea_mount,
-              api_alive, api_raise}       # สองตัวท้ายไม่แตะฐานข้อมูล: ไม่ต้องรอ LOCK
+              api_alive, api_raise,       # สองตัวนี้ไม่แตะฐานข้อมูล: ไม่ต้องรอ LOCK
+              # ผู้ช่วย AI: รอบริการภายนอกได้นาน และเครื่องมือของผู้ช่วยถือ LOCK เองเฉพาะตอนอ่านฐานข้อมูล
+              api_ai_status, api_ai_settings, api_ai_test, api_ai_send, api_ai_poll, api_ai_stop,
+              api_ai_conversation, api_ai_new, api_ai_apply}
 JSON_ONLY = {api_shutdown, api_app_open_data, api_app_dismiss, api_backup_stage, api_backup_restore,
              api_fea_approve, api_fea_withdraw,
-             api_fea_measure_photo_add, api_fea_measure_photo_caption}
+             api_fea_measure_photo_add, api_fea_measure_photo_caption,
+             api_ai_settings, api_ai_test, api_ai_send, api_ai_stop, api_ai_new, api_ai_apply}
 MAX_BACKUP = 2 * 1024 ** 3
 
 

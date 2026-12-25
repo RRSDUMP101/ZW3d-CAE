@@ -295,8 +295,24 @@ try:
 
     # ---------------------------------------------------------------- สำรองและกู้คืน
     print("\n[4] สำรองและกู้คืน")
+    # รุ่น 2.76: กุญแจ API ของผู้ช่วย AI อยู่ในไฟล์ของมันเองในโฟลเดอร์ข้อมูล — ต้องไม่ติดไปกับไฟล์สำรอง และการกู้คืนต้องไม่แตะ
+    AIK = "test-key-sys-0001"
+    ai_ = call("/api/ai/settings", "POST", {"key": AIK})
+    kf = D / "ai_key.json"
+    kraw = kf.read_bytes() if kf.is_file() else b""
+    ok("ผู้ช่วย AI: กุญแจถูกเก็บในไฟล์ของมันเองในโฟลเดอร์ข้อมูล อ่านกลับได้ และไม่อยู่ในฐานข้อมูล",
+       ai_["key_stored"] and ai_["key_readable"] and ai_["key_tail"] == "0001" and kf.is_file()
+       and AIK.encode() not in (D / "rrs.db").read_bytes(), str((ai_.get("key_stored"), ai_.get("key_readable"), kf.is_file())))
+    if os.name == "nt":
+        ok("ผู้ช่วย AI: บน Windows ไฟล์กุญแจถูกเข้ารหัส (ไม่มีตัวกุญแจเป็นข้อความในไฟล์)",
+           AIK.encode() not in kraw and b"key_dpapi" in kraw and b'"key":' not in kraw, str(len(kraw)))
+    else:
+        ok("ผู้ช่วย AI: ไฟล์กุญแจอ่านได้เฉพาะเจ้าของ (สิทธิ์ 600)", kf.is_file() and (kf.stat().st_mode & 0o077) == 0, oct(kf.stat().st_mode & 0o777) if kf.is_file() else "")
     blob = call("/api/backup", want_raw=True)
     z = zipfile.ZipFile(io.BytesIO(blob))
+    ok("ผู้ช่วย AI: ไฟล์สำรองฉบับเต็มไม่มีไฟล์กุญแจและไม่มีตัวกุญแจ",
+       not [n for n in z.namelist() if "ai_key" in n] and not any(AIK.encode() in z.read(n) for n in z.namelist()),
+       str([n for n in z.namelist() if "ai" in n.lower()][:5]))
     man = json.loads(z.read("backup.json"))
     ok("ไฟล์สำรองมีฐานข้อมูล ใบเซอร์ รูปถ่ายผลวัด และสรุป", {"rrs.db", "backup.json", "certs/mark.pdf", PH} <= set(z.namelist())
        and man["summary"]["heats"] >= 11 and man["version"] == st["version"], z.namelist()[:6])
@@ -318,6 +334,13 @@ try:
     undo = call("/api/backup/stage", "POST", {"file": res["undo"]})
     call("/api/backup/restore", "POST", {"token": undo["token"]})
     ok("ย้อนการกู้คืนได้จากรายการสำรอง", abs(payload() - 6000) < 1e-6, payload())
+    ai_ = call("/api/ai/status")
+    ok("ผู้ช่วย AI: กู้คืนและย้อนการกู้คืนแล้ว กุญแจของเครื่องนี้ยังอยู่และอ่านได้ (ไฟล์สำรองไม่เขียนทับ)",
+       ai_["key_stored"] and ai_["key_readable"] and ai_["key_tail"] == "0001", str((ai_.get("key_stored"), ai_.get("key_readable"))))
+    ai_ = call("/api/ai/settings", "POST", {"clear_key": True})
+    ok("ผู้ช่วย AI: ลบกุญแจแล้วไม่เหลือตัวกุญแจในโฟลเดอร์ข้อมูล",
+       not ai_["key_stored"] and not (kf.is_file() and (b"key_dpapi" in kf.read_bytes() or b'"key"' in kf.read_bytes()))
+       and not (D / "ai_key.tmp").exists())
     ok("หน้าอื่นยังทำงานหลังกู้คืน", call("/api/heats")["heats"] and "eval" in call("/api/state"))
     # รูปที่ฐานข้อมูลที่กู้มาไม่ได้อ้างถึง (รูปเพิ่มหลังสำรอง · โฟลเดอร์ของผลวัดที่ไม่มีแล้ว): ย้ายไปโฟลเดอร์สำรอง ไม่ติดไปกับไฟล์สำรองชุดต่อไป
     ST1, ST2 = "measure_photos/5/20261205_000001_deadbeef.jpg", "measure_photos/77/20261205_000002_feedface.jpg"

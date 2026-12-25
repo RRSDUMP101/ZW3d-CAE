@@ -804,6 +804,99 @@ const [url, out, channel] = process.argv.slice(2);
     ok('ยกเลิกงาน (2.73): ระหว่างวิเคราะห์มีปุ่มยกเลิกในหน้าต่างสถานะและบนหน้าเอกสาร · กดแล้วหน้าจอกลับมาว่างงาน ผลเดิมไม่เปลี่ยน ไม่มีแบบถูกบันทึก',
       seen && strip && !r1.busy && !r1.job && !r1.strip && r1.n === r0.n && (/ยกเลิกงานคำนวณแล้ว/.test(r1.toast) ? r1.st === r0.st : !!r1.st), { r0, r1, seen, strip });
   }
+  // รุ่น 2.76: แท็บผู้ช่วย AI — ยังไม่ตั้งกุญแจ = หน้าเริ่มใช้ ไม่มีอะไรถูกส่งออก
+  // ถ้าโปรแกรมถูกชี้ไปที่เซิร์ฟเวอร์ Claude จำลองในเครื่อง (ตัวแปร RRS_CAE_AI_URL — CI ตั้งให้) จะทดสอบถาม–ตอบจริงทั้งเส้น แล้วลบกุญแจทดสอบคืน
+  {
+    await p.evaluate(() => { if (typeof openDoc === 'function') openDoc('fea'); }); await p.waitForTimeout(400);
+    const ai0 = await p.evaluate(() => fetch('/api/ai/status').then(r => r.json()));
+    const aS = () => p.evaluate(() => ({ tabs: [...document.querySelectorAll('#docTabs .dtab')].map(x => x.dataset.doc).join(), act: activeDoc, rt: ribbonTab,
+      page: !document.querySelector('#aiPage').hidden, doc: !document.querySelector('#docPage').hidden,
+      setup: !!document.querySelector('#aiPage .ai-setup'), off: !!(document.querySelector('#aiInput') || {}).disabled }));
+    await p.click('#ribbonTabs [data-rt="ai"]');
+    await p.waitForSelector('#aiPage .ai-wrap', { timeout: 15000 });
+    await p.waitForFunction(() => !!AI.st.info, null, { timeout: 15000 });
+    const a1 = await aS();
+    ok('ผู้ช่วย AI (2.76): เป็นแท็บแยก เปิดเป็นหน้าเอกสารของตัวเอง แถบคำสั่งเปลี่ยนเป็นของผู้ช่วย',
+      a1.tabs.split(',').includes('ai') && a1.act === 'ai' && a1.rt === 'ai' && a1.page && !a1.doc && /กุญแจและรุ่นโมเดล/.test(await p.textContent('#ribbon')), a1);
+    if (!ai0.configured) {
+      await p.waitForSelector('#aiPage .ai-setup', { timeout: 15000 });
+      const a2 = await aS();
+      const same = await p.evaluate(() => { document.querySelector('#aiPage .ai-wrap')._keep = 1; for (let i = 0; i < 4; i++) renderDocs(); return document.querySelector('#aiPage .ai-wrap')._keep === 1; });
+      ok('ผู้ช่วย AI (2.76): ยังไม่ตั้งกุญแจ = หน้าเริ่มใช้ บอกว่าข้อมูลจะถูกส่งไปที่ไหน ช่องถามปิดไว้ · หน้าไม่ถูกสร้างใหม่เมื่อหน้าจออื่นวาดซ้ำ',
+        a2.setup && a2.off && same && /Anthropic/.test(await p.textContent('#aiPage .ai-setup')), a2);
+    }
+    await p.screenshot({ path: `${out}/12_ai.png` });
+    if (ai0.custom_url && ai0.sdk && !ai0.configured && !ai0.key_stored) {
+      try {
+        await p.click('#aiPage .ai-setup [data-ai="set"]');
+        await p.waitForSelector('dialog.ai-set[open]', { timeout: 15000 });
+        await p.fill('dialog.ai-set [data-k="key"]', 'test-key-ui-0001');
+        await p.click('dialog.ai-set [data-v="test"]');
+        await p.waitForFunction(() => ['ok', 'err'].some(k => { const e = document.querySelector(`dialog.ai-set [data-s="${k}"]`); return e && !e.hidden && e.textContent; }), null, { timeout: 60000 });
+        const s1 = await p.evaluate(() => ({ ok: !document.querySelector('dialog.ai-set [data-s="ok"]').hidden, src: document.querySelector('dialog.ai-set [data-s="src"]').textContent,
+          val: document.querySelector('dialog.ai-set [data-k="key"]').value, err: document.querySelector('dialog.ai-set [data-s="err"]').textContent }));
+        await p.click('dialog.ai-set [data-v="save"]');
+        await p.waitForSelector('dialog.ai-set', { state: 'detached', timeout: 15000 });
+        await p.waitForFunction(() => !document.querySelector('#aiInput').disabled, null, { timeout: 15000 });
+        ok('ผู้ช่วย AI (2.76): วางกุญแจแล้วทดสอบการเชื่อมต่อได้ · หน้าจอแสดงแค่ 4 ตัวท้ายของกุญแจ · ช่องถามเปิดให้ใช้', s1.ok && /0001/.test(s1.src) && s1.val === '', s1);
+        // คำถามแรก: ต้องยืนยันก่อนว่าข้อมูลจะถูกส่งออก · ข้อความที่พิมพ์ค้างไม่หายเมื่อหน้าจอวาดซ้ำ
+        await p.fill('#aiInput', 'สวัสดี ทดสอบ');
+        await p.evaluate(() => { for (let i = 0; i < 4; i++) renderDocs(); });
+        const kept = await p.inputValue('#aiInput');
+        await p.press('#aiInput', 'Enter');
+        await p.waitForSelector('dialog.ask[open]', { timeout: 15000 });
+        const warn = await p.textContent('dialog.ask[open]');
+        await p.click('dialog.ask[open] [data-v="ok"]');
+        await p.waitForFunction(() => AI.st.items.length === 1 && !AI.st.turn && !AI.st.sending, null, { timeout: 120000 });
+        const h1 = await p.evaluate(() => ({ html: document.querySelector('.ai-msg.bot .ai-md').innerHTML, user: document.querySelector('.ai-bubble').textContent,
+          meta: document.querySelector('.ai-msg.bot .ai-meta').textContent.replace(/\s+/g, ' ') }));
+        ok('ผู้ช่วย AI (2.76): คำถามแรกต้องยืนยันก่อนส่ง · คำตอบทยอยขึ้นและแสดงตัวหนา/ตารางได้ · ใต้คำตอบบอกยอดโทเคน',
+          kept === 'สวัสดี ทดสอบ' && /Anthropic/.test(warn) && h1.user === 'สวัสดี ทดสอบ' && h1.html.includes('<b>') && h1.html.includes('<table>') && /โทเคน/.test(h1.meta),
+          { kept, html: h1.html.slice(0, 160), meta: h1.meta });
+        await p.screenshot({ path: `${out}/12_ai_chat.png` });
+        // การ์ดข้อเสนอ: ผู้ช่วยลองคำนวณบนสำเนา · แบบบนหน้าจอเปลี่ยนเมื่อผู้ใช้กดใช้และยืนยันเท่านั้น
+        const pay0 = await p.evaluate(() => FEA.st.spec.payload_kg);
+        if (pay0 !== 1500) {
+          await p.fill('#aiInput', '[card] ลองลดน้ำหนักบรรทุก');
+          await p.click('#aiSend');
+          await p.waitForFunction(() => AI.st.items.length === 2 && !AI.st.turn && !AI.st.sending, null, { timeout: 600000 });
+          const c1 = await p.evaluate(() => ({ card: ((document.querySelector('.ai-turn:last-child .ai-card') || {}).textContent || '').replace(/\s+/g, ' ').slice(0, 300),
+            steps: [...document.querySelectorAll('.ai-turn:last-child .ai-step')].map(x => x.className + ' ' + x.textContent.replace(/\s+/g, ' ').trim()),
+            notes: ((document.querySelector('.ai-turn:last-child .ai-notes') || {}).textContent || '').slice(0, 200) }));
+          let before = null, after = null;
+          if (c1.card) {
+            await p.click('.ai-turn:last-child .ai-card [data-ai="apply"]');
+            await p.waitForSelector('dialog.ai-apply[open]', { timeout: 60000 });
+            before = await p.evaluate(() => FEA.st.spec.payload_kg);
+            await p.screenshot({ path: `${out}/12_ai_card.png` });
+            await p.click('dialog.ai-apply [data-v="ok"]');
+            await idle();
+            after = await p.evaluate(() => ({ pay: FEA.st.spec.payload_kg, act: activeDoc, rt: ribbonTab, res: FEA.st.res ? FEA.st.res.spec.payload_kg : null }));
+          }
+          ok('ผู้ช่วย AI (2.76): ผู้ช่วยลองเปลี่ยนค่าแล้วเสนอเป็นการ์ด · แบบยังไม่เปลี่ยนจนกดใช้และยืนยัน แล้วโปรแกรมวิเคราะห์ใหม่ด้วยตัวคำนวณปกติ',
+            !!c1.card && c1.steps.length === 2 && c1.steps.every(s => /\bok\b/.test(s)) && before === pay0 && !!after && after.pay === 1500 && after.res === 1500 && after.act === 'fea' && after.rt === 'fea',
+            { c1, pay0, before, after });
+        }
+      } finally {
+        // ลบกุญแจทดสอบเสมอ (หยุดคำตอบที่ค้างก่อน — ระหว่างตอบโปรแกรมไม่ให้เปลี่ยนกุญแจ)
+        await p.evaluate(async () => {
+          const J = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+          for (let i = 0; i < 100; i++) {
+            const s = await fetch('/api/ai/status').then(r => r.json());
+            if (!s.busy) break;
+            if (i === 0) await fetch('/api/ai/stop', { ...J, body: JSON.stringify({ id: s.turn }) });
+            await new Promise(r => setTimeout(r, 200));
+          }
+          await fetch('/api/ai/settings', { ...J, body: JSON.stringify({ clear_key: true }) });
+        }).catch(() => {});
+      }
+      const ai9 = await p.evaluate(() => fetch('/api/ai/status').then(r => r.json()));
+      ok('ผู้ช่วย AI (2.76): ลบกุญแจทดสอบแล้ว โปรแกรมกลับเป็นยังไม่ตั้งค่า', !ai9.configured && !ai9.key_stored && !ai9.busy, { configured: ai9.configured, stored: ai9.key_stored });
+    }
+    await p.click('#ribbonTabs [data-rt="fea"]'); await p.waitForTimeout(500);
+    const a9 = await aS();
+    ok('ผู้ช่วย AI (2.76): กลับแท็บโครงสร้าง FEA ได้ หน้าผู้ช่วยถูกซ่อนไว้ (ไม่หาย)', a9.act === 'fea' && a9.rt === 'fea' && !a9.page && a9.tabs.split(',').includes('ai'), a9);
+  }
   ok('ไม่มี error ในหน้า', errs.length === 0, errs.slice(0, 3));
   console.log(`ผ่าน ${n - bad}/${n}`); await b.close(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

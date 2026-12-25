@@ -6,11 +6,11 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-python -m pip install --upgrade pyinstaller pdfplumber numpy
+python -m pip install --upgrade pyinstaller pdfplumber numpy anthropic
 if errorlevel 1 goto fail
 
 REM ไฟล์ค้างจากการรันจากซอร์สต้องไม่ติดไปเป็นข้อมูลตั้งต้น — data\cad คือ Mesh จากไฟล์แบบของลูกค้า ห้ามติดไปเด็ดขาด
-del /q "data\*.db-wal" "data\*.db-shm" "data\*.log" "data\install.json" 2>nul
+del /q "data\*.db-wal" "data\*.db-shm" "data\*.log" "data\install.json" "data\ai_key.*" 2>nul
 if exist "data\backups" rmdir /s /q "data\backups"
 if exist "data\ccx" rmdir /s /q "data\ccx"
 if exist "data\cad" rmdir /s /q "data\cad"
@@ -36,8 +36,13 @@ python -m PyInstaller --noconfirm --clean --onefile --name RRS_CAE ^
   --add-data "db/schema.sql;rrs_cae/db" ^
   --add-data "zw3d_addon;rrs_cae/zw3d_addon" ^
   --add-data "data;rrs_cae/starter_data" ^
+  --add-data "..\docs\RRS_FEA.md;rrs_cae/manual" ^
+  --add-data "README.md;rrs_cae/manual" ^
   --collect-all pdfplumber ^
   --collect-all pdfminer ^
+  --hidden-import anthropic ^
+  --collect-submodules anthropic ^
+  --recursive-copy-metadata anthropic ^
   run.py
 if errorlevel 1 goto fail
 

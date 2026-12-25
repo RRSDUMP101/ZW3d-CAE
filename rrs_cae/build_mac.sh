@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-python3 -m pip install --upgrade pyinstaller pdfplumber numpy
+python3 -m pip install --upgrade pyinstaller pdfplumber numpy anthropic
 # cryptography (pdfminer ใช้เปิด PDF) รุ่นใหม่ไม่มี wheel สำหรับ Mac Intel จึงถูก build จากซอร์สโดยลิงก์ OpenSSL ของ Homebrew
 # แล้วชนกับ OpenSSL รุ่นเก่าที่ติดมากับ Python ในแอป (Symbol not found: _SSL_get0_group_name) อ่านใบเซอร์ไม่ได้
 # บังคับใช้ wheel สำเร็จรูปซึ่งมี OpenSSL ในตัว — pip เลือกรุ่นล่าสุดที่มี wheel สำหรับเครื่องนี้
@@ -15,7 +15,7 @@ python3 -m pip install --force-reinstall --no-deps --only-binary=:all: cryptogra
 
 # ไฟล์ค้างจากการรันจากซอร์สต้องไม่ติดไปเป็นข้อมูลตั้งต้น — data/cad คือ Mesh จากไฟล์แบบของลูกค้า ห้ามติดไปเด็ดขาด
 # รูปถ่ายประกอบผลวัด (2.13) เป็นรูปของคันที่ผลิตจริง ห้ามติดไปกับตัวโปรแกรม
-rm -rf data/*.db-wal data/*.db-shm data/*.log data/install.json data/backups data/ccx data/cad data/measure_photos
+rm -rf data/*.db-wal data/*.db-shm data/*.log data/install.json data/ai_key.* data/backups data/ccx data/cad data/measure_photos
 
 # ข้อมูลตั้งต้นต้องตรงกับใน git ทุกไฟล์ (ฐานข้อมูลที่ถูกแก้ หรือไฟล์ส่งออกที่เพิ่มมา = ไม่สร้าง)
 if ! command -v git >/dev/null 2>&1; then
@@ -40,8 +40,13 @@ python3 -m PyInstaller --noconfirm --clean --windowed --name "RRS CAE" \
   --add-data "db/schema.sql:rrs_cae/db" \
   --add-data "zw3d_addon:rrs_cae/zw3d_addon" \
   --add-data "data:rrs_cae/starter_data" \
+  --add-data "../docs/RRS_FEA.md:rrs_cae/manual" \
+  --add-data "README.md:rrs_cae/manual" \
   --collect-all pdfplumber \
   --collect-all pdfminer \
+  --hidden-import anthropic \
+  --collect-submodules anthropic \
+  --recursive-copy-metadata anthropic \
   run.py
 
 APP="dist/RRS CAE.app"

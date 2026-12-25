@@ -34,7 +34,14 @@ EXE = os.environ.get("RRS_CAE_EXE")
 cmd = ([EXE, "--no-browser"] if EXE
        else [sys.executable, "-m", "rrs_cae.main", "--no-browser"])
 print("ทดสอบ:", " ".join(cmd))
-proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
+# รุ่น 2.76: ผู้ช่วย AI ถูกชี้ไปที่เซิร์ฟเวอร์ Claude จำลองในเครื่องเสมอ — ชุดทดสอบไม่ออกอินเทอร์เน็ตและไม่ใช้กุญแจหรือบัญชีจริง
+from rrs_cae.tests import fake_claude  # noqa: E402
+FAKE, FAKE_URL = fake_claude.start()
+ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith("ANTHROPIC_")}
+ENV["RRS_CAE_AI_URL"] = FAKE_URL
+for _k in (("NO_PROXY",) if os.name == "nt" else ("NO_PROXY", "no_proxy")):
+    ENV[_k] = ",".join(x for x in (ENV.get(_k, ""), "127.0.0.1", "localhost") if x)
+proc = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=subprocess.DEVNULL,
                         stderr=subprocess.STDOUT)
 try:
     for _ in range(240):
@@ -1319,7 +1326,164 @@ try:
        sy73["status"] == sync["status"] and abs(sy73["worst"]["util"] - sync["worst"]["util"]) <= 1e-9 * max(1.0, sync["worst"]["util"])
        and len(call("/api/fea/models")["models"]) == n73)
 
+    print("\n[2.76] แท็บผู้ช่วย AI — คุยกับเซิร์ฟเวอร์ Claude จำลองในเครื่องเท่านั้น ไม่ออกอินเทอร์เน็ต ไม่ใช้กุญแจจริง")
+
+    def ai_post(path, body):
+        try:
+            return 200, long_post(path, body)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def ai_ask(text, ctx=None, conv=None, wait=180.0):
+        code, r = ai_post("/api/ai/send", {"text": text, "conversation": conv, "context": ctx or {}})
+        evs, n, t0 = [], 0, time.time()
+        while code == 200 and time.time() - t0 < wait:
+            p = call(f"/api/ai/poll?id={r['turn']}&since={n}")
+            evs += p["events"]
+            n = p["next"]
+            if p["done"]:
+                break
+            time.sleep(0.1)
+        return code, r, evs
+
+    def ai_kinds(evs):
+        return [e["t"] for e in evs]
+
+    def ai_text(evs):
+        return "".join(e["d"] for e in evs if e["t"] == "text")
+
+    def fake_requests():
+        with urllib.request.urlopen(FAKE_URL + "/_requests", timeout=20) as resp:
+            return json.loads(resp.read())["requests"]
+
+    ai0 = call("/api/ai/status")
+    ok("ผู้ช่วย AI: ถามสถานะได้เสมอ ยังไม่ตั้งค่า = ยังใช้ไม่ได้ และรายการรุ่นโมเดลมีค่าตั้งต้น",
+       ai0["configured"] is False and ai0["custom_url"] is True and ai0["busy"] is False
+       and ai0["model"] in [m["id"] for m in ai0["models"]] and len(ai0["models"]) >= 3, json.dumps(ai0, ensure_ascii=False)[:300])
+    ok("ผู้ช่วย AI: หาคู่มือครบทั้งสามเล่ม (ผู้ช่วยค้นคู่มือได้แม้ในตัวโปรแกรมที่แพ็กแล้ว)",
+       ai0.get("manual_books") == ["app", "fea", "measure"], str(ai0.get("manual_books")))
+    AI_SDK = bool(ai0["sdk"])
+    if not AI_SDK and (EXE or os.environ.get("CI")):
+        ok("ผู้ช่วย AI: ชุดเชื่อมต่อ Claude (แพ็กเกจ anthropic) ติดมากับโปรแกรม", False, "status.sdk = False")
+    if ai0["key_stored"]:
+        # เครื่องของผู้พัฒนาที่ตั้งกุญแจจริงไว้ในโฟลเดอร์ข้อมูลนี้: ไม่แตะกุญแจ ไม่ทดสอบต่อ (บน CI ต้องไม่มีกุญแจค้าง)
+        ok("ผู้ช่วย AI: ไม่มีกุญแจค้างในโฟลเดอร์ข้อมูลก่อนทดสอบ", not (EXE or os.environ.get("CI")), "พบกุญแจที่เก็บไว้ — ข้ามการทดสอบผู้ช่วย AI")
+        print("  ข้าม: มีกุญแจ API เก็บอยู่ในโฟลเดอร์ข้อมูลนี้ ชุดทดสอบไม่แตะกุญแจจริง")
+    else:
+        try:
+            n_before = len(fake_requests())
+            code, r = ai_post("/api/ai/send", {"text": "สวัสดี"})
+            ok("ผู้ช่วย AI: ยังไม่ตั้งกุญแจ ส่งคำถามไม่ได้ ตอบเป็นภาษาไทย และไม่มีอะไรออกจากโปรแกรม",
+               code == 400 and bool(r.get("error")) and len(fake_requests()) == n_before, str((code, r)))
+            code, r = ai_post("/api/ai/settings", {"key": "has space"})
+            ok("ผู้ช่วย AI: กุญแจที่มีช่องว่างถูกปฏิเสธ", code == 400, str((code, r)))
+            code, r = ai_post("/api/ai/settings", {"key": "bad-key"})
+            ok("ผู้ช่วย AI: บันทึกกุญแจได้ สถานะบอกแค่ 4 ตัวท้าย ไม่คืนตัวกุญแจ",
+               code == 200 and r["configured"] is True and r["source"] == "file" and r["key_stored"] is True
+               and r["key_tail"] == "-key" and "bad-key" not in json.dumps(r), json.dumps(r, ensure_ascii=False)[:200])
+            if AI_SDK:
+                code, r = ai_post("/api/ai/test", {})
+                ok("ผู้ช่วย AI: ทดสอบการเชื่อมต่อด้วยกุญแจผิด ได้ข้อความภาษาไทย ไม่มีตัวกุญแจในข้อความ",
+                   code == 400 and "กุญแจ" in r.get("error", "") and "bad-key" not in r.get("error", ""), str((code, r)))
+                code, r, evs = ai_ask("สวัสดี")
+                ok("ผู้ช่วย AI: ถามด้วยกุญแจผิด จบด้วยข้อผิดพลาดเรื่องกุญแจ ไม่ค้าง",
+                   code == 200 and any(e["t"] == "error" and e.get("code") == "auth" for e in evs)
+                   and ai_kinds(evs)[-1] == "done" and evs[-1]["stop"] == "error", str(ai_kinds(evs)))
+            code, r = ai_post("/api/ai/settings", {"key": "test-key-0001", "model": "claude-opus-5-6", "effort": "low"})
+            ok("ผู้ช่วย AI: เปลี่ยนกุญแจ รุ่นโมเดล และระดับการคิดได้",
+               code == 200 and r["model"] == "claude-opus-5-6" and r["effort"] == "low" and r["key_tail"] == "0001", str((code, r.get("model"))))
+            code, r = ai_post("/api/ai/settings", {"model": "gpt-x"})
+            ok("ผู้ช่วย AI: รุ่นโมเดลนอกรายการถูกปฏิเสธ", code == 400, str((code, r)))
+            # ตัวกุญแจต้องไม่ออกทางไหนเลย: สถานะโปรแกรม สถานะผู้ช่วย ไฟล์สำรอง
+            zai = _zf.ZipFile(_io.BytesIO(call("/api/backup", raw=True)))
+            ok("ผู้ช่วย AI: ตัวกุญแจไม่อยู่ในสถานะของโปรแกรม และไม่อยู่ในไฟล์สำรอง (ทั้งชื่อไฟล์และเนื้อไฟล์)",
+               "test-key-0001" not in json.dumps(call("/api/state")) and "test-key-0001" not in json.dumps(call("/api/ai/status"))
+               and not any("ai_key" in n for n in zai.namelist())
+               and not any(b"test-key-0001" in zai.read(n) for n in zai.namelist()), str([n for n in zai.namelist() if "ai" in n.lower()][:5]))
+            if not AI_SDK:
+                code, r = ai_post("/api/ai/send", {"text": "สวัสดี"})
+                ok("ผู้ช่วย AI: เครื่องที่ไม่มีแพ็กเกจ anthropic ส่งคำถามไม่ได้ และบอกเหตุเป็นภาษาไทย", code == 400 and bool(r.get("error")), str((code, r)))
+                print("  ข้าม: เครื่องนี้ไม่มีแพ็กเกจ anthropic — ไม่ได้ทดสอบการสนทนา (pip install anthropic แล้วรันใหม่)")
+            else:
+                code, r = ai_post("/api/ai/test", {})
+                ok("ผู้ช่วย AI: ทดสอบการเชื่อมต่อผ่าน", code == 200 and r.get("ok") is True, str((code, r)))
+                code, r, evs = ai_ask("สวัสดี")
+                aconv = r.get("conversation")
+                ok("ผู้ช่วย AI: ถามตอบธรรมดา ได้ข้อความทยอยมา ยอดโทเคน และจบปกติ",
+                   code == 200 and "คำตอบจำลอง" in ai_text(evs) and "usage" in ai_kinds(evs) and "think" in ai_kinds(evs)
+                   and ai_kinds(evs)[-1] == "done" and evs[-1]["stop"] == "end", str(ai_kinds(evs)))
+                aspec = call("/api/fea/defaults?kind=flat")["spec"]
+                actx = {"spec": dict(aspec, customer="ลูกค้าลับ จำกัด", so_no="SO-SECRET-776"), "id": None, "dirty": True}
+                code, r, evs = ai_ask("[tool] ดูแบบ", actx, aconv)
+                ok("ผู้ช่วย AI: ผู้ช่วยเรียกเครื่องมืออ่านแบบบนหน้าจอได้ และคุยต่อในบทสนทนาเดิม",
+                   "tool" in ai_kinds(evs) and any(e["t"] == "tool_done" and e["ok"] for e in evs) and "สำเร็จ" in ai_text(evs)
+                   and r.get("conversation") == aconv and not r.get("restarted"), str((ai_kinds(evs), ai_text(evs)[:120])))
+                code, r, evs = ai_ask("[card] ลองลดน้ำหนัก", actx, aconv)
+                acards = [e["card"] for e in evs if e["t"] == "card"]
+                ok("ผู้ช่วย AI: ลองเปลี่ยนค่าแล้วคำนวณจริง และเสนอเป็นการ์ดพร้อมผลก่อน–หลัง",
+                   len(acards) == 1 and acards[0]["after"]["status"] and acards[0]["before"]["status"]
+                   and acards[0]["changes"] == [{"path": "payload_kg", "value": 1500}],
+                   str([e for e in evs if e["t"] in ("tool_done", "error")])[:300])
+                if acards:
+                    code, r2 = ai_post("/api/ai/apply", {"spec": aspec, "changes": acards[0]["changes"]})
+                    ok("ผู้ช่วย AI: กดใช้การ์ด = โปรแกรมคืนแบบใหม่ให้หน้าจอ (ผู้ช่วยแก้แบบเองไม่ได้) พร้อมรายการที่เปลี่ยน",
+                       code == 200 and r2["spec"]["payload_kg"] == 1500 and aspec["payload_kg"] != 1500 and len(r2["changes"]) == 1, str((code, r2.get("changes"))))
+                code, r2 = ai_post("/api/ai/apply", {"spec": aspec, "changes": [{"path": "limits.sf", "value": 1.0}]})
+                ok("ผู้ช่วย AI: ข้อเสนอที่แตะเกณฑ์ตัดสินถูกปฏิเสธ", code == 400 and bool(r2.get("error")), str((code, r2)))
+                code, r, evs = ai_ask("[badtool] x", actx, aconv)
+                ok("ผู้ช่วย AI: ผู้ช่วยขอเปลี่ยนค่านอกรายการที่อนุญาต เครื่องมือปฏิเสธ และรอบนั้นจบได้",
+                   any(e["t"] == "tool_done" and e["ok"] is False for e in evs) and evs[-1].get("stop") == "end", str(ai_kinds(evs)))
+                # ตอบได้ทีละคำถาม · หยุดกลางทางได้
+                code, r = ai_post("/api/ai/send", {"text": "[slow] x", "conversation": aconv, "context": actx})
+                time.sleep(0.6)
+                ast = call("/api/ai/status")
+                code2, r2 = ai_post("/api/ai/send", {"text": "ซ้อน", "conversation": aconv})
+                code3, r3 = ai_post("/api/ai/settings", {"model": "claude-sonnet-5-6"})
+                t0 = time.time()
+                ai_post("/api/ai/stop", {"id": r["turn"]})
+                p = {"done": False, "events": []}
+                while time.time() - t0 < 20 and not p["done"]:
+                    p = call(f"/api/ai/poll?id={r['turn']}&since=0")
+                    time.sleep(0.1)
+                ok("ผู้ช่วย AI: ระหว่างตอบ ส่งคำถามซ้อนและเปลี่ยนการตั้งค่าไม่ได้ (409) · กดหยุดแล้วจบทันที",
+                   ast["busy"] and ast["turn"] == r["turn"] and code2 == 409 and code3 == 409
+                   and p["done"] and p["events"][-1].get("stop") == "cancel", str((code2, code3, ai_kinds(p["events"])[-3:])))
+                code, r, evs = ai_ask("หลังหยุด", actx, aconv)
+                ok("ผู้ช่วย AI: หลังกดหยุด บทสนทนายังใช้ต่อได้", code == 200 and evs[-1].get("stop") == "end", str(ai_kinds(evs)))
+                alog = call(f"/api/ai/conversation?id={aconv}")
+                ok("ผู้ช่วย AI: โหลดหน้าใหม่ได้บทสนทนาเดิมคืน (คำถาม คำตอบ การ์ด ยอดใช้)",
+                   alog.get("found") and len(alog["log"]) >= 6 and alog["log"][0]["q"] == "สวัสดี"
+                   and any(x.get("cards") for x in alog["log"]) and alog["usage"]["in"] > 0, str(len(alog.get("log", []))))
+                # สิ่งที่ออกจากโปรแกรมจริง (อ่านจากเซิร์ฟเวอร์จำลอง)
+                areq = fake_requests()
+                alast = areq[-1]["body"]
+                anames = [t["name"] for t in alast["tools"]]
+                ok("ผู้ช่วย AI: คำขอที่ส่งออกใช้รุ่นและระดับการคิดที่เลือก แบบสตรีม เครื่องมือเรียงคงที่ และเปิดรุ่นสำรอง",
+                   alast["model"] == "claude-opus-5-6" and alast["stream"] is True and alast["output_config"] == {"effort": "low"}
+                   and alast["thinking"]["type"] == "adaptive" and anames == sorted(anames) and len(anames) >= 8
+                   and all(t.get("eager_input_streaming") for t in alast["tools"]) and alast.get("fallbacks") == "default"
+                   and "server-side-fallback" in areq[-1]["beta"], str((alast["model"], alast.get("output_config"), areq[-1]["beta"])))
+                ok("ผู้ช่วย AI: กุญแจที่โปรแกรมเก็บไว้ถูกอ่านกลับมาครบและตรงกับที่วาง (บน Windows = ผ่านการเข้ารหัสของระบบไปกลับ)",
+                   areq[-1]["key"] == {"tail": "0001", "len": len("test-key-0001")}, str(areq[-1]["key"]))
+                ablob = json.dumps(areq, ensure_ascii=False)
+                ok("ผู้ช่วย AI: ชื่อลูกค้าและเลขที่ใบสั่งขายของแบบบนหน้าจอไม่ถูกส่งออก และไม่มีตัวกุญแจในเนื้อคำขอ",
+                   "ลูกค้าลับ" not in ablob and "SO-SECRET-776" not in ablob and "test-key-0001" not in ablob
+                   and "สถานะหน้าจอ" in ablob)
+                ok("ผู้ช่วย AI: คำสั่งระบบและรายการเครื่องมือเหมือนกันทุกคำขอ (ใช้แคชได้ และไม่มีข้อมูลของแบบปนอยู่)",
+                   len({json.dumps([x["body"]["system"], x["body"]["tools"]], sort_keys=True, ensure_ascii=False) for x in areq}) == 1)
+                ai_post("/api/ai/new", {"conversation": aconv})
+                ok("ผู้ช่วย AI: เริ่มบทสนทนาใหม่ = ของเดิมถูกทิ้ง", call(f"/api/ai/conversation?id={aconv}") == {"found": False})
+        finally:
+            # ต้องลบกุญแจทดสอบเสมอ — ชุดทดสอบหน้าจอใช้โฟลเดอร์ข้อมูลเดียวกันและคาดว่ายังไม่ตั้งค่า
+            for _ in range(100):
+                if not call("/api/ai/status")["busy"]:
+                    break
+                time.sleep(0.1)
+            code, r = ai_post("/api/ai/settings", {"clear_key": True})
+            ok("ผู้ช่วย AI: ลบกุญแจได้ กลับเป็นยังไม่ตั้งค่า", code == 200 and r["configured"] is False and r["key_stored"] is False, str((code, r.get("source"))))
+
 finally:
+    FAKE.shutdown()
     if os.name == "nt":       # .exe ไฟล์เดียวมีโปรเซสลูก ต้องปิดทั้งต้นไม้
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -40,8 +40,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: ติดตั้ง pdfplumber และ numpy
-        run: python -m pip install pdfplumber numpy
+      - name: ติดตั้ง pdfplumber numpy และ anthropic (ชุดเชื่อมต่อ Claude ของแท็บผู้ช่วย AI)
+        run: python -m pip install pdfplumber numpy anthropic
 
       - name: ทดสอบสูตรคำนวณ (ซอร์ส)
         run: python -m rrs_cae.tests.test_calc
@@ -146,6 +146,10 @@ jobs:
           npm install --no-save --no-audit --no-fund --prefix "$env:RUNNER_TEMP\pw" playwright-core
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:NODE_PATH = "$env:RUNNER_TEMP\pw\node_modules"
+          # รุ่น 2.76: แท็บผู้ช่วย AI ถูกชี้ไปที่เซิร์ฟเวอร์ Claude จำลองในเครื่องนี้ — ไม่ออกอินเทอร์เน็ต ไม่ใช้กุญแจหรือบัญชีจริง
+          $fake = Start-Process python -ArgumentList '-m', 'rrs_cae.tests.fake_claude', '8743' -WindowStyle Hidden -PassThru
+          $env:RRS_CAE_AI_URL = 'http://127.0.0.1:8743'
+          $env:NO_PROXY = '127.0.0.1,localhost'
           Start-Process "$dir\RRS_CAE.exe" -ArgumentList '--no-browser' -WindowStyle Hidden
           $up = $false
           foreach ($i in 1..120) { try { Invoke-WebRequest http://127.0.0.1:8742/api/state -UseBasicParsing -TimeoutSec 5 | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 } }
@@ -153,6 +157,7 @@ jobs:
           node rrs_cae\tests\ui_smoke.js http://127.0.0.1:8742 "$env:RUNNER_TEMP\ui" msedge
           $code = $LASTEXITCODE
           try { Invoke-WebRequest http://127.0.0.1:8742/api/shutdown -Method POST -ContentType 'application/json' -Body '{}' -UseBasicParsing | Out-Null } catch {}
+          try { Stop-Process -Id $fake.Id -Force } catch {}
           if ($code) { exit $code }
 
       - uses: actions/upload-artifact@v4
@@ -204,8 +209,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: ติดตั้ง pdfplumber และ numpy
-        run: python -m pip install pdfplumber numpy
+      - name: ติดตั้ง pdfplumber numpy และ anthropic (ชุดเชื่อมต่อ Claude ของแท็บผู้ช่วย AI)
+        run: python -m pip install pdfplumber numpy anthropic
 
       - name: ทดสอบจากซอร์ส
         run: |

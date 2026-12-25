@@ -6109,6 +6109,46 @@ _tr75 = body.build({"kind": "trailer"})[1]
 ok("2.75 หางลากตั้งต้น (กล่องและหน้าตัดประกอบล้วน): ไม่มีชิ้นใดถูกเลื่อนแนวหรือคิดศูนย์เฉือน ผลจึงเท่ารุ่นก่อน",
    _tr75["attach"] == 0 and _tr75["shear_centre"] == 0)
 
+# ---- รุ่น 2.76: แท็บผู้ช่วย AI — กฎที่โปรแกรมบังคับเองในโค้ด (ไม่ต่อบริการ ไม่ต้องมีแพ็กเกจ anthropic)
+from rrs_cae.ai import prompt as _aip, tools as _ait      # noqa: E402
+from rrs_cae.ai.engine import ToolError as _AiErr          # noqa: E402
+from rrs_cae.fea import criteria as _crit76                # noqa: E402
+import threading as _th76                                   # noqa: E402
+
+print("\n[2.76] ผู้ช่วย AI — กฎที่อยู่ในโค้ด (ไม่ต่อบริการ)")
+ok("2.76 ผู้ช่วย AI: ข้อความ 'โปรแกรมไม่ได้ตรวจ' และขอบเขตของผลในคำสั่งระบบ เป็นข้อความเดียวกับที่หน้าจอและเอกสารใช้",
+   _aip.UNCHECKED == _crit76.UNCHECKED and _aip.SCOPE == _crit76.SCOPE)
+_pt76 = _aip.build("9.99")
+ok("2.76 ผู้ช่วย AI: คำสั่งระบบสร้างได้ครบ ไม่มีช่องค้าง มีกฎถ้อยคำหลัก และไม่มีข้อมูลของแบบหรือวันที่ปนอยู่ (คงที่ทุกคำขอ)",
+   "{" not in _pt76 and "}" not in _pt76 and "9.99" in _pt76 and _pt76 == _aip.build("9.99")
+   and all(w_ in _pt76 for w_ in ("พร้อมผลิต", "ไม่ได้รับรองตามมาตรฐาน", "ไม่ใช่คำสั่ง", "propose_change")), str(len(_pt76)))
+ok("2.76 ผู้ช่วย AI: รายการค่าที่ผู้ช่วยลอง/เสนอเปลี่ยนได้ ไม่มีเกณฑ์ตัดสิน ตัวคูณแรงกระแทก ขนาด Mesh ชนิดงาน หรือข้อมูลลูกค้า",
+   not [p_ for p_ in _ait.ALLOWED if p_.split(".")[0] in ("limits", "rules", "df", "df_lift", "mesh", "kind", "customer", "so_no", "by", "materials", "calib", "asbuilt")]
+   and len(_ait.ALLOWED) >= 40, str(len(_ait.ALLOWED)))
+ok("2.76 ผู้ช่วย AI: เครื่องมือของผู้ช่วยมี 9 ตัวตามรายการ (อ่าน · ลองบนสำเนา · เสนอการ์ด · ค้นคู่มือ) — ไม่มีตัวใดบันทึก ลบ หรือรับรอง",
+   sorted(t_["name"] for t_ in _ait.SPECS) == ["get_design", "get_results", "list_saved_designs", "list_stock", "propose_change",
+                                               "read_manual", "search_manual", "section_info", "try_change"]
+   and all(t_.get("description") and t_["input_schema"]["type"] == "object" and t_["input_schema"].get("additionalProperties") is False for t_ in _ait.SPECS),
+   str(sorted(t_["name"] for t_ in _ait.SPECS)))
+_bx76 = _ait.Toolbox(lambda: None, _th76.Lock(), _th76.Lock(), lambda e_: str(e_), _pt76)
+_sp76 = body.normalize({"kind": "flat"})
+_p076 = _sp76["payload_kg"]
+_nw76 = _bx76.changed(_sp76, [{"path": "payload_kg", "value": _p076 - 100}, {"path": "floor.t", "value": 4.5}])
+ok("2.76 ผู้ช่วย AI: ลองเปลี่ยนค่าทำบนสำเนา — แบบต้นทางไม่ถูกแตะ",
+   _nw76["payload_kg"] == _p076 - 100 and _nw76["floor"]["t"] == 4.5 and _sp76["payload_kg"] == _p076 and _nw76 is not _sp76 and _nw76["floor"] is not _sp76["floor"])
+_bad76 = []
+for _ch in ([{"path": "limits.sf", "value": 1.0}], [{"path": "df", "value": 1.0}], [{"path": "mesh", "value": 300}], [{"path": "kind", "value": "dump"}],
+            [{"path": "customer", "value": "x"}], [{"path": "payload_kg", "value": "มาก"}], [{"path": "payload_kg", "value": float("nan")}],
+            [{"path": "payload_kg", "value": 1}, {"path": "payload_kg", "value": 2}], [{"path": "sides.h", "value": 500}], [], "x",
+            [{"path": "rails.sec", "value": "ไม่มีหน้าตัดนี้"}], [{"path": "payload_kg"}], [{"path": "__class__", "value": 1}]):
+    try:
+        _bx76.changed(_sp76, _ch)
+        _bad76.append(str(_ch))
+    except _AiErr:
+        pass
+ok("2.76 ผู้ช่วย AI: ค่าที่ไม่อยู่ในรายการ ผิดชนิด ซ้ำ ใช้กับชนิดงานนี้ไม่ได้ หรือหน้าตัดที่โปรแกรมไม่รู้จัก ถูกปฏิเสธทุกแบบ (ไม่มีข้อผิดพลาดชนิดอื่นหลุด)",
+   not _bad76, str(_bad76))
+
 print(f"\n{'=' * 72}\nผ่าน {len(PASS)} ข้อ ไม่ผ่าน {len(FAIL)} ข้อ")
 for x in FAIL:
     print("  ไม่ผ่าน:", x)
